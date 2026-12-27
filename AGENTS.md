@@ -103,6 +103,8 @@ Run `python3 scripts/check_latest_extension_update.py` before tagging. It fails 
 
 The root `README.md` lists every extension in one table: the title linking to `packages/<extension>/README.md`, what you get in a sentence or two, and the install line. Update it in the same change that adds, renames, removes or releases an extension. Do not list an extension before its package exists.
 
+The README opens with the centered `docs/icon.png` (512 × 512, the Pi Roam blocks symbol on a night tile), the title and tagline, then `docs/hero.png` (1200 × 600, the Pi symbol and ROAM wordmark lockup, also the GitHub social preview). Both are drawn from Pi Roam's own logo tokens (`semantic-color-logo-symbol-1..3`, the night canvas and the ROAM wordmark paths), never from an outside logo. Keep them on the brand; do not replace them with a screenshot.
+
 ## Working here
 
 - For parallel work, use a branch in a worktree: `python3 scripts/worktree.py new <branch>` creates `/Users/apoapostolov/git-public/pre-wt--<branch slug>`; `ls`, `path <branch>` and `rm <branch>` manage them. Do not edit the main checkout while a worktree holds the branch.
