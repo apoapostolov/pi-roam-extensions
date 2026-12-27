@@ -25,6 +25,8 @@
 
 ## What's new
 
+**Ask & Next 1.0.0** — The first release of Ask & Next Steps: questions with choices, own words, comments, rephrase and handoffs in an Ask card, and selectable next steps under a reply (recommended and risky marks with glyphs, subtitles, tags, alternates, a free-text row, and an Explain options button that asks the agent for a plain-language pros, cons and risks explanation and re-offers the same steps). Both tools wait for the person and return the answer as the tool result, both cards share one look with no outer border, and a single Ask & Next Steps Settings page under Agent tools holds the two tool switches plus Recommended/Risky, own answers, comments and rephrase settings.
+
 **Idle Compact 1.0.0** — The first release: watches a conversation's prompt-cache lifetime and compacts an idle conversation before the cache expires, summarizing through the cached request prefix at cache-read rates. A durable timer wakes at the cache deadline; the idle gate is a configurable percentage of the model's context window (60% by default), and a Settings page turns automatic idle compaction on or off and sets that percentage. The composer footer's context figure popover gains idle status and saved-cost rows plus a full-width outline **Compact now** button.
 
 **OpenCode Go Account Manager 1.0.0** — The first release: a pool of OpenCode Go API keys checked every 2 to 60 minutes (10 by default), rotating Pi's OpenCode Go model provider by priority (nearest renewal, least monthly left, most weekly left, then most 5-hour left) without switching back and forth; a title bar pill showing only the windows that matter; per-key name and account email editing, renewal days with square-segment period bars and pace warnings.

@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.ask-next",
-	"version": "0.2.0",
+	"version": "1.0.0",
 	"title": "Ask & Next Steps",
 	"description": "Questions with choices, free-text answers, comments and handoffs; and clickable next steps under a reply, picked and sent as the next message.",
 	"icon": "forum"
