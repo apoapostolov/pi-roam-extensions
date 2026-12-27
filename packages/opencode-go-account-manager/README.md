@@ -15,17 +15,21 @@ the pool's Settings.
   keys and their usage; Manage (Participant) adds and removes keys, edits a key's name and account email, sets its
   renewal day and sets the threshold, and asks for a check or a rotation now.
 - **The check and rotation**: on start and every ten minutes (and right after a key is added or removed), the server
-  reads every key's usage, saves it on the pool's state, and picks the key to use: the active key stays while it has
-  headroom; another key takes over when the active key's least remaining window is at or below the threshold (15% by
-  default) or when another key beats it by 10 points or more. A rotation signs Pi's OpenCode Go model provider
+  reads every key's usage, saves it on the pool's state, and keeps the active key while its least remaining window is
+  above the threshold (15% by default). A switch is made only off a key at or below the threshold, missing or unknown,
+  to the first key above the threshold by priority: nearest renewal first (spend the oldest account before it renews),
+  then least remaining monthly quota, then most remaining weekly quota, then most remaining 5-hour quota; the active
+  key is never traded back merely because another ranks higher, so keys cannot ping-pong every check. A rotation signs
+  Pi's OpenCode Go model provider
   (`pi.providers.opencode-go` in Pi) in again with the chosen key through its own `signInAgain`, so the next request is
   authorized with that key. No model provider in Pi: the pool says so in `lastError` and picks the key up as soon as one
   is made.
 - **The title bar pill** (`TitleBarView` replaced): a full-radius pill before the account at the bar's end, as tall as
   the bar's other controls (2rem) and filled with a soft gradient wash of the logo's colours, a ring around the gauge
-  mark for the least remaining quota, and (a space apart) the active key's remaining quota in the 5-hour, weekly and
-  monthly windows. Neutral on pace, warning near the threshold or ahead of pace, negative when exhausted, failed or far
-  over pace. A press opens the pool's Settings.
+  mark for the least remaining quota, and (a space apart) only the windows that matter: the 5-hour window while its
+  remaining quota is under its threshold, the week window while under its threshold (both picked in Settings: Always,
+  below 50%, 20% or 10%; default 50%), and the month always. Neutral on pace, warning near the threshold or ahead of
+  pace, negative when exhausted, failed or far over pace. A press opens the pool's Settings.
 - **Each key's row**: its name and account email (the email dim, to remember which account to open in a browser),
   renamed in place — a dim pencil turns name and email into borderless fields; Enter or the check mark saves, Escape
   cancels. Its usage line keeps the percentages bright and the labels dim. A menu sets the day of the month (1st–31st)

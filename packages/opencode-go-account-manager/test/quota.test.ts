@@ -3,7 +3,17 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { KeyInfo, KeyUsage, WindowUse } from "../contract.ts";
-import { bestKey, headroom, keyCycle, keyPace, paceWarning, parseUsage, pickKey, remaining } from "../quota.ts";
+import {
+	bestKey,
+	compareCandidates,
+	headroom,
+	keyCycle,
+	keyPace,
+	paceWarning,
+	parseUsage,
+	pickKey,
+	remaining,
+} from "../quota.ts";
 
 const at = (iso: string): number => Date.parse(iso);
 
@@ -76,51 +86,123 @@ it("measures a key's headroom by its least remaining window", () => {
 	assert.equal(headroom(key("c", null)), -1);
 });
 
-it("chooses the key with the most headroom when none is active or the active one is unavailable", () => {
-	const a = key("a", { rolling: used(0), weekly: used(0), monthly: used(10) }); // 90
-	const b = key("b", { rolling: used(4), weekly: used(33), monthly: used(68) }); // 32
-	const c = key("c", null);
-	assert.deepEqual(pickKey([a, b, c], "", 15), { id: "a", why: "first" });
-	assert.deepEqual(pickKey([a, b, c], "c", 15), { id: "a", why: "first" });
-});
-
-it("keeps the active key while it has headroom and no other key beats it enough", () => {
-	const active = key("a", { rolling: used(40), weekly: used(40), monthly: used(40) }); // 60
-	const other = key("b", { rolling: used(30), weekly: used(30), monthly: used(30) }); // 70 (10 less)
-	// 70 is not 10 points above 60? it is: at the margin a switch is due only from 10 above. Equal headroom stays.
-	const same = key("c", { rolling: used(40), weekly: used(40), monthly: used(40) });
-	assert.equal(pickKey([active, same], "a", 15), undefined);
-	assert.deepEqual(pickKey([active, other], "a", 15), { id: "b", why: "better" });
-	const close = key("d", { rolling: used(35), weekly: used(35), monthly: used(35) }); // 65, only 5 above
-	assert.equal(pickKey([active, close], "a", 15), undefined);
-});
-
-it("rotates away when the active key's headroom is at or below the threshold, to the best key", () => {
-	const active = key("a", { rolling: used(10), weekly: used(90), monthly: used(10) }); // 10 left (weekly)
-	const best = key("b", { rolling: used(10), weekly: used(20), monthly: used(10) }); // 80 left
-	const worse = key("c", { rolling: used(50), weekly: used(50), monthly: used(50) }); // 50 left
-	assert.deepEqual(pickKey([active, best, worse], "a", 15), { id: "b", why: "near-limit" });
-	assert.deepEqual(pickKey([active, best, worse], "a", 10), { id: "b", why: "near-limit" });
-});
-
-it("keeps the active key when it is itself the best, even below the threshold", () => {
-	const active = key("a", { rolling: used(10), weekly: used(95), monthly: used(10) }); // 5 left
-	const worse = key("b", { rolling: used(10), weekly: used(98), monthly: used(10) }); // 2 left
-	assert.equal(pickKey([active, worse], "a", 15), undefined);
-	assert.equal(bestKey([active, worse]), "a");
-});
-
-it("never chooses a key whose usage is unknown", () => {
-	const known = key("a", { rolling: used(90), weekly: used(90), monthly: used(90) }); // 10 left, still usable
-	const unknown = key("b", null);
-	assert.equal(bestKey([unknown, known]), "a");
-	assert.deepEqual(pickKey([unknown, known], "", 15), { id: "a", why: "first" });
-	assert.equal(bestKey([unknown]), undefined);
-	assert.equal(pickKey([unknown], "", 15), undefined);
-});
+/** A full usage triple from used percents. */
+function usages(rolling: number, weekly: number, monthly: number): KeyUsage {
+	return { rolling: used(rolling), weekly: used(weekly), monthly: used(monthly) };
+}
 
 const DAY = 86_400_000;
 const utc = (iso: string): number => Date.parse(iso);
+
+it("orders candidates: nearest renewal, least monthly left, most weekly, then most 5h, then id", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	// 1. The account whose quota renews soonest comes first; one with no renewal day comes last.
+	const soon = key("soon", usages(50, 50, 50), 28); // renews December 28
+	const later = key("later", usages(0, 0, 0), 20); // renews January 20, ahead of every other quota
+	const none = key("none", usages(0, 0, 0), 0);
+	assert.ok(compareCandidates(soon, later, now) < 0, "nearest renewal first");
+	assert.ok(compareCandidates(later, none, now) < 0, "no renewal day last");
+
+	// 2. Same renewal: the least remaining monthly quota first (the month drained before it renews).
+	const drained = key("drained", usages(0, 0, 80), 13); // 20 left this month
+	const fresh = key("fresh", usages(0, 0, 10), 13); // 90 left this month
+	assert.ok(compareCandidates(drained, fresh, now) < 0, "least monthly left first");
+
+	// 3. Same renewal and month: the most remaining weekly quota first.
+	const goodWeek = key("week", usages(0, 20, 50), 13);
+	const thinWeek = key("thin", usages(0, 50, 50), 13);
+	assert.ok(compareCandidates(goodWeek, thinWeek, now) < 0, "most weekly left next");
+
+	// 4. Same renewal, month and week: the most remaining 5-hour quota first.
+	const goodRolling = key("rolling", usages(10, 50, 50), 13);
+	const thinRolling = key("thinrolling", usages(40, 50, 50), 13);
+	assert.ok(compareCandidates(goodRolling, thinRolling, now) < 0, "most 5h left last");
+
+	// Weekly outweighs 5h: a small weekly edge wins over a big 5h edge.
+	const weeklyEdge = key("weeklyEdge", usages(90, 40, 50), 13); // 10 left rolling, 60 left weekly
+	const rollingEdge = key("rollingEdge", usages(0, 45, 50), 13); // 100 left rolling, 55 left weekly
+	assert.ok(compareCandidates(weeklyEdge, rollingEdge, now) < 0, "weekly is the stronger tie-break");
+
+	// 5. All equal: a stable order by id.
+	assert.ok(compareCandidates(key("a", usages(0, 0, 0), 13), key("b", usages(0, 0, 0), 13), now) < 0);
+});
+
+it("keeps a healthy active key even when another key ranks higher: no switch by a better key alone", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	// The active renews later and has less headroom (21), yet its headroom is above the threshold.
+	const active = key("a", usages(5, 79, 51), 19); // headroom 21
+	const other = key("b", usages(4, 33, 68), 13); // headroom 32, renews sooner too
+	assert.equal(pickKey([active, other], "a", 15, now), undefined);
+});
+
+it("switches off a near-limit key to the first candidate in order, not the one with the most headroom", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	const active = key("a", usages(10, 90, 10), 19); // headroom 10, at or below the threshold
+	const soon = key("b", usages(50, 50, 50), 28); // renews December 28, headroom 50
+	const roomier = key("c", usages(0, 10, 10), 20); // headroom 90, renews later
+	assert.deepEqual(pickKey([active, roomier, soon], "a", 15, now), { id: "b", why: "near-limit" });
+});
+
+it("picks a key when none is active or the active key's usage is unknown", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	const better = key("a", usages(0, 0, 10), 13);
+	const worse = key("b", usages(4, 33, 68), 19);
+	const unknown = key("c", null);
+	assert.deepEqual(pickKey([worse, unknown, better], "", 15, now), { id: "a", why: "first" });
+	assert.deepEqual(pickKey([worse, unknown, better], "c", 15, now), { id: "a", why: "first" });
+});
+
+it("never switches among keys with nothing comfortable left, and off an exhausted key to any that has quota", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	// No key above the threshold: the active keeps the pool going even though another has more headroom.
+	const active = key("a", usages(90, 90, 90), 13); // headroom 10, above zero
+	const other = key("b", usages(88, 88, 88), 13); // headroom 12
+	assert.equal(pickKey([active, other], "a", 15, now), undefined);
+	// An exhausted active key gives way to the best key that still has quota.
+	const empty = key("a", usages(100, 0, 0), 13); // headroom 0
+	assert.deepEqual(pickKey([empty, other], "a", 15, now), { id: "b", why: "near-limit" });
+	// Nothing has quota: keep the active and rotate to nothing.
+	assert.equal(pickKey([empty], "a", 15, now), undefined);
+	assert.equal(pickKey([key("x", null)], "", 15, now), undefined);
+});
+
+it("never chooses a key whose usage is unknown", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	const known = key("a", usages(90, 90, 90), 13); // 10 left, still usable
+	const unknown = key("b", null);
+	assert.equal(bestKey([unknown, known], 15, now), "a");
+	assert.deepEqual(pickKey([unknown, known], "", 15, now), { id: "a", why: "first" });
+	assert.equal(bestKey([unknown], 15, now), undefined);
+	assert.equal(pickKey([unknown], "", 15, now), undefined);
+});
+
+it("does not switch back after a switch: the new active stays until it nears a limit", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	// a was switched away from when it neared a limit; b took over and is healthy.
+	const a = key("a", usages(0, 0, 50), 13); // recovered or renewed: ranks first now
+	const b = key("b", usages(30, 30, 60), 19); // healthy, headroom 40
+	assert.equal(pickKey([a, b], "b", 15, now), undefined, "no switch back on rank alone");
+	// Only b nearing a limit moves the pool again — and then a is the first candidate in order.
+	const bNear = key("b", usages(30, 30, 60), 19);
+	bNear.usage = usages(90, 30, 60); // headroom 10
+	assert.deepEqual(pickKey([a, bNear], "b", 15, now), { id: "a", why: "near-limit" });
+});
+
+it("bestKey ranks above-threshold keys first for a forced rotation, else any usable key", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	const soon = key("b", usages(50, 50, 50), 28);
+	const later = key("c", usages(0, 10, 10), 20);
+	assert.equal(bestKey([later, soon], 15, now), "b");
+	// Both under the threshold: the first usable in order still is chosen for "Rotate to best".
+	const nearSoon = key("nearSoon", usages(90, 90, 90), 28); // headroom 10
+	const nearLater = key("nearLater", usages(80, 80, 80), 20); // headroom 20
+	assert.equal(bestKey([nearLater, nearSoon], 15, now), "nearLater", "above threshold first");
+	assert.equal(
+		bestKey([nearSoon, key("empty", usages(100, 0, 0), 13)], 15, now),
+		"nearSoon",
+		"usable before exhausted",
+	);
+});
 
 it("gives a lone key a full-month period from its renewal day to its next renewal", () => {
 	const single = key("a", null, 13);

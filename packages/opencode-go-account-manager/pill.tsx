@@ -12,7 +12,7 @@ import styles from "./pill.module.css";
 import { headroom, keyPace, remaining } from "./quota.ts";
 
 /** What the pill reads of the pool. */
-const READ = ["pool", "keys", "active", "threshold"] as const;
+const READ = ["pool", "keys", "active", "threshold", "rollingBelow", "weeklyBelow"] as const;
 
 /** The pool's state the pill draws, as the hold gives it. */
 type PoolState = {
@@ -20,7 +20,14 @@ type PoolState = {
 	readonly keys: readonly KeyInfo[];
 	readonly active: string;
 	readonly threshold: number;
+	readonly rollingBelow: number;
+	readonly weeklyBelow: number;
 };
+
+/** Whether the pill shows a window whose remaining quota is `left` percent: always when `below` is 0, else under it. */
+export function showsWindow(left: number, below: number): boolean {
+	return below === 0 || Math.round(left) < below;
+}
 
 /**
  * The window's title bar (`TitleBarView`'s replacement): the built-in bar with the quota pill placed before the
@@ -108,7 +115,7 @@ function Pill({
 }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
-	const { keys, active, threshold } = state;
+	const { keys, active, threshold, rollingBelow, weeklyBelow } = state;
 	const key = shownKey(keys, active);
 	const room = key === undefined ? -1 : headroom(key);
 	const severity = severityOf(key, keys, threshold, room, Date.now());
@@ -118,10 +125,16 @@ function Pill({
 	const weekly = window("weekly");
 	const monthly = window("monthly");
 	const shown = (value: number | undefined): string => (value === undefined ? "—" : t("percent", value));
-	const aria =
-		rolling === undefined || weekly === undefined || monthly === undefined
-			? t("pillNoKey")
-			: t("pillLabel", t("pillQuota", t("percent", rolling), t("percent", weekly), t("percent", monthly)));
+	// Only the windows that matter now: the 5-hour and week windows when under their settings' thresholds, the month
+	// always.
+	const withRolling = rolling !== undefined && showsWindow(rolling, rollingBelow);
+	const withWeekly = weekly !== undefined && showsWindow(weekly, weeklyBelow);
+	const parts = [
+		...(withRolling && rolling !== undefined ? [t("pillRolling", t("percent", rolling))] : []),
+		...(withWeekly && weekly !== undefined ? [t("pillWeekly", t("percent", weekly))] : []),
+		...(monthly !== undefined ? [t("pillMonthly", t("percent", monthly))] : []),
+	];
+	const aria = monthly === undefined ? t("pillNoKey") : t("pillLabel", parts.join(", "));
 	const target = { kind: "thing", workspace, thing: pool } as const;
 	const ring = `${Math.max(0, Math.min(100, room))}`;
 	return (
@@ -138,14 +151,18 @@ function Pill({
 				<MonitoringIcon />
 			</span>
 			<span className={styles.windows} aria-hidden="true">
-				<span className={styles.win} data-quota-window="rolling">
-					<span className={styles.winLabel}>{t("windowRolling")}</span>
-					<span className={styles.winValue}>{shown(rolling)}</span>
-				</span>
-				<span className={styles.win} data-quota-window="weekly">
-					<span className={styles.winLabel}>{t("windowWeekly")}</span>
-					<span className={styles.winValue}>{shown(weekly)}</span>
-				</span>
+				{withRolling ? (
+					<span className={styles.win} data-quota-window="rolling">
+						<span className={styles.winLabel}>{t("windowRolling")}</span>
+						<span className={styles.winValue}>{shown(rolling)}</span>
+					</span>
+				) : null}
+				{withWeekly ? (
+					<span className={styles.win} data-quota-window="weekly">
+						<span className={styles.winLabel}>{t("windowWeekly")}</span>
+						<span className={styles.winValue}>{shown(weekly)}</span>
+					</span>
+				) : null}
 				<span className={styles.win} data-quota-window="monthly">
 					<span className={styles.winLabel}>{t("windowMonthly")}</span>
 					<span className={styles.winValue}>{shown(monthly)}</span>

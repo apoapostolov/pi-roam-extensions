@@ -13,9 +13,6 @@ export const CHECK_INTERVAL_MS = 10 * 60_000;
 /** A check's budget for one key, the request and its body. */
 export const FETCH_TIMEOUT_MS = 15_000;
 
-/** Another key must beat the active one by this many points of headroom to take over before it is near a limit. */
-export const SWITCH_MARGIN = 10;
-
 const UNTOUCHED: WindowUse = { percent: 0, status: "ok", resetsAt: 0 as WindowUse["resetsAt"] };
 
 const WINDOW_NAMES: Record<keyof KeyUsage, readonly string[]> = {
@@ -83,35 +80,77 @@ export function headroom(key: KeyInfo): number {
 	return Math.min(remaining(key.usage.rolling), remaining(key.usage.weekly), remaining(key.usage.monthly));
 }
 
-export type Pick = { readonly id: string; readonly why: "first" | "near-limit" | "better" };
+/** Why the pool picked a key: no usable active key, or the active key neared a limit. */
+export type Pick = { readonly id: string; readonly why: "first" | "near-limit" };
 
-/**
- * Which key the pool should use now, or `undefined` to keep the active one: the key with the most headroom when there
- * is no usable active key (none chosen, removed, or its last check failed), when the active key's headroom is at or
- * below `threshold`, or when another key beats it by `SWITCH_MARGIN` points or more. A key with unknown usage is never
- * chosen; among equal keys the active one stays, else the earlier one.
- */
-export function pickKey(keys: readonly KeyInfo[], activeId: string, threshold: number): Pick | undefined {
-	const usable = keys.filter((key) => headroom(key) >= 0);
-	if (usable.length === 0) return undefined;
-	let best = usable[0]!;
-	for (const key of usable.slice(1)) if (headroom(key) > headroom(best)) best = key;
-	const active = usable.find((key) => key.id === activeId);
-	if (active === undefined) return best.id === activeId ? undefined : { id: best.id, why: "first" };
-	if (best.id === active.id) return undefined;
-	if (headroom(active) <= threshold) return { id: best.id, why: "near-limit" };
-	if (headroom(best) >= headroom(active) + SWITCH_MARGIN) return { id: best.id, why: "better" };
-	return undefined;
+/** A window's remaining quota, 0 when the key's usage is unknown. */
+function leftOf(key: KeyInfo, part: "rolling" | "weekly" | "monthly"): number {
+	return key.usage === null ? 0 : remaining(key.usage[part]);
 }
 
-/** The usable key with the most headroom, or `undefined` when no key's usage is known. */
-export function bestKey(keys: readonly KeyInfo[]): string | undefined {
-	let best: KeyInfo | undefined;
-	for (const key of keys) {
-		if (headroom(key) < 0) continue;
-		if (best === undefined || headroom(key) > headroom(best)) best = key;
+/** When key `key`'s own quota next renews (epoch ms), or `Infinity` when it has no renewal day. */
+export function nextRenewalOf(key: KeyInfo, now: number): number {
+	return key.renewDay >= 1 && key.renewDay <= 31 ? renewalAfter(key.renewDay, now) : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * The order candidate keys are chosen in, best first:
+ * 1. the account whose quota renews soonest — spend the oldest account before it renews; no renewal day comes last;
+ * 2. the account with the least remaining monthly quota — drain the month before it renews;
+ * 3. the account with the most remaining weekly quota (tie-break);
+ * 4. the account with the most remaining 5-hour quota (last tie-break, far weaker than weekly);
+ * 5. a stable order by id.
+ * `now` times the distance to each renewal.
+ */
+export function compareCandidates(a: KeyInfo, b: KeyInfo, now: number): number {
+	const renewA = nextRenewalOf(a, now);
+	const renewB = nextRenewalOf(b, now);
+	if (renewA !== renewB) return renewA < renewB ? -1 : 1;
+	const monthly = leftOf(a, "monthly") - leftOf(b, "monthly");
+	if (monthly !== 0) return monthly;
+	const weekly = leftOf(b, "weekly") - leftOf(a, "weekly");
+	if (weekly !== 0) return weekly;
+	const rolling = leftOf(b, "rolling") - leftOf(a, "rolling");
+	if (rolling !== 0) return rolling;
+	return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** The usable keys (headroom above `floor`) in candidate order. */
+function ranked(keys: readonly KeyInfo[], floor: number, now: number): KeyInfo[] {
+	return keys.filter((key) => headroom(key) > floor).sort((a, b) => compareCandidates(a, b, now));
+}
+
+/**
+ * Which key the pool should switch to now, or `undefined` to keep the active key.
+ *
+ * The active key stays while its headroom is above `threshold`: a switch is never made just because another key
+ * ranks higher, so two keys cannot trade the provider back and forth every check. A switch is due only when there
+ * is no active key in the pool (or its usage is unknown), or the active key's headroom is at or below `threshold`
+ * (a quota that would cancel progress). The key switched to is the first of the keys with headroom above
+ * `threshold` in `compareCandidates` order. When no key is that comfortable, an active key that still has some
+ * quota stays (moving among near-limit keys would only race); an active key with none gives way to the best key that
+ * still has some, in the same order. A key whose usage is unknown is never chosen.
+ */
+export function pickKey(keys: readonly KeyInfo[], activeId: string, threshold: number, now: number): Pick | undefined {
+	const active = keys.find((key) => key.id === activeId);
+	if (active !== undefined && headroom(active) > threshold) return undefined;
+	const activeKnown = active !== undefined && headroom(active) >= 0;
+	const candidates = ranked(keys, threshold, now);
+	const best = candidates[0];
+	if (best !== undefined) {
+		if (best.id === activeId) return undefined;
+		return { id: best.id, why: activeKnown ? "near-limit" : "first" };
 	}
-	return best?.id;
+	// No key is above the threshold: a key that still has quota keeps the pool going; switch only off an exhausted one.
+	if (active !== undefined && headroom(active) > 0) return undefined;
+	const usable = ranked(keys, 0, now)[0];
+	if (usable === undefined || usable.id === activeId) return undefined;
+	return { id: usable.id, why: activeKnown ? "near-limit" : "first" };
+}
+
+/** The key "Rotate to best" picks: the first in candidate order above `threshold`, else the first that still has quota. */
+export function bestKey(keys: readonly KeyInfo[], threshold: number, now: number): string | undefined {
+	return (ranked(keys, threshold, now)[0] ?? ranked(keys, 0, now)[0])?.id;
 }
 
 export type UsageResult =
@@ -132,7 +171,7 @@ export async function fetchUsage(key: string, fetchImpl: typeof fetch = fetch): 
 			headers: {
 				Authorization: `Bearer ${key}`,
 				Accept: "application/json",
-				"User-Agent": "pi-roam-opencode-go-account-manager/0.2.0",
+				"User-Agent": "pi-roam-opencode-go-account-manager/0.3.0",
 			},
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		});

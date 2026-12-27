@@ -29,7 +29,15 @@ import {
 import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { DEFAULT_THRESHOLD, KeyInfo, KeyUsage, PoolData, PoolId } from "./contract.ts";
+import {
+	DEFAULT_ROLLING_BELOW,
+	DEFAULT_THRESHOLD,
+	DEFAULT_WEEKLY_BELOW,
+	KeyInfo,
+	KeyUsage,
+	PoolData,
+	PoolId,
+} from "./contract.ts";
 import { opencodeGoAccountManagerPlugin } from "./plugin.ts";
 import { bestKey, CHECK_INTERVAL_MS, fetchUsage, pickKey } from "./quota.ts";
 import { applyKey } from "./rotate.ts";
@@ -99,9 +107,38 @@ export function migratePoolData(old: Static<typeof PoolDataV1>): Static<typeof P
 	return { ...old, keys: old.keys.map((key) => ({ ...key, renewDay: 0 })) };
 }
 
+/** A key as version 3 stored it: with its account email, before the pill's window thresholds. Kept for the migration. */
+const KeyInfoV3 = obj({
+	id: str(),
+	label: str(),
+	account: str(),
+	hint: str(),
+	renewDay: int(),
+	addedAt: EpochMs,
+	checkedAt: EpochMs,
+	state: oneOf("ok", "error", "unknown"),
+	error: str(),
+	usage: union([KeyUsage, nul()]),
+});
+
+/** The pool's state as version 3 stored it. Kept only for the migration. */
+const PoolDataV3 = obj({
+	keys: arr(KeyInfoV3),
+	active: str(),
+	threshold: int(),
+	checkedAt: EpochMs,
+	rotatedAt: EpochMs,
+	lastError: str(),
+});
+
 /** Version 2's pool state with an account email (empty: none) on every key; pure, as `migrate` is. */
-export function migratePoolDataV2(old: Static<typeof PoolDataV2>): PoolData {
+export function migratePoolDataV2(old: Static<typeof PoolDataV2>): Static<typeof PoolDataV3> {
 	return { ...old, keys: old.keys.map((key) => ({ ...key, account: "" })) };
+}
+
+/** Version 3's pool state with the pill's default window thresholds; pure, as `migrate` is. */
+export function migratePoolDataV3(old: Static<typeof PoolDataV3>): PoolData {
+	return { ...old, rollingBelow: DEFAULT_ROLLING_BELOW, weeklyBelow: DEFAULT_WEEKLY_BELOW };
 }
 
 /** The pool table at version 2: a cell's keys carry a renewal day; a cell stored at version 1 migrates when read. */
@@ -115,19 +152,34 @@ const RowsV2 = evolveTable(RowsV1, (t) =>
 	),
 );
 
-/**
- * The pool's state and its vault tokens, one row per pool thing. Version 3: a cell's keys carry their account email,
- * and a cell stored at version 1 or 2 migrates when read.
- */
-export const Rows = evolveTable(RowsV2, (t) =>
+/** The pool table at version 3: a cell's keys carry their account email; older cells migrate when read. */
+const RowsV3 = evolveTable(RowsV2, (t) =>
 	t.json(
 		"data",
-		json(PoolData, {
+		json(PoolDataV3, {
 			version: 3,
 			migrate: (old, from) => {
 				let value = old as unknown as Static<typeof PoolDataV2>;
 				if (from < 2) value = migratePoolData(old as unknown as Static<typeof PoolDataV1>);
 				return migratePoolDataV2(value);
+			},
+		}),
+	),
+);
+
+/**
+ * The pool's state and its vault tokens, one row per pool thing. Version 4: a cell carries the pill's window
+ * thresholds, and a cell stored at an older version migrates when read.
+ */
+export const Rows = evolveTable(RowsV3, (t) =>
+	t.json(
+		"data",
+		json(PoolData, {
+			version: 4,
+			migrate: (old, from) => {
+				let value = old as unknown as Static<typeof PoolDataV2>;
+				if (from < 2) value = migratePoolData(old as unknown as Static<typeof PoolDataV1>);
+				return migratePoolDataV3(migratePoolDataV2(value));
 			},
 		}),
 	),
@@ -142,6 +194,8 @@ const EMPTY: PoolData = {
 	keys: [],
 	active: "",
 	threshold: DEFAULT_THRESHOLD,
+	rollingBelow: DEFAULT_ROLLING_BELOW,
+	weeklyBelow: DEFAULT_WEEKLY_BELOW,
 	checkedAt: ZERO,
 	rotatedAt: ZERO,
 	lastError: "",
@@ -149,7 +203,7 @@ const EMPTY: PoolData = {
 
 /** The pool's server object: the kind's methods call it, and the page's view follows its `pool`. */
 export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
-	version: 3,
+	version: 4,
 	params: {},
 	members: {
 		/** The pool's state as the page reads it (no vault tokens). */
@@ -166,6 +220,10 @@ export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
 		setRenewDay: method(obj({ pool: PoolId, id: str(), day: int() }), nul()),
 		/** Sets the remaining-quota threshold (percent). */
 		setThreshold: method(obj({ pool: PoolId, threshold: int() }), nul()),
+		/** Sets when the pill shows the 5-hour window: 0 always, else only under this percent left. */
+		setRollingBelow: method(obj({ pool: PoolId, value: int() }), nul()),
+		/** Sets when the pill shows the week window: 0 always, else only under this percent left. */
+		setWeeklyBelow: method(obj({ pool: PoolId, value: int() }), nul()),
 		/** Checks every key's quota now; rotates to the best key when `force` or when the active key should give way. */
 		check: method(obj({ pool: PoolId, force: bool() }), nul()),
 		/** Checks in the background, under the server's own life: after a key was added or removed. */
@@ -281,12 +339,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				return next;
 			}, ctx);
 			if (force) {
-				const target = bestKey(data.keys);
+				const target = bestKey(data.keys, data.threshold, now);
 				if (target === undefined) await patchData(id, { lastError: "No key's quota is known yet." }, ctx);
 				else await rotateTo(id, target, ctx);
 				return;
 			}
-			const pick = pickKey(data.keys, data.active, data.threshold);
+			const pick = pickKey(data.keys, data.active, data.threshold, now);
 			if (pick !== undefined) await rotateTo(id, pick.id, ctx);
 		};
 
@@ -367,6 +425,14 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			setThreshold: async ({ pool: id, threshold }, ctx) => {
 				await patchData(id, { threshold }, ctx);
+				return null;
+			},
+			setRollingBelow: async ({ pool: id, value }, ctx) => {
+				await patchData(id, { rollingBelow: value }, ctx);
+				return null;
+			},
+			setWeeklyBelow: async ({ pool: id, value }, ctx) => {
+				await patchData(id, { weeklyBelow: value }, ctx);
 				return null;
 			},
 			check: async ({ pool: id, force }, ctx) => {

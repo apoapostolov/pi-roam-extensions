@@ -25,20 +25,29 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { type CSSProperties, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyInfo, PoolKind } from "./contract.ts";
+import { type KeyInfo, type PoolKind, SHOW_BELOW } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { keyCycle, keyPace, remaining } from "./quota.ts";
 import styles from "./settings.module.css";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const SETTINGS_READ = ["keys", "active", "threshold", "checkedAt", "rotatedAt", "lastError"] as const;
+export const SETTINGS_READ = [
+	"keys",
+	"active",
+	"threshold",
+	"rollingBelow",
+	"weeklyBelow",
+	"checkedAt",
+	"rotatedAt",
+	"lastError",
+] as const;
 
 /** The thresholds the picker offers (percent left). */
 const THRESHOLDS = [5, 10, 15, 25, 40] as const;
 
 /** The pool's Settings part: keys, status and the two actions, changed in place where Manage is granted. */
 export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolKind, typeof SETTINGS_READ>) {
-	const { keys, active, threshold, checkedAt, rotatedAt, lastError } = held.data;
+	const { keys, active, threshold, rollingBelow, weeklyBelow, checkedAt, rotatedAt, lastError } = held.data;
 	const edit = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
@@ -86,6 +95,10 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 		}
 	};
 	const options = THRESHOLDS.map((value) => ({ value: String(value), label: t("thresholdValue", value) }));
+	const showOptions = SHOW_BELOW.map((value) => ({
+		value: String(value),
+		label: value === 0 ? t("showAlways") : t("showBelow", value),
+	}));
 	const activeKey = keys.find((key) => key.id === active);
 	return (
 		<Stack align="stretch" gap="small" data-quota-settings="">
@@ -236,6 +249,34 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 							? undefined
 							: (picked) => {
 									void action.run((ctx) => edit.setThreshold({ threshold: Number(picked) }, ctx));
+								}
+					}
+				/>
+				<PickRow
+					data={{ "data-quota-show-rolling": "" }}
+					label={t("showRolling")}
+					options={showOptions}
+					value={String(rollingBelow)}
+					placeholder={rollingBelow === 0 ? t("showAlways") : t("showBelow", rollingBelow)}
+					onPick={
+						edit === undefined
+							? undefined
+							: (picked) => {
+									void action.run((ctx) => edit.setRollingBelow({ value: Number(picked) }, ctx));
+								}
+					}
+				/>
+				<PickRow
+					data={{ "data-quota-show-weekly": "" }}
+					label={t("showWeekly")}
+					options={showOptions}
+					value={String(weeklyBelow)}
+					placeholder={weeklyBelow === 0 ? t("showAlways") : t("showBelow", weeklyBelow)}
+					onPick={
+						edit === undefined
+							? undefined
+							: (picked) => {
+									void action.run((ctx) => edit.setWeeklyBelow({ value: Number(picked) }, ctx));
 								}
 					}
 				/>

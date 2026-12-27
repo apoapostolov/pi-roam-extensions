@@ -20,6 +20,8 @@ export default defineFacet((host) => {
 				keys: object.derive([store.pool], ([data]) => data.keys),
 				active: object.derive([store.pool], ([data]) => data.active),
 				threshold: object.derive([store.pool], ([data]) => data.threshold),
+				rollingBelow: object.derive([store.pool], ([data]) => data.rollingBelow),
+				weeklyBelow: object.derive([store.pool], ([data]) => data.weeklyBelow),
 				checkedAt: object.derive([store.pool], ([data]) => data.checkedAt),
 				rotatedAt: object.derive([store.pool], ([data]) => data.rotatedAt),
 				lastError: object.derive([store.pool], ([data]) => data.lastError),
@@ -35,6 +37,8 @@ export default defineFacet((host) => {
 				keys: () => self.derive([store.pool], ([data]) => data.keys),
 				active: () => self.derive([store.pool], ([data]) => data.active),
 				threshold: () => self.derive([store.pool], ([data]) => data.threshold),
+				rollingBelow: () => self.derive([store.pool], ([data]) => data.rollingBelow),
+				weeklyBelow: () => self.derive([store.pool], ([data]) => data.weeklyBelow),
 				checkedAt: () => self.derive([store.pool], ([data]) => data.checkedAt),
 				rotatedAt: () => self.derive([store.pool], ([data]) => data.rotatedAt),
 				lastError: () => self.derive([store.pool], ([data]) => data.lastError),
@@ -78,6 +82,16 @@ export default defineFacet((host) => {
 				setThreshold: async ({ threshold }, ctx) => {
 					const service = await ctx.get(PoolStore, {});
 					await service.setThreshold({ pool: thing, threshold }, ctx);
+					return null;
+				},
+				setRollingBelow: async ({ value }, ctx) => {
+					const service = await ctx.get(PoolStore, {});
+					await service.setRollingBelow({ pool: thing, value }, ctx);
+					return null;
+				},
+				setWeeklyBelow: async ({ value }, ctx) => {
+					const service = await ctx.get(PoolStore, {});
+					await service.setWeeklyBelow({ pool: thing, value }, ctx);
 					return null;
 				},
 				checkNow: async (ctx) => {

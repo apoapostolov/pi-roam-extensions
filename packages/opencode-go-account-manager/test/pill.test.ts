@@ -63,18 +63,29 @@ after(async () => {
 });
 
 it("shows the active key's quota beside the account in the title bar and opens the pool's Settings", async () => {
-	// Wait for the pill in the bar, showing the three windows: 95% left in 5h, 21% this week, 49% this month.
+	// Wait for the pill in the bar: 95% left in 5h (at or above the default 50% so hidden), 21% this week (shown,
+	// under 50%), 49% this month (always).
 	await page.browser.wait(
-		`document.querySelectorAll("[data-quota-pill] [data-quota-window]").length === 3 && document.querySelector("[data-quota-pill]")?.closest("[data-title-bar]") !== null`,
+		`document.querySelector("[data-quota-pill]")?.closest("[data-title-bar]") !== null && document.querySelectorAll("[data-quota-pill] [data-quota-window]").length === 2`,
 	);
-	const reading = await page.browser.evaluate<{ rolling: string; weekly: string; monthly: string; state: string }>(
+	const reading = await page.browser.evaluate<{
+		rolling: boolean;
+		weekly: string;
+		monthly: string;
+		state: string;
+	}>(
 		`(() => {
 			const pill = document.querySelector("[data-quota-pill]");
 			const text = (name) => pill.querySelector('[data-quota-window="' + name + '"]')?.textContent?.trim() ?? "";
-			return { rolling: text("rolling"), weekly: text("weekly"), monthly: text("monthly"), state: pill.getAttribute("data-quota-state") ?? "" };
+			return {
+				rolling: pill.querySelector('[data-quota-window="rolling"]') !== null,
+				weekly: text("weekly"),
+				monthly: text("monthly"),
+				state: pill.getAttribute("data-quota-state") ?? "",
+			};
 		})()`,
 	);
-	assert.match(reading.rolling, /95%/);
+	assert.equal(reading.rolling, false, "the 5h window is hidden while comfortably above its threshold");
 	assert.match(reading.weekly, /21%/);
 	assert.match(reading.monthly, /49%/);
 	assert.equal(reading.state, "ok");
@@ -105,4 +116,18 @@ it("shows the active key's quota beside the account in the title bar and opens t
 	const cycle = await page.browser.text("[data-quota-cycle]");
 	assert.match(cycle, /\d+ of \d+ days left/);
 	assert.equal(await page.browser.text("[data-quota-renew]").then((text) => /13/.test(text)), true);
+
+	// "Show 5h below" set to Always puts the 5h window back in the pill.
+	await page.browser.click("[data-quota-show-rolling]");
+	await page.browser.wait(
+		`[...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')].some((item) => item.textContent?.trim() === "Always")`,
+	);
+	await page.browser.evaluate(
+		`(() => {
+			const item = [...document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')].find((el) => el.textContent?.trim() === "Always");
+			item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		})()`,
+	);
+	await page.browser.wait(`document.querySelector('[data-quota-pill] [data-quota-window="rolling"]') !== null`);
+	assert.match(await page.browser.text('[data-quota-pill] [data-quota-window="rolling"]'), /95%/);
 });

@@ -29,15 +29,29 @@ alternate window names (`rollingUsage`, `window_weekly`, …) and treats a missi
 
 Every ten minutes (and right after a key is added or removed) the pool checks every key and decides:
 
-1. No usable active key (none chosen, removed, or its last check failed) → the key with the most headroom.
-2. The active key is the best → keep it.
-3. The active key's headroom is at or below the **threshold** (15% by default, set in the pool's Settings) → the key
-   with the most headroom.
-4. Another key's headroom is at least 10 points above the active key's → that key.
-5. Otherwise → keep the active key.
+- **Keep the active key** while its headroom (its least remaining window) is above the **threshold** (15% by default,
+  set in the pool's Settings). A switch is never made just because another key ranks higher: two keys cannot trade the
+  provider back and forth every check, and a switch is not undone unless the key switched to would hit a quota that
+  cancels progress (its headroom drops to the threshold or its usage is unknown).
+- **Switch** when there is no active key in the pool, its usage is unknown, or its headroom is at or below the
+  threshold. The key switched to is the first of the keys whose headroom is above the threshold in the candidate
+  order below.
+- With no key above the threshold, the active key keeps the pool going as long as it has any quota left; only an
+  exhausted or unknown active key gives way to the best key that still has some.
 
-"Rotate to best" in Settings checks every key and applies the key with the most headroom whatever the active
-key's state.
+### The candidate order
+
+Among the keys above the threshold (or, for a forced rotation, among those that still have quota), the pool tries:
+
+1. **Nearest renewal first** — the account whose quota renews soonest (days from now to its own next renewal day; a
+   key with no renewal day comes last): spend the oldest account before its renewal resets it.
+2. **Least remaining monthly quota** — the month drained before it is renewed.
+3. **Most remaining weekly quota** — tie-break.
+4. **Most remaining 5-hour quota** — last tie-break, far weaker than the weekly one.
+5. A stable order by key id.
+
+"Rotate to best" in Settings checks every key and applies the same order (above-threshold keys first, else any key
+with quota left) whatever the active key's state.
 
 ## Rotating the model provider
 

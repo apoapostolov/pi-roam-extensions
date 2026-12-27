@@ -1,3 +1,25 @@
+## [0.3.0]
+
+### Added
+
+- The pill shows only the windows that matter: the 5-hour window while its remaining quota is under a threshold and the
+  week window while its remaining quota is under a threshold (each picked in Settings: Always, below 50%, 20% or 10%,
+  defaults 50% for both); the month is always shown. Settings rows "Show 5h below" and "Show week below"
+  (`setRollingBelow`, `setWeeklyBelow`).
+- A priority order for choosing the key to switch to (`compareCandidates`): the account whose quota renews soonest
+  first (spend the oldest account before it renews), then the least remaining monthly quota, then the most remaining
+  weekly quota, then the most remaining 5-hour quota (a far weaker tie-break), then a stable order by id.
+
+### Changed
+
+- Rotation audited: the active key stays while its headroom is above the threshold — a switch is never made just
+  because another key ranks higher, so two keys cannot trade the provider back and forth every check. A switch is due
+  only when the active key is missing, unknown or at or below the threshold, and goes to the first key above the
+  threshold in the new order; with no key that comfortable, an active key that still has quota stays and only an
+  exhausted one gives way. "Rotate to best" picks in the same order.
+- The pool store (`pools` table, version 4) and the pool kind (version 4): older stored pools migrate on read
+  (`migratePoolDataV3`), gaining the two window thresholds.
+
 ## [0.2.0]
 
 ### Added

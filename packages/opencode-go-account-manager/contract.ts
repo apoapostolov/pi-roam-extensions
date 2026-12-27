@@ -25,6 +25,13 @@ import { opencodeGoAccountManagerPlugin } from "./plugin.ts";
 /** The default remaining-quota threshold (percent): at or below it in any window the active key is rotated away. */
 export const DEFAULT_THRESHOLD = 15;
 
+/** When the pill shows a window: 0 always, else only while its remaining quota is under this percent. */
+export const SHOW_BELOW = [0, 50, 20, 10] as const;
+/** The default "show below" threshold of the 5-hour window (percent left). */
+export const DEFAULT_ROLLING_BELOW = 50;
+/** The default "show below" threshold of the week window (percent left). */
+export const DEFAULT_WEEKLY_BELOW = 50;
+
 /** A key's use of one quota window, as OpenCode Go's usage endpoint reports it: percent used (0–100), its status, when it resets (0: none given). */
 export const WindowUse = obj({ percent: num(), status: str(), resetsAt: EpochMs });
 export type WindowUse = Static<typeof WindowUse>;
@@ -57,6 +64,8 @@ const poolFields = {
 	keys: arr(KeyInfo),
 	active: str(),
 	threshold: int(),
+	rollingBelow: int(),
+	weeklyBelow: int(),
 	checkedAt: EpochMs,
 	rotatedAt: EpochMs,
 	lastError: str(),
@@ -67,15 +76,15 @@ export type PoolData = Static<typeof PoolData>;
 
 /**
  * The OpenCode Go key pool: one seeded thing in Pi (`apo.opencode-go-account-manager.pool`). Its server checks every key's
- * quota every 10 minutes, keeps the OpenCode Go model provider on the key with the most remaining quota and rotates
- * away from a key that is close to a limit. Read shows the keys and their usage; Manage (Participant) adds and
- * removes keys, sets the threshold and asks for a check or a rotation now.
+ * quota every 10 minutes, keeps the OpenCode Go model provider on the chosen key and rotates away from a key that
+ * is close to a limit. Read shows the keys and their usage; Manage (Participant) adds and removes keys, sets the
+ * threshold and the pill's windows and asks for a check or a rotation now.
  *
- * Version 3: a key's account email (`account`); `addKey` and `renameKey` carry it. Older pools migrate in the store
- * (`store.ts`: the `pools` table, version 3).
+ * Version 4: the pill's window thresholds (`rollingBelow`, `weeklyBelow`, 0 = always) and their methods. Older pools
+ * migrate in the store (`store.ts`: the `pools` table, version 4).
  */
 export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
-	version: 3,
+	version: 4,
 	seed: { name: "OpenCode Go Account Manager", input: {} },
 	state: poolFields,
 	methods: {
@@ -94,6 +103,10 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 		setRenewDay: method(obj({ id: str({ min: 1, max: 80 }), day: int({ min: 0, max: 31 }) })),
 		/** Sets the remaining-quota threshold (percent): at or below it in any window the active key is rotated away. */
 		setThreshold: method(obj({ threshold: int({ min: 0, max: 90 }) })),
+		/** Sets when the pill shows the 5-hour window: 0 always, else only when under this percent left. */
+		setRollingBelow: method(obj({ value: int({ min: 0, max: 100 }) })),
+		/** Sets when the pill shows the week window: 0 always, else only when under this percent left. */
+		setWeeklyBelow: method(obj({ value: int({ min: 0, max: 100 }) })),
 		/** Checks every key's quota now and rotates if needed. */
 		checkNow: method(),
 		/** Rotates Pi's OpenCode Go model provider to the key with the most remaining quota now. */
@@ -102,12 +115,23 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["keys", "active", "threshold", "checkedAt", "rotatedAt", "lastError"],
+			gives: ["keys", "active", "threshold", "rollingBelow", "weeklyBelow", "checkedAt", "rotatedAt", "lastError"],
 			atLeast: viewer,
 		},
 		manage: {
 			label: messages.message("tickManage"),
-			gives: ["read", "addKey", "removeKey", "renameKey", "setRenewDay", "setThreshold", "checkNow", "rotateNow"],
+			gives: [
+				"read",
+				"addKey",
+				"removeKey",
+				"renameKey",
+				"setRenewDay",
+				"setThreshold",
+				"setRollingBelow",
+				"setWeeklyBelow",
+				"checkNow",
+				"rotateNow",
+			],
 			atLeast: participant,
 		},
 	},
@@ -117,9 +141,9 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 export type PoolId = IdOf<typeof PoolKind>;
 export const PoolId = str<PoolId>();
 
-/** The pool's state as the page reads it, live, for the owner: the title bar pill holds it. Version 3 adds a key's account email. */
+/** The pool's state as the page reads it, live, for the owner: the title bar pill holds it. Version 4 adds the pill's window thresholds. */
 export const PoolView = opencodeGoAccountManagerPlugin.remote("quota", {
-	version: 3,
+	version: 4,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
