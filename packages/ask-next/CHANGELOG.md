@@ -1,4 +1,4 @@
-## [1.1.0]
+## [1.0.1]
 
 The Proceed button under a finished reply, ported from Tucano.
 
