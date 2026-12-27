@@ -9,7 +9,8 @@
 	--quota-tint-a: var(--semantic-color-logo-symbol-3);
 	--quota-tint-b: var(--semantic-color-logo-symbol-2);
 	--quota-tint-c: var(--semantic-color-logo-symbol-4);
-	--quota-edge: 26%;
+	/* The rim is the neutral wash the left selector's tile wears, never the ring's colour. */
+	--quota-rim: var(--semantic-color-background-fill-ghost-neutral-hover);
 
 	display: inline-flex;
 	align-items: center;
@@ -33,8 +34,7 @@
 			color-mix(in oklab, var(--quota-tint-c) 21%, var(--semantic-color-background-surface))
 		);
 	box-shadow:
-		inset 0 0 0 var(--semantic-dimension-border-width-default)
-		color-mix(in oklab, var(--quota-ring) var(--quota-edge), var(--semantic-color-border-secondary)),
+		inset 0 0 0 var(--semantic-dimension-border-width-default) var(--quota-rim),
 		inset 0 1px 0 color-mix(in oklab, var(--semantic-color-text-primary) 9%, transparent);
 	color: var(--semantic-color-text-primary);
 	font-family: var(--semantic-font-family-ui);
@@ -48,7 +48,7 @@
 }
 
 .pill:hover {
-	--quota-edge: 52%;
+	--quota-rim: var(--semantic-color-background-fill-ghost-neutral-active);
 }
 
 .pill:active {
@@ -67,7 +67,6 @@
 	--quota-tint-a: var(--semantic-color-icon-warning);
 	--quota-tint-b: var(--semantic-color-background-fill-secondary-warning);
 	--quota-tint-c: var(--semantic-color-icon-warning);
-	--quota-edge: 38%;
 }
 
 /* Exhausted, failed, or far over pace: the negative colour. */
@@ -77,7 +76,6 @@
 	--quota-tint-a: var(--semantic-color-icon-negative);
 	--quota-tint-b: var(--semantic-color-background-fill-secondary-warning);
 	--quota-tint-c: var(--semantic-color-icon-negative);
-	--quota-edge: 38%;
 }
 
 /* The gauge mark: a ring filled by the least remaining quota (0–100), the icon inside it. */

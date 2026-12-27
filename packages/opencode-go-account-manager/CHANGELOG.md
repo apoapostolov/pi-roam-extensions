@@ -13,8 +13,9 @@
 ### Changed
 
 - The pill is as tall as the bar's other controls at the settings sidebar's selector height (2.5rem), its gauge mark
-  and icon scaled with it. A press opens the pool's Settings, and a press while they already show closes them again
-  (one step back, as the app's own Settings button closes).
+  and icon scaled with it; its rim is the neutral wash of that selector's tile, not the ring's tint. A press opens the
+  pool's Settings, and a press while they already show closes them again (one step back, as the app's own Settings
+  button closes).
 - The "Show 5h below" and "Show week below" rows carry a short hint under their labels, as the "Rotate below" row does.
 - Rotation audited: the active key stays while its headroom is above the threshold — a switch is never made just
   because another key ranks higher, so two keys cannot trade the provider back and forth every check. A switch is due
