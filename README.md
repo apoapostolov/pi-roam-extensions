@@ -33,7 +33,7 @@
 
 **Idle Compact 1.0.1** — Context that crosses the configured auto-compact percentage now starts compaction right after the answering run, while the prompt cache is still warm, instead of waiting for the timer's cache-expiry deadline. Below the threshold, the timer still waits until shortly before the cache expires. The context figure's popover and Settings page are unchanged.
 
-**OpenCode Go Account Manager 1.0.1** — The edit pencil beside a saved key's name now stays hidden until you hover that key's row (or focus it from the keyboard), so the glyph no longer sits on every row; it still shows while renaming, and on touch screens it stays quietly visible.
+**OpenCode Go Account Manager 1.0.2** — A manual key choice: press a key that is not in use once and its name and glyph turn the warning colour awaiting confirmation, then press again to force that key active and keep it as the manual choice — the pool stops auto-rotating away from it for a set time (1, 3, 7, 14 or 30 days via the new "Manual choice for" setting, 3 by default). When the hold runs out the pool goes back to its rules and switches to the best key by the candidate order; removing the key or pressing Rotate to best ends the hold too.
 
 Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
 

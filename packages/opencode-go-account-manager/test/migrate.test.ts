@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
-import { migratePoolData, migratePoolDataV2, migratePoolDataV3, migratePoolDataV4 } from "../store.ts";
+import {
+	migratePoolData,
+	migratePoolDataV2,
+	migratePoolDataV3,
+	migratePoolDataV4,
+	migratePoolDataV5,
+} from "../store.ts";
 
 /** A version 1 pool as the first release stored it: its keys had no renewal day. */
 function v1Pool() {
@@ -92,6 +98,19 @@ test("migrates a version 4 pool: it gains the default 10-minute check interval a
 	// Pure: version 4 is untouched.
 	assert.equal("intervalMin" in v4, false);
 	assert.deepEqual(migratePoolDataV4(v4), v5);
+});
+
+test("migrates a version 5 pool: no manual choice, a 3-day hold and everything else kept", () => {
+	const v5 = migratePoolDataV4(migratePoolDataV3(migratePoolDataV2(migratePoolData(v1Pool()))));
+	const v6 = migratePoolDataV5(v5);
+	assert.equal(v6.manualKey, "");
+	assert.equal(v6.manualUntil, 0);
+	assert.equal(v6.manualDays, 3);
+	assert.equal(v6.intervalMin, 10);
+	assert.deepEqual(v6.keys, v5.keys);
+	// Pure: version 5 is untouched.
+	assert.equal("manualKey" in v5, false);
+	assert.deepEqual(migratePoolDataV5(v5), v6);
 });
 
 test("migrates an empty version 1 pool to an empty pool", () => {

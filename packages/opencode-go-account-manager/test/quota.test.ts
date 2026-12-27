@@ -9,6 +9,7 @@ import {
 	headroom,
 	keyCycle,
 	keyPace,
+	manualKeyOf,
 	paceWarning,
 	parseUsage,
 	pickKey,
@@ -202,6 +203,16 @@ it("bestKey ranks above-threshold keys first for a forced rotation, else any usa
 		"nearSoon",
 		"usable before exhausted",
 	);
+});
+
+it("holds a manual key choice until its hold passes, or its key leaves the pool", () => {
+	const now = utc("2026-12-27T12:00:00Z");
+	const a = key("a", usages(0, 0, 0), 13);
+	const b = key("b", usages(0, 0, 0), 19);
+	assert.equal(manualKeyOf([a, b], "", now + 1000, now), undefined, "no manual choice");
+	assert.equal(manualKeyOf([a, b], "b", now + 1000, now)?.id, "b");
+	assert.equal(manualKeyOf([a, b], "b", now, now), undefined, "the hold ends at its time");
+	assert.equal(manualKeyOf([a, b], "gone", now + 1000, now), undefined, "a key no longer in the pool");
 });
 
 it("gives a lone key a full-month period from its renewal day to its next renewal", () => {

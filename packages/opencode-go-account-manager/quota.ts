@@ -150,6 +150,20 @@ export function bestKey(keys: readonly KeyInfo[], threshold: number, now: number
 	return (ranked(keys, threshold, now)[0] ?? ranked(keys, 0, now)[0])?.id;
 }
 
+/**
+ * The key a live manual choice holds, or `undefined` when there is none, the chosen key is no longer in the pool, or
+ * its hold has passed (`now` at or past `manualUntil`).
+ */
+export function manualKeyOf(
+	keys: readonly KeyInfo[],
+	manualKey: string,
+	manualUntil: number,
+	now: number,
+): KeyInfo | undefined {
+	if (manualKey === "" || now >= manualUntil) return undefined;
+	return keys.find((key) => key.id === manualKey);
+}
+
 export type UsageResult =
 	| { readonly ok: true; readonly usage: KeyUsage }
 	| { readonly ok: false; readonly error: string };
@@ -168,7 +182,7 @@ export async function fetchUsage(key: string, fetchImpl: typeof fetch = fetch): 
 			headers: {
 				Authorization: `Bearer ${key}`,
 				Accept: "application/json",
-				"User-Agent": "pi-roam-opencode-go-account-manager/1.0.1",
+				"User-Agent": "pi-roam-opencode-go-account-manager/1.0.2",
 			},
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		});

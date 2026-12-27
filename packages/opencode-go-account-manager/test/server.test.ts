@@ -241,3 +241,34 @@ it("lets the owner set how often keys are checked: 10 minutes by default, then 2
 		}
 	});
 });
+
+it("lets the owner force a key by hand and remembers the choice for its days", async () => {
+	const started = Date.now();
+	const day = 86_400_000;
+	await asOwner(async (ctx) => {
+		const ref = await ctx.get(PoolKind.contract, { workspace: pi, thing: pool });
+		try {
+			const target = ref.keys!.value.find((key) => key.state === "ok" && key.id !== ref.active!.value);
+			assert.ok(target, "a key other than the active one to force");
+			assert.equal(ref.manualKey!.value, "");
+			await ref.selectKey!({ id: target.id }, ctx);
+			await until(ref.manualKey!, (id) => id === target.id, within("the manual choice", ctx));
+			await until(ref.active!, (id) => id === target.id, within("the forced switch", ctx));
+			await until(
+				ref.manualUntil!,
+				(at) => at > started + 2.9 * day && at < Date.now() + 3.1 * day,
+				within("the default 3-day hold", ctx),
+			);
+			// The setting changes how long later choices hold.
+			await ref.setManualDays!({ days: 7 }, ctx);
+			await until(ref.manualDays!, (days) => days === 7, within("the hold setting", ctx));
+			await ref.selectKey!({ id: target.id }, ctx);
+			await until(ref.manualUntil!, (at) => at > started + 6.9 * day, within("the longer hold", ctx));
+			// Removing the chosen key ends the manual choice with it.
+			await ref.removeKey!({ id: target.id }, ctx);
+			await until(ref.manualKey!, (id) => id === "", within("the cleared choice", ctx));
+		} finally {
+			ref.release();
+		}
+	});
+});

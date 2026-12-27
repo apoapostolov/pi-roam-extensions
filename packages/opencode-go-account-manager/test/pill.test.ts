@@ -123,6 +123,17 @@ it("shows the active key's quota beside the account in the title bar and opens t
 	await page.browser.click("[data-quota-pill]");
 	await page.browser.wait(`document.querySelector("[data-quota-settings]") !== null`);
 
+	// A key that is not in use is picked with two presses: the first marks it (pending), the second forces it as the
+	// manual choice.
+	await page.browser.click('[data-quota-settings] [data-quota-select="pick"]');
+	await page.browser.wait(`document.querySelector("[data-quota-settings] [data-quota-pending]") !== null`);
+	await page.browser.click('[data-quota-settings] [data-quota-select="confirm"]');
+	await page.browser.wait(`
+		document.querySelector("[data-quota-settings] [data-quota-pending]") === null &&
+		document.querySelector("[data-quota-manual-row]")?.textContent?.includes("Work") === true
+	`);
+	assert.match(await page.browser.text("[data-quota-manual-row]"), /until/);
+
 	// "Show 5h below" set to Always puts the 5h window back in the pill.
 	await page.browser.click("[data-quota-show-rolling]");
 	await page.browser.wait(

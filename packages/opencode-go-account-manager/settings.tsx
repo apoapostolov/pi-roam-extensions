@@ -25,7 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { type CSSProperties, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { INTERVAL_CHOICES, type KeyInfo, type PoolKind, SHOW_BELOW } from "./contract.ts";
+import { INTERVAL_CHOICES, type KeyInfo, MANUAL_DAY_CHOICES, type PoolKind, SHOW_BELOW } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { keyCycle, keyPace, remaining } from "./quota.ts";
 import styles from "./settings.module.css";
@@ -34,6 +34,9 @@ import styles from "./settings.module.css";
 export const SETTINGS_READ = [
 	"keys",
 	"active",
+	"manualKey",
+	"manualUntil",
+	"manualDays",
 	"threshold",
 	"intervalMin",
 	"rollingBelow",
@@ -48,13 +51,27 @@ const THRESHOLDS = [5, 10, 15, 25, 40] as const;
 
 /** The pool's Settings part: keys, status and the two actions, changed in place where Manage is granted. */
 export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolKind, typeof SETTINGS_READ>) {
-	const { keys, active, threshold, intervalMin, rollingBelow, weeklyBelow, checkedAt, rotatedAt, lastError } =
-		held.data;
+	const {
+		keys,
+		active,
+		manualKey,
+		manualUntil,
+		manualDays,
+		threshold,
+		intervalMin,
+		rollingBelow,
+		weeklyBelow,
+		checkedAt,
+		rotatedAt,
+		lastError,
+	} = held.data;
 	const edit = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
 	const [label, setLabel] = useState("");
 	const [account, setAccount] = useState("");
+	// A key pressed once, waiting for the second press that forces it as the manual choice.
+	const [pendingKey, setPendingKey] = useState<string>();
 	const [secret, setSecret] = useState("");
 	const [problem, setProblem] = useState<string>();
 	// The moment the period bars are drawn at: a render's clock (actions and live changes re-render).
@@ -97,9 +114,16 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 		}
 	};
 	const options = THRESHOLDS.map((value) => ({ value: String(value), label: t("thresholdValue", value) }));
+	// The manual choice while its hold lasts; a key no longer in the pool ends it too.
+	const manual = keys.find((key) => key.id === manualKey);
+	const manualLive = manual !== undefined && now < manualUntil ? manual : undefined;
 	const intervalOptions = INTERVAL_CHOICES.map((minutes) => ({
 		value: String(minutes),
 		label: t("everyMinutes", minutes),
+	}));
+	const manualOptions = MANUAL_DAY_CHOICES.map((days) => ({
+		value: String(days),
+		label: t("manualDaysValue", days),
 	}));
 	const showOptions = SHOW_BELOW.map((value) => ({
 		value: String(value),
@@ -112,85 +136,104 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 			<RowNote>{t("keysHelp")}</RowNote>
 			{keys.length === 0 ? <RowNote>{t("noKeys")}</RowNote> : null}
 			<RowList>
-				{keys.map((key) => (
-					<ValueRow
-						key={key.id}
-						data={
-							key.id === active
-								? { "data-quota-key": key.id, "data-quota-active": "" }
-								: { "data-quota-key": key.id }
-						}
-						Icon={key.id === active ? ActiveKeyGlyph : KeyIcon}
-						label={
-							<KeyName
-								label={key.label}
-								account={key.account}
-								canEdit={edit !== undefined}
-								onSave={async (next, nextAccount) => {
-									if (edit === undefined) return false;
-									const result = await action.run((ctx) =>
-										edit.renameKey({ id: key.id, label: next, account: nextAccount }, ctx),
-									);
-									return result.kind === "done";
-								}}
-							/>
-						}
-						description={
-							<>
-								<span
-									className={styles.usage}
-									ref={(el) => {
-										if (el === null) usageRefs.current.delete(key.id);
-										else usageRefs.current.set(key.id, el);
+				{keys.map((key) => {
+					const inUse = key.id === active;
+					const pending = pendingKey === key.id;
+					return (
+						<ValueRow
+							key={key.id}
+							data={
+								inUse
+									? { "data-quota-key": key.id, "data-quota-active": "" }
+									: pending
+										? { "data-quota-key": key.id, "data-quota-pending": "" }
+										: { "data-quota-key": key.id }
+							}
+							Icon={inUse ? ActiveKeyGlyph : pending ? PendingKeyGlyph : KeyIcon}
+							label={
+								<KeyName
+									label={key.label}
+									account={key.account}
+									canEdit={edit !== undefined}
+									pending={pending}
+									onSelect={
+										edit === undefined || inUse
+											? undefined
+											: () => {
+													if (pendingKey === key.id) {
+														setPendingKey(undefined);
+														void action.run((ctx) => edit.selectKey({ id: key.id }, ctx));
+													} else {
+														setPendingKey(key.id);
+													}
+												}
+									}
+									onSave={async (next, nextAccount) => {
+										if (edit === undefined) return false;
+										const result = await action.run((ctx) =>
+											edit.renameKey({ id: key.id, label: next, account: nextAccount }, ctx),
+										);
+										return result.kind === "done";
 									}}
-								>
-									{key.state === "error" ? (
-										t("failed", key.error)
-									) : key.usage === null ? (
-										t("keyStateUnknown")
-									) : (
-										<UsageLine usage={key.usage} />
-									)}
-								</span>
-								<CycleLine keyInfo={key} keys={keys} length={barLength} now={now} />
-							</>
-						}
-						control={
-							edit === undefined && key.renewDay === 0 ? undefined : (
-								<Stack direction="row" gap="xxSmall">
-									{edit === undefined ? (
-										key.renewDay > 0 ? (
-											<span className={styles.renewTag}>{t("dayOfMonth", key.renewDay)}</span>
-										) : null
-									) : (
-										<RenewDayMenu
-											day={key.renewDay}
-											onPick={(day) => {
-												void action.run((ctx) => edit.setRenewDay({ id: key.id, day }, ctx));
-											}}
-										/>
-									)}
-									{edit === undefined ? null : (
-										<ConfirmPopover
-											data={{ "data-quota-remove": key.id }}
-											trigger={
-												<IconButton aria-label={t("removeKey")} semantic="negative">
-													<CloseIcon />
-												</IconButton>
-											}
-											title={t("removeKeyTitle", key.label)}
-											text={t("removeKeyText")}
-											act={t("removeKeyAct")}
-											onConfirm={async (ctx) => {
-												await edit.removeKey({ id: key.id }, ctx);
-											}}
-										/>
-									)}
-								</Stack>
-							)
-						}
-					/>
-				))}
+								/>
+							}
+							description={
+								<>
+									<span
+										className={styles.usage}
+										ref={(el) => {
+											if (el === null) usageRefs.current.delete(key.id);
+											else usageRefs.current.set(key.id, el);
+										}}
+									>
+										{key.state === "error" ? (
+											t("failed", key.error)
+										) : key.usage === null ? (
+											t("keyStateUnknown")
+										) : (
+											<UsageLine usage={key.usage} />
+										)}
+									</span>
+									<CycleLine keyInfo={key} keys={keys} length={barLength} now={now} />
+								</>
+							}
+							control={
+								edit === undefined && key.renewDay === 0 ? undefined : (
+									<Stack direction="row" gap="xxSmall">
+										{edit === undefined ? (
+											key.renewDay > 0 ? (
+												<span className={styles.renewTag}>{t("dayOfMonth", key.renewDay)}</span>
+											) : null
+										) : (
+											<RenewDayMenu
+												day={key.renewDay}
+												onPick={(day) => {
+													void action.run((ctx) => edit.setRenewDay({ id: key.id, day }, ctx));
+												}}
+											/>
+										)}
+										{edit === undefined ? null : (
+											<ConfirmPopover
+												data={{ "data-quota-remove": key.id }}
+												trigger={
+													<IconButton aria-label={t("removeKey")} semantic="negative">
+														<CloseIcon />
+													</IconButton>
+												}
+												title={t("removeKeyTitle", key.label)}
+												text={t("removeKeyText")}
+												act={t("removeKeyAct")}
+												onConfirm={async (ctx) => {
+													await edit.removeKey({ id: key.id }, ctx);
+												}}
+											/>
+										)}
+									</Stack>
+								)
+							}
+						/>
+					);
+				})}
 				{edit === undefined ? null : (
 					<>
 						<InputRow
@@ -244,6 +287,13 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 			<RowHeading>{t("statusHeading")}</RowHeading>
 			<RowList>
 				<ValueRow label={t("activeKey")} value={activeKey?.label ?? t("noActive")} />
+				<ValueRow
+					data={{ "data-quota-manual-row": "" }}
+					label={t("manualChoice")}
+					value={
+						manualLive === undefined ? t("noActive") : `${manualLive.label} · ${t("until", t("at", manualUntil))}`
+					}
+				/>
 				<PickRow
 					data={{ "data-quota-interval": "" }}
 					label={t("checkEvery")}
@@ -255,6 +305,20 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 							? undefined
 							: (picked) => {
 									void action.run((ctx) => edit.setIntervalMin({ minutes: Number(picked) }, ctx));
+								}
+					}
+				/>
+				<PickRow
+					data={{ "data-quota-manual-days": "" }}
+					label={t("manualDays")}
+					options={manualOptions}
+					value={String(manualDays)}
+					placeholder={t("manualDaysValue", manualDays)}
+					onPick={
+						edit === undefined
+							? undefined
+							: (picked) => {
+									void action.run((ctx) => edit.setManualDays({ days: Number(picked) }, ctx));
 								}
 					}
 				/>
@@ -367,6 +431,15 @@ function ActiveKeyGlyph() {
 	);
 }
 
+/** The key glyph of a key pressed once, waiting for the second press: the icon in the warning colour. */
+function PendingKeyGlyph() {
+	return (
+		<span className={styles.pendingGlyph}>
+			<KeyIcon />
+		</span>
+	);
+}
+
 /**
  * A key's name and the email of its account: the label, the account email dim beside it and a dim pencil that turns
  * both into borderless fields (the name focused at once; the email accepts an account address for later reference).
@@ -376,11 +449,17 @@ function KeyName({
 	label,
 	account,
 	canEdit,
+	pending,
+	onSelect,
 	onSave,
 }: {
 	readonly label: string;
 	readonly account: string;
 	readonly canEdit: boolean;
+	/** Pressed once, waiting for the press that confirms the manual choice. */
+	readonly pending: boolean;
+	/** Pressing the name selects the key (a first press marks it, a second confirms it); read only without one. */
+	readonly onSelect: (() => void) | undefined;
 	readonly onSave: (next: string, nextAccount: string) => Promise<boolean>;
 }) {
 	const { t } = useMessages(messages);
@@ -413,13 +492,31 @@ function KeyName({
 		if (done) setEditing(false);
 	};
 	if (!editing) {
-		return (
-			<span className={styles.name} data-quota-key-name="">
+		const naming = (
+			<>
 				<span className={styles.nameText}>{label}</span>
 				{account === "" ? null : (
 					<span className={styles.account} data-quota-key-account="">
 						{account}
 					</span>
+				)}
+			</>
+		);
+		return (
+			<span className={styles.name} data-quota-key-name="">
+				{onSelect === undefined ? (
+					naming
+				) : (
+					<button
+						type="button"
+						aria-label={pending ? t("confirmKey") : t("pickKey")}
+						className={styles.namePick}
+						data-quota-select={pending ? "confirm" : "pick"}
+						onClick={onSelect}
+						title={pending ? t("confirmKey") : t("pickKey")}
+					>
+						{naming}
+					</button>
 				)}
 				{canEdit ? (
 					<IconButton

@@ -64,6 +64,15 @@ provider's stored credential is replaced in Pi's vault; nothing about the key va
 If there is no OpenCode Go model provider in Pi, or the provider refuses the key, the pool records why in `lastError`
 and retries on the next check or rotation.
 
+## The manual choice
+
+Pressing a key that is not in use once marks it (its name and glyph turn the warning colour) and waits; pressing it
+again forces that key as the active key and remembers the choice as manual (`selectKey`), held for the time set in
+Settings ("Manual choice for": 1, 3, 7, 14 or 30 days; 3 by default). While the hold lasts the key stays active
+whatever the threshold and the candidate order say (`manualKeyOf`); a rotation Pi refuses is tried again on the next
+check. When the hold runs out, or the chosen key is removed, the pool goes back to its rules and switches to the best
+key by the candidate order. "Rotate to best" ends the hold too.
+
 ## Quota period, days left and pace
 
 Each key can carry a **renewal day** (1–31; UTC midnight, clamped to a short month's last day). Its quota period runs

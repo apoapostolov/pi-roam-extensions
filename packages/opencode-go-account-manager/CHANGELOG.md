@@ -1,3 +1,17 @@
+## [1.0.2]
+
+### Added
+
+- A manual key choice: pressing a key that is not in use once marks it in the warning colour awaiting confirmation;
+  pressing it again forces it as the active key and remembers the choice as manual (`selectKey`). While its hold lasts
+  the key stays active whatever the threshold and the candidate order say; when the hold runs out the pool goes back to
+  its rules and switches to the best key by the candidate order. Removing the chosen key or "Rotate to best" ends the
+  hold too.
+- "Manual choice for" in Settings (`setManualDays`): 1, 3, 7, 14 or 30 days, 3 by default. A "Manual choice" status row
+  shows the key and until when it holds.
+- The pool store (`pools` table, version 6) and the pool kind (version 6): older stored pools migrate on read
+  (`migratePoolDataV5`), gaining no manual choice and the default hold.
+
 ## [1.0.1]
 
 ### Changed

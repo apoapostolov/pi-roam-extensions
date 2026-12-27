@@ -31,6 +31,7 @@ import { ServerRuntime, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import {
 	DEFAULT_INTERVAL_MIN,
+	DEFAULT_MANUAL_DAYS,
 	DEFAULT_ROLLING_BELOW,
 	DEFAULT_THRESHOLD,
 	DEFAULT_WEEKLY_BELOW,
@@ -40,7 +41,7 @@ import {
 	PoolId,
 } from "./contract.ts";
 import { opencodeGoAccountManagerPlugin } from "./plugin.ts";
-import { bestKey, fetchUsage, pickKey } from "./quota.ts";
+import { bestKey, fetchUsage, manualKeyOf, pickKey } from "./quota.ts";
 import { applyKey } from "./rotate.ts";
 
 /** A key's vault token: server-only, never in the state the page reads. */
@@ -154,9 +155,27 @@ export function migratePoolDataV3(old: Static<typeof PoolDataV3>): Static<typeof
 	return { ...old, rollingBelow: DEFAULT_ROLLING_BELOW, weeklyBelow: DEFAULT_WEEKLY_BELOW };
 }
 
+/** The pool's state as version 5 stored it: with the check interval, before the manual key choice. Kept for the migration. */
+const PoolDataV5 = obj({
+	keys: arr(KeyInfoV3),
+	active: str(),
+	threshold: int(),
+	intervalMin: int(),
+	rollingBelow: int(),
+	weeklyBelow: int(),
+	checkedAt: EpochMs,
+	rotatedAt: EpochMs,
+	lastError: str(),
+});
+
 /** Version 4's pool state with the default check interval; pure, as `migrate` is. */
-export function migratePoolDataV4(old: Static<typeof PoolDataV4>): PoolData {
+export function migratePoolDataV4(old: Static<typeof PoolDataV4>): Static<typeof PoolDataV5> {
 	return { ...old, intervalMin: DEFAULT_INTERVAL_MIN };
+}
+
+/** Version 5's pool state with no manual choice and the default hold; pure, as `migrate` is. */
+export function migratePoolDataV5(old: Static<typeof PoolDataV5>): PoolData {
+	return { ...old, manualKey: "", manualUntil: 0 as EpochMs, manualDays: DEFAULT_MANUAL_DAYS };
 }
 
 /** The pool table at version 2: a cell's keys carry a renewal day; a cell stored at version 1 migrates when read. */
@@ -200,14 +219,11 @@ const RowsV4 = evolveTable(RowsV3, (t) =>
 	),
 );
 
-/**
- * The pool's state and its vault tokens, one row per pool thing. Version 5: a cell carries the check interval, and a
- * cell stored at an older version migrates when read.
- */
-export const Rows = evolveTable(RowsV4, (t) =>
+/** The pool table at version 5: a cell carries the check interval; older cells migrate when read. */
+const RowsV5 = evolveTable(RowsV4, (t) =>
 	t.json(
 		"data",
-		json(PoolData, {
+		json(PoolDataV5, {
 			version: 5,
 			migrate: (old, from) => {
 				let value = old as unknown as Static<typeof PoolDataV2>;
@@ -220,14 +236,41 @@ export const Rows = evolveTable(RowsV4, (t) =>
 	),
 );
 
+/**
+ * The pool's state and its vault tokens, one row per pool thing. Version 6: a cell carries the manual key choice and
+ * a cell stored at an older version migrates when read.
+ */
+export const Rows = evolveTable(RowsV5, (t) =>
+	t.json(
+		"data",
+		json(PoolData, {
+			version: 6,
+			migrate: (old, from) => {
+				if (from >= 5) return migratePoolDataV5(old as unknown as Static<typeof PoolDataV5>);
+				let value = old as unknown as Static<typeof PoolDataV2>;
+				if (from < 2) value = migratePoolData(old as unknown as Static<typeof PoolDataV1>);
+				const v4 =
+					from >= 4 ? (old as unknown as Static<typeof PoolDataV4>) : migratePoolDataV3(migratePoolDataV2(value));
+				return migratePoolDataV5(migratePoolDataV4(v4));
+			},
+		}),
+	),
+);
+
 type Row = { readonly pool: PoolId; readonly data: PoolData; readonly tokens: KeyToken[] };
 
 const ZERO = 0 as EpochMs;
+
+/** Milliseconds in a day: the manual choice's hold is counted in days. */
+const DAY_MS = 86_400_000;
 
 /** What a pool is before its first key: no keys, no active key, the default threshold. */
 const EMPTY: PoolData = {
 	keys: [],
 	active: "",
+	manualKey: "",
+	manualUntil: ZERO,
+	manualDays: DEFAULT_MANUAL_DAYS,
 	threshold: DEFAULT_THRESHOLD,
 	intervalMin: DEFAULT_INTERVAL_MIN,
 	rollingBelow: DEFAULT_ROLLING_BELOW,
@@ -239,7 +282,7 @@ const EMPTY: PoolData = {
 
 /** The pool's server object: the kind's methods call it, and the page's view follows its `pool`. */
 export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		/** The pool's state as the page reads it (no vault tokens). */
@@ -258,6 +301,10 @@ export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
 		setThreshold: method(obj({ pool: PoolId, threshold: int() }), nul()),
 		/** Sets how often the pool checks every key, in minutes. */
 		setIntervalMin: method(obj({ pool: PoolId, minutes: int() }), nul()),
+		/** Forces key `id` active and keeps it as the manual choice until the hold runs out. */
+		selectKey: method(obj({ pool: PoolId, id: str() }), nul()),
+		/** Sets how long a manual key choice holds, in days. */
+		setManualDays: method(obj({ pool: PoolId, days: int() }), nul()),
 		/** Sets when the pill shows the 5-hour window: 0 always, else only under this percent left. */
 		setRollingBelow: method(obj({ pool: PoolId, value: int() }), nul()),
 		/** Sets when the pill shows the week window: 0 always, else only under this percent left. */
@@ -391,14 +438,39 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						checkedAt: answer.checkedAt,
 					};
 				});
-				const next: PoolData = { ...current.data, keys, checkedAt: now };
+				// A manual choice whose hold ran out, or whose key is gone, ends with this check.
+				const manualLapsed =
+					current.data.manualKey !== "" &&
+					(now >= current.data.manualUntil || !current.data.keys.some((key) => key.id === current.data.manualKey));
+				const next: PoolData = {
+					...current.data,
+					keys,
+					checkedAt: now,
+					...(manualLapsed ? { manualKey: "", manualUntil: ZERO } : {}),
+				};
 				tx.put(rows, { ...current, data: next });
 				return next;
 			}, ctx);
 			if (force) {
 				const target = bestKey(data.keys, data.threshold, now);
 				if (target === undefined) await patchData(id, { lastError: "No key's quota is known yet." }, ctx);
-				else await rotateTo(id, target, ctx);
+				else {
+					// "Rotate to best" is an explicit choice of its own: a manual hold gives way to it.
+					await patchData(id, { manualKey: "", manualUntil: ZERO }, ctx);
+					await rotateTo(id, target, ctx);
+				}
+				return;
+			}
+			// A live manual choice keeps its key active, whatever the threshold and the candidate order say.
+			const manual = manualKeyOf(data.keys, data.manualKey, data.manualUntil, now);
+			if (manual !== undefined) {
+				if (data.active !== manual.id) await rotateTo(id, manual.id, ctx);
+				return;
+			}
+			// A manual choice that ended with this check hands the pool back to the rules: the best key by priority.
+			if (row.data.manualKey !== "" && data.manualKey === "") {
+				const target = bestKey(data.keys, data.threshold, now);
+				if (target !== undefined && target !== data.active) await rotateTo(id, target, ctx);
 				return;
 			}
 			const pick = pickKey(data.keys, data.active, data.threshold, now);
@@ -456,6 +528,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						...row.data,
 						keys: row.data.keys.filter((key) => key.id !== keyId),
 						active: row.data.active === keyId ? "" : row.data.active,
+						manualKey: row.data.manualKey === keyId ? "" : row.data.manualKey,
+						manualUntil: row.data.manualKey === keyId ? ZERO : row.data.manualUntil,
 					};
 					tx.put(rows, { ...row, data, tokens: kept });
 				}, ctx);
@@ -486,6 +560,27 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			setIntervalMin: async ({ pool: id, minutes }, ctx) => {
 				await patchData(id, { intervalMin: minutes }, ctx);
+				return null;
+			},
+			setManualDays: async ({ pool: id, days }, ctx) => {
+				await patchData(id, { manualDays: days }, ctx);
+				return null;
+			},
+			selectKey: async ({ pool: id, id: keyId }, ctx) => {
+				const chosen = await self.tx(async (tx) => {
+					const row = await readRow(tx, id);
+					if (!row.data.keys.some((key) => key.id === keyId)) return false;
+					const days = row.data.manualDays > 0 ? row.data.manualDays : DEFAULT_MANUAL_DAYS;
+					const data: PoolData = {
+						...row.data,
+						manualKey: keyId,
+						manualUntil: (epochNow() + days * DAY_MS) as EpochMs,
+					};
+					tx.put(rows, { ...row, data });
+					return true;
+				}, ctx);
+				// The forced switch: the chosen key becomes active now (and again on the next check if Pi refuses yet).
+				if (chosen) await rotateTo(id, keyId, ctx);
 				return null;
 			},
 			setRollingBelow: async ({ pool: id, value }, ctx) => {

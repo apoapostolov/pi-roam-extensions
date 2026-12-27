@@ -40,6 +40,11 @@ the pool's Settings.
   renamed in place — a dim pencil turns name and email into borderless fields; Enter or the check mark saves, Escape
   cancels. Its usage line keeps the percentages bright and the labels dim. A menu sets the day of the month (1st–31st)
   its quota renews, and the key in use carries a green key glyph with a small caps `IN USE` line under it.
+- **The manual choice**: press a key that is not in use once and its name and glyph turn the warning colour, awaiting
+  confirmation; press it again and the pool forces that key active and remembers the choice for a set time —
+  "Manual choice for": 1, 3 (default), 7, 14 or 30 days. While the hold lasts the key stays active whatever the
+  threshold and the candidate order say; when it runs out the pool goes back to the rules and switches to the best key
+  by the candidate order. Removing the chosen key or "Rotate to best" ends the hold too.
 - **Quota period and pace**: each key's row carries a bar of strictly square segments, as many as fit the row's
   longest usage line (so every bar has one length), filled up to whole squares by the days left — from its renewal day
   to the next key's renewal day (its own next renewal, a full month, when alone), or, while resting after its turn,
@@ -47,9 +52,26 @@ the pool's Settings.
   use against elapsed time, with the Hermes TUI usage widgets' thresholds (`!` watch, `!!` too fast, `!!!` far over;
   soft warning colour ahead of pace, negative far over).
 
+## Install
+
+Install from npm:
+
+```sh
+pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager
+```
+
+Or install from a checkout of this repository:
+
+```sh
+git clone https://github.com/apoapostolov/pi-roam-extensions.git
+pi-roam plugin install ./pi-roam-extensions/packages/opencode-go-account-manager
+```
+
+After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
+
 ## Setup
 
-1. Install this extension (the repository, or `npm:@apoapostolov/pi-roam-opencode-go-account-manager`).
+1. Install this extension (see [Install](#install)).
 2. Open Settings → Things → **OpenCode Go Account Manager** (or press the pill), and add your keys with a label, an
    optional account email and the key value.
 3. Have an **OpenCode Go** model provider in Pi (Settings → [place] → + New → Model provider → OpenCode Go); the pool

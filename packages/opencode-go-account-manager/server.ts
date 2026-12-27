@@ -19,6 +19,9 @@ export default defineFacet((host) => {
 				pool: object.derive([store.poolId], ([id]) => id),
 				keys: object.derive([store.pool], ([data]) => data.keys),
 				active: object.derive([store.pool], ([data]) => data.active),
+				manualKey: object.derive([store.pool], ([data]) => data.manualKey),
+				manualUntil: object.derive([store.pool], ([data]) => data.manualUntil),
+				manualDays: object.derive([store.pool], ([data]) => data.manualDays),
 				threshold: object.derive([store.pool], ([data]) => data.threshold),
 				intervalMin: object.derive([store.pool], ([data]) => data.intervalMin),
 				rollingBelow: object.derive([store.pool], ([data]) => data.rollingBelow),
@@ -37,6 +40,9 @@ export default defineFacet((host) => {
 			return {
 				keys: () => self.derive([store.pool], ([data]) => data.keys),
 				active: () => self.derive([store.pool], ([data]) => data.active),
+				manualKey: () => self.derive([store.pool], ([data]) => data.manualKey),
+				manualUntil: () => self.derive([store.pool], ([data]) => data.manualUntil),
+				manualDays: () => self.derive([store.pool], ([data]) => data.manualDays),
 				threshold: () => self.derive([store.pool], ([data]) => data.threshold),
 				intervalMin: () => self.derive([store.pool], ([data]) => data.intervalMin),
 				rollingBelow: () => self.derive([store.pool], ([data]) => data.rollingBelow),
@@ -89,6 +95,16 @@ export default defineFacet((host) => {
 				setIntervalMin: async ({ minutes }, ctx) => {
 					const service = await ctx.get(PoolStore, {});
 					await service.setIntervalMin({ pool: thing, minutes }, ctx);
+					return null;
+				},
+				selectKey: async ({ id }, ctx) => {
+					const service = await ctx.get(PoolStore, {});
+					await service.selectKey({ pool: thing, id }, ctx);
+					return null;
+				},
+				setManualDays: async ({ days }, ctx) => {
+					const service = await ctx.get(PoolStore, {});
+					await service.setManualDays({ pool: thing, days }, ctx);
 					return null;
 				},
 				setRollingBelow: async ({ value }, ctx) => {
