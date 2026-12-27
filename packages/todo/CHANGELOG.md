@@ -1,3 +1,10 @@
+## [1.0.1]
+
+### Fixed
+
+- The todo pill and panel no longer draw above the composer footer's context and cache popovers: the layer takes no
+  z-index and paints under the popovers' portal.
+
 ## [1.0.0]
 
 The first release.

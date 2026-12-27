@@ -97,7 +97,8 @@ npm run test:page
 
 `npm test` covers the pure rules (`test/todo.test.ts`), the board's admission (`test/server.test.ts`), the tools
 with an agent on a faux model, including a worker restart (`test/harness.test.ts`), the lists table's version 2
-migration (`test/store.test.ts`) and the important button's full-page priority send (`test/priority.test.ts`).
+migration (`test/store.test.ts`), the important button's full-page priority send (`test/priority.test.ts`) and the
+popover layering (`test/layering.test.ts`).
 `npm run test:page` runs the panel and pill (centered above the composer, hover expand to the composer's width, pin,
 keyboard focus, Escape, press outside, phone) and the Todo Settings page component tests in Chrome or Chromium
 (`CHROMIUM_BIN` names a browser it does not find by itself).
