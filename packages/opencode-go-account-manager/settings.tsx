@@ -254,6 +254,7 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 				/>
 				<PickRow
 					data={{ "data-quota-show-rolling": "" }}
+					description={t("showHint")}
 					label={t("showRolling")}
 					options={showOptions}
 					value={String(rollingBelow)}
@@ -268,6 +269,7 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 				/>
 				<PickRow
 					data={{ "data-quota-show-weekly": "" }}
+					description={t("showHint")}
 					label={t("showWeekly")}
 					options={showOptions}
 					value={String(weeklyBelow)}

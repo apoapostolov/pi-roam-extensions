@@ -14,7 +14,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
-	block-size: var(--semantic-dimension-size-medium);
+	block-size: var(--semantic-dimension-size-large);
 	padding-block: 0;
 	padding-inline: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
 	border: 0;
@@ -86,8 +86,8 @@
 	display: grid;
 	flex: none;
 	place-items: center;
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
 	border-radius: var(--semantic-dimension-radius-full);
 	background: conic-gradient(
 		var(--quota-ring) calc(var(--quota-room, 0) * 1%),
@@ -104,8 +104,8 @@
 }
 
 .mark > svg {
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
 }
 
 .mark > svg {

@@ -25,8 +25,8 @@ the pool's Settings.
   authorized with that key. No model provider in Pi: the pool says so in `lastError` and picks the key up as soon as one
   is made.
 - **The title bar pill** (`TitleBarView` replaced): a full-radius pill before the account at the bar's end, as tall as
-  the bar's other controls (2rem) and filled with a soft gradient wash of the logo's colours, a ring around the gauge
-  mark for the least remaining quota, and (a space apart) only the windows that matter: the 5-hour window while its
+  the bar's other controls (2.5rem, the height of the settings sidebar's selector tile) and filled with a soft gradient
+  wash of the logo's colours, a ring around the gauge mark for the least remaining quota, and (a space apart) only the windows that matter: the 5-hour window while its
   remaining quota is under its threshold, the week window while under its threshold (both picked in Settings: Always,
   below 50%, 20% or 10%; default 50%), and the month always. Neutral on pace, warning near the threshold or ahead of
   pace, negative when exhausted, failed or far over pace. A press opens the pool's Settings.

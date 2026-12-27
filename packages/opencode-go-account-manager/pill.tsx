@@ -50,6 +50,16 @@ export function QuotaBar(model: TitleBarViewProps) {
 	);
 }
 
+/**
+ * Whether the address `pathname` already shows thing `pool`'s Settings: any of the app's forms of it — the thing's
+ * Settings face (`.../t/<pool>/-/~settings` or `.../t/<pool>/settings`) or a session area hosting it
+ * (`.../~thing/<pool>`).
+ */
+export function showsSettingsOf(pathname: string, pool: string): boolean {
+	if (!pathname.includes(pool)) return false;
+	return pathname.includes("~settings") || pathname.endsWith("/settings") || pathname.includes(`~thing/${pool}`);
+}
+
 /** The key the pill describes: the active one, else the key with the most headroom, else the first. */
 function shownKey(keys: readonly KeyInfo[], active: string): KeyInfo | undefined {
 	const chosen = keys.find((key) => key.id === active);
@@ -119,11 +129,11 @@ function Pill({
 	const key = shownKey(keys, active);
 	const room = key === undefined ? -1 : headroom(key);
 	const severity = severityOf(key, keys, threshold, room, Date.now());
-	const window = (part: keyof NonNullable<KeyInfo["usage"]>): number | undefined =>
+	const windowLeft = (part: keyof NonNullable<KeyInfo["usage"]>): number | undefined =>
 		key?.usage === null || key?.usage === undefined ? undefined : remaining(key.usage[part]);
-	const rolling = window("rolling");
-	const weekly = window("weekly");
-	const monthly = window("monthly");
+	const rolling = windowLeft("rolling");
+	const weekly = windowLeft("weekly");
+	const monthly = windowLeft("monthly");
 	const shown = (value: number | undefined): string => (value === undefined ? "—" : t("percent", value));
 	// Only the windows that matter now: the 5-hour and week windows when under their settings' thresholds, the month
 	// always.
@@ -136,6 +146,12 @@ function Pill({
 	];
 	const aria = monthly === undefined ? t("pillNoKey") : t("pillLabel", parts.join(", "));
 	const target = { kind: "thing", workspace, thing: pool } as const;
+	// A press opens the pool's Settings; pressed while they already show, it leaves them be (never closes the
+	// sidebar).
+	const openSettings = () => {
+		if (showsSettingsOf(window.location.pathname, pool)) return;
+		links.open(target, { kind: "settings" });
+	};
 	const ring = `${Math.max(0, Math.min(100, room))}`;
 	return (
 		<button
@@ -145,7 +161,7 @@ function Pill({
 			data-quota-state={severity}
 			data-quota-key={key?.id ?? ""}
 			aria-label={aria}
-			onClick={() => links.open(target, { kind: "settings" })}
+			onClick={openSettings}
 		>
 			<span className={styles.mark} aria-hidden="true" style={{ "--quota-room": ring } as CSSProperties}>
 				<MonitoringIcon />
