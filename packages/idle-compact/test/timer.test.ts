@@ -1,7 +1,7 @@
-// The timer path end to end on a bare Durable Harness with a fake clock: after a run the timer sleeps until just
-// before the prompt cache expires; when the clock reaches it the timer wakes, sees the idle conversation over the gate,
-// starts a background compaction, the warm summary hook answers from the captured prefix, and the ledger is recorded.
-// A bare Harness is the right tier here: the rule is the plugin's own task lifecycle and it needs a clock we control.
+// The timer path end to end on a bare Durable Harness with a fake clock: below the gate the timer sleeps until just
+// before the prompt cache expires and then skips; a run that leaves the context over the gate triggers the compaction
+// at once, the warm summary hook answers from the captured prefix, and the ledger is recorded. A bare Harness is the
+// right tier here: the rule is the plugin's own task lifecycle and it needs a clock we control.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -23,7 +23,7 @@ import { IdleCompactDoc, type IdleCompactState } from "../state.ts";
 
 type FakeTimer = { at: number; callback: () => void; cancelled: boolean };
 
-it("wakes at the cache deadline, compacts with a warm summary and records the ledger", async (t) => {
+it("waits at the cache deadline below the gate, compacts at once over it, and records the ledger", async (t) => {
 	const clock = { now: 1_700_000_000_000 };
 	const timers: FakeTimer[] = [];
 	const setTimer = (callback: () => void, delayMs: number): (() => void) => {
@@ -96,27 +96,19 @@ it("wakes at the cache deadline, compacts with a warm summary and records the le
 		throw new Error("pump: condition did not become true");
 	};
 
-	// First run: a short seed so a later mid-history cut has something to compact before the kept tail.
+	// First run: a short seed so a later mid-history cut has something to compact before the kept tail; below the
+	// 19.2K gate the timer sleeps until just before the 300 s cache expires.
 	faux.setResponses([fauxAssistantMessage([fauxText("seed answer")])]);
 	const firstInput = await root.submit(
 		{ type: "input", content: [{ type: "text", text: "Start" }], requestId: "seed" },
 		context,
 	);
 	assert.equal((await firstInput.wait(context)).status, "done");
-	await pump(async () => ((await snapshot())?.timerTaskId ?? 0) > 0);
-
-	// Second run: about 20K estimated tokens, over the 15.5K gate.
-	faux.setResponses([fauxAssistantMessage([fauxText("big answer")])]);
-	const secondInput = await root.submit(
-		{ type: "input", content: [{ type: "text", text: "x".repeat(80_000) }], requestId: "big" },
-		context,
-	);
-	assert.equal((await secondInput.wait(context)).status, "done");
 	const armed = await (async () => {
 		let found: IdleCompactState | undefined;
 		await pump(async () => {
 			const now = await snapshot();
-			if (now !== undefined && now.timerTaskId > 0 && now.epoch >= 2) {
+			if (now !== undefined && now.timerTaskId > 0) {
 				found = now;
 				return true;
 			}
@@ -127,9 +119,26 @@ it("wakes at the cache deadline, compacts with a warm summary and records the le
 	assert.equal(armed.lastTtlMs, 300_000);
 	assert.equal(armed.deadline, clock.now + 270_000);
 
-	// At the deadline the cache is still inside its 300 s lifetime; the warm summary returns a clean answer.
-	faux.setResponses([fauxAssistantMessage([fauxText("## Goal\nWarm summary at the deadline")])]);
+	// At the cache deadline the idle conversation is still below the gate, so the timer skips it.
 	clock.now = armed.deadline;
+	await pump(async () => {
+		const now = await snapshot();
+		return now !== undefined && now.timerTaskId === 0 && now.lastSkipReason === "below-gate";
+	});
+
+	// Second run: about 23K estimated tokens, over the 19.2K gate (60% of 32K). The next timer is due now, not at the
+	// cache deadline, so the compaction runs with the clock still at the previous deadline; the warm summary returns a
+	// clean answer from the captured prefix.
+	faux.setResponses([
+		fauxAssistantMessage([fauxText("big answer")]),
+		fauxAssistantMessage([fauxText("## Goal\nWarm summary over the gate")]),
+	]);
+	const beforeCompaction = clock.now;
+	const secondInput = await root.submit(
+		{ type: "input", content: [{ type: "text", text: "x".repeat(80_000) }], requestId: "big" },
+		context,
+	);
+	assert.equal((await secondInput.wait(context)).status, "done");
 	let compacted: IdleCompactState | undefined;
 	await pump(async () => {
 		const now = await snapshot();
@@ -139,16 +148,17 @@ it("wakes at the cache deadline, compacts with a warm summary and records the le
 		}
 		return false;
 	});
+	assert.equal(clock.now, beforeCompaction, "the over-gate compaction did not wait for the cache deadline");
 	assert.ok(compacted !== undefined);
 	assert.equal(compacted.compactions, 1);
-	assert.ok(compacted.lastBefore > 15_488, `before ${compacted.lastBefore}`);
+	assert.ok(compacted.lastBefore > 19_200, `before ${compacted.lastBefore}`);
 	assert.ok(
 		compacted.lastAfter < compacted.lastBefore,
 		`after ${compacted.lastAfter} < before ${compacted.lastBefore}`,
 	);
 	assert.ok(compacted.lastWarmTaskId > 0, "the summary came through the warm hook");
 	const view = await root.context(context);
-	assert.match(JSON.stringify(view.messages), /Warm summary at the deadline/);
+	assert.match(JSON.stringify(view.messages), /Warm summary over the gate/);
 	const task = await harness.getTask(compacted.lastWarmTaskId as TaskId, context);
 	assert.equal(task?.kind, "pi.compaction");
 });

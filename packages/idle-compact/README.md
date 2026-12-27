@@ -28,16 +28,16 @@ entry, cancellation, and retries. The plugin swaps only the summary request. Com
 
 ## How the timer is chosen
 
-After each answered run in a top-level conversation (never a subagent's), the plugin computes the model's prompt-cache
-lifetime — pi-ai's `model.promptCache.short` / `.long` when known, otherwise the measured model-name table from Hermes
-idle-compact (`deepseek` 85m, `hy4` 60m, `muse-spark` 10m, Claude/GPT/Gemini/Qwen/Kimi/GLM/Mistral/Grok 5–10m,
-unknown 24h) — and sleeps until 30 seconds before it expires, never sooner than 60 seconds and never longer than an
-hour. The sleep is a Durable task, so it does not hold a process open by itself (the harness counts a sleeping task as
-a wake and keeps the session's worker available until it fires) and a new message cancels it.
-
 The idle gate is a percentage of the model's context window, set in the plugin's Settings page (default **60%**, range
-10–95). A conversation below that percentage when the timer fires is left for Pi Roam's own compaction at the limit.
-The same Settings page turns automatic idle compaction on or off.
+10–95). After each answered run in a top-level conversation (never a subagent's), the plugin compares the conversation's
+context size with that gate. At or over the gate, the check runs at once while the prompt cache is still warm. Below
+the gate, it computes the model's prompt-cache lifetime — pi-ai's `model.promptCache.short` / `.long` when known,
+otherwise the measured model-name table from Hermes idle-compact (`deepseek` 85m, `hy4` 60m, `muse-spark` 10m,
+Claude/GPT/Gemini/Qwen/Kimi/GLM/Mistral/Grok 5–10m, unknown 24h) — and sleeps until 30 seconds before it expires,
+never sooner than 60 seconds and never longer than an hour. A below-gate conversation when that timer fires is left for
+Pi Roam's own compaction at the limit. The sleep is a Durable task, so it does not hold a process open by itself (the
+harness counts a sleeping task as a wake and keeps the session's worker available until it fires) and a new message
+cancels it. The same Settings page turns automatic idle compaction on or off.
 
 ## Settings and the context popover
 
@@ -77,11 +77,20 @@ summary output over the `before` tokens all billed as fresh input; the warm cost
 
 ## Install
 
-From the [pi-roam-extensions](../..) repository source, run Apply, or install the package on its own:
+Install from npm:
 
 ```sh
 pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact
 ```
+
+Or install from a checkout of this repository:
+
+```sh
+git clone https://github.com/apoapostolov/pi-roam-extensions.git
+pi-roam plugin install ./pi-roam-extensions/packages/idle-compact
+```
+
+After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
 
 ## Migrated from Hermes idle-compact
 

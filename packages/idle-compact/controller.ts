@@ -1,7 +1,8 @@
 // The worker-side controller: captures each conversation's last real request (the cached prefix), schedules the idle
-// timer after a run answers, checks the timer when it fires, starts a background compaction when the conversation is
-// idle, over the gate and still cache-warm, and answers every compaction with a warm summary when the captured prefix
-// still covers what is being compacted. A shared document holds the timer epoch, pending compaction and ledger.
+// timer after a run answers, starts a background compaction when the conversation is idle, gives it a warm summary
+// when the captured prefix still covers what is being compacted, and holds a shared document with the timer epoch,
+// pending compaction and ledger. A run that leaves the context over the gate schedules the check at once; below the
+// gate the timer sleeps until shortly before the prompt cache expires.
 
 import { BACKGROUND_CONTEXT, type Context, reportError } from "@earendil-works/pi-roam/v1";
 import {
@@ -188,10 +189,10 @@ export class IdleCompactController implements IdleTimerController {
 			this.#captures.delete(id);
 			return;
 		}
-		void this.#afterRunEnd(id, capture);
+		void this.#afterRunEnd(id, capture, api.now());
 	}
 
-	async #afterRunEnd(id: ConversationId, capture: Capture): Promise<void> {
+	async #afterRunEnd(id: ConversationId, capture: Capture, endedAt: number): Promise<void> {
 		try {
 			const open = this.#open();
 			if (open === undefined) return;
@@ -199,7 +200,7 @@ export class IdleCompactController implements IdleTimerController {
 				this.#captures.delete(id);
 				return;
 			}
-			await this.#schedule(id, capture);
+			await this.#schedule(id, capture, endedAt);
 		} catch (error) {
 			if (!this.#closed && this.#open() !== undefined) {
 				reportError("idle-compact: scheduling an idle compaction", error, BACKGROUND_CONTEXT);
@@ -222,11 +223,12 @@ export class IdleCompactController implements IdleTimerController {
 		return next;
 	}
 
-	async #schedule(id: ConversationId, capture: Capture): Promise<void> {
-		if (!this.#settings().enabled) return;
+	async #schedule(id: ConversationId, capture: Capture, endedAt: number): Promise<void> {
+		const settings = this.#settings();
+		if (!settings.enabled) return;
 		if (capture.provider === "" || capture.modelId === "" || capture.responseAt <= 0) return;
 		const ttlMs = promptCacheTtlMs(capture.model, capture.modelId);
-		const deadline = capture.responseAt + scheduleDelayMs(ttlMs);
+		const cacheDeadline = capture.responseAt + scheduleDelayMs(ttlMs);
 		await this.#enqueue(id, async () => {
 			if (this.#closed) return;
 			// A new request since the answer replaced the capture: this timer belongs to a run that was left behind.
@@ -234,6 +236,14 @@ export class IdleCompactController implements IdleTimerController {
 			const open = this.#open();
 			if (open === undefined) return;
 			const harness = open.durable;
+			let deadline = cacheDeadline;
+			if (capture.model !== undefined) {
+				const gate = computeGate(capture.model, settings.autoCompactPercent);
+				const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
+				const view = conversation === undefined ? undefined : await conversation.context(BACKGROUND_CONTEXT);
+				// Over the auto-compact threshold: check now instead of waiting for the prompt cache to near expiry.
+				if (view !== undefined && contextSizeOfView(view) >= gate) deadline = Math.max(capture.responseAt, endedAt);
+			}
 			const current = await harness.snapshot(IdleCompactDoc, id, BACKGROUND_CONTEXT).catch(() => undefined);
 			const epoch = (current?.epoch ?? 0) + 1;
 			const old = current?.timerTaskId ?? 0;

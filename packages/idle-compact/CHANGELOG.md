@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.1]
+
+- Fixes automatic idle compaction timing: a conversation whose context reaches the configured auto-compact percentage
+  now starts compaction right after the answering run, while the prompt cache is still warm, instead of waiting for
+  the timer's cache-expiry deadline. Below the threshold, the timer still waits until shortly before the cache expires.
+
 ## [1.0.0]
 
 - First release: migrates Hermes idle-compact's cache-warm background compaction to Pi Roam.
