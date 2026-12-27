@@ -14,11 +14,12 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   sent — or `{ status: "declined" | "closed" | "expired" }` when nobody answered.
 - **The questions card** (`apo.ask-next.prompts`, a session request): one tab per question and a **Review** tab.
   Each question shows its title and body, its choices (a check when picked) or a free-text box, an **Other…** option
-  as a two-line option-shaped frame around a borderless multiline field, and **Rephrase** to ask the agent to put
-  the question another way. The **Comment** field is a bare underline on the same row as **Not now** and **Send
-  answers**, saving a row. Review lists every answer and **Send answers** sends one message with one line per
-  question (`Question: answer`, then `  Comment: …` when you left one). An unanswered question is said and jumped
-  to. The handoff card shows the steps, a note box, **Mark done** and **Unable to complete**.
+  as a two-line option-shaped frame around a borderless multiline field, and a monochrome **Rephrase** chip on the
+  action row (left of the comment) that asks the agent to put a choice question another way. The **Comment** field is
+  a bare underline on the same row as **Not now** and **Send answers**, saving a row. Review lists every answer and
+  **Send answers** sends one message with one line per question (`Question: answer`, then `  Comment: …` when you left
+  one). An unanswered question is said and jumped to. The handoff card shows the steps, a note box, **Mark done** and
+  **Unable to complete**.
 - **The `next_steps` tool** (`apo__ask_next__tools__next_steps`, behind code mode): at a choice point or when a reply
   would end with "say the word and I'll…", it offers 2 to 8 short options with `title`, `multi`, `rec` and `risky`
   (1-based indexes), `subtitles`, display-only `tags`, `alternates` (groups like `"1,3|2"` whose options exclude one
@@ -28,8 +29,12 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   recommended ones starting picked, a risky option carrying its pill, a subtitle as a dim second line, a tag beside
   the label, alternates greying out while a partner is picked, an optional **Something else…** option as the same
   two-line frame around a borderless multiline field, and Send (Confirm for a single choice). Press `1`–`9` on the
-  card to toggle an option and Enter to send. Recommended options are soft green chips, risky ones soft amber. The
-  next-steps card carries the same glyph as the ask card and neither card draws an outer border in the transcript.
+  card to toggle an option and Enter to send. Pills carry a glyph — a star for **Recommended**, a warning for
+  **Risky** (soft green and soft amber). The action row has a monochrome **Explain options** button on the left and
+  **Not now** / **Send** right-aligned; Explain options sends the agent a request to explain each option in simple,
+  low-technical language (pros, cons and risks) and then offer the same next steps again at the end of its reply.
+  The options have no outer frame (the fieldset's default border is reset), the card carries the same glyph as the ask
+  card, and neither card draws an outer border in the transcript.
 - **The answer comes back to the agent as the tool's result**: both requests are `notice: false`, so settling one
   wakes the parked tool call (`RequestSettled`) instead of posting a separate message. The tool returns
   `{ status: "resolved", text }` and `text` is a proper prompt — for next steps the offer's title on its own line,

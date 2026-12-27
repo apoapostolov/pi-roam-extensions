@@ -171,3 +171,33 @@ it("hides the recommended marks and shows the risky ones when the settings say s
 	assert.equal(option(1).textContent?.includes("Risky"), true);
 	assert.equal(option(1).getAttribute("aria-label")?.includes("(risky)"), true);
 });
+
+it("sends an explanation request from Explain options, and the pills carry their glyphs", async () => {
+	const page = await componentPage({ as: "editor" });
+	const sent: NextStepsAnswer[] = [];
+	const input = makeInput(
+		[
+			OPTION("Push the branch", { recommended: true, subtitle: "Keeps history" }),
+			OPTION("Force-push", { risky: true }),
+		],
+		{ title: "Ship it?", other: true },
+	);
+	page.render(
+		<NextStepsForm
+			{...makeProps(input, {
+				answer: async (value) => void sent.push(value),
+				settings: { ...ASK_NEXT_SETTINGS_DEFAULTS, risky: true },
+			})}
+		/>,
+	);
+	await waitFor(() => assert.equal(option(0) !== null, true));
+	assert.ok(option(0).querySelectorAll("svg").length >= 2, "the check and the recommended pill carry glyphs");
+	assert.ok(option(1).querySelectorAll("svg").length >= 1, "the risky pill carries a glyph");
+	await page.user.click(document.querySelector<HTMLElement>("[data-next-steps-explain]") ?? document.body);
+	await waitFor(() => assert.equal(sent.length, 1));
+	const text = sent[0]?.text ?? "";
+	assert.match(text, /Explain the options/);
+	assert.ok(text.includes("Push the branch") && text.includes("Force-push"), text);
+	assert.ok(text.includes("[recommended]") && text.includes("[risky]"), text);
+	assert.ok(text.includes("next_steps"), text);
+});

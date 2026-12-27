@@ -22,8 +22,12 @@ One Settings page for both tools, carrying Hermes Next Steps' card settings and 
   `{ status: "resolved", text }` — the message the card sent (the formatted prompt, e.g. `Ship it?\n- Push the branch`) —
   or `{ status: "declined" | "closed" | "expired" }` when nobody answered. `ask({})` still answers `{ usage }`.
 - **Card look**: no outer border around either card in the transcript, the same `ForumIcon` glyph for ask and next
-  steps, the Other / Something else field as a two-line option-shaped frame around a borderless multiline text field,
-  and the ask Comment field as a bare underline on the same row as Not now / Send answers (one row shorter).
+  steps, no browser-default fieldset frame around the next-steps options, the Other / Something else field as a
+  two-line option-shaped frame around a borderless multiline text field, the ask Comment field as a bare underline on
+  the same row as Not now / Send answers, a monochrome Rephrase chip moved to the left of that comment (its hint
+  dropped), and on the next-steps action row an **Explain options** button on the left (it sends the agent a request
+  to explain each option simply — pros, cons, risks — and then offer the same next steps again) with Not now / Send
+  right-aligned. Recommended and Risky pills carry a glyph (a star and a warning).
 
 ### Tests
 
@@ -34,7 +38,8 @@ One Settings page for both tools, carrying Hermes Next Steps' card settings and 
   settings under their headings, and a toggle is saved across a redraw.
 - Forms (`test/ask-form.test.tsx`, `test/steps-form.test.tsx`): settings off hide Other, Comment and Rephrase on choice
   questions (open questions still take words); recommended off starts nothing picked and hides the pill while risky on
-  shows it.
+  shows it; Explain options sends the explanation request; the pills carry their glyphs.
+- Rules (`test/steps.test.ts`): `explainPrompt` names every option with its marks and stays within the answer limit.
 - The tools on a real session worker (`test/harness-ask.test.ts`, `test/harness-steps.test.ts` with `test/support.ts`):
   the card is placed, the tool parks, the owner answers, and the call returns `{ status: "resolved", text }` with the
   answer (plus the handoff, `ask({})` usage); the prompt section (`test/guidance.test.ts`) teaches both tools.

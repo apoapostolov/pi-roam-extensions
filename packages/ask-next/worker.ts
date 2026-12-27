@@ -39,8 +39,10 @@ export const NEXT_STEPS_GUIDANCE =
 	`\`${NEXT_STEPS_TOOL}\` (in a \`codemode\` script) with 2–6 short options instead of asking in prose. Mark ` +
 	"recommended options in `rec`, put a `subtitles` line on an option whose label alone would be misread, mark " +
 	"options that could damage files, a build or money in `risky`, and set `other: true` when none of the options " +
-	'fits. The call waits for the person\'s pick and returns it (`{ status: "resolved", text }`). Use `ask` instead ' +
-	"when you need answers before you can go on; `next_steps` only ends a finished reply.";
+	'fits. The call waits for the person\'s pick and returns it (`{ status: "resolved", text }`). If that answer asks ' +
+	"you to explain the options first, explain them simply (pros, cons and risks) and then offer the same next " +
+	"steps again at the end of your reply. Use `ask` instead when you need answers before you can go on; " +
+	"`next_steps` only ends a finished reply.";
 
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(hasAsk: boolean, hasSteps: boolean): string | undefined {

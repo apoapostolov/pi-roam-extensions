@@ -6,6 +6,10 @@
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
+	/* The next-steps card is a fieldset: no browser-default frame or spacing around the options. */
+	margin: 0;
+	padding: 0;
+	border: 0;
 }
 
 .options {
@@ -347,18 +351,6 @@ input.commentField:focus-visible {
 	overflow-wrap: anywhere;
 	-webkit-user-select: text;
 	user-select: text;
-}
-
-.rephraseRow {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-}
-
-.rephraseHint {
-	font: var(--semantic-typography-ui-tertiary);
-	color: var(--semantic-color-text-secondary);
 }
 
 .reviewHint {

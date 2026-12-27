@@ -4,7 +4,7 @@
 
 import { Button, Chip, TextArea } from "@earendil-works/elanor-react";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
-import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, useMessages, WarningIcon } from "@earendil-works/pi-roam/v1/web";
 import { type KeyboardEvent, useState } from "react";
 import styles from "./ask-next.module.css";
 import {
@@ -14,8 +14,23 @@ import {
 	type NextStepsInput,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { answerOf, composeAnswerText, isBlocked, pickIndex, selectionFromText } from "./steps.ts";
+import { answerOf, composeAnswerText, explainPrompt, isBlocked, pickIndex, selectionFromText } from "./steps.ts";
 import { OptionRow, SettledAnswer } from "./ui.tsx";
+
+/** The recommended pill's star (Elanor's grade glyph, drawn here: the host exports no star icon). */
+function StarGlyph() {
+	return (
+		<svg
+			xmlns="http://www.w3.org/2000/svg"
+			viewBox="0 -960 960 960"
+			fill="currentColor"
+			aria-hidden="true"
+			focusable="false"
+		>
+			<path d="m352-293 128-76 129 76-34-144 111-95-147-13-59-137-59 137-147 13 112 95-34 144ZM243-144l63-266L96-589l276-24 108-251 108 252 276 23-210 179 63 266-237-141-237 141Zm237-333Z" />
+		</svg>
+	);
+}
 
 type Props = RequestFormProps<NextStepsInput, NextStepsAnswer> & {
 	/** The cards' settings in effect at the request's place; the defaults when none is given. */
@@ -77,6 +92,10 @@ export function NextStepsForm({
 		setOther(text);
 		setDraft({ text: composeAnswerText(input, picked, text) });
 	};
+	const explain = () => {
+		if (!canAnswer || pending) return;
+		void answer({ text: explainPrompt(input) });
+	};
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!canAnswer || pending || event.metaKey || event.ctrlKey || event.altKey) return;
 		const target = event.target as HTMLElement | null;
@@ -132,11 +151,17 @@ export function NextStepsForm({
 									<>
 										{recommended ? (
 											<Chip.Root density="compact" semantic="positive" variant="soft">
+												<Chip.Icon>
+													<StarGlyph />
+												</Chip.Icon>
 												<Chip.Label>{t("stepsRecommended")}</Chip.Label>
 											</Chip.Root>
 										) : null}
 										{risky ? (
 											<Chip.Root density="compact" semantic="warning" variant="soft">
+												<Chip.Icon>
+													<WarningIcon />
+												</Chip.Icon>
 												<Chip.Label>{t("stepsRisky")}</Chip.Label>
 											</Chip.Root>
 										) : null}
@@ -166,16 +191,28 @@ export function NextStepsForm({
 			{canAnswer ? (
 				<div className={styles.actions}>
 					<Button
-						data-next-steps-dismiss=""
+						data-next-steps-explain=""
 						disabled={pending}
-						hierarchy="tertiary"
-						onClick={() => void decline()}
+						hierarchy="secondary"
+						onClick={explain}
+						semantic="neutral"
+						type="button"
 					>
-						{t("stepsNotNow")}
+						{t("stepsExplain")}
 					</Button>
-					<Button data-next-steps-send="" disabled={count === 0} onClick={send} pending={pending} type="button">
-						{action}
-					</Button>
+					<div className={styles.actionButtons}>
+						<Button
+							data-next-steps-dismiss=""
+							disabled={pending}
+							hierarchy="tertiary"
+							onClick={() => void decline()}
+						>
+							{t("stepsNotNow")}
+						</Button>
+						<Button data-next-steps-send="" disabled={count === 0} onClick={send} pending={pending} type="button">
+							{action}
+						</Button>
+					</div>
 				</div>
 			) : null}
 			{failed ? <ErrorLine text={t("stepsFailed")} /> : null}

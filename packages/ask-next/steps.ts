@@ -165,3 +165,35 @@ export function selectionFromText(input: NextStepsInput, text: string): { picked
 	picked.sort((a, b) => a - b);
 	return { picked, other: rest.join("\n") };
 }
+
+/** The longest explanation request sent as an answer (under the answer's 4000-character limit). */
+export const EXPLAIN_MAX = 3900;
+
+/**
+ * What the Explain options button sends back to the agent: explain every option in plain, less technical language —
+ * pros, cons and risks — and then offer the same next steps again at the end of the reply.
+ */
+export function explainPrompt(input: NextStepsInput): string {
+	const lines: string[] = [
+		"Explain the options below in detail before I choose. Use simple, low-technical language: for each option say " +
+			"what it means, its pros, its cons and any risks or side effects. Then offer the same next steps again at " +
+			"the end of your reply (call next_steps with the same options) so I can pick.",
+		"",
+	];
+	const title = input.title.trim();
+	if (title !== "") lines.push(`Title: ${clip(title, 120)}`);
+	for (const [index, option] of input.options.entries()) {
+		const marks = `${option.recommended ? " [recommended]" : ""}${option.risky ? " [risky]" : ""}${
+			option.tag === "" ? "" : ` [${clip(option.tag, 40)}]`
+		}`;
+		const subtitle = option.subtitle === "" ? "" : ` — ${clip(option.subtitle, 140)}`;
+		lines.push(`${index + 1}. ${clip(option.label, 180)}${subtitle}${marks}`);
+	}
+	if (input.other) lines.push("And an optional free-text row for something else.");
+	return clip(lines.join("\n"), EXPLAIN_MAX);
+}
+
+/** `text` cut to at most `max` characters, ending in an ellipsis when cut. */
+function clip(text: string, max: number): string {
+	return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+}

@@ -225,21 +225,6 @@ function QuestionsPanel({
 								/>
 							</div>
 						) : null}
-						{current.choices.length > 0 && settings.askRephrase ? (
-							<div className={styles.rephraseRow}>
-								<Chip.Root
-									aria-pressed={state.rephrase}
-									data-ask-rephrase=""
-									density="compact"
-									render={<button type="button" disabled={!interactive} onClick={() => toggleRephrase(tab)} />}
-									semantic={state.rephrase ? "positive" : "neutral"}
-									variant={state.rephrase ? "soft" : "outline"}
-								>
-									<Chip.Label>{t("askRephrase")}</Chip.Label>
-								</Chip.Root>
-								<span className={styles.rephraseHint}>{t("askRephraseHint")}</span>
-							</div>
-						) : null}
 					</Tabs.Panel>
 				) : null}
 			</Tabs.Root>
@@ -250,6 +235,18 @@ function QuestionsPanel({
 			) : null}
 			{canAnswer ? (
 				<div className={styles.actions}>
+					{!review && current !== undefined && current.choices.length > 0 && settings.askRephrase ? (
+						<Chip.Root
+							aria-pressed={state.rephrase}
+							data-ask-rephrase=""
+							density="compact"
+							render={<button type="button" disabled={!interactive} onClick={() => toggleRephrase(tab)} />}
+							semantic="neutral"
+							variant={state.rephrase ? "soft" : "outline"}
+						>
+							<Chip.Label>{t("askRephrase")}</Chip.Label>
+						</Chip.Root>
+					) : null}
 					{!review && settings.askComments && current !== undefined ? (
 						<Input
 							aria-label={t("askCommentLabel", current.title)}

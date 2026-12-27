@@ -104,6 +104,10 @@ it("keeps 44 px touch targets on a phone in the dark scheme, and both cards stil
 	assert.ok(stepBox.height >= 44, `steps option is ${stepBox.height}px tall on a phone (44 px least)`);
 	assert.ok(askBox.height >= 44, `ask choice is ${askBox.height}px tall on a phone (44 px least)`);
 	assert.ok(askBox.width > 0 && stepBox.width > 0, "both cards are laid out at the phone width");
+	const fieldset = document.querySelector<HTMLElement>("[data-next-steps-form]");
+	assert.ok(fieldset !== null);
+	assert.equal(getComputedStyle(fieldset).borderTopWidth, "0px", "no browser-default frame around the options");
+	assert.equal(getComputedStyle(fieldset).paddingTop, "0px");
 
 	await page.user.click(steps);
 	await waitFor(() => assert.equal(steps.getAttribute("aria-checked"), "true"));

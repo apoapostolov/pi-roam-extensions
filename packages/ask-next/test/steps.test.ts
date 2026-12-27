@@ -7,7 +7,9 @@ import type { NextStepsInput } from "../contract.ts";
 import {
 	answerOf,
 	composeAnswerText,
+	EXPLAIN_MAX,
 	exclusionsOf,
+	explainPrompt,
 	type OfferArgs,
 	parseAlternates,
 	parseIndexes,
@@ -15,6 +17,34 @@ import {
 	selectionFromText,
 	toNextStepsInput,
 } from "../steps.ts";
+
+it("writes an explanation request for the options within the answer's limit", () => {
+	const input = offered(["Push the branch", "Force-push main"], {
+		title: "Ship it?",
+		rec: "1",
+		risky: "2",
+		subtitles: ["Keeps history", "Rewrites origin"],
+		tags: ["safe", "danger"],
+		other: true,
+	});
+	const prompt = explainPrompt(input);
+	assert.match(prompt, /Explain the options below/);
+	assert.match(prompt, /simple, low-technical language/);
+	assert.ok(prompt.includes("Title: Ship it?"), prompt);
+	assert.ok(prompt.includes("1. Push the branch — Keeps history [recommended] [safe]"), prompt);
+	assert.ok(prompt.includes("2. Force-push main — Rewrites origin [risky] [danger]"), prompt);
+	assert.ok(prompt.includes("next_steps"), prompt);
+	assert.ok(prompt.includes("free-text"), prompt);
+	assert.ok(prompt.length <= 4000);
+	const big = toNextStepsInput({
+		options: Array.from({ length: 8 }, (_, index) => `Option ${index} ${"x".repeat(380)}`),
+		subtitles: Array.from({ length: 8 }, () => "s".repeat(600)),
+		title: "T".repeat(120),
+		other: true,
+	});
+	assert.equal(big.kind, "ok");
+	if (big.kind === "ok") assert.ok(explainPrompt(big.input).length <= EXPLAIN_MAX);
+});
 
 function offered(options: readonly string[], extra: Partial<OfferArgs> = {}): NextStepsInput {
 	const parsed = toNextStepsInput({ options, ...extra });
