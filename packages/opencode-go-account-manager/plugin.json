@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.opencode-go-account-manager",
-	"version": "0.3.0",
+	"version": "1.0.0",
 	"title": "OpenCode Go Account Manager",
 	"description": "Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota in the title bar.",
 	"icon": "key",

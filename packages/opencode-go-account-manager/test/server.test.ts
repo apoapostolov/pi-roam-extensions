@@ -226,3 +226,18 @@ it("lets the owner rename a key, set its account email and set the day its quota
 		}
 	});
 });
+
+it("lets the owner set how often keys are checked: 10 minutes by default, then 2, 5, 10, 30 or 60", async () => {
+	await asOwner(async (ctx) => {
+		const ref = await ctx.get(PoolKind.contract, { workspace: pi, thing: pool });
+		try {
+			assert.equal(ref.intervalMin!.value, 10);
+			await ref.setIntervalMin!({ minutes: 2 }, ctx);
+			await until(ref.intervalMin!, (minutes) => minutes === 2, within("the new interval", ctx));
+			await ref.setIntervalMin!({ minutes: 60 }, ctx);
+			await until(ref.intervalMin!, (minutes) => minutes === 60, within("the longer interval", ctx));
+		} finally {
+			ref.release();
+		}
+	});
+});

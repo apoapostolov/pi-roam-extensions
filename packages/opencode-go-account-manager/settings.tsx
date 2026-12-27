@@ -25,7 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { type CSSProperties, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type KeyInfo, type PoolKind, SHOW_BELOW } from "./contract.ts";
+import { INTERVAL_CHOICES, type KeyInfo, type PoolKind, SHOW_BELOW } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { keyCycle, keyPace, remaining } from "./quota.ts";
 import styles from "./settings.module.css";
@@ -35,6 +35,7 @@ export const SETTINGS_READ = [
 	"keys",
 	"active",
 	"threshold",
+	"intervalMin",
 	"rollingBelow",
 	"weeklyBelow",
 	"checkedAt",
@@ -47,7 +48,8 @@ const THRESHOLDS = [5, 10, 15, 25, 40] as const;
 
 /** The pool's Settings part: keys, status and the two actions, changed in place where Manage is granted. */
 export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolKind, typeof SETTINGS_READ>) {
-	const { keys, active, threshold, rollingBelow, weeklyBelow, checkedAt, rotatedAt, lastError } = held.data;
+	const { keys, active, threshold, intervalMin, rollingBelow, weeklyBelow, checkedAt, rotatedAt, lastError } =
+		held.data;
 	const edit = readOnly ? undefined : held.can.manage;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
@@ -95,6 +97,10 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 		}
 	};
 	const options = THRESHOLDS.map((value) => ({ value: String(value), label: t("thresholdValue", value) }));
+	const intervalOptions = INTERVAL_CHOICES.map((minutes) => ({
+		value: String(minutes),
+		label: t("everyMinutes", minutes),
+	}));
 	const showOptions = SHOW_BELOW.map((value) => ({
 		value: String(value),
 		label: value === 0 ? t("showAlways") : t("showBelow", value),
@@ -238,6 +244,20 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 			<RowHeading>{t("statusHeading")}</RowHeading>
 			<RowList>
 				<ValueRow label={t("activeKey")} value={activeKey?.label ?? t("noActive")} />
+				<PickRow
+					data={{ "data-quota-interval": "" }}
+					label={t("checkEvery")}
+					options={intervalOptions}
+					value={String(intervalMin)}
+					placeholder={t("everyMinutes", intervalMin)}
+					onPick={
+						edit === undefined
+							? undefined
+							: (picked) => {
+									void action.run((ctx) => edit.setIntervalMin({ minutes: Number(picked) }, ctx));
+								}
+					}
+				/>
 				<PickRow
 					label={t("threshold")}
 					description={t("thresholdDescription")}

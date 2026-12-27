@@ -1,11 +1,17 @@
 # OpenCode Go Account Manager
 
 Manages your OpenCode Go accounts: rotates your OpenCode Go API keys by remaining quota and shows the quota in the
-title bar. Add any number of keys to the pool's Settings. Every ten minutes the server reads each key's usage from
-OpenCode Go's usage API (`https://opencode.ai/zen/go/v1/usage`), keeps Pi's OpenCode Go model provider on the key with
-the most remaining quota, and rotates away from the active key when any of its windows (5 hours, weekly, monthly) is
-close to a limit. A pill beside the account in the window's title bar shows the active key's remaining quota and opens
+title bar. Add any number of keys to the pool's Settings. Every ten minutes by default (2, 5, 10, 30 or 60 minutes,
+set in the Settings) the server reads each key's usage from OpenCode Go's usage API
+(`https://opencode.ai/zen/go/v1/usage`), keeps Pi's OpenCode Go model provider on the chosen key by priority, and
+rotates away from the active key when any of its windows (5 hours, weekly, monthly) is close to a limit. A pill beside the account in the window's title bar shows the active key's remaining quota and opens
 the pool's Settings.
+
+## Screenshots
+
+![The pool's Settings page](docs/screenshot-settings.png)
+
+![The quota chip in the window's title bar](docs/screenshot-chip.png)
 
 ## What it adds
 
@@ -14,8 +20,8 @@ the pool's Settings.
   pool's state keeps only the key's label, its account email, an id and a hint of its last four characters. Read shows
   keys and their usage; Manage (Participant) adds and removes keys, edits a key's name and account email, sets its
   renewal day and sets the threshold, and asks for a check or a rotation now.
-- **The check and rotation**: on start and every ten minutes (and right after a key is added or removed), the server
-  reads every key's usage, saves it on the pool's state, and keeps the active key while its least remaining window is
+- **The check and rotation**: on start and then every check interval (10 minutes by default; 2, 5, 10, 30 or 60
+  minutes, set in Settings) and right after a key is added or removed, the server reads every key's usage, saves it on the pool's state, and keeps the active key while its least remaining window is
   above the threshold (15% by default). A switch is made only off a key at or below the threshold, missing or unknown,
   to the first key above the threshold by priority: nearest renewal first (spend the oldest account before it renews),
   then least remaining monthly quota, then most remaining weekly quota, then most remaining 5-hour quota; the active

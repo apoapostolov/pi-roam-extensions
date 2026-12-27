@@ -30,6 +30,7 @@ import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
 import { ServerRuntime, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import {
+	DEFAULT_INTERVAL_MIN,
 	DEFAULT_ROLLING_BELOW,
 	DEFAULT_THRESHOLD,
 	DEFAULT_WEEKLY_BELOW,
@@ -39,7 +40,7 @@ import {
 	PoolId,
 } from "./contract.ts";
 import { opencodeGoAccountManagerPlugin } from "./plugin.ts";
-import { bestKey, CHECK_INTERVAL_MS, fetchUsage, pickKey } from "./quota.ts";
+import { bestKey, fetchUsage, pickKey } from "./quota.ts";
 import { applyKey } from "./rotate.ts";
 
 /** A key's vault token: server-only, never in the state the page reads. */
@@ -136,9 +137,26 @@ export function migratePoolDataV2(old: Static<typeof PoolDataV2>): Static<typeof
 	return { ...old, keys: old.keys.map((key) => ({ ...key, account: "" })) };
 }
 
+/** The pool's state as version 4 stored it: with the pill's window thresholds, before the check interval. Kept for the migration. */
+const PoolDataV4 = obj({
+	keys: arr(KeyInfoV3),
+	active: str(),
+	threshold: int(),
+	rollingBelow: int(),
+	weeklyBelow: int(),
+	checkedAt: EpochMs,
+	rotatedAt: EpochMs,
+	lastError: str(),
+});
+
 /** Version 3's pool state with the pill's default window thresholds; pure, as `migrate` is. */
-export function migratePoolDataV3(old: Static<typeof PoolDataV3>): PoolData {
+export function migratePoolDataV3(old: Static<typeof PoolDataV3>): Static<typeof PoolDataV4> {
 	return { ...old, rollingBelow: DEFAULT_ROLLING_BELOW, weeklyBelow: DEFAULT_WEEKLY_BELOW };
+}
+
+/** Version 4's pool state with the default check interval; pure, as `migrate` is. */
+export function migratePoolDataV4(old: Static<typeof PoolDataV4>): PoolData {
+	return { ...old, intervalMin: DEFAULT_INTERVAL_MIN };
 }
 
 /** The pool table at version 2: a cell's keys carry a renewal day; a cell stored at version 1 migrates when read. */
@@ -167,19 +185,36 @@ const RowsV3 = evolveTable(RowsV2, (t) =>
 	),
 );
 
-/**
- * The pool's state and its vault tokens, one row per pool thing. Version 4: a cell carries the pill's window
- * thresholds, and a cell stored at an older version migrates when read.
- */
-export const Rows = evolveTable(RowsV3, (t) =>
+/** The pool table at version 4: a cell carries the pill's window thresholds; older cells migrate when read. */
+const RowsV4 = evolveTable(RowsV3, (t) =>
 	t.json(
 		"data",
-		json(PoolData, {
+		json(PoolDataV4, {
 			version: 4,
 			migrate: (old, from) => {
 				let value = old as unknown as Static<typeof PoolDataV2>;
 				if (from < 2) value = migratePoolData(old as unknown as Static<typeof PoolDataV1>);
 				return migratePoolDataV3(migratePoolDataV2(value));
+			},
+		}),
+	),
+);
+
+/**
+ * The pool's state and its vault tokens, one row per pool thing. Version 5: a cell carries the check interval, and a
+ * cell stored at an older version migrates when read.
+ */
+export const Rows = evolveTable(RowsV4, (t) =>
+	t.json(
+		"data",
+		json(PoolData, {
+			version: 5,
+			migrate: (old, from) => {
+				let value = old as unknown as Static<typeof PoolDataV2>;
+				if (from < 2) value = migratePoolData(old as unknown as Static<typeof PoolDataV1>);
+				const v4 =
+					from >= 4 ? (old as unknown as Static<typeof PoolDataV4>) : migratePoolDataV3(migratePoolDataV2(value));
+				return migratePoolDataV4(v4);
 			},
 		}),
 	),
@@ -194,6 +229,7 @@ const EMPTY: PoolData = {
 	keys: [],
 	active: "",
 	threshold: DEFAULT_THRESHOLD,
+	intervalMin: DEFAULT_INTERVAL_MIN,
 	rollingBelow: DEFAULT_ROLLING_BELOW,
 	weeklyBelow: DEFAULT_WEEKLY_BELOW,
 	checkedAt: ZERO,
@@ -203,7 +239,7 @@ const EMPTY: PoolData = {
 
 /** The pool's server object: the kind's methods call it, and the page's view follows its `pool`. */
 export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
-	version: 4,
+	version: 5,
 	params: {},
 	members: {
 		/** The pool's state as the page reads it (no vault tokens). */
@@ -220,6 +256,8 @@ export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
 		setRenewDay: method(obj({ pool: PoolId, id: str(), day: int() }), nul()),
 		/** Sets the remaining-quota threshold (percent). */
 		setThreshold: method(obj({ pool: PoolId, threshold: int() }), nul()),
+		/** Sets how often the pool checks every key, in minutes. */
+		setIntervalMin: method(obj({ pool: PoolId, minutes: int() }), nul()),
 		/** Sets when the pill shows the 5-hour window: 0 always, else only under this percent left. */
 		setRollingBelow: method(obj({ pool: PoolId, value: int() }), nul()),
 		/** Sets when the pill shows the week window: 0 always, else only under this percent left. */
@@ -246,6 +284,25 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const runtime = self.registry(ServerRuntime);
 		// The server's own context while the object is live: background checks run under it.
 		const live = Promise.withResolvers<Ctx<PiRoamPrincipal>>();
+
+		/**
+		 * Waits the pool's check interval (minutes) before the next check, in short steps so a changed interval takes
+		 * effect at once: a new value restarts the wait from its change.
+		 */
+		const waitInterval = async (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
+			let minutes = pool.value.intervalMin;
+			let due = Date.now() + minutes * 60_000;
+			for (;;) {
+				const left = due - Date.now();
+				if (left <= 0) return;
+				await sleep(Math.min(left, 20_000), ctx);
+				const current = pool.value.intervalMin;
+				if (current !== minutes) {
+					minutes = current;
+					due = Date.now() + minutes * 60_000;
+				}
+			}
+		};
 
 		const readRow = async (tx: Tx, id: PoolId): Promise<Row> => {
 			const found = await tx.get(rows, { pool: id });
@@ -358,7 +415,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							if (ctx.abortSignal?.aborted) return;
 							reportError("opencode-go-account-manager: its check failed", error, ctx);
 						});
-					await sleep(CHECK_INTERVAL_MS, ctx);
+					await waitInterval(ctx);
 				}
 			} catch {
 				// The context ended (a reload or the server closing): the loop is over.
@@ -425,6 +482,10 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			},
 			setThreshold: async ({ pool: id, threshold }, ctx) => {
 				await patchData(id, { threshold }, ctx);
+				return null;
+			},
+			setIntervalMin: async ({ pool: id, minutes }, ctx) => {
+				await patchData(id, { intervalMin: minutes }, ctx);
 				return null;
 			},
 			setRollingBelow: async ({ pool: id, value }, ctx) => {

@@ -27,7 +27,8 @@ alternate window names (`rollingUsage`, `window_weekly`, …) and treats a missi
 
 ## When the key changes
 
-Every ten minutes (and right after a key is added or removed) the pool checks every key and decides:
+Every check — ten minutes by default, set to 2, 5, 10, 30 or 60 minutes in Settings, and right after a key is added
+or removed — the pool reads every key and decides:
 
 - **Keep the active key** while its headroom (its least remaining window) is above the **threshold** (15% by default,
   set in the pool's Settings). A switch is never made just because another key ranks higher: two keys cannot trade the

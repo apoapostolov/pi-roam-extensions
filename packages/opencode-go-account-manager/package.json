@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-opencode-go-account-manager",
-	"version": "0.3.0",
+	"version": "1.0.0",
 	"description": "Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota in the title bar.",
 	"keywords": [
 		"pi-roam-plugin",

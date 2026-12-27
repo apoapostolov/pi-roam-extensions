@@ -25,6 +25,11 @@ import { opencodeGoAccountManagerPlugin } from "./plugin.ts";
 /** The default remaining-quota threshold (percent): at or below it in any window the active key is rotated away. */
 export const DEFAULT_THRESHOLD = 15;
 
+/** How often the pool checks every key (minutes), as the Settings picker offers it. */
+export const INTERVAL_CHOICES = [2, 5, 10, 30, 60] as const;
+/** The default check interval (minutes). */
+export const DEFAULT_INTERVAL_MIN = 10;
+
 /** When the pill shows a window: 0 always, else only while its remaining quota is under this percent. */
 export const SHOW_BELOW = [0, 50, 20, 10] as const;
 /** The default "show below" threshold of the 5-hour window (percent left). */
@@ -64,6 +69,7 @@ const poolFields = {
 	keys: arr(KeyInfo),
 	active: str(),
 	threshold: int(),
+	intervalMin: int(),
 	rollingBelow: int(),
 	weeklyBelow: int(),
 	checkedAt: EpochMs,
@@ -80,11 +86,11 @@ export type PoolData = Static<typeof PoolData>;
  * is close to a limit. Read shows the keys and their usage; Manage (Participant) adds and removes keys, sets the
  * threshold and the pill's windows and asks for a check or a rotation now.
  *
- * Version 4: the pill's window thresholds (`rollingBelow`, `weeklyBelow`, 0 = always) and their methods. Older pools
- * migrate in the store (`store.ts`: the `pools` table, version 4).
+ * Version 5: the check interval (`intervalMin`, minutes) and its method. Older pools migrate in the store
+ * (`store.ts`: the `pools` table, version 5).
  */
 export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
-	version: 4,
+	version: 5,
 	seed: { name: "OpenCode Go Account Manager", input: {} },
 	state: poolFields,
 	methods: {
@@ -103,6 +109,8 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 		setRenewDay: method(obj({ id: str({ min: 1, max: 80 }), day: int({ min: 0, max: 31 }) })),
 		/** Sets the remaining-quota threshold (percent): at or below it in any window the active key is rotated away. */
 		setThreshold: method(obj({ threshold: int({ min: 0, max: 90 }) })),
+		/** Sets how often the pool checks every key, in minutes. */
+		setIntervalMin: method(obj({ minutes: int({ min: 1, max: 1440 }) })),
 		/** Sets when the pill shows the 5-hour window: 0 always, else only when under this percent left. */
 		setRollingBelow: method(obj({ value: int({ min: 0, max: 100 }) })),
 		/** Sets when the pill shows the week window: 0 always, else only when under this percent left. */
@@ -115,7 +123,17 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["keys", "active", "threshold", "rollingBelow", "weeklyBelow", "checkedAt", "rotatedAt", "lastError"],
+			gives: [
+				"keys",
+				"active",
+				"threshold",
+				"intervalMin",
+				"rollingBelow",
+				"weeklyBelow",
+				"checkedAt",
+				"rotatedAt",
+				"lastError",
+			],
 			atLeast: viewer,
 		},
 		manage: {
@@ -127,6 +145,7 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 				"renameKey",
 				"setRenewDay",
 				"setThreshold",
+				"setIntervalMin",
 				"setRollingBelow",
 				"setWeeklyBelow",
 				"checkNow",
@@ -141,9 +160,9 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 export type PoolId = IdOf<typeof PoolKind>;
 export const PoolId = str<PoolId>();
 
-/** The pool's state as the page reads it, live, for the owner: the title bar pill holds it. Version 4 adds the pill's window thresholds. */
+/** The pool's state as the page reads it, live, for the owner: the title bar pill holds it. Version 5 adds the check interval. */
 export const PoolView = opencodeGoAccountManagerPlugin.remote("quota", {
-	version: 4,
+	version: 5,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),

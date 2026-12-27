@@ -7,9 +7,6 @@ import type { KeyInfo, KeyUsage, WindowUse } from "./contract.ts";
 /** Where OpenCode Go reports a key's quota (the same endpoint the Hermes provider-status plugin reads). */
 export const USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 
-/** How often the pool checks every key: ten minutes. */
-export const CHECK_INTERVAL_MS = 10 * 60_000;
-
 /** A check's budget for one key, the request and its body. */
 export const FETCH_TIMEOUT_MS = 15_000;
 
@@ -171,7 +168,7 @@ export async function fetchUsage(key: string, fetchImpl: typeof fetch = fetch): 
 			headers: {
 				Authorization: `Bearer ${key}`,
 				Accept: "application/json",
-				"User-Agent": "pi-roam-opencode-go-account-manager/0.3.0",
+				"User-Agent": "pi-roam-opencode-go-account-manager/1.0.0",
 			},
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		});

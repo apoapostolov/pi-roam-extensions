@@ -25,7 +25,9 @@
 
 ## Latest extension update
 
-No extension was tagged in the last 7 days. Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
+**OpenCode Go Account Manager 1.0.0** — The first release: a pool of OpenCode Go API keys checked every 2 to 60 minutes (10 by default), rotating Pi's OpenCode Go model provider by priority (nearest renewal, least monthly left, most weekly left, then most 5-hour left) without switching back and forth; a title bar pill showing only the windows that matter; per-key name and account email editing, renewal days with square-segment period bars and pace warnings. Install or update with `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` (or Apply from this repo source) and reload open pages.
+
+Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
 
 ## Extensions
 
@@ -34,6 +36,19 @@ No extension was tagged in the last 7 days. Install the repo as a source (below)
 | [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
+
+## In the app
+
+Captures of the extension's own surfaces from the running app: the pool's Settings page and the quota chip in the window's title bar.
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-settings.png" width="260" alt="OpenCode Go Account Manager settings page with three keys, square-segment period bars, and the check interval, rotate-below and show-below rows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The pool's Settings: keys, period bars, check interval, threshold and pill windows</sub></td>
+    <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-chip.png" width="260" alt="The quota chip in the window's title bar: a ring gauge and the remaining quota in the 5h, week and month windows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The title bar chip: a ring gauge and the remaining quota, only the windows that matter</sub></td>
+  </tr>
+</table>
+</div>
 
 ## Install
 
