@@ -1,0 +1,65 @@
+# OpenCode Go Account Manager
+
+Manages your OpenCode Go accounts: rotates your OpenCode Go API keys by remaining quota and shows the quota in the
+title bar. Add any number of keys to the pool's Settings. Every ten minutes the server reads each key's usage from
+OpenCode Go's usage API (`https://opencode.ai/zen/go/v1/usage`), keeps Pi's OpenCode Go model provider on the key with
+the most remaining quota, and rotates away from the active key when any of its windows (5 hours, weekly, monthly) is
+close to a limit. A pill beside the account in the window's title bar shows the active key's remaining quota and opens
+the pool's Settings.
+
+## What it adds
+
+- **The key pool** (kind `apo.opencode-go-account-manager.pool`): one seeded configuration thing in Pi, `OpenCode Go
+  Account Manager`, with no limit on keys. Each key's value goes to Pi's vault (Secrets), bound to the pool thing; the
+  pool's state keeps only the key's label, its account email, an id and a hint of its last four characters. Read shows
+  keys and their usage; Manage (Participant) adds and removes keys, edits a key's name and account email, sets its
+  renewal day and sets the threshold, and asks for a check or a rotation now.
+- **The check and rotation**: on start and every ten minutes (and right after a key is added or removed), the server
+  reads every key's usage, saves it on the pool's state, and picks the key to use: the active key stays while it has
+  headroom; another key takes over when the active key's least remaining window is at or below the threshold (15% by
+  default) or when another key beats it by 10 points or more. A rotation signs Pi's OpenCode Go model provider
+  (`pi.providers.opencode-go` in Pi) in again with the chosen key through its own `signInAgain`, so the next request is
+  authorized with that key. No model provider in Pi: the pool says so in `lastError` and picks the key up as soon as one
+  is made.
+- **The title bar pill** (`TitleBarView` replaced): a full-radius pill before the account at the bar's end, as tall as
+  the bar's other controls (2rem) and filled with a soft gradient wash of the logo's colours, a ring around the gauge
+  mark for the least remaining quota, and (a space apart) the active key's remaining quota in the 5-hour, weekly and
+  monthly windows. Neutral on pace, warning near the threshold or ahead of pace, negative when exhausted, failed or far
+  over pace. A press opens the pool's Settings.
+- **Each key's row**: its name and account email (the email dim, to remember which account to open in a browser),
+  renamed in place — a dim pencil turns name and email into borderless fields; Enter or the check mark saves, Escape
+  cancels. Its usage line keeps the percentages bright and the labels dim. A menu sets the day of the month (1st–31st)
+  its quota renews, and the key in use carries a green key glyph with a small caps `IN USE` line under it.
+- **Quota period and pace**: each key's row carries a bar of strictly square segments, as many as fit the row's
+  longest usage line (so every bar has one length), filled up to whole squares by the days left — from its renewal day
+  to the next key's renewal day (its own next renewal, a full month, when alone), or, while resting after its turn,
+  the days left in its own month. The squares draw in one after another when the Settings open. Pace compares monthly
+  use against elapsed time, with the Hermes TUI usage widgets' thresholds (`!` watch, `!!` too fast, `!!!` far over;
+  soft warning colour ahead of pace, negative far over).
+
+## Setup
+
+1. Install this extension (the repository, or `npm:@apoapostolov/pi-roam-opencode-go-account-manager`).
+2. Open Settings → Things → **OpenCode Go Account Manager** (or press the pill), and add your keys with a label, an
+   optional account email and the key value.
+3. Have an **OpenCode Go** model provider in Pi (Settings → [place] → + New → Model provider → OpenCode Go); the pool
+   rotates its key. It needs `pi.providers`, `pi.secrets` and `pi.auth`, which it requires.
+
+## What it connects to
+
+- `GET https://opencode.ai/zen/go/v1/usage` with `Authorization: Bearer <key>` for each key, every ten minutes and on
+  demand. Nothing else leaves the machine. Keys are read from Pi's vault on the server only and never reach a page, a
+  log or the pool's state.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+npm run test:page
+```
+
+`npm test` includes `test/pill.test.ts`, a full-page test in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does
+not find by itself); `npm run test:page` runs the component tests (`*.test.tsx`).

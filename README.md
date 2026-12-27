@@ -31,7 +31,7 @@ No extension was tagged in the last 7 days. Install the repo as a source (below)
 
 | Extension | What you get | Install |
 | --- | --- | --- |
-| _(none yet)_ | The first extension lands here. | |
+| [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 

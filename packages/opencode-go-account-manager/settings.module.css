@@ -1,0 +1,247 @@
+/* The pool's Settings part: the inline key-name field, the renewal-day menu and the quota period bar. Elanor's tokens
+ * only; colour states come from the pool's warning and negative tokens. */
+
+.usage {
+	font-variant-numeric: tabular-nums;
+}
+
+/* A window of the usage line stays in one piece; the wrap comes between windows. */
+.usageWindow {
+	white-space: nowrap;
+}
+
+.usageDim {
+	color: var(--semantic-color-text-secondary);
+}
+
+/* The percentage is the one bright thing on the usage line. */
+.usageValue {
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.name {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.nameText {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The account email: a quiet note beside the name, to know which account the key belongs to. */
+.account {
+	margin-inline-start: var(--semantic-dimension-space-gap-xx-small);
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The key in use: its glyph in the positive colour with an "in use" line under it. */
+.activeGlyph {
+	display: inline-flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	inline-size: var(--semantic-dimension-size-icon);
+	color: var(--semantic-color-icon-positive);
+}
+
+.activeGlyph > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+.inUse {
+	color: var(--semantic-color-text-positive);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	line-height: 1;
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	text-transform: uppercase;
+	white-space: nowrap;
+}
+
+/* The dim pencil (and the check mark while renaming): quiet until pointed at or focused. */
+.pencil {
+	opacity: 0.55;
+	color: var(--semantic-color-icon-secondary);
+	transition:
+		opacity var(--semantic-transition-feedback),
+		color var(--semantic-transition-feedback);
+}
+
+.pencil:hover,
+.pencil:focus-visible {
+	opacity: 1;
+	color: var(--semantic-color-icon-primary);
+}
+
+/* The borderless name field: the label's own type, the caret the only mark; a halo only for the keyboard. */
+.nameInput {
+	min-inline-size: 8ch;
+	max-inline-size: 100%;
+	field-sizing: content;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: inherit;
+	letter-spacing: inherit;
+	line-height: inherit;
+	caret-color: var(--semantic-color-text-primary);
+}
+
+.nameInput:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+	outline-offset: var(--semantic-dimension-space-gap-xx-small);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The account email field beside the name: the same borderless field, in the quiet colour. */
+.accountInput {
+	min-inline-size: 12ch;
+	max-inline-size: 100%;
+	field-sizing: content;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	caret-color: var(--semantic-color-text-primary);
+}
+
+.accountInput::placeholder {
+	color: var(--semantic-color-text-secondary);
+	opacity: 0.6;
+}
+
+.accountInput:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+	outline-offset: var(--semantic-dimension-space-gap-xx-small);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The renewal day control: one width on every row, its calendar and date starting at the same place. */
+.renewButton {
+	justify-content: flex-start;
+	min-inline-size: calc(var(--semantic-dimension-size-x-large) * 2);
+}
+
+.renewTag {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	white-space: nowrap;
+}
+
+.dayMenu {
+	max-block-size: 18rem;
+	overflow-y: auto;
+}
+
+/* The quota period bar: strictly square segments as many as the bar's length fits, filled up to whole squares by
+ * the share of days left to the period's end, tinted by the pace warning, drawn in one square after the other when
+ * the Settings first open. */
+.cycle {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.segments {
+	position: relative;
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-inline-size: 100%;
+}
+
+.segment {
+	flex: 0 0 auto;
+	inline-size: var(--semantic-dimension-size-xx-small);
+	block-size: var(--semantic-dimension-size-xx-small);
+	background: color-mix(in oklab, var(--semantic-color-text-secondary) 20%, transparent);
+	transform-origin: left center;
+	animation: segment-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	animation-delay: calc(var(--seg-order, 0) * 14ms);
+	transition: background-color var(--semantic-transition-feedback);
+}
+
+.segment[data-filled] {
+	background: var(--semantic-color-icon-secondary);
+}
+
+/* The one hidden square measured before the bar picks how many it fits. */
+.segment[data-quota-probe] {
+	position: absolute;
+	visibility: hidden;
+	animation: none;
+}
+
+@keyframes segment-in {
+	from {
+		opacity: 0;
+		transform: scale(0.4);
+	}
+
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* A resting key: its empty squares stay quiet; its filled squares, the days left in its own month, a shade quieter. */
+.cycle[data-quota-resting] .segment:not([data-filled]) {
+	background: color-mix(in oklab, var(--semantic-color-text-secondary) 11%, transparent);
+}
+
+.cycle[data-quota-resting] .segment[data-filled] {
+	background: color-mix(in oklab, var(--semantic-color-icon-secondary) 72%, transparent);
+}
+
+.cycleText {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Ahead of pace: the soft warning colour. Far over: the negative colour (the Hermes usage widgets' contract). */
+.cycle[data-quota-pace="!"] .segment[data-filled] {
+	background: var(--semantic-color-icon-warning);
+}
+
+.cycle[data-quota-pace="!"] .cycleText {
+	color: var(--semantic-color-text-warning);
+}
+
+.cycle[data-quota-pace="!!"] .segment[data-filled],
+.cycle[data-quota-pace="!!!"] .segment[data-filled] {
+	background: var(--semantic-color-icon-negative);
+}
+
+.cycle[data-quota-pace="!!"] .cycleText,
+.cycle[data-quota-pace="!!!"] .cycleText {
+	color: var(--semantic-color-text-negative);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.segment {
+		animation: none;
+		transition: none;
+	}
+
+	.pencil {
+		transition: none;
+	}
+}

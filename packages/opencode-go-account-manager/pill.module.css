@@ -1,0 +1,153 @@
+/* The title bar quota pill, beside the account: as tall as the bar's other controls (Elanor's medium size, 2rem), a
+ * full-radius pill whose inside is a soft wash of the Pi logo's colours over the surface, a ring gauging the least
+ * remaining quota around the gauge mark, and the three windows' remaining percents. The state tints the wash, ring
+ * and edge: the warning colour near a limit or ahead of pace, the negative colour when exhausted or far over pace.
+ * Elanor's tokens only, light and dark. */
+
+.pill {
+	--quota-ring: var(--semantic-color-icon-information);
+	--quota-tint-a: var(--semantic-color-logo-symbol-3);
+	--quota-tint-b: var(--semantic-color-logo-symbol-2);
+	--quota-tint-c: var(--semantic-color-logo-symbol-4);
+	--quota-edge: 26%;
+
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	block-size: var(--semantic-dimension-size-medium);
+	padding-block: 0;
+	padding-inline: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-full);
+	/* The soft wash inside: the logo's blue and amber at low strength over the surface, light falling from the top. */
+	background:
+		radial-gradient(
+			130% 170% at 16% -20%,
+			color-mix(in oklab, var(--semantic-color-background-canvas) 46%, transparent),
+			transparent 58%
+		),
+		linear-gradient(
+			112deg,
+			color-mix(in oklab, var(--quota-tint-a) 21%, var(--semantic-color-background-surface)),
+			color-mix(in oklab, var(--quota-tint-b) 14%, var(--semantic-color-background-surface)) 50%,
+			color-mix(in oklab, var(--quota-tint-c) 21%, var(--semantic-color-background-surface))
+		);
+	box-shadow:
+		inset 0 0 0 var(--semantic-dimension-border-width-default)
+		color-mix(in oklab, var(--quota-ring) var(--quota-edge), var(--semantic-color-border-secondary)),
+		inset 0 1px 0 color-mix(in oklab, var(--semantic-color-text-primary) 9%, transparent);
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-ui);
+	font-size: var(--semantic-typography-ui-secondary-font-size);
+	font-weight: var(--semantic-typography-ui-secondary-font-weight);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: var(--semantic-transition-feedback);
+}
+
+.pill:hover {
+	--quota-edge: 52%;
+}
+
+.pill:active {
+	filter: brightness(0.96);
+}
+
+.pill:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+	outline-offset: 2px;
+}
+
+/* Near a limit or ahead of pace: the soft warning colour over the wash. */
+.pill[data-quota-state="hot"],
+.pill[data-quota-state="low"] {
+	--quota-ring: var(--semantic-color-icon-warning);
+	--quota-tint-a: var(--semantic-color-icon-warning);
+	--quota-tint-b: var(--semantic-color-background-fill-secondary-warning);
+	--quota-tint-c: var(--semantic-color-icon-warning);
+	--quota-edge: 38%;
+}
+
+/* Exhausted, failed, or far over pace: the negative colour. */
+.pill[data-quota-state="exhausted"],
+.pill[data-quota-state="over"] {
+	--quota-ring: var(--semantic-color-icon-negative);
+	--quota-tint-a: var(--semantic-color-icon-negative);
+	--quota-tint-b: var(--semantic-color-background-fill-secondary-warning);
+	--quota-tint-c: var(--semantic-color-icon-negative);
+	--quota-edge: 38%;
+}
+
+/* The gauge mark: a ring filled by the least remaining quota (0–100), the icon inside it. */
+.mark {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: conic-gradient(
+		var(--quota-ring) calc(var(--quota-room, 0) * 1%),
+		color-mix(in oklab, var(--semantic-color-border-secondary) 70%, transparent) 0
+	);
+}
+
+.mark::before {
+	content: "";
+	position: absolute;
+	inset: var(--semantic-dimension-border-width-focus-ring);
+	border-radius: inherit;
+	background: var(--semantic-color-background-surface);
+}
+
+.mark > svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.mark > svg {
+	position: relative;
+	color: var(--quota-ring);
+}
+
+.windows {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.win {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.winLabel {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.winValue {
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	font-variant-numeric: tabular-nums;
+}
+
+.pill[data-quota-state="hot"] .winValue,
+.pill[data-quota-state="low"] .winValue {
+	color: var(--semantic-color-text-warning);
+}
+
+.pill[data-quota-state="exhausted"] .winValue,
+.pill[data-quota-state="over"] .winValue {
+	color: var(--semantic-color-text-negative);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pill {
+		transition: none;
+	}
+}
