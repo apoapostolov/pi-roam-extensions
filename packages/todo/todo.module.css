@@ -151,7 +151,9 @@
  * columns keep the steer buttons and the states aligned down the list. */
 .task {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) calc(var(--semantic-dimension-size-large) * 2);
+	grid-template-columns:
+		auto minmax(0, 1fr)
+		calc(var(--semantic-dimension-size-large) * 2 + var(--semantic-dimension-size-x-small));
 	align-items: center;
 	column-gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
@@ -161,7 +163,7 @@
 .tasks[data-todo-actions] .task {
 	grid-template-columns:
 		auto minmax(0, 1fr) var(--semantic-dimension-size-small)
-		calc(var(--semantic-dimension-size-large) * 2);
+		calc(var(--semantic-dimension-size-large) * 2 + var(--semantic-dimension-size-x-small));
 }
 
 .task[data-todo-stack] {
