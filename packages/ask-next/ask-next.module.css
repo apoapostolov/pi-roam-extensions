@@ -467,11 +467,22 @@ input.commentField:focus-visible {
 	border: 0;
 }
 
-/* The Proceed button under a reply that offers one action in words: a primary button on its own row above the foot. */
+/* The Proceed buttons under a reply that offers one action in words: unfilled, rounded buttons on their own row above
+   the foot. */
 .proceed {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 	margin-block-start: var(--semantic-dimension-space-gap-small);
+}
+
+.proceed .proceedButton {
+	border-radius: var(--semantic-dimension-radius-large);
+}
+
+@media (pointer: coarse) {
+	.proceed .proceedButton {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
 }

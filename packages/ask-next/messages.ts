@@ -91,6 +91,9 @@ export const messages = askNextPlugin.messages({
 		proceed: "Proceed",
 		proceedAria: "Approve the proposed next step",
 		proceedApproved: "Approved",
+		proceedAlternative: "Propose alternative",
+		proceedAlternativeAria: "Propose an alternative solution",
+		proceedAlternativeProposed: "Alternative proposed",
 	},
 	de: {
 		kindTitle: "Fragen & nächste Schritte",
@@ -178,5 +181,8 @@ export const messages = askNextPlugin.messages({
 		proceed: "Fortfahren",
 		proceedAria: "Den vorgeschlagenen nächsten Schritt genehmigen",
 		proceedApproved: "Genehmigt",
+		proceedAlternative: "Alternative vorschlagen",
+		proceedAlternativeAria: "Eine alternative Lösung vorschlagen",
+		proceedAlternativeProposed: "Alternative vorgeschlagen",
 	},
 });

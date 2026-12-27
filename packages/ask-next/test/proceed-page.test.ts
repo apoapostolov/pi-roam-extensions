@@ -109,3 +109,65 @@ it("shows Proceed under a reply offering one action, and clicking sends the appr
 	assert.deepEqual(browser.errors, []);
 	assert.ok(person !== undefined);
 });
+
+it("offers Propose alternative beside Proceed, and clicking it asks the agent for a different solution", async () => {
+	let session: SessionId | undefined;
+	let pi: WorkspaceId | undefined;
+	let person: PagePerson | undefined;
+	opened = await openPage(
+		{
+			plugins: [ROOT, TEST_MODEL_PROVIDER],
+			viewport: DESKTOP,
+			as: async (server, ctx) => {
+				person = await owner(server, ctx);
+				const own = person;
+				pi = await server.host.root(async (c) => (await c.get(Things, {})).pi({}, c), ctx);
+				const provider = await testModelProvider(
+					server,
+					{
+						workspace: pi,
+						by: { kind: "person", person: own.person, name: own.name },
+						script: [PROPOSAL, "I left the six branches alone."],
+					},
+					ctx,
+				);
+				const model = { provider, model: ids.model("faux-1"), thinking: "off" } as const;
+				const made = await server.host.root(
+					async (c) =>
+						makeWorkspace(
+							await c.get(Things, {}),
+							SessionWorkspace,
+							{
+								workspace: pi!,
+								name: "Proceed alternative demo",
+								input: { model },
+								by: { kind: "person", person: own.person },
+							},
+							c,
+						),
+					ctx,
+				);
+				session = sessionOf(made.workspace);
+				return own;
+			},
+		},
+		context,
+	);
+	const page = opened;
+	await page.open(targetPath([pi!, session!], { kind: "workspace", workspace: session! }));
+	const client = await page.server.client(person!, context);
+	await client.root(async (c) => {
+		const feed = await mainOf(session!, c);
+		await withTicks(feed, "send")!.submit({ parts: ["Go."], whenBusy: "steer", requestId: uuidv7() }, c);
+	}, context);
+	const browser = page.browser;
+	await browser.wait("document.querySelector('[data-propose-alternative]') !== null");
+	assert.equal(await browser.text("[data-propose-alternative]"), "Propose alternative");
+	await browser.click("[data-propose-alternative]");
+	await browser.wait("document.querySelector('[data-proceed-button]')?.disabled === true");
+	assert.equal(await browser.text("[data-proceed-button]"), "Alternative proposed");
+	await browser.wait("document.body.innerText.includes('I left the six branches alone.') ");
+	await browser.wait("document.body.innerText.includes('The person did not accept the proposal below')");
+	assert.deepEqual(browser.errors, []);
+	assert.ok(person !== undefined);
+});

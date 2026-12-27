@@ -41,12 +41,14 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   low-technical language (pros, cons and risks) and then offer the same next steps again at the end of its reply.
   The options have no outer frame (the fieldset's default border is reset), the card carries the same glyph as the ask
   card, and neither card draws an outer border in the transcript.
-- **The Proceed button** (Tucano's one-click approval): a finished reply that offers one action in words ("say the word
-  and I'll…") gets a primary **Proceed** button with a check glyph under it; the one-action rule reads English,
-  Portuguese and German, and leaves menus, lists, code and two-action paragraphs alone. A click sends the approval into
-  the conversation as the agent's task — "The person approved the proposal below and asked you to go ahead…" followed
-  by the proposal paragraph — and the button turns into a disabled **Approved** state, remembered per answer in this
-  browser. Copy, Quote and the time stay below it.
+- **Proceed and Propose alternative** (Tucano's one-click approval): a finished reply that offers one action in words
+  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** with a check glyph and
+  **Propose alternative**; the one-action rule reads English, Portuguese and German, and leaves menus, lists, code and
+  two-action paragraphs alone. Proceed sends the approval into the conversation as the agent's task — "The person
+  approved the proposal below and asked you to go ahead…" followed by the proposal paragraph — and turns into a disabled
+  **Approved** state; Propose alternative sends the request to decline that proposal and offer one different solution,
+  ending in a disabled **Alternative proposed** state. The choice is remembered per answer in this browser, and Copy,
+  Quote and the time stay below it.
 - **The answer comes back to the agent as the tool's result**: both requests are `notice: false`, so settling one
   wakes the parked tool call (`RequestSettled`) instead of posting a separate message. The tool returns
   `{ status: "resolved", text }` and `text` is a proper prompt — for next steps the offer's title on its own line,
@@ -122,6 +124,6 @@ npm run test:page
 `npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`), the Proceed detector
 and prompt (`test/proceed.test.ts`), both tools with an agent on a real session worker and a scripted faux model
 (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`), the prompt section (`test/guidance.test.ts`), the settings
-(`test/settings.test.ts`) and the Proceed button on a full page with a real session (`test/proceed-page.test.ts`);
+(`test/settings.test.ts`) and the Proceed buttons on full pages with a real session (`test/proceed-page.test.ts`);
 `npm run test:page` runs both cards' and the Proceed button's component tests in Chrome or Chromium (`CHROMIUM_BIN`
 names a browser it does not find by itself).

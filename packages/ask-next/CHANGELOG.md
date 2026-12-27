@@ -1,25 +1,31 @@
 ## [1.0.1]
 
-The Proceed button under a finished reply, ported from Tucano.
+The Proceed buttons under a finished reply, ported from Tucano.
 
 ### Added
 
-- **The Proceed button** (Tucano's one-click approval): a finished reply that offers one action in words ("say the word
-  and I'll…") gets a primary **Proceed** button (with a check glyph) under it, detected by the ported `oneActionProposal`
-  rule (English, Portuguese and German invitations; menus, lists, code and two-action paragraphs are left alone). One
-  click sends the approval into the session's main conversation as the agent's task — "The person approved the proposal
-  below and asked you to go ahead. Carry out only this action and bring back the result." followed by the proposal
-  paragraph — and the button turns into a disabled **Approved** state, remembered per answer in this browser. The Reply's
-  foot keeps its built-in Copy, Quote and time row below it.
+- **Proceed and Propose alternative** (Tucano's one-click approval): a finished reply that offers one action in words
+  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** (with a check glyph) and
+  **Propose alternative** — detected by the ported `oneActionProposal` rule (English, Portuguese and German
+  invitations; menus, lists, code and two-action paragraphs are left alone). Proceed sends the approval into the
+  session's main conversation as the agent's task — "The person approved the proposal below and asked you to go ahead.
+  Carry out only this action and bring back the result." followed by the proposal paragraph — and shows a disabled
+  **Approved** state. Propose alternative sends the request for a different solution to the same problem — "The person
+  did not accept the proposal below and asked for a different solution to the same problem. Do not carry out that
+  proposal. Propose one different solution and end your reply with exactly one next action offered in words, so the
+  person can approve it." followed by the proposal paragraph — and shows a disabled **Alternative proposed** state. The
+  choice is remembered per answer in this browser, and the Reply's foot keeps its built-in Copy, Quote and time row
+  below it.
 - **The `proceed` setting** (on by default): **Proceed button** in the Next steps group of the single Settings page,
   saving through the new `setProceed` method (tools kind version 3; the settings value moves to version 2, a version 1
   value reads with its default).
 
 ### Tests
 
-- Proceed detector corpus and approval prompt (`test/proceed.test.ts`).
-- Proceed button in a browser (`test/answer-foot.test.tsx`) and a full page with a real session: the proposal reply
-  shows Proceed, a click approves it and the agent's next answer arrives (`test/proceed-page.test.ts`).
+- Proceed detector corpus and both prompts (`test/proceed.test.ts`).
+- The Proceed and Propose alternative buttons in a browser (`test/answer-foot.test.tsx`) and full pages with a real
+  session: the proposal reply shows both buttons, Proceed approves it and Propose alternative asks for a different
+  solution, and the agent's next answer arrives (`test/proceed-page.test.ts`).
 - The Settings tests cover `proceed`'s default, `setProceed` and its row.
 
 ## [1.0.0]

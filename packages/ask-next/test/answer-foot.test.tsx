@@ -1,32 +1,51 @@
-// The Proceed button in a browser: a primary button with a check glyph, its accessible name, a click, and the
-// disabled Approved state afterwards.
+// The Proceed row in a browser: unfilled rounded Proceed and Propose alternative buttons, the check glyph on
+// Proceed, each click choosing its side, and the disabled Approved / Alternative proposed state afterwards.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
-import { ProceedButton } from "../answer-foot.tsx";
+import { ProceedActions, type ProceedChoice } from "../answer-foot.tsx";
 
-it("draws the Proceed button and shows Approved once chosen", async () => {
+it("draws unfilled rounded Proceed and Propose alternative buttons and shows the chosen state", async () => {
 	const page = await componentPage({ as: "editor" });
-	let clicks = 0;
-	page.render(
-		<ProceedButton
-			done={false}
-			onApprove={() => {
-				clicks += 1;
-			}}
-		/>,
-	);
+	const chosen: ProceedChoice[] = [];
+	const onChoose = (choice: ProceedChoice) => {
+		chosen.push(choice);
+	};
+	page.render(<ProceedActions choice={null} onChoose={onChoose} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-proceed-button]") !== null));
-	const button = document.querySelector<HTMLButtonElement>("[data-proceed-button]");
-	assert.ok(button !== null);
-	assert.equal(button.textContent?.includes("Proceed"), true);
-	assert.equal(button.getAttribute("aria-label"), "Approve the proposed next step");
-	assert.ok(button.querySelector("svg") !== null, "the check glyph is drawn");
-	await page.user.click(button);
-	assert.equal(clicks, 1);
-	page.render(<ProceedButton done onApprove={() => undefined} />);
+	const proceed = document.querySelector<HTMLButtonElement>("[data-proceed-button]");
+	const alternative = document.querySelector<HTMLButtonElement>("[data-propose-alternative]");
+	assert.ok(proceed !== null);
+	assert.ok(alternative !== null, "the Propose alternative button is beside Proceed");
+	assert.equal(proceed.textContent, "Proceed");
+	assert.equal(proceed.getAttribute("aria-label"), "Approve the proposed next step");
+	assert.ok(proceed.querySelector("svg") !== null, "the check glyph is drawn");
+	assert.equal(proceed.dataset.hierarchy, "secondary", "Proceed is the unfilled hierarchy");
+	assert.equal(getComputedStyle(proceed).borderRadius, "12px", "Proceed has rounded corners");
+	assert.equal(alternative.textContent, "Propose alternative");
+	assert.equal(alternative.getAttribute("aria-label"), "Propose an alternative solution");
+	assert.equal(alternative.dataset.hierarchy, "secondary");
+	assert.equal(getComputedStyle(alternative).borderRadius, "12px");
+	await page.user.click(proceed);
+	await page.user.click(alternative);
+	assert.deepEqual(chosen, ["proceed", "alternative"]);
+
+	page.render(<ProceedActions choice="proceed" onChoose={onChoose} />);
 	await waitFor(() => assert.equal(document.querySelector("[data-proceed-button]")?.textContent, "Approved"));
-	assert.equal(document.querySelector<HTMLButtonElement>("[data-proceed-button]")?.disabled, true);
+	const approved = document.querySelector<HTMLButtonElement>("[data-proceed-button]");
+	assert.equal(approved?.disabled, true);
+	assert.equal(approved?.dataset.proceedChoice, "proceed");
+	assert.ok(approved?.querySelector("svg") !== null, "the Approved state keeps the check glyph");
+	assert.equal(document.querySelector("[data-propose-alternative]"), null);
+
+	page.render(<ProceedActions choice="alternative" onChoose={onChoose} />);
+	await waitFor(() =>
+		assert.equal(document.querySelector("[data-proceed-button]")?.textContent, "Alternative proposed"),
+	);
+	const proposed = document.querySelector<HTMLButtonElement>("[data-proceed-button]");
+	assert.equal(proposed?.disabled, true);
+	assert.equal(proposed?.dataset.proceedChoice, "alternative");
+	assert.equal(document.querySelector("[data-propose-alternative]"), null);
 });

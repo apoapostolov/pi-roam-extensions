@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { oneActionProposal, proceedPrompt } from "../proceed.ts";
+import { alternativePrompt, oneActionProposal, proceedPrompt } from "../proceed.ts";
 
 const PROPOSALS: readonly (readonly [string, string])[] = [
 	["say the word and I’ll get Wrench or the WSL side to install beautifulsoup4", "install beautifulsoup4"],
@@ -68,5 +68,12 @@ it("sends the proposal with the approval as the task", () => {
 	assert.equal(
 		proceedPrompt("Say the word and I’ll restore all six."),
 		"The person approved the proposal below and asked you to go ahead. Carry out only this action and bring back the result.\n\nSay the word and I’ll restore all six.",
+	);
+});
+
+it("asks for a different solution when the person proposes an alternative", () => {
+	assert.equal(
+		alternativePrompt("Say the word and I’ll restore all six."),
+		"The person did not accept the proposal below and asked for a different solution to the same problem. Do not carry out that proposal. Propose one different solution and end your reply with exactly one next action offered in words, so the person can approve it.\n\nSay the word and I’ll restore all six.",
 	);
 });

@@ -104,3 +104,12 @@ export function proceedPrompt(proposal: string): string {
 		`the result.\n\n${proposal}`
 	);
 }
+
+/** What the Propose alternative click sends the agent: decline this proposal and offer a different solution. */
+export function alternativePrompt(proposal: string): string {
+	return (
+		"The person did not accept the proposal below and asked for a different solution to the same problem. Do not " +
+		"carry out that proposal. Propose one different solution and end your reply with exactly one next action offered " +
+		`in words, so the person can approve it.\n\n${proposal}`
+	);
+}
