@@ -5,6 +5,32 @@ import { askNextPlugin } from "./plugin.ts";
 export const messages = askNextPlugin.messages({
 	en: {
 		kindTitle: "Ask & Next Steps",
+		// The tools kind's Settings page.
+		toolsNote:
+			"Ask and Next Steps give the agents two tools in the conversation: questions or a handoff in a card, and " +
+			"next-step options under a reply. A place may override these settings for the places below it.",
+		toolsHidden: "Ask & Next Steps is off here: agents here and below get neither tool.",
+		settingsHeadTools: "Tools",
+		askSwitch: "Ask",
+		askSwitchLine: "Questions with choices, own words, comments, rephrase, and handoffs for manual steps.",
+		stepsSwitch: "Next steps",
+		stepsSwitchLine: "Selectable options under a reply, sent back as the next message.",
+		settingsHeadSteps: "Next steps",
+		settingRecommended: "Recommended options",
+		settingRecommendedLine:
+			"Show the Recommended pill on options the agent marks recommended and start them picked. Off leaves every " +
+			"option unmarked and nothing picked.",
+		settingRisky: "Mark risky options",
+		settingRiskyLine: "Show a Risky pill on options that could damage files, a build or money. Off hides the mark.",
+		settingsHeadAsk: "Ask",
+		settingAskOther: "Own answers on choice questions",
+		settingAskOtherLine:
+			"Let people answer a question with choices in their own words, under the choices. Off: choice questions are " +
+			"answered from the list only.",
+		settingAskComments: "Comments on questions",
+		settingAskCommentsLine: "Let people add an optional comment to each question.",
+		settingAskRephrase: "Ask to rephrase",
+		settingAskRephraseLine: "Let people ask the agent to put a choice question another way.",
 		// The questions card.
 		askLabel: "Ask",
 		askQuestionsCount: (count: number) => `${count} ${count === 1 ? "question" : "questions"}`,
@@ -60,6 +86,34 @@ export const messages = askNextPlugin.messages({
 	},
 	de: {
 		kindTitle: "Fragen & nächste Schritte",
+		toolsNote:
+			"Fragen & nächste Schritte geben den Agenten zwei Werkzeuge im Gespräch: Fragen oder eine Übergabe in " +
+			"einer Karte und nächste Schritte unter einer Antwort. Ein Ort kann diese Einstellungen für sich überschreiben.",
+		toolsHidden:
+			"Fragen & nächste Schritte ist hier aus: Agenten hier und darunter bekommen keines der beiden Werkzeuge.",
+		settingsHeadTools: "Werkzeuge",
+		askSwitch: "Fragen",
+		askSwitchLine:
+			"Fragen mit Auswahl, eigenen Worten, Kommentaren, Neu formulieren und Übergaben für manuelle Schritte.",
+		stepsSwitch: "Nächste Schritte",
+		stepsSwitchLine: "Wählbare Optionen unter einer Antwort, als nächste Nachricht zurückgesendet.",
+		settingsHeadSteps: "Nächste Schritte",
+		settingRecommended: "Empfohlene Optionen",
+		settingRecommendedLine:
+			"Zeigt die Marke „Empfohlen“ an vom Agenten empfohlenen Optionen und wählt sie vor. Aus lässt jede Option " +
+			"ohne Marke und nichts vorgewählt.",
+		settingRisky: "Riskante Optionen markieren",
+		settingRiskyLine:
+			"Zeigt die Marke „Riskant“ an Optionen, die Dateien, ein Build oder Geld gefährden könnten. Aus verbirgt die Marke.",
+		settingsHeadAsk: "Fragen",
+		settingAskOther: "Eigene Antworten bei Auswahlfragen",
+		settingAskOtherLine:
+			"Lässt Fragen mit Auswahl in eigenen Worten unter der Auswahl beantworten. Aus: Auswahlfragen werden nur aus " +
+			"der Liste beantwortet.",
+		settingAskComments: "Kommentare zu Fragen",
+		settingAskCommentsLine: "Lässt zu jeder Frage einen optionalen Kommentar zu.",
+		settingAskRephrase: "Neu formulieren anbieten",
+		settingAskRephraseLine: "Lässt den Agenten bitten, eine Auswahlfrage anders zu stellen.",
 		askLabel: "Fragen",
 		askQuestionsCount: (count: number) => `${count} ${count === 1 ? "Frage" : "Fragen"}`,
 		askQuestion: (number: number) => `Frage ${number}`,

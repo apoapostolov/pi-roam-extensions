@@ -7,19 +7,32 @@ import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type KeyboardEvent, useState } from "react";
 import styles from "./ask-next.module.css";
-import type { NextStepsAnswer, NextStepsInput } from "./contract.ts";
+import {
+	ASK_NEXT_SETTINGS_DEFAULTS,
+	type AskNextSettings,
+	type NextStepsAnswer,
+	type NextStepsInput,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { answerOf, composeAnswerText, isBlocked, pickIndex, selectionFromText } from "./steps.ts";
 import { OptionRow, SettledAnswer } from "./ui.tsx";
 
-type Props = RequestFormProps<NextStepsInput, NextStepsAnswer>;
+type Props = RequestFormProps<NextStepsInput, NextStepsAnswer> & {
+	/** The cards' settings in effect at the request's place; the defaults when none is given. */
+	readonly settings?: AskNextSettings;
+};
 
-/** The picks and other text a form starts with: the draft's text when it has one, else the recommended options. */
+/**
+ * The picks and other text a form starts with: the draft's text when it has one, else the recommended options while
+ * the settings mark them (and nothing while they don't).
+ */
 export function initialState(
 	input: NextStepsInput,
 	draft: NextStepsAnswer | undefined,
+	recommendedShown = true,
 ): { picked: number[]; other: string } {
 	if (draft !== undefined && draft.text !== "") return selectionFromText(input, draft.text);
+	if (!recommendedShown) return { picked: [], other: "" };
 	const recommended = input.options.flatMap((option, index) => (option.recommended ? [index] : []));
 	return { picked: input.multi ? recommended : recommended.slice(0, 1), other: "" };
 }
@@ -36,9 +49,10 @@ export function NextStepsForm({
 	decline,
 	mine,
 	compact,
+	settings = ASK_NEXT_SETTINGS_DEFAULTS,
 }: Props) {
 	const { t } = useMessages(messages);
-	const [start] = useState(() => initialState(input, draft));
+	const [start] = useState(() => initialState(input, draft, settings.recommended));
 	const [picked, setPicked] = useState<number[]>(start.picked);
 	const [other, setOther] = useState(start.other);
 
@@ -98,38 +112,42 @@ export function NextStepsForm({
 		>
 			<legend className={styles.legend}>{input.title === "" ? t("stepsLabel") : input.title}</legend>
 			<div className={styles.options}>
-				{input.options.map((option, index) => (
-					<OptionRow
-						attrs={{ "data-next-steps-option": String(index) }}
-						ariaLabel={t("stepsOptionLabel", option.label, option.recommended, option.risky)}
-						blocked={isBlocked(input, picked, index)}
-						disabled={!canAnswer || pending}
-						key={option.label}
-						label={option.label}
-						meta={option.subtitle}
-						multiple={input.multi}
-						number={index + 1}
-						onSelect={() => toggle(index)}
-						pills={
-							option.recommended || option.risky ? (
-								<>
-									{option.recommended ? (
-										<Chip.Root density="compact" semantic="positive" variant="soft">
-											<Chip.Label>{t("stepsRecommended")}</Chip.Label>
-										</Chip.Root>
-									) : null}
-									{option.risky ? (
-										<Chip.Root density="compact" semantic="warning" variant="soft">
-											<Chip.Label>{t("stepsRisky")}</Chip.Label>
-										</Chip.Root>
-									) : null}
-								</>
-							) : undefined
-						}
-						selected={picked.includes(index)}
-						tag={option.tag}
-					/>
-				))}
+				{input.options.map((option, index) => {
+					const recommended = settings.recommended && option.recommended;
+					const risky = settings.risky && option.risky;
+					return (
+						<OptionRow
+							attrs={{ "data-next-steps-option": String(index) }}
+							ariaLabel={t("stepsOptionLabel", option.label, recommended, risky)}
+							blocked={isBlocked(input, picked, index)}
+							disabled={!canAnswer || pending}
+							key={option.label}
+							label={option.label}
+							meta={option.subtitle}
+							multiple={input.multi}
+							number={index + 1}
+							onSelect={() => toggle(index)}
+							pills={
+								recommended || risky ? (
+									<>
+										{recommended ? (
+											<Chip.Root density="compact" semantic="positive" variant="soft">
+												<Chip.Label>{t("stepsRecommended")}</Chip.Label>
+											</Chip.Root>
+										) : null}
+										{risky ? (
+											<Chip.Root density="compact" semantic="warning" variant="soft">
+												<Chip.Label>{t("stepsRisky")}</Chip.Label>
+											</Chip.Root>
+										) : null}
+									</>
+								) : undefined
+							}
+							selected={picked.includes(index)}
+							tag={option.tag}
+						/>
+					);
+				})}
 			</div>
 			{canAnswer && input.other ? (
 				<Input

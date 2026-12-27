@@ -1,3 +1,33 @@
+## [0.2.0]
+
+One Settings page for both tools, carrying Hermes Next Steps' card settings and new settings for the ask card.
+
+### Added
+
+- **The tools kind's Settings page** (the merged `Ask & Next Steps` thing; tools kind version 2): the two tool switches
+  (`ask`, `next_steps`, then Agents pick their own tools) and five card settings, each a switch row saving on its own.
+  - Next steps: **Recommended options** (on: the Recommended pill and recommended options start picked; off: nothing
+    marked or picked) and **Mark risky options** (off: a Risky pill on options the agent marks risky).
+  - Ask: **Own answers on choice questions** (on: the Other field under choices; off: choices only, open questions
+    still answered in words), **Comments on questions** (on), **Ask to rephrase** (on).
+- The settings live in a value per thing (`apo.ask-next.settings`), read by `setSetting`/Read and the five state members
+  (`recommended`, `risky`, `askOther`, `askComments`, `askRephrase`); added members keep an existing version 1 thing
+  readable (no accepts needed). The card forms take the settings as a prop (`ASK_NEXT_SETTINGS_DEFAULTS` when none is
+  given); the registered cards read them with `useAskNextSettings` from the thing in effect at the request's place.
+- The old separate plugins' leftover tools things (`apo.ask.tools`, `apo.next-steps.tools`) in Pi are removed once a
+  person who may remove them in Pi opens the new thing, so the two empty Settings pages don't linger.
+
+### Tests
+
+- Server (`test/settings.test.ts`): the seeded thing starts with both switches on and the default settings; Edit's
+  `setSetting` changes one setting and keeps the rest and the switches; a viewer of Pi reads the settings without
+  `setSetting`.
+- Page (`test/settings-page.test.tsx`): the one Settings page draws the switches, the next-steps settings and the ask
+  settings under their headings, and a toggle is saved across a redraw.
+- Forms (`test/ask-form.test.tsx`, `test/steps-form.test.tsx`): settings off hide Other, Comment and Rephrase on choice
+  questions (open questions still take words); recommended off starts nothing picked and hides the pill while risky on
+  shows it.
+
 ## [0.1.0]
 
 The first release: Pi Ask and Next Steps unified into one extension.

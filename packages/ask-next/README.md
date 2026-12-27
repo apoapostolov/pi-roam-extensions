@@ -35,13 +35,32 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   switches (`ask`, `next_steps`), switched per place or hidden like Pi Roam's own tools. One guidance section teaches
   the split — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply — and each
   paragraph shows only while its tool is callable.
+- **One Settings page** for both tools, on that same `Ask & Next Steps` thing: the two tool switches, then settings for
+  the next-steps card and the ask card, each a switch row that saves on its own:
+  - **Recommended options** (on): show the Recommended pill on options the agent marks recommended and start them
+    picked. Off leaves every option unmarked and nothing picked.
+  - **Mark risky options** (off): show a Risky pill on options the agent marks risky (ones that could damage files, a
+    build or money). Off hides the mark.
+  - **Own answers on choice questions** (on): let people answer a question with choices in their own words, under the
+    choices. Off makes choice questions pick-from-the-list only (a question with no choices still takes a written
+    answer).
+  - **Comments on questions** (on): let people add an optional comment to each question.
+  - **Ask to rephrase** (on): let people ask the agent to put a choice question another way.
+  The cards read these from the thing in effect at their place, so an override sets them per place too. (The Hermes
+  classifier, Proceed button, grill interviews, steer mode and written-offer rewrite have no counterpart in Pi Roam and
+  are not settings here.)
+- **Clean start from the old plugins**: the separate `apo.ask.tools` and `apo.next-steps.tools` things left in Pi by
+  the earlier Ask and Next Steps plugins are removed when the new thing is opened by a person who may remove them in
+  Pi, so their empty Settings pages don't linger.
 
 ## Setup
 
 Install the extension (the repository, or `npm:@apoapostolov/pi-roam-ask-next`). Nothing else is needed: the tools
-kind is seeded in Pi with both switches on, and the cards are drawn wherever a session's transcript is.
+kind is seeded in Pi with both switches on and the default settings, and the cards are drawn wherever a session's
+transcript is.
 
-To turn a tool off at a place, hide or override the `Ask & Next Steps` tools thing in its Settings.
+To turn a tool off at a place or change what the cards offer there, hide or override the `Ask & Next Steps` tools
+thing in its Settings (General → Settings → Ask & Next Steps).
 
 ### Prompt templates (optional)
 
@@ -50,8 +69,8 @@ The Pi extension's `/fold` and `/grill` prompt templates can be saved as prompt 
 
 ## What it runs, downloads and connects to
 
-Nothing. It has no network access and runs no programs; its server facet only declares the two request types and the
-tools kind's switches.
+Nothing. It has no network access and runs no programs; its server facet only declares the two request types, the
+tools kind's switches and settings, and the one-time removal of the old plugins' leftover tools things in Pi.
 
 ## Develop
 

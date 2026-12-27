@@ -1,14 +1,38 @@
-// The plugin on the page: the questions/handoff card and the next-steps card, its texts, and both tools' lines in
-// the transcript.
+// The plugin on the page: the tools kind's Settings page (its switches and the cards' settings), the questions/
+// handoff card and the next-steps card, its texts, and both tools' lines in the transcript.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { ForumIcon, requestForm, StepsIcon } from "@earendil-works/pi-roam/v1/web";
+import { ForumIcon, type RequestFormProps, requestForm, StepsIcon } from "@earendil-works/pi-roam/v1/web";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { AskForm } from "./ask-form.tsx";
-import { AskRequest, NextStepsRequest } from "./contract.ts";
+import {
+	ASK_NEXT_SWITCHES,
+	type AskAnswer,
+	type AskInput,
+	AskNextToolsKind,
+	AskRequest,
+	type NextStepsAnswer,
+	type NextStepsInput,
+	NextStepsRequest,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
+import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
+import { useAskNextSettings } from "./use-settings.ts";
+
+/** The ask card in a conversation: the settings in effect at the request's place handed to the form as drawn. */
+function AskFormWithSettings(props: RequestFormProps<AskInput, AskAnswer>) {
+	const settings = useAskNextSettings(props.workspace);
+	return settings === undefined ? null : <AskForm {...props} settings={settings} />;
+}
+
+/** The next-steps card in a conversation: the settings in effect at the request's place handed to the form as drawn. */
+function NextStepsFormWithSettings(props: RequestFormProps<NextStepsInput, NextStepsAnswer>) {
+	const settings = useAskNextSettings(props.workspace);
+	return settings === undefined ? null : <NextStepsForm {...props} settings={settings} />;
+}
 
 /** The ask tool's words in a run: how many questions, or a handoff. */
 function askLabel(running: boolean, call: CardCall): Label {
@@ -26,13 +50,30 @@ function askLabel(running: boolean, call: CardCall): Label {
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	// The tools kind's one Settings page: the two tool switches, then the next-steps and ask card settings.
+	switchesPage(self, AskNextToolsKind, {
+		title: messages.message("kindTitle"),
+		icon: ForumIcon,
+		switches: ASK_NEXT_SWITCHES,
+		note: messages.message("toolsNote"),
+		hiddenLine: messages.message("toolsHidden"),
+		labels: {
+			ask: {
+				heading: messages.message("settingsHeadTools"),
+				label: messages.message("askSwitch"),
+				line: messages.message("askSwitchLine"),
+			},
+			next_steps: { label: messages.message("stepsSwitch"), line: messages.message("stepsSwitchLine") },
+		},
+		more: AskNextToolsSettings,
+	});
 	// The agents' ask: its questions or handoff drawn in the conversation's card.
-	requestForm(self, AskRequest, AskForm, {
+	requestForm(self, AskRequest, AskFormWithSettings, {
 		title: messages.message("askLabel"),
 		icon: ForumIcon,
 	});
 	// The agents' next steps: its options and other row drawn in the conversation's card.
-	requestForm(self, NextStepsRequest, NextStepsForm, {
+	requestForm(self, NextStepsRequest, NextStepsFormWithSettings, {
 		title: messages.message("stepsLabel"),
 		icon: StepsIcon,
 	});

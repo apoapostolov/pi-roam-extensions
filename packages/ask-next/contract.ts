@@ -2,7 +2,18 @@
 // agents raise: questions with choices, free text, comments and handoffs (`apo.ask-next.prompts`), and next-step
 // options offered under a reply (`apo.ask-next.options`). Data only: every facet imports it.
 
-import { arr, bool, type IdOf, int, obj, participant, type Static, str } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	type IdOf,
+	int,
+	method,
+	obj,
+	oneOf,
+	participant,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
@@ -13,10 +24,59 @@ export { messages } from "./messages.ts";
 /** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
 export const ASK_NEXT_SWITCHES = ["ask", "next_steps"] as const;
 
-/** The tools: one switch per tool; Use gives the agents those switched on. Seeded in Pi. */
-export const AskNextToolsKind = askNextPlugin.thing("tools", toolSwitches(ASK_NEXT_SWITCHES, "Ask & Next Steps"));
+/** The tools kind's first version: only the two switches. */
+export const AskNextToolsKindV1 = askNextPlugin.thing("tools", toolSwitches(ASK_NEXT_SWITCHES, "Ask & Next Steps"));
 
-/** An ask & next steps tools thing's id. */
+/** The cards' settings, by their names: both cards read them from the thing in effect at their place. */
+export const ASK_NEXT_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
+export type AskNextSettingName = (typeof ASK_NEXT_SETTING_NAMES)[number];
+
+/** The cards' settings of an ask & next steps thing. */
+export const AskNextSettings = obj({
+	recommended: bool(),
+	risky: bool(),
+	askOther: bool(),
+	askComments: bool(),
+	askRephrase: bool(),
+});
+export type AskNextSettings = Static<typeof AskNextSettings>;
+
+/** Until changed: recommended options marked and picked, risky not marked; ask takes own words, comments and rephrase. */
+export const ASK_NEXT_SETTINGS_DEFAULTS: AskNextSettings = {
+	recommended: true,
+	risky: false,
+	askOther: true,
+	askComments: true,
+	askRephrase: true,
+};
+
+/** What a card reads for the settings: the settings, by their names. */
+export const ASK_NEXT_SETTINGS_READ = ASK_NEXT_SETTING_NAMES;
+
+/**
+ * Version 2: the tools kind also keeps the cards' settings — `recommended` and `risky` for the next-steps card, and
+ * `askOther`, `askComments` and `askRephrase` for the ask card — set by `setSetting` (Edit gives it; Read gives the
+ * values to the cards). Added members leave a version 1 thing readable.
+ */
+export const AskNextToolsKind = AskNextToolsKindV1.evolve((e) =>
+	e
+		.addMembers({
+			state: {
+				recommended: bool(),
+				risky: bool(),
+				askOther: bool(),
+				askComments: bool(),
+				askRephrase: bool(),
+			},
+			methods: {
+				setSetting: method(obj({ name: oneOf(...ASK_NEXT_SETTING_NAMES), on: bool() }), AskNextSettings),
+			},
+		})
+		.changeTick("read", { gives: ["disabled", ...ASK_NEXT_SETTING_NAMES] })
+		.changeTick("edit", { gives: ["read", "switchTool", "setSetting"] }),
+);
+
+/** The tools: one switch per tool, plus the cards' settings; Use gives the agents the tools switched on. Seeded in Pi. */
 export type AskNextToolsId = IdOf<typeof AskNextToolsKind>;
 export const AskNextToolsId = str<AskNextToolsId>();
 

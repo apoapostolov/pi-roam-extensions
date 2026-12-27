@@ -7,9 +7,10 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { AskForm } from "../ask-form.tsx";
-import type { AskAnswer, AskInput } from "../contract.ts";
+import type { AskAnswer, AskInput, AskNextSettings } from "../contract.ts";
+import { ASK_NEXT_SETTINGS_DEFAULTS } from "../contract.ts";
 
-type Props = RequestFormProps<AskInput, AskAnswer>;
+type Props = RequestFormProps<AskInput, AskAnswer> & { readonly settings?: AskNextSettings };
 
 const PROMPT = (title: string, extra: Partial<AskInput["prompts"][number]> = {}): AskInput["prompts"][number] => ({
 	title,
@@ -176,4 +177,28 @@ it("moves between question tabs with the arrow keys", async () => {
 	await waitFor(() => assert.equal(tabSelected("1"), true));
 	await page.user.keyboard("{ArrowRight}");
 	await waitFor(() => assert.equal(tabSelected("review"), true));
+});
+
+it("hides other, comment and rephrase where the settings turn them off, keeping an open question answerable", async () => {
+	const page = await componentPage({ as: "editor" });
+	const sent: AskAnswer[] = [];
+	const input = makeInput([PROMPT("Deploy?", { choices: CHOICES("Now", "Later") }), PROMPT("Anything else?")]);
+	const settings: AskNextSettings = {
+		...ASK_NEXT_SETTINGS_DEFAULTS,
+		askOther: false,
+		askComments: false,
+		askRephrase: false,
+	};
+	page.render(<AskForm {...makeProps(input, { settings, answer: async (value) => void sent.push(value) })} />);
+	await waitFor(() => assert.equal(el("[data-ask-choice=Now]") !== null, true));
+	assert.equal(document.querySelector("[data-ask-other]"), null, "no own words for a choice question");
+	assert.equal(document.querySelector("[data-ask-comment]"), null, "no comment");
+	assert.equal(document.querySelector("[data-ask-rephrase]"), null, "no rephrase");
+	await page.user.click(el('[data-ask-choice="Now"]'));
+	await page.user.click(el('[data-ask-tab="1"]'));
+	await waitFor(() => assert.equal(tabSelected("1"), true));
+	await page.user.type(el("[data-ask-other]"), "Nothing else");
+	await page.user.click(el("[data-ask-submit]"));
+	await waitFor(() => assert.equal(sent.length, 1));
+	assert.deepEqual(sent[0], { text: "Deploy?: Now\nAnything else?: Nothing else" });
 });

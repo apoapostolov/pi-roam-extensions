@@ -7,10 +7,11 @@ import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import type { NextStepsAnswer, NextStepsInput } from "../contract.ts";
+import type { AskNextSettings, NextStepsAnswer, NextStepsInput } from "../contract.ts";
+import { ASK_NEXT_SETTINGS_DEFAULTS } from "../contract.ts";
 import { NextStepsForm } from "../steps-form.tsx";
 
-type Props = RequestFormProps<NextStepsInput, NextStepsAnswer>;
+type Props = RequestFormProps<NextStepsInput, NextStepsAnswer> & { readonly settings?: AskNextSettings };
 
 const OPTION = (label: string, extra: Partial<NextStepsInput["options"][number]> = {}) => ({
 	label,
@@ -151,4 +152,22 @@ it("shows the person's answer once the request settled and draws no controls", a
 	assert.equal(document.querySelector("[data-next-steps-settled]")?.textContent?.includes("- A\n- B"), true);
 	assert.equal(document.querySelector("[data-next-steps-option]"), null);
 	assert.equal(document.querySelector("[data-next-steps-send]"), null);
+});
+
+it("hides the recommended marks and shows the risky ones when the settings say so", async () => {
+	const page = await componentPage({ as: "editor" });
+	const input = makeInput([
+		OPTION("Push the branch", { recommended: true }),
+		OPTION("Force-push main", { risky: true }),
+	]);
+	page.render(
+		<NextStepsForm
+			{...makeProps(input, { settings: { ...ASK_NEXT_SETTINGS_DEFAULTS, recommended: false, risky: true } })}
+		/>,
+	);
+	await waitFor(() => assert.equal(option(0) !== null, true));
+	assert.equal(pressed(0), false, "recommended options start unpicked while their marks are off");
+	assert.equal(option(0).textContent?.includes("Recommended"), false);
+	assert.equal(option(1).textContent?.includes("Risky"), true);
+	assert.equal(option(1).getAttribute("aria-label")?.includes("(risky)"), true);
 });

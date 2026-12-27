@@ -17,11 +17,15 @@ import {
 	type PromptState,
 	statesFromDraft,
 } from "./ask-rules.ts";
-import type { AskAnswer, AskInput, AskPrompt } from "./contract.ts";
+import type { AskAnswer, AskInput, AskNextSettings, AskPrompt } from "./contract.ts";
+import { ASK_NEXT_SETTINGS_DEFAULTS } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { OptionRow, SettledAnswer } from "./ui.tsx";
 
-type Props = RequestFormProps<AskInput, AskAnswer>;
+type Props = RequestFormProps<AskInput, AskAnswer> & {
+	/** The cards' settings in effect at the request's place; the defaults when none is given. */
+	readonly settings?: AskNextSettings;
+};
 
 /** The ask card: questions and handoffs. */
 export function AskForm(props: Props) {
@@ -31,7 +35,19 @@ export function AskForm(props: Props) {
 /** A tab's value: a question's index as text, or the review tab. */
 const REVIEW = "review";
 
-function QuestionsPanel({ input, draft, setDraft, status, canAnswer, pending, failed, answer, decline, mine }: Props) {
+function QuestionsPanel({
+	input,
+	draft,
+	setDraft,
+	status,
+	canAnswer,
+	pending,
+	failed,
+	answer,
+	decline,
+	mine,
+	settings = ASK_NEXT_SETTINGS_DEFAULTS,
+}: Props) {
 	const { t } = useMessages(messages);
 	const prompts = input.prompts;
 	const [states, setStates] = useState<PromptState[]>(() => statesFromDraft(prompts, draft));
@@ -184,17 +200,19 @@ function QuestionsPanel({ input, draft, setDraft, status, canAnswer, pending, fa
 								))}
 							</fieldset>
 						) : null}
-						<TextArea
-							aria-label={t("askOtherLabel", current.title)}
-							className={styles.field}
-							data-ask-other=""
-							disabled={!canAnswer}
-							onValueChange={(text) => changeOther(tab, current, text)}
-							placeholder={t("askYourOwn")}
-							rows={current.choices.length === 0 ? 3 : 1}
-							value={state.other}
-						/>
-						{current.choices.length > 0 ? (
+						{current.choices.length === 0 || settings.askOther ? (
+							<TextArea
+								aria-label={t("askOtherLabel", current.title)}
+								className={styles.field}
+								data-ask-other=""
+								disabled={!canAnswer}
+								onValueChange={(text) => changeOther(tab, current, text)}
+								placeholder={t("askYourOwn")}
+								rows={current.choices.length === 0 ? 3 : 1}
+								value={state.other}
+							/>
+						) : null}
+						{current.choices.length > 0 && settings.askRephrase ? (
 							<div className={styles.rephraseRow}>
 								<Chip.Root
 									aria-pressed={state.rephrase}
@@ -209,15 +227,17 @@ function QuestionsPanel({ input, draft, setDraft, status, canAnswer, pending, fa
 								<span className={styles.rephraseHint}>{t("askRephraseHint")}</span>
 							</div>
 						) : null}
-						<Input
-							aria-label={t("askCommentLabel", current.title)}
-							className={styles.field}
-							data-ask-comment=""
-							disabled={!canAnswer}
-							onChange={(event) => changeComment(tab, event.target.value)}
-							placeholder={t("askComment")}
-							value={state.comment}
-						/>
+						{settings.askComments ? (
+							<Input
+								aria-label={t("askCommentLabel", current.title)}
+								className={styles.field}
+								data-ask-comment=""
+								disabled={!canAnswer}
+								onChange={(event) => changeComment(tab, event.target.value)}
+								placeholder={t("askComment")}
+								value={state.comment}
+							/>
+						) : null}
 					</Tabs.Panel>
 				) : null}
 			</Tabs.Root>
