@@ -1,0 +1,226 @@
+/* The todo pill in the title bar above the chat, and the panel it expands into on hover. Fine type: prose serif
+ * subjects, tiny letter-spaced caps for the heading and statuses. Elanor's tokens only. */
+
+.pill {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	max-inline-size: 22rem;
+	min-inline-size: 0;
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+	transition: var(--semantic-transition-feedback);
+}
+
+.pill:hover,
+.pill[data-open] {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.pill:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.pill > svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.pillCount {
+	flex: none;
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	font-variant-numeric: tabular-nums;
+}
+
+.pillNow {
+	min-inline-size: 0;
+	overflow: hidden;
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-secondary-font-size);
+	font-style: italic;
+	font-weight: var(--semantic-font-weight-ui-regular);
+	color: var(--semantic-color-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The panel the pill expands into: fixed at the pill's top and start, scaled from the pill's rectangle when closed to
+ * its own full size when open (the scale comes from `todo-pill.tsx`'s own measurement). */
+.panel {
+	position: fixed;
+	inset-block-start: var(--todo-top, 0px);
+	inset-inline-start: var(--todo-left, 0px);
+	z-index: 60;
+	box-sizing: border-box;
+	inline-size: min(22rem, calc(100vw - 1rem));
+	max-block-size: min(26rem, calc(100vh - 4rem));
+	overflow-y: auto;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium)
+		var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	box-shadow: var(--semantic-shadow-popup);
+	color: var(--semantic-color-text-primary);
+	transform-origin: top left;
+	transform: scale(var(--todo-sx, 1), var(--todo-sy, 1));
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	transition:
+		transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1),
+		opacity 120ms ease,
+		visibility 0s linear 200ms;
+}
+
+.panel[data-open] {
+	transform: scale(1, 1);
+	opacity: 1;
+	visibility: visible;
+	pointer-events: auto;
+	transition:
+		transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1),
+		opacity 140ms ease,
+		visibility 0s linear 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.panel,
+	.panel[data-open] {
+		transition: none;
+	}
+}
+
+.tasks {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.heading {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.empty {
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-secondary-font-size);
+	font-style: italic;
+	color: var(--semantic-color-text-secondary);
+}
+
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.task {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.glyph {
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-xxx-small);
+	block-size: var(--semantic-dimension-size-xxx-small);
+	margin-block-start: calc(var(--semantic-dimension-space-gap-x-small) - 1px);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-on-secondary-fill-positive);
+}
+
+.glyph[data-status="in_progress"] {
+	border-color: var(--semantic-color-icon-information);
+	background: radial-gradient(circle, var(--semantic-color-icon-information) 0 38%, transparent 42%);
+}
+
+.glyph[data-status="completed"] {
+	border-color: var(--semantic-color-icon-positive);
+	background: var(--semantic-color-background-fill-primary-positive);
+}
+
+.glyph > svg {
+	inline-size: var(--semantic-dimension-size-xxx-small);
+	block-size: var(--semantic-dimension-size-xxx-small);
+}
+
+.taskBody {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.subject {
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-secondary-font-size);
+	font-weight: var(--semantic-font-weight-ui-regular);
+	line-height: var(--semantic-typography-ui-secondary-line-height);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.subject[data-done] {
+	color: var(--semantic-color-text-secondary);
+	text-decoration: line-through;
+}
+
+.active {
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-tertiary-font-size);
+	font-style: italic;
+	color: var(--semantic-color-text-link);
+	overflow-wrap: anywhere;
+}
+
+.meta {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+
+.status {
+	flex: none;
+	margin-inline-start: auto;
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: 0.06em;
+	color: var(--semantic-color-text-secondary);
+	text-align: end;
+	text-transform: uppercase;
+}
+
+.status[data-status="in_progress"] {
+	color: var(--semantic-color-text-link);
+}
+
+.status[data-status="completed"] {
+	color: var(--semantic-color-text-positive);
+}

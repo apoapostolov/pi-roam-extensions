@@ -33,7 +33,11 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 
 | Extension | What you get | Install |
 | --- | --- | --- |
+| [Ask & Next Steps](packages/ask-next/README.md) | Questions with choices, your own words, comments and handoffs; and clickable next steps under a reply, sent as the next message. | `pi-roam plugin install npm:@apoapostolov/pi-roam-ask-next` |
+| [GenUI](packages/genui/README.md) | Visual, interactive blocks under the reply: charts, tables, checklists, forms and a calculator whose responses come back as the next message. | `pi-roam plugin install npm:@apoapostolov/pi-roam-genui` |
+| [Idle Compact](packages/idle-compact/README.md) | Compacts an idle session before its prompt cache expires, summarizing through the cached conversation prefix at cache-read rates. | `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` |
 | [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
+| [Todo](packages/todo/README.md) | The agent's todo list for a session: tasks with statuses and dependencies, in a pill above the chat that expands into a panel on hover. | `pi-roam plugin install npm:@apoapostolov/pi-roam-todo` |
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
