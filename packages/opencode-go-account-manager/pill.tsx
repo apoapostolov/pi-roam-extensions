@@ -163,7 +163,7 @@ function Pill({
 			className={styles.pill}
 			data-quota-pill=""
 			data-quota-state={severity}
-			data-quota-key={key?.id ?? ""}
+			data-quota-active-key={key?.id ?? ""}
 			aria-label={aria}
 			onClick={toggleSettings}
 		>

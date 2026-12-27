@@ -69,19 +69,31 @@
 	white-space: nowrap;
 }
 
-/* The dim pencil (and the check mark while renaming): quiet until pointed at or focused. */
+/* The dim pencil (and the check mark while renaming): out of sight until the key's row is hovered or something in it
+ * is focused, so the edit glyph does not stare at the user; shown quietly where no pointer hovers (touch). */
 .pencil {
-	opacity: 0.55;
+	opacity: 0;
 	color: var(--semantic-color-icon-secondary);
 	transition:
 		opacity var(--semantic-transition-feedback),
 		color var(--semantic-transition-feedback);
 }
 
-.pencil:hover,
+[data-quota-key]:hover .pencil,
+[data-quota-key]:focus-within .pencil,
 .pencil:focus-visible {
 	opacity: 1;
+}
+
+.pencil:hover,
+.pencil:focus-visible {
 	color: var(--semantic-color-icon-primary);
+}
+
+@media (hover: none) {
+	.pencil {
+		opacity: 0.55;
+	}
 }
 
 /* The borderless name field: the label's own type, the caret the only mark; a halo only for the keyboard. */
