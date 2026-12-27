@@ -95,7 +95,7 @@ Edit it in the same commit as every tagged release in this repo:
 - If it already has an entry, replace that entry with the new version. Never leave the old version beside the new one.
 - After that, drop every entry whose release is older than 7 days. Age comes from the release tag's date (`git for-each-ref --format='%(creatordate:unix)' refs/tags/<extension>-v<version>`, read in UTC). An extension tagged more than once inside the window keeps only its newest entry.
 
-Each entry opens `**<Extension Title> <version>**` (the title's words are the folder name's words), says what the release adds for someone who already has it installed, and ends with the install or update line it needs, including the Apply or restart. Name a version that exists as a tag. Keep the closing sentence of the section even when no entry survives the 7-day cut.
+Each entry opens `**<Extension Title> <version>**` (the title's words are the folder name's words) and says what the release adds for someone who already has it installed. Do not repeat install or update instructions in an entry; those live in the extension's own README. Name a version that exists as a tag. Keep the closing sentence of the section even when no entry survives the 7-day cut.
 
 Run `python3 scripts/check_whats_new.py` before tagging. It fails on a duplicate extension, an entry with no tag, or an entry older than 7 days. The `what's new` workflow runs the same check on every push and pull request, and `python3 -m unittest discover -s scripts/tests -t scripts -v` runs the checked-in cases. A release that stacks a second entry for one extension, leaves a stale version in place, or keeps an entry past its 7th day is a release defect, not a copy edit.
 
