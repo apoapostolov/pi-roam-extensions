@@ -139,6 +139,22 @@ it("marks a task important with its glyph button and leaves completed rows witho
 		getComputedStyle(buttons[1]!).color,
 		"the important mark's glyph is coloured, the quiet one is not",
 	);
+	// The steer buttons share one column, standing before the state; the states share one column too.
+	const boxes = buttons.map((button) => button.getBoundingClientRect());
+	assert.ok(Math.abs(boxes[0]!.left - boxes[1]!.left) <= 1, "the steer buttons align in their column");
+	const stateLeft = (id: number) =>
+		document.querySelector(`[data-todo-item="${id}"] [data-todo-status]`)?.getBoundingClientRect().left;
+	for (const id of [2, 3]) {
+		const row = document.querySelector(`[data-todo-item="${id}"]`);
+		const button = row?.querySelector("[data-todo-important]")?.getBoundingClientRect();
+		const state = row?.querySelector("[data-todo-status]")?.getBoundingClientRect();
+		assert.ok(button !== undefined && state !== undefined, `row ${id} has its steer button and state`);
+		assert.ok(button.right <= state.left, "the steer button stands before the state");
+	}
+	assert.ok(
+		Math.abs((stateLeft(1) ?? 0) - (stateLeft(2) ?? 0)) <= 1,
+		"the states line up whether or not a row draws a steer button",
+	);
 	await page.user.click(buttons[0] ?? document.body);
 	await page.user.click(buttons[1] ?? document.body);
 	assert.deepEqual(picked, [2, 3]);

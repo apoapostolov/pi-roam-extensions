@@ -67,7 +67,7 @@ export function TodoTasks({
 	}, [sync]);
 
 	return (
-		<div className={styles.tasks} data-todo-tasks="">
+		<div className={styles.tasks} data-todo-tasks="" data-todo-actions={onImportant === undefined ? undefined : ""}>
 			<h2 id={headingId} className={styles.heading} data-todo-heading="">
 				{t("heading", done, shown.length)}
 			</h2>
@@ -122,22 +122,26 @@ export function TodoTasks({
 										</span>
 									) : null}
 								</span>
-								<span className={styles.status} data-status={task.status}>
+								{onImportant === undefined ? null : (
+									<span className={styles.steerCell}>
+										{task.status === "completed" ? null : (
+											<IconButton
+												aria-label={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
+												aria-pressed={task.important}
+												className={styles.steer}
+												data-todo-important={task.important ? "true" : "false"}
+												density="compact"
+												hierarchy="tertiary"
+												onClick={() => onImportant(task)}
+											>
+												<BoltIcon />
+											</IconButton>
+										)}
+									</span>
+								)}
+								<span className={styles.status} data-status={task.status} data-todo-status="">
 									{status(task.status)}
 								</span>
-								{onImportant !== undefined && task.status !== "completed" ? (
-									<IconButton
-										aria-label={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
-										aria-pressed={task.important}
-										className={styles.priority}
-										data-todo-important={task.important ? "true" : "false"}
-										density="compact"
-										hierarchy="tertiary"
-										onClick={() => onImportant(task)}
-									>
-										<BoltIcon />
-									</IconButton>
-								) : null}
 							</li>
 						);
 					})}

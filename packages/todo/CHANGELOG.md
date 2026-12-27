@@ -16,7 +16,7 @@ The first release.
   or under the subject only when the subject is long enough for half the line; ellipsis keeps every piece on one
   line. Colour lives on the circle status glyph (empty pending, ring in progress, checked completed) alone, and
   completed text is dim, not struck through. Task ids sit beside the subjects whenever anything is blocked. A bolt
-  button marks a task important (toggling the mark) and sends the session's agent a priority message to finish it
+  button in its own column before each task's state (aligned down the list) marks a task important (toggling the mark) and sends the session's agent a priority message to finish it
   as quickly as possible before the order it chose. The panel opens above the pill at the composer's width and grows
   upward from the pill's measured rectangle from its bottom centre; a click pins it, focus opens it, Escape or a
   press outside closes it (focus stays on the pill); it stays inside the viewport; reduced motion skips the

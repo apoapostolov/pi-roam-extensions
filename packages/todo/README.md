@@ -31,7 +31,8 @@ dependencies, in a pill centered above the composer that expands into a panel ab
   focus stays on the pill): `Todos (done/total)` as its heading and every task on one line — the subject and its
   sublines (active label, `Blocked by`, `For`) in the smaller, firmer UI sans (no serif, no italics), small
   letter-spaced caps for the heading, statuses and ids — with the circle status glyph (empty circle pending, ring in
-  progress, checked completed), the status word and the important button. Colour lives on the circle glyph alone
+  progress, checked completed), the important button in its own column before the status word (aligned down the
+  list, with the states aligned beside it), and the status word. Colour lives on the circle glyph alone
   (neutral, link hue, positive), never the whole row; completed text is dim, not struck through. Ellipsis keeps each
   piece on one line: the sublines follow the subject after a middle dot, and only a subject long enough for half the
   line puts them under it. Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so

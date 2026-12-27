@@ -147,17 +147,32 @@
 	list-style: none;
 }
 
-/* One line per task: the glyph, the line (id, subject, sublines), the status and the important button; the line
- * keeps each piece to one line with ellipsis. */
+/* One line per task: the glyph, the line (id, subject, sublines), the steer button's column and the state; fixed
+ * columns keep the steer buttons and the states aligned down the list. */
 .task {
-	display: flex;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) calc(var(--semantic-dimension-size-large) * 2);
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	column-gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-small);
+}
+
+.tasks[data-todo-actions] .task {
+	grid-template-columns:
+		auto minmax(0, 1fr) var(--semantic-dimension-size-small)
+		calc(var(--semantic-dimension-size-large) * 2);
 }
 
 .task[data-todo-stack] {
-	align-items: flex-start;
+	align-items: start;
+}
+
+.steerCell {
+	display: grid;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
 }
 
 .glyph {
@@ -262,29 +277,29 @@
 }
 
 .status {
-	flex: none;
 	font: var(--semantic-typography-ui-tertiary);
 	font-weight: var(--semantic-font-weight-ui-selected);
 	letter-spacing: 0.06em;
 	color: var(--semantic-color-text-secondary);
 	text-align: end;
 	text-transform: uppercase;
+	white-space: nowrap;
 }
 
 .task[data-todo-stack] .status {
 	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 }
 
-/* The important mark button: a quiet glyph at rest, the warning colour when marked; a colour on the icon only. */
-.task .priority {
+/* The steer button: a quiet glyph at rest, the warning colour when the task is marked important. */
+.task .steer {
 	flex: none;
 	color: var(--semantic-color-icon-secondary);
 }
 
-.task .priority:hover:not([aria-pressed="true"]) {
+.task .steer:hover:not([aria-pressed="true"]) {
 	color: var(--semantic-color-icon-primary);
 }
 
-.task .priority[aria-pressed="true"] {
+.task .steer[aria-pressed="true"] {
 	color: var(--semantic-color-icon-warning);
 }
