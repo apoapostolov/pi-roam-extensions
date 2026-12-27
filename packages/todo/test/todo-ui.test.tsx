@@ -1,12 +1,13 @@
 // The todo list's look in a page: the panel's heading, rows, statuses, active label, dependency and owner (tombstones
-// hidden, empty state), and the pill's hover: the pill expands into the panel, a click pins it, a press outside or
-// Escape closes it, and the panel fits a phone's dark viewport.
+// hidden, empty state), and the pill over the composer: centered above it, hover expands the panel above the pill at
+// the composer's width, a click pins it, a press outside or Escape closes it, and it fits a phone's dark viewport.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
+import type { ReactNode } from "react";
 import type { TodoItem } from "../contract.ts";
 import { TodoPillView } from "../todo-pill.tsx";
 import { TodoTasks } from "../todo-tasks.tsx";
@@ -34,6 +35,31 @@ const tasks = [
 	TASK(4, "Dropped", { status: "deleted" }),
 ] as const;
 
+/** A stand-in composer at the bottom of the viewport: the pill and panel measure its box like the real one. */
+function Frame({ children }: { readonly children?: ReactNode }) {
+	return (
+		<div data-composer="" style={{ position: "fixed", insetInline: 16, insetBlockEnd: 16, blockSize: 140 }}>
+			<div
+				data-composer-field=""
+				style={{ position: "absolute", insetInline: 0, insetBlockEnd: 0, blockSize: 84 }}
+			/>
+			{children}
+		</div>
+	);
+}
+
+/** A non-focusable control outside the frame: a press on it is outside the pill and the panel. */
+function Outside() {
+	return (
+		<div
+			data-outside=""
+			style={{ position: "fixed", insetBlockStart: 0, insetInlineStart: 0, inlineSize: 80, blockSize: 80 }}
+		>
+			outside
+		</div>
+	);
+}
+
 it("lists the tasks with their statuses, ids, active label, dependency and owner, hiding tombstones", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(<TodoTasks tasks={tasks} />);
@@ -60,6 +86,18 @@ it("lists the tasks with their statuses, ids, active label, dependency and owner
 	assert.equal(writing?.textContent?.includes("In progress"), true);
 	assert.equal(document.querySelector('[data-todo-item="3"] [data-done]')?.textContent, "Ship it");
 	assert.equal(document.querySelector('[data-todo-item="3"]')?.textContent?.includes("Completed"), true);
+
+	// No italics: the subject and the active label are upright UI sans, smaller and firmer.
+	const subject = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-subject]');
+	const active = document.querySelector<HTMLElement>('[data-todo-item="2"] [data-todo-active]');
+	assert.ok(subject !== null && active !== null);
+	const subjectStyle = getComputedStyle(subject);
+	const activeStyle = getComputedStyle(active);
+	assert.equal(subjectStyle.fontStyle, "normal");
+	assert.equal(activeStyle.fontStyle, "normal");
+	assert.ok(Number(subjectStyle.fontWeight) >= 500, `subject weight ${subjectStyle.fontWeight}`);
+	assert.ok(Number(activeStyle.fontWeight) >= 500, `active weight ${activeStyle.fontWeight}`);
+	assert.ok(parseFloat(subjectStyle.fontSize) <= 13, `subject size ${subjectStyle.fontSize}`);
 });
 
 it("leaves task ids out when nothing waits on anything", async () => {
@@ -79,19 +117,15 @@ it("shows the heading and the empty message when there is nothing to list", asyn
 	assert.equal(document.querySelector("[data-todo-item]"), null);
 });
 
-it("expands the pill into the task panel on hover, pins it on click and closes it when the pointer leaves", async () => {
+it("hangs the pill centered over the composer and expands the panel above it at the composer's width", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(
-		<div>
-			<TodoPillView tasks={tasks} />
-			<button
-				type="button"
-				data-outside=""
-				style={{ position: "fixed", insetInlineEnd: 0, insetBlockEnd: 0, inlineSize: 80, blockSize: 80 }}
-			>
-				outside
-			</button>
-		</div>,
+		<>
+			<Frame>
+				<TodoPillView tasks={tasks} />
+			</Frame>
+			<Outside />
+		</>,
 	);
 	await waitFor(() => assert.ok(document.querySelector("button[data-todo-pill]") !== null));
 	const pill = document.querySelector<HTMLButtonElement>("button[data-todo-pill]");
@@ -105,41 +139,63 @@ it("expands the pill into the task panel on hover, pins it on click and closes i
 	assert.match(pill.getAttribute("aria-label") ?? "", /Todos: 1 of 3 done, now writing the parser/);
 	assert.equal(panel()?.getAttribute("aria-labelledby"), document.querySelector("[data-todo-heading]")?.id);
 
-	// Hovering the pill expands it into the panel with the tasks, and moving onto the panel keeps it open.
+	// The pill is centered over the composer, a small gap above its top, upright and firm.
+	const composer = document.querySelector<HTMLElement>("[data-composer]");
+	assert.ok(composer !== null);
+	const c = composer.getBoundingClientRect();
+	const p = pill.getBoundingClientRect();
+	assert.ok(Math.abs(p.left + p.width / 2 - (c.left + c.width / 2)) <= 1, "the pill is centered over the composer");
+	assert.ok(Math.abs(c.top - p.bottom - 6) <= 1, "the pill sits 6 px above the composer");
+	const now = document.querySelector<HTMLElement>("[data-todo-now]");
+	assert.ok(now !== null);
+	const nowStyle = getComputedStyle(now);
+	assert.equal(nowStyle.fontStyle, "normal", "the active label is upright");
+	assert.ok(Number(nowStyle.fontWeight) >= 500, `the active label's weight ${nowStyle.fontWeight}`);
+
+	// Hovering the pill expands it into the panel above the pill, as wide as the composer, with the tasks.
 	await page.user.hover(pill);
 	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), true));
 	assert.equal(pill.getAttribute("aria-expanded"), "true");
-	assert.equal(panel()?.textContent?.includes("Write the parser"), true);
-	assert.equal(panel()?.textContent?.includes("Ship it"), true);
-	await page.user.hover(panel() ?? document.body);
-	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), true));
+	const panelEl = panel();
+	assert.ok(panelEl !== null);
+	const style = getComputedStyle(panelEl);
+	const panelWidth = parseFloat(style.width);
+	const panelLeft = parseFloat(style.left);
+	const panelBottomY = window.innerHeight - parseFloat(style.bottom);
+	assert.ok(Math.abs(panelWidth - c.width) <= 1, `the panel is the composer's width (${panelWidth} vs ${c.width})`);
+	assert.ok(Math.abs(panelLeft - c.left) <= 1, "the panel starts where the composer starts");
+	assert.ok(Math.abs(panelBottomY - (p.top - 6)) <= 1, "the panel sits above the pill");
+	assert.equal(panelEl.textContent?.includes("Write the parser"), true);
+	assert.equal(panelEl.textContent?.includes("Ship it"), true);
 
-	// Moving the pointer off closes it.
+	// Moving onto the panel keeps it open; moving off closes it.
+	await page.user.hover(panelEl);
+	await waitFor(() => assert.equal(panelEl.hasAttribute("data-open"), true));
 	await page.user.hover(document.querySelector("[data-outside]") ?? document.body);
-	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), false));
+	await waitFor(() => assert.equal(panelEl.hasAttribute("data-open"), false));
 
 	// A click pins it open; Escape closes it.
 	await page.user.click(pill);
-	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), true));
+	await waitFor(() => assert.equal(panelEl.hasAttribute("data-open"), true));
 	await page.user.keyboard("{Escape}");
-	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), false));
+	await waitFor(() => assert.equal(panelEl.hasAttribute("data-open"), false));
 
 	// A press outside a pinned panel closes it too.
 	await page.user.click(pill);
-	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), true));
+	await waitFor(() => assert.equal(panelEl.hasAttribute("data-open"), true));
 	await page.user.click(document.querySelector("[data-outside]") ?? document.body);
-	await waitFor(() => assert.equal(panel()?.hasAttribute("data-open"), false));
+	await waitFor(() => assert.equal(panelEl.hasAttribute("data-open"), false));
 });
 
 it("opens on keyboard focus and keeps the focus on the pill when Escape closes it", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(
-		<div>
-			<TodoPillView tasks={tasks} />
-			<button type="button" data-outside="">
-				outside
-			</button>
-		</div>,
+		<>
+			<Frame>
+				<TodoPillView tasks={tasks} />
+			</Frame>
+			<Outside />
+		</>,
 	);
 	await waitFor(() => assert.ok(document.querySelector("button[data-todo-pill]") !== null));
 	const pill = document.querySelector<HTMLButtonElement>("button[data-todo-pill]");
@@ -153,25 +209,29 @@ it("opens on keyboard focus and keeps the focus on the pill when Escape closes i
 	assert.equal(document.activeElement, pill, "Escape closes the panel but leaves the focus on the pill");
 });
 
-it("fits the panel on a phone in the dark scheme and closes it on a press outside", async () => {
+it("fits the panel above the composer on a phone in the dark scheme and closes it on a press outside", async () => {
 	const page = await componentPage({ as: "editor", viewport: PHONE, colorScheme: "dark" });
 	page.render(
-		<div>
-			<TodoPillView tasks={tasks} />
-			<button type="button" data-outside="" style={{ position: "fixed", insetBlockEnd: 0, insetInlineStart: 0 }}>
-				outside
-			</button>
-		</div>,
+		<>
+			<Frame>
+				<TodoPillView tasks={tasks} />
+			</Frame>
+			<Outside />
+		</>,
 	);
 	await waitFor(() => assert.ok(document.querySelector("button[data-todo-pill]") !== null));
 	const pill = document.querySelector<HTMLButtonElement>("button[data-todo-pill]");
 	const panel = document.querySelector<HTMLElement>("[data-todo-panel]");
-	assert.ok(pill !== null && panel !== null);
+	const composer = document.querySelector<HTMLElement>("[data-composer]");
+	assert.ok(pill !== null && panel !== null && composer !== null);
 	assert.equal(window.matchMedia("(prefers-color-scheme: dark)").matches, true);
 	await page.user.click(pill);
 	await waitFor(() => assert.equal(panel.hasAttribute("data-open"), true));
+	await new Promise((done) => setTimeout(done, 250));
 	const box = panel.getBoundingClientRect();
 	const anchor = pill.getBoundingClientRect();
+	const c = composer.getBoundingClientRect();
+	assert.ok(Number.isFinite(box.left) && Number.isFinite(box.top));
 	assert.ok(
 		box.left >= 0 && box.right <= window.innerWidth,
 		`panel inside the viewport's width: ${box.left}..${box.right}`,
@@ -181,7 +241,8 @@ it("fits the panel on a phone in the dark scheme and closes it on a press outsid
 		`panel inside the viewport's height: ${box.top}..${box.bottom}`,
 	);
 	assert.ok(box.width > anchor.width, "the expanded panel is wider than the pill");
-	assert.ok(box.top >= anchor.bottom, "the panel opens under the pill");
+	assert.ok(Math.abs(box.width - c.width) <= 1, `the panel is the composer's width (${box.width} vs ${c.width})`);
+	assert.ok(box.bottom <= anchor.top, "the panel opens above the pill");
 	await page.user.click(document.querySelector("[data-outside]") ?? document.body);
 	await waitFor(() => assert.equal(panel.hasAttribute("data-open"), false));
 });

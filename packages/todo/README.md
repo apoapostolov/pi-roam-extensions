@@ -1,12 +1,12 @@
 # Todo
 
 The agent's task list for a session: tasks with pending, in-progress and completed statuses and `blockedBy`
-dependencies, in a pill above the chat that expands into a panel of the tasks on hover. A port of the Pi
+dependencies, in a pill centered above the composer that expands into a panel above it on hover. A port of the Pi
 **rpiv-todo** extension to Pi Roam.
 
 ## Screenshots
 
-![The todo pill in the title bar above the chat, expanded into the panel of tasks](docs/screenshot-pill.png)
+![The todo pill centered above the composer, hovered open into the panel above it at the composer's width](docs/screenshot-pill.png)
 
 ![The Todo Settings page with its six tool switches](docs/screenshot-settings.png)
 
@@ -22,17 +22,19 @@ dependencies, in a pill above the chat that expands into a panel of the tasks on
   - `list({ status?, includeDeleted? })`, `get({ id })` (with the ids the task blocks), `delete({ id })` (a
     tombstone, kept so historic `blockedBy` references resolve), `clear()` (empties the list, ids start again at 1).
   - A refused call leaves the list untouched and comes back to the script as an error.
-- **The todo pill above the chat**: an Elanor soft chip in the window's title bar while a session shows, with
-  `done/total` and the present-continuous label (`activeForm`) of the task in progress, live; nothing without tasks.
-  On touch screens it keeps a 44 px target around its small bar size.
+- **The todo pill above the composer**: an Elanor soft chip centered just above the composer field while a
+  session shows, with `done/total` and the present-continuous label (`activeForm`) of the task in progress, live;
+  nothing without tasks. Upright UI sans throughout — no italics, smaller and firmer type. On touch screens it keeps
+  a 44 px target around its small size.
 - **The panel the pill expands into on hover** (focus or a click pins it; Escape or a press outside closes it, and
-  focus stays on the pill): `Todos (done/total)` as its heading and every task in fine type — prose serif subjects,
-  small letter-spaced caps for the heading and statuses — with its status glyph (empty circle pending, ring in
-  progress, checked completed), the active label in italic, what it waits on and who owns it, and its status word.
-  Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so the dependency names a
-  row. Tombstones are hidden; an empty list says so. The panel opens under the pill, stays inside the viewport (it
-  scrolls past 26 rem and never grows past the room below the pill), and grows out of the pill's own measured
-  rectangle around its middle (reduced motion skips the animation).
+  focus stays on the pill): `Todos (done/total)` as its heading and every task in fine type — subjects and the
+  active label in the smaller, firmer UI sans (the active label in the link colour, no italics), small letter-spaced
+  caps for the heading and statuses — with its status glyph (empty circle pending, ring in progress, checked
+  completed), what it waits on and who owns it on one line, and its status word. Task ids (`#2`) appear beside the
+  subjects whenever any task carries a `blockedBy`, so the dependency names a row. Tombstones are hidden; an empty
+  list says so. The panel opens above the pill at the composer's width, stays inside the viewport (it scrolls past
+  26 rem and never grows past the room above it), and grows upward out of the pill's own measured rectangle from its
+  bottom centre (reduced motion skips the animation).
 - **The tools kind, Settings page and prompt section**: one switch per tool on a seeded agent-tools thing (`Todo`),
   switched per place or hidden like Pi Roam's own tools. Its Settings page draws one row per switch with what the
   tool does, then Agents pick their own tools and Manage. A short prompt section asks for a todo list on multi-step
@@ -88,5 +90,6 @@ npm run test:page
 
 `npm test` covers the pure rules (`test/todo.test.ts`), the board's admission (`test/server.test.ts`) and the tools
 with an agent on a faux model, including a worker restart (`test/harness.test.ts`); `npm run test:page` runs the
-panel and pill (hover expand, pin, keyboard focus, Escape, press outside, phone) and the Todo Settings page component
-tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).
+panel and pill (centered above the composer, hover expand to the composer's width, pin, keyboard focus, Escape, press
+outside, phone) and the Todo Settings page component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it
+does not find by itself).

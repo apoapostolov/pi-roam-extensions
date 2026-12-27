@@ -62,11 +62,19 @@ export function TodoTasks({
 												#{task.id}
 											</span>
 										) : null}
-										<span className={styles.subject} data-done={task.status === "completed" ? "" : undefined}>
+										<span
+											className={styles.subject}
+											data-todo-subject=""
+											data-done={task.status === "completed" ? "" : undefined}
+										>
 											{task.subject}
 										</span>
 									</span>
-									{now === "" ? null : <span className={styles.active}>{now}</span>}
+									{now === "" ? null : (
+										<span className={styles.active} data-todo-active="">
+											{now}
+										</span>
+									)}
 									{meta.length === 0 ? null : <span className={styles.meta}>{meta.join(" · ")}</span>}
 								</span>
 								<span className={styles.status} data-status={task.status}>

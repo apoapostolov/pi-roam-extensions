@@ -1,13 +1,12 @@
-// The todo pill, above the chat: a small Elanor chip in the window's title bar (declared from the session's composer,
-// so it exists only while a session shows). Hovering or focusing it expands the pill into a panel of the session's tasks,
-// animated from the pill's own rectangle; a click pins it for touch and keyboard, Escape or a press outside closes it.
+// The todo pill, over the composer: a small Elanor chip centered above the field the person types in (declared from
+// the session's composer, so it exists only while a session shows). Hovering or focusing it expands the pill into a
+// panel above it, as wide as the composer; a click pins it for touch and keyboard, Escape or a press outside closes it.
 
 import { Chip } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { createPortal, TaskAltIcon, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { TitleBarItem } from "@earendil-works/pi-roam/v1/web/chrome";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { TodoBoard, type TodoItem } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
@@ -19,17 +18,34 @@ const READ = ["items"] as const;
 /** How long the panel stays open after the pointer leaves the pill, to cross the gap onto the panel. */
 const CLOSE_GRACE_MS = 140;
 
-/** The gap between the pill's bottom and the panel's top, in pixels. */
-const PANEL_GAP = 6;
+/** The gap between the pill and the composer below it, and between the panel and the pill, in pixels. */
+const GAP = 6;
+
+/** The least margin the panel and the pill keep from the viewport's sides, in pixels. */
+const EDGE = 8;
+
+/** The composer panel the pill hangs over: the one around `marker`, else the page's composer. */
+function composerOf(marker?: RefObject<HTMLElement | null>): HTMLElement | undefined {
+	const own = marker?.current?.closest<HTMLElement>("[data-composer]") ?? null;
+	return own ?? document.querySelector<HTMLElement>("[data-composer]") ?? undefined;
+}
 
 /**
  * The pill and its panel over `tasks`: collapsed to the count and the active label; hovered, focused or pinned it
  * expands into the task list. Nothing is drawn with no tasks left.
  */
-export function TodoPillView({ tasks }: { readonly tasks: readonly TodoItem[] }) {
+export function TodoPillView({
+	tasks,
+	marker,
+}: {
+	readonly tasks: readonly TodoItem[];
+	/** The hidden marker inside the composer's DOM: the composer around it is the pill's place. */
+	readonly marker?: RefObject<HTMLElement | null>;
+}) {
 	const { t } = useMessages(messages);
 	const panelId = useId();
 	const headingId = `${panelId}-heading`;
+	const layer = useRef<HTMLDivElement>(null);
 	const anchor = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLElement>(null);
 	const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -95,40 +111,61 @@ export function TodoPillView({ tasks }: { readonly tasks: readonly TodoItem[] })
 		};
 	}, [expanded, close]);
 
-	// The panel's geometry from the pill's: fixed under the pill (kept in the viewport and no taller than the room
-	// below it), scaled from the pill's rectangle when closed to its own when open, around the pill's middle, so the
-	// pill itself seems to expand into it.
+	// The pill's place above the composer and the panel's above the pill, as wide as the composer: the pill centered
+	// over the composer with GAP between them; the panel fixed above the pill, in the viewport and no taller than the
+	// room above it. Closed, the panel is scaled from the pill's rectangle at its bottom centre, so it grows upward
+	// out of the pill.
 	const place = useCallback(() => {
+		const composer = composerOf(marker);
+		const root = layer.current;
 		const a = anchor.current;
 		const p = panel.current;
-		if (a === null || p === null) return;
-		const rect = a.getBoundingClientRect();
-		const width = Math.max(1, p.offsetWidth);
-		const top = Math.round(rect.bottom + PANEL_GAP);
-		const left = Math.round(Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)));
-		const room = Math.max(120, window.innerHeight - top - 8);
-		p.style.setProperty("--todo-left", `${left}px`);
-		p.style.setProperty("--todo-top", `${top}px`);
-		p.style.setProperty("--todo-max", `${room}px`);
-		// Read the height after the room's cap is set (a read forces the layout it changes).
+		if (composer === undefined || root === null || a === null || p === null) return;
+		const rect = composer.getBoundingClientRect();
+		if (rect.width <= 0) return;
+		const width = Math.max(1, Math.min(rect.width, window.innerWidth - EDGE * 2));
+		const left = Math.round(Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE)));
+		const center = Math.round(rect.left + rect.width / 2);
+		const pillBottom = Math.round(window.innerHeight - rect.top + GAP);
+		const pill = a.getBoundingClientRect();
+		const pillWidth = Math.max(1, pill.width);
+		const pillHeight = Math.max(1, pill.height);
+		const panelBottom = pillBottom + pillHeight + GAP;
+		const room = Math.max(160, window.innerHeight - panelBottom - EDGE);
+		const origin = Math.min(width, Math.max(0, center - left));
+		root.style.setProperty("--todo-pill-left", `${center}px`);
+		root.style.setProperty("--todo-pill-bottom", `${pillBottom}px`);
+		root.style.setProperty("--todo-left", `${left}px`);
+		root.style.setProperty("--todo-width", `${width}px`);
+		root.style.setProperty("--todo-bottom", `${panelBottom}px`);
+		root.style.setProperty("--todo-max", `${room}px`);
+		root.style.setProperty("--todo-origin", `${Math.round(origin)}px`);
+		// Read the panel's height after its width and room are set (the read forces the layout they change).
 		const height = Math.max(1, p.offsetHeight);
-		p.style.setProperty("--todo-sx", `${Math.max(0.05, rect.width / width)}`);
-		p.style.setProperty("--todo-sy", `${Math.max(0.05, rect.height / height)}`);
-		const origin = Math.min(width, Math.max(0, rect.left + rect.width / 2 - left));
-		p.style.setProperty("--todo-origin", `${Math.round(origin)}px`);
-	}, []);
+		root.style.setProperty("--todo-sx", `${Math.max(0.05, pillWidth / width)}`);
+		root.style.setProperty("--todo-sy", `${Math.max(0.05, pillHeight / height)}`);
+		root.dataset.todoPlaced = "";
+	}, [marker]);
 	useLayoutEffect(() => {
 		place();
 	});
 	useEffect(() => {
-		const onResize = () => place();
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, [place]);
+		const composer = composerOf(marker);
+		if (composer === undefined) return;
+		const observer = new ResizeObserver(() => place());
+		observer.observe(composer);
+		window.addEventListener("resize", place);
+		window.visualViewport?.addEventListener("resize", place);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("resize", place);
+			window.visualViewport?.removeEventListener("resize", place);
+		};
+	}, [marker, place]);
 
 	if (shown.length === 0) return null;
-	return (
-		<>
+	return createPortal(
+		<div ref={layer} className={styles.layer} data-todo-layer="">
 			<Chip.Root
 				ref={anchor}
 				className={styles.pill}
@@ -170,46 +207,61 @@ export function TodoPillView({ tasks }: { readonly tasks: readonly TodoItem[] })
 				<Chip.Icon>
 					<TaskAltIcon />
 				</Chip.Icon>
-				<Chip.Label>
-					<span className={styles.pillCount}>{t("summary", done, shown.length)}</span>
-					{now === "" ? null : <span className={styles.pillNow}>{now}</span>}
+				<Chip.Label className={styles.pillLabel}>
+					<span className={styles.pillCount} data-todo-count="">
+						{t("summary", done, shown.length)}
+					</span>
+					{now === "" ? null : (
+						<span className={styles.pillNow} data-todo-now="">
+							{now}
+						</span>
+					)}
 				</Chip.Label>
 			</Chip.Root>
-			{createPortal(
-				<section
-					ref={panel}
-					id={panelId}
-					aria-labelledby={headingId}
-					className={styles.panel}
-					data-todo-panel=""
-					data-open={expanded ? "" : undefined}
-					onPointerEnter={holdOpen}
-					onPointerLeave={scheduleClose}
-				>
-					<TodoTasks tasks={tasks} headingId={headingId} />
-				</section>,
-				document.body,
-			)}
-		</>
+			<section
+				ref={panel}
+				id={panelId}
+				aria-labelledby={headingId}
+				className={styles.panel}
+				data-todo-panel=""
+				data-open={expanded ? "" : undefined}
+				onPointerEnter={holdOpen}
+				onPointerLeave={scheduleClose}
+			>
+				<TodoTasks tasks={tasks} headingId={headingId} />
+			</section>
+		</div>,
+		document.body,
 	);
 }
 
 /** The session's todo pill: nothing until the board is held or while it has no tasks. */
-export function TodoPill({ session }: { readonly session: SessionId }) {
+export function TodoPill({
+	session,
+	marker,
+}: {
+	readonly session: SessionId;
+	readonly marker?: RefObject<HTMLElement | null>;
+}) {
 	const hold = useHeld(TodoBoard, { session }, READ);
 	if (hold.kind !== "ready") return null;
 	const tasks = hold.held.data.items;
 	if (!tasks.some((task) => task.status !== "deleted")) return null;
-	return <TodoPillView tasks={tasks} />;
+	return <TodoPillView tasks={tasks} marker={marker} />;
 }
 
-/** The session's composer part: declares the pill in the window's title bar, above the chat, and draws nothing inline. */
+/**
+ * The session's composer part: a hidden marker in the composer's DOM (to find its composer) and the pill over it,
+ * portalled onto the page.
+ */
 export function TodoPillMount({ where }: ComposerButtonProps) {
 	const session = where.session;
+	const marker = useRef<HTMLSpanElement>(null);
 	if (session === undefined) return null;
 	return (
-		<TitleBarItem id="apo.todo.pill">
-			<TodoPill session={session} />
-		</TitleBarItem>
+		<>
+			<span ref={marker} data-todo-mount="" hidden />
+			<TodoPill session={session} marker={marker} />
+		</>
 	);
 }

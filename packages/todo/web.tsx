@@ -1,5 +1,5 @@
-// The plugin on the page: the todo tools kind's Settings page, the todo pill declared in the window's title bar (above the
-// chat) whose hover expands it into the session's task panel, the todo tools' lines in the transcript, and its texts.
+// The plugin on the page: the todo tools kind's Settings page, the todo pill centered above the composer whose hover
+// expands it into the session's task panel above it, the todo tools' lines in the transcript, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { TaskAltIcon } from "@earendil-works/pi-roam/v1/web";
@@ -87,8 +87,8 @@ export default defineFacet((_host, self) => {
 			clear: { label: messages.message("clearSwitch"), line: messages.message("clearSwitchLine") },
 		},
 	});
-	// The composer part draws nothing inline: mounted in a session, it declares the pill in the title bar above the
-	// chat, so the pill exists only while a session shows.
+	// The composer part leaves no visible row: mounted in a session, it marks the composer and portals the pill just above
+	// it, so the pill exists only while a session shows.
 	composerPart(self, { slot: "below", part: "apo.todo.pill", component: TodoPillMount });
 	for (const words of CARD_WORDS) {
 		toolCard(self, words.tool, {

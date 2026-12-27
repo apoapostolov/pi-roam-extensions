@@ -1,28 +1,53 @@
-/* The todo pill in the title bar above the chat, and the panel it expands into on hover. Fine type: prose serif
- * subjects, tiny letter-spaced caps for the heading and statuses. Elanor's tokens only. */
+/* The todo pill over the composer and the panel it expands into above it. UI sans throughout: subject and active
+ * label at the tertiary size in a firmer weight, tiny letter-spaced caps for the heading and statuses. Elanor's
+ * tokens only. */
 
-/* The chip's own look is Elanor's (Chip.Root variant="soft"); this only caps its width and trims the active label. */
-.pill {
-	max-inline-size: 22rem;
+/* The layer the pill and the panel share: their geometry comes from `todo-pill.tsx`'s measurement of the composer. */
+.layer {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	pointer-events: none;
+	visibility: hidden;
+}
+
+.layer[data-todo-placed] {
+	visibility: visible;
+}
+
+/* The chip's own look is Elanor's (Chip.Root variant="soft"); this places it centered above the composer. */
+.layer .pill {
+	position: fixed;
+	inset-inline-start: var(--todo-pill-left, 50%);
+	inset-block-end: var(--todo-pill-bottom, 0px);
+	max-inline-size: min(22rem, calc(100vw - 2rem));
 	min-inline-size: 0;
+	pointer-events: auto;
+	transform: translateX(-50%);
 }
 
 /* While open, the chip keeps the pressed fill even when the pointer moved away from it. */
-.pill[data-open] {
+.layer .pill[data-open] {
 	--chip-fill: var(--semantic-color-background-fill-secondary-hover);
 }
 
 /* On touch the pill keeps its small bar size but takes a 44 px target around itself. */
 @media (pointer: coarse) {
-	.pill::before {
+	.layer .pill::before {
 		position: absolute;
 		content: "";
 		inset-block: calc(
 			-1 *
-			(var(--semantic-dimension-space-padding-medium) + var(--semantic-dimension-space-padding-xx-small))
+			(var(--semantic-dimension-space-padding-medium) + var(--semantic-dimension-space-padding-x-small))
 		);
 		inset-inline: calc(-1 * var(--semantic-dimension-space-padding-x-small));
 	}
+}
+
+.layer .pill .pillLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
 }
 
 .pillCount {
@@ -33,31 +58,29 @@
 
 .pillNow {
 	margin-inline-start: var(--semantic-dimension-space-gap-x-small);
-	font-family: var(--semantic-font-family-prose);
-	font-style: italic;
-	font-weight: var(--semantic-typography-ui-secondary-font-weight);
 	color: var(--semantic-color-text-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 }
 
-/* The panel the pill expands into: fixed under the pill, scaled from the pill's own rectangle when closed to its full
- * size when open (the geometry and origin come from `todo-pill.tsx`'s own measurement). */
-.panel {
+/* The panel above the pill, as wide as the composer: scaled from the pill's rectangle at its bottom centre so it
+ * grows upward out of the pill. */
+.layer .panel {
 	position: fixed;
-	inset-block-start: var(--todo-top, 0px);
+	inset-block-end: var(--todo-bottom, 0px);
 	inset-inline-start: var(--todo-left, 0px);
 	z-index: 60;
 	box-sizing: border-box;
-	inline-size: min(24rem, calc(100vw - 1rem));
+	inline-size: var(--todo-width, min(24rem, calc(100vw - 1rem)));
 	max-block-size: min(26rem, var(--todo-max, calc(100vh - 4rem)));
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: var(--semantic-dimension-space-padding-medium);
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-large);
 	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 	border-radius: var(--semantic-dimension-radius-medium);
 	background: var(--semantic-color-background-surface);
 	box-shadow: var(--semantic-shadow-popup);
 	color: var(--semantic-color-text-primary);
-	transform-origin: var(--todo-origin, 0px) top;
+	transform-origin: var(--todo-origin, 50%) bottom;
 	transform: scale(var(--todo-sx, 1), var(--todo-sy, 1));
 	opacity: 0;
 	visibility: hidden;
@@ -68,7 +91,7 @@
 		visibility 0s linear 200ms;
 }
 
-.panel[data-open] {
+.layer .panel[data-open] {
 	transform: scale(1, 1);
 	opacity: 1;
 	visibility: visible;
@@ -80,10 +103,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.panel,
-	.panel[data-open] {
+	.layer .panel,
+	.layer .panel[data-open] {
 		transition: none;
 	}
+}
+
+/* The composer part's hidden marker rides in the below-composer row: leave no gap for it. */
+[data-composer-below]:has(> * > [data-todo-mount]) {
+	margin-block-start: 0;
 }
 
 .tasks {
@@ -96,6 +124,7 @@
 .heading {
 	margin: 0;
 	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	color: var(--semantic-color-text-secondary);
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.08em;
@@ -103,9 +132,8 @@
 }
 
 .empty {
-	font-family: var(--semantic-font-family-prose);
-	font-size: var(--semantic-typography-ui-secondary-font-size);
-	font-style: italic;
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	color: var(--semantic-color-text-secondary);
 }
 
@@ -172,17 +200,18 @@
 .taskId {
 	flex: none;
 	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	color: var(--semantic-color-text-secondary);
 	font-variant-numeric: tabular-nums;
 }
 
 .subject {
 	min-inline-size: 0;
-	font-family: var(--semantic-font-family-prose);
-	font-size: var(--semantic-typography-ui-secondary-font-size);
-	font-weight: var(--semantic-typography-ui-secondary-font-weight);
-	line-height: var(--semantic-typography-ui-secondary-line-height);
-	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+	font-family: var(--semantic-font-family-ui);
+	font-size: var(--semantic-typography-ui-tertiary-font-size);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	line-height: var(--semantic-typography-ui-tertiary-line-height);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
 	color: var(--semantic-color-text-primary);
 	overflow-wrap: anywhere;
 	-webkit-user-select: text;
@@ -195,9 +224,10 @@
 }
 
 .active {
-	font-family: var(--semantic-font-family-prose);
+	font-family: var(--semantic-font-family-ui);
 	font-size: var(--semantic-typography-ui-tertiary-font-size);
-	font-style: italic;
+	font-weight: var(--semantic-font-weight-ui-selected);
+	line-height: var(--semantic-typography-ui-tertiary-line-height);
 	color: var(--semantic-color-text-link);
 	overflow-wrap: anywhere;
 }
@@ -214,6 +244,7 @@
 	margin-inline-start: auto;
 	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
 	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	letter-spacing: 0.06em;
 	color: var(--semantic-color-text-secondary);
 	text-align: end;
