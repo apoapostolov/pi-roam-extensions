@@ -38,6 +38,11 @@ export const messages = todoPlugin.messages({
 		statusDeleted: "Deleted",
 		blockedBy: (ids: string) => `Blocked by ${ids}`,
 		owner: (name: string) => `For ${name}`,
+		priorityMark: (subject: string) => `Mark “${subject}” as important`,
+		priorityUnmark: (subject: string) => `Remove the important mark from “${subject}”`,
+		priorityMessage: (id: number, subject: string) =>
+			`Priority: todo #${id} “${subject}” is marked important. Complete it as quickly as possible, before ` +
+			"following the rest of the list's order.",
 		// The tools' lines in a run.
 		creating: "Adding todos",
 		created: "Added todos",
@@ -90,6 +95,11 @@ export const messages = todoPlugin.messages({
 		statusDeleted: "Gelöscht",
 		blockedBy: (ids: string) => `Wartet auf ${ids}`,
 		owner: (name: string) => `Für ${name}`,
+		priorityMark: (subject: string) => `„${subject}“ als wichtig markieren`,
+		priorityUnmark: (subject: string) => `Wichtig-Markierung von „${subject}“ entfernen`,
+		priorityMessage: (id: number, subject: string) =>
+			`Priorität: Aufgabe #${id} „${subject}“ ist als wichtig markiert. Erledige sie so schnell wie möglich, ` +
+			"bevor du der übrigen Reihenfolge der Liste folgst.",
 		creating: "Fügt Aufgaben hinzu",
 		created: "Aufgaben hinzugefügt",
 		taskCount: (count: number) => `${count} ${count === 1 ? "Aufgabe" : "Aufgaben"}`,

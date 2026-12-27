@@ -30,6 +30,7 @@ it("creates one task as pending with the next id, and a batch of independent tas
 			status: "pending",
 			blockedBy: [],
 			owner: "ann",
+			important: false,
 		},
 	]);
 	assert.equal(one.data.nextId, 2);
@@ -101,6 +102,25 @@ it("moves along the status machine and refuses completed back to in_progress", (
 		refusal(updateTask(deleted.data, { id: 1, status: "pending" })),
 		"illegal transition deleted → pending",
 	);
+});
+
+it("marks a task important and clears the mark", () => {
+	const list = made(EMPTY_LIST, { subject: "A" });
+	const marked = updateTask(list, { id: 1, important: true });
+	assert.equal(marked.ok, true);
+	if (!marked.ok) return;
+	assert.equal(marked.changed, true);
+	assert.equal(marked.task.important, true);
+	assert.equal(marked.task.subject, "A");
+	const same = updateTask(marked.data, { id: 1, important: true });
+	assert.equal(same.ok, true);
+	if (same.ok) assert.equal(same.changed, false);
+	const cleared = updateTask(marked.data, { id: 1, important: false });
+	assert.equal(cleared.ok, true);
+	if (!cleared.ok) return;
+	assert.equal(cleared.task.important, false);
+	assert.equal(cleared.changed, true);
+	assert.equal(list.items[0]?.important, false);
 });
 
 it("refuses an update with no field, an unknown id and a blank subject", () => {

@@ -17,7 +17,7 @@ export const TODO_DESCRIPTION =
 /** What the model reads on demand (`api("apo__todo__tools")`). */
 export const TODO_INSTRUCTIONS =
 	`\`create({ subject, description?, activeForm?, owner?, blockedBy? })\` or \`create({ tasks: [...] })\`; ` +
-	"`update({ id, status?, subject?, description?, activeForm?, owner?, addBlockedBy?, removeBlockedBy? })`; " +
+	"`update({ id, status?, subject?, description?, activeForm?, owner?, important?, addBlockedBy?, removeBlockedBy? })`; " +
 	`\`list({ status?, includeDeleted? })\`; \`get({ id })\`; \`delete({ id })\`; \`clear()\`. Statuses: pending, ` +
 	"in_progress, completed, deleted (terminal); completed cannot go back to in_progress. Answers: create `{ tasks }`, " +
 	"update `{ task, changed }`, list `{ tasks }`, get `{ task, blocks }`, delete `{ task }`, clear `{ cleared }`.";
@@ -30,7 +30,8 @@ export const TODO_GUIDANCE =
 	"at a time and finish it before starting the next, mark a task `completed` as soon as it lands (never with failing " +
 	"tests), use `blockedBy` only for real ordering dependencies, and complete or delete tasks that turned out to be " +
 	`unnecessary instead of leaving them pending. Read the list with \`${TODO_LIST}\` or \`${TODO_GET}\`; do not leave ` +
-	"a stale list behind when the work is done. The people in the session see the list live.";
+	"a stale list behind when the work is done. A task marked `important` is a priority: complete it as quickly as " +
+	"possible, before the order you chose. The people in the session see the list live.";
 
 export default defineFacet((host, self) => {
 	contribute(host, todoPlugin.id("prompt"), (part) => {

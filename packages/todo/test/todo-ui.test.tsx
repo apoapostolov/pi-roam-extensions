@@ -20,6 +20,7 @@ const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoI
 	status: "pending",
 	blockedBy: [],
 	owner: "",
+	important: false,
 	...extra,
 });
 
@@ -90,14 +91,88 @@ it("lists the tasks with their statuses, ids, active label, dependency and owner
 	// No italics: the subject and the active label are upright UI sans, smaller and firmer.
 	const subject = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-subject]');
 	const active = document.querySelector<HTMLElement>('[data-todo-item="2"] [data-todo-active]');
-	assert.ok(subject !== null && active !== null);
+	const completed = document.querySelector<HTMLElement>('[data-todo-item="3"] [data-todo-subject]');
+	assert.ok(subject !== null && active !== null && completed !== null);
 	const subjectStyle = getComputedStyle(subject);
 	const activeStyle = getComputedStyle(active);
+	const completedStyle = getComputedStyle(completed);
 	assert.equal(subjectStyle.fontStyle, "normal");
 	assert.equal(activeStyle.fontStyle, "normal");
+	assert.ok(subjectStyle.fontFamily.includes("Niphra Sans"), `UI sans: ${subjectStyle.fontFamily}`);
+	assert.equal(subjectStyle.fontFamily.includes("Niphra Serif"), false, `no serif font: ${subjectStyle.fontFamily}`);
 	assert.ok(Number(subjectStyle.fontWeight) >= 500, `subject weight ${subjectStyle.fontWeight}`);
 	assert.ok(Number(activeStyle.fontWeight) >= 500, `active weight ${activeStyle.fontWeight}`);
 	assert.ok(parseFloat(subjectStyle.fontSize) <= 13, `subject size ${subjectStyle.fontSize}`);
+	assert.equal(subjectStyle.whiteSpace, "nowrap");
+	assert.equal(subjectStyle.textOverflow, "ellipsis");
+	// Completed rows are dim, never struck through.
+	assert.equal(completedStyle.textDecorationLine, "none");
+	assert.notEqual(completedStyle.color, subjectStyle.color, "completed text is dim beside an open task's");
+	assert.equal(document.querySelector("[data-todo-important]"), null, "no important button without a handler");
+});
+
+it("marks a task important with its glyph button and leaves completed rows without one", async () => {
+	const page = await componentPage({ as: "editor" });
+	const picked: number[] = [];
+	page.render(
+		<TodoTasks
+			tasks={[
+				TASK(1, "Done", { status: "completed", important: true }),
+				TASK(2, "Prioritize me"),
+				TASK(3, "Already important", { important: true }),
+			]}
+			onImportant={(task) => picked.push(task.id)}
+		/>,
+	);
+	await page.loaded();
+	const buttons = [...document.querySelectorAll<HTMLElement>("[data-todo-important]")];
+	assert.deepEqual(
+		buttons.map((button) => button.closest("[data-todo-item]")?.getAttribute("data-todo-item")),
+		["2", "3"],
+	);
+	assert.equal(buttons[0]?.getAttribute("aria-pressed"), "false");
+	assert.equal(buttons[1]?.getAttribute("aria-pressed"), "true");
+	assert.equal(buttons[0]?.getAttribute("aria-label"), "Mark “Prioritize me” as important");
+	assert.equal(buttons[1]?.getAttribute("aria-label"), "Remove the important mark from “Already important”");
+	assert.notEqual(
+		getComputedStyle(buttons[0]!).color,
+		getComputedStyle(buttons[1]!).color,
+		"the important mark's glyph is coloured, the quiet one is not",
+	);
+	await page.user.click(buttons[0] ?? document.body);
+	await page.user.click(buttons[1] ?? document.body);
+	assert.deepEqual(picked, [2, 3]);
+});
+
+it("puts sublines after a short subject and under a long one, never wrapping the row", async () => {
+	const page = await componentPage({ as: "editor" });
+	const shown = [
+		TASK(1, "Short task", { status: "in_progress", activeForm: "doing it" }),
+		TASK(2, "A much longer task subject that surely passes half of the narrow line it sits in", {
+			status: "in_progress",
+			activeForm: "doing the long one",
+			owner: "ann",
+		}),
+	];
+	page.render(
+		<div style={{ inlineSize: "420px" }}>
+			<TodoTasks tasks={shown} />
+		</div>,
+	);
+	await page.loaded();
+	const short = document.querySelector('[data-todo-item="1"]');
+	const long = document.querySelector('[data-todo-item="2"]');
+	assert.ok(short !== null && long !== null);
+	await waitFor(() => assert.equal(long.hasAttribute("data-todo-stack"), true));
+	assert.equal(short.hasAttribute("data-todo-stack"), false);
+	const shortSubject = short.querySelector("[data-todo-subject]")?.getBoundingClientRect();
+	const shortSub = short.querySelector("[data-todo-sublines]")?.getBoundingClientRect();
+	assert.ok(shortSubject !== undefined && shortSub !== undefined);
+	assert.ok(Math.abs(shortSubject.top - shortSub.top) < 6, "a short subject keeps its sublines after it");
+	const longSubject = long.querySelector("[data-todo-subject]")?.getBoundingClientRect();
+	const longSub = long.querySelector("[data-todo-sublines]")?.getBoundingClientRect();
+	assert.ok(longSubject !== undefined && longSub !== undefined);
+	assert.ok(longSub.top >= longSubject.bottom - 1, "a long subject puts its sublines under it");
 });
 
 it("leaves task ids out when nothing waits on anything", async () => {

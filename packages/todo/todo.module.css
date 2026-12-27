@@ -1,6 +1,6 @@
-/* The todo pill over the composer and the panel it expands into above it. UI sans throughout: subject and active
- * label at the tertiary size in a firmer weight, tiny letter-spaced caps for the heading and statuses. Elanor's
- * tokens only. */
+/* The todo pill over the composer and the panel it expands into above it. UI sans throughout, no italics: the task
+ * subjects and sublines at the tertiary size in a firmer weight, tiny letter-spaced caps for the heading and statuses.
+ * Status colour lives on the circle glyph alone; completed text is dim, never struck through. Elanor's tokens only. */
 
 /* The layer the pill and the panel share: their geometry comes from `todo-pill.tsx`'s measurement of the composer. */
 .layer {
@@ -31,7 +31,7 @@
 	--chip-fill: var(--semantic-color-background-fill-secondary-hover);
 }
 
-/* On touch the pill keeps its small bar size but takes a 44 px target around itself. */
+/* On touch the pill keeps its small size but takes a 44 px target around itself. */
 @media (pointer: coarse) {
 	.layer .pill::before {
 		position: absolute;
@@ -73,6 +73,7 @@
 	inline-size: var(--todo-width, min(24rem, calc(100vw - 1rem)));
 	max-block-size: min(26rem, var(--todo-max, calc(100vh - 4rem)));
 	overflow-y: auto;
+	overflow-x: hidden;
 	overscroll-behavior: contain;
 	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-large);
 	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
@@ -146,11 +147,17 @@
 	list-style: none;
 }
 
+/* One line per task: the glyph, the line (id, subject, sublines), the status and the important button; the line
+ * keeps each piece to one line with ellipsis. */
 .task {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
+}
+
+.task[data-todo-stack] {
+	align-items: flex-start;
 }
 
 .glyph {
@@ -160,11 +167,14 @@
 	box-sizing: border-box;
 	inline-size: var(--semantic-dimension-size-icon-small);
 	block-size: var(--semantic-dimension-size-icon-small);
-	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
 	border-radius: var(--semantic-dimension-radius-full);
 	background: var(--semantic-color-background-canvas);
 	color: var(--semantic-color-text-on-secondary-fill-positive);
+}
+
+.task[data-todo-stack] .glyph {
+	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 }
 
 .glyph[data-status="in_progress"] {
@@ -182,19 +192,19 @@
 	block-size: var(--semantic-dimension-size-xx-small);
 }
 
-.taskBody {
+/* The task's line: the id, the subject and the sublines after it on one line; a subject long enough for half the
+ * line wraps only its sublines under it (`data-todo-stack`, measured in `todo-tasks.tsx`). */
+.taskLine {
 	display: flex;
 	flex: 1;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	min-inline-size: 0;
-}
-
-.subjectLine {
-	display: flex;
 	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
+	white-space: nowrap;
+}
+
+.task[data-todo-stack] .taskLine {
+	flex-wrap: wrap;
 }
 
 .taskId {
@@ -206,43 +216,53 @@
 }
 
 .subject {
+	flex: 0 1 auto;
 	min-inline-size: 0;
+	overflow: hidden;
 	font-family: var(--semantic-font-family-ui);
 	font-size: var(--semantic-typography-ui-tertiary-font-size);
 	font-weight: var(--semantic-font-weight-ui-selected);
 	line-height: var(--semantic-typography-ui-tertiary-line-height);
 	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
 	color: var(--semantic-color-text-primary);
-	overflow-wrap: anywhere;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	-webkit-user-select: text;
 	user-select: text;
 }
 
 .subject[data-done] {
 	color: var(--semantic-color-text-secondary);
-	text-decoration: line-through;
 }
 
-.active {
-	font-family: var(--semantic-font-family-ui);
-	font-size: var(--semantic-typography-ui-tertiary-font-size);
-	font-weight: var(--semantic-font-weight-ui-selected);
-	line-height: var(--semantic-typography-ui-tertiary-line-height);
-	color: var(--semantic-color-text-link);
-	overflow-wrap: anywhere;
-}
-
-.meta {
+.sublines {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
 	font: var(--semantic-typography-ui-tertiary);
 	color: var(--semantic-color-text-secondary);
 	font-variant-numeric: tabular-nums;
-	overflow-wrap: anywhere;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.task[data-todo-stack] .sublines {
+	flex-basis: 100%;
+}
+
+/* After the subject on one line, a middle dot sets the sublines apart; stacked under it they need none. */
+.task:not([data-todo-stack]) .sublines::before {
+	content: "·" / "";
+	padding-inline-end: var(--semantic-dimension-space-padding-xx-small);
+	color: var(--semantic-color-text-secondary);
+}
+
+.separator {
+	padding-inline: var(--semantic-dimension-space-padding-xx-small);
 }
 
 .status {
 	flex: none;
-	margin-inline-start: auto;
-	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
 	font: var(--semantic-typography-ui-tertiary);
 	font-weight: var(--semantic-font-weight-ui-selected);
 	letter-spacing: 0.06em;
@@ -251,10 +271,20 @@
 	text-transform: uppercase;
 }
 
-.status[data-status="in_progress"] {
-	color: var(--semantic-color-text-link);
+.task[data-todo-stack] .status {
+	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 }
 
-.status[data-status="completed"] {
-	color: var(--semantic-color-text-positive);
+/* The important mark button: a quiet glyph at rest, the warning colour when marked; a colour on the icon only. */
+.task .priority {
+	flex: none;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.task .priority:hover:not([aria-pressed="true"]) {
+	color: var(--semantic-color-icon-primary);
+}
+
+.task .priority[aria-pressed="true"] {
+	color: var(--semantic-color-icon-warning);
 }

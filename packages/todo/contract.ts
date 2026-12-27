@@ -43,7 +43,8 @@ export type TodoId = Static<typeof TodoId>;
 export const TASKS_MAX = 500;
 export const BATCH_MAX = 50;
 
-/** One task: its subject, optional detail, present-continuous label, status, the ids it waits on and its owner. */
+/** One task: its subject, optional detail, present-continuous label, status, the ids it waits on, its owner and
+ * whether a person marked it important (to be done before the rest of the list). */
 export const TodoItem = obj({
 	id: TodoId,
 	subject: str({ min: 1, max: 400 }),
@@ -52,6 +53,7 @@ export const TodoItem = obj({
 	status: TodoStatus,
 	blockedBy: arr(TodoId, { max: BATCH_MAX }),
 	owner: str({ max: 120 }),
+	important: bool(),
 });
 export type TodoItem = Static<typeof TodoItem>;
 
@@ -93,6 +95,7 @@ export const UpdateFields = {
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
 	status: opt(TodoStatus),
+	important: opt(bool()),
 	addBlockedBy: opt(arr(TodoId, { max: BATCH_MAX })),
 	removeBlockedBy: opt(arr(TodoId, { max: BATCH_MAX })),
 };
@@ -140,7 +143,7 @@ export type TodoGot = Static<typeof TodoGot>;
  * the agents' tools call. Its worker and server edit it; people at Participant or above may edit it, others read it.
  */
 export const TodoBoard = todoPlugin.remote("board", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),

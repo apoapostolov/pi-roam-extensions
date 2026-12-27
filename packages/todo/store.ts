@@ -6,6 +6,7 @@ import {
 	arr,
 	type Ctx,
 	eq,
+	evolveTable,
 	type FacetHost,
 	int,
 	invalid,
@@ -17,9 +18,12 @@ import {
 	queries,
 	query,
 	SessionId,
+	type Static,
+	str,
 	type Tx,
 } from "@earendil-works/pi-roam/v1";
 import {
+	BATCH_MAX,
 	type CreateArgs,
 	CreateFields,
 	type ListArgs,
@@ -32,6 +36,7 @@ import {
 	TodoListData,
 	TodoListed,
 	TodoRemoved,
+	TodoStatus,
 	TodoUpdated,
 	type UpdateArgs,
 	UpdateFields,
@@ -39,16 +44,47 @@ import {
 import { todoPlugin } from "./plugin.ts";
 import { clearTasks, createTasks, deleteTask, EMPTY_LIST, getTask, listTasks, updateTask } from "./todo.ts";
 
-/** One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session. */
-const Lists = todoPlugin.table("lists", {
+/** A task as version 1 of the lists table stored it: without the important mark. */
+export const TodoItemV1 = obj({
+	id: TodoId,
+	subject: str({ min: 1, max: 400 }),
+	description: str({ max: 4000 }),
+	activeForm: str({ max: 400 }),
+	status: TodoStatus,
+	blockedBy: arr(TodoId, { max: BATCH_MAX }),
+	owner: str({ max: 120 }),
+});
+export type TodoItemV1 = Static<typeof TodoItemV1>;
+
+/** The lists table at version 1, kept for the version 2 migration and its test. */
+export const ListsV1 = todoPlugin.table("lists", {
 	version: 1,
-	columns: { session: SessionId, items: json(arr(TodoItem), { version: 1 }), nextId: int() },
+	columns: { session: SessionId, items: json(arr(TodoItemV1), { version: 1 }), nextId: int() },
 	key: ["session"],
 });
 
+/** Adds `important: false` to every task a version 1 cell stored; pure, as `migrate` is. */
+export function migrateTodoItems(old: readonly TodoItemV1[]): TodoItem[] {
+	return old.map((item) => ({ ...item, important: false }));
+}
+
+/**
+ * One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session.
+ * Version 2 adds each task's `important` mark; a cell stored at version 1 migrates when read.
+ */
+export const Lists = evolveTable(ListsV1, (t) =>
+	t.json(
+		"items",
+		json(arr(TodoItem), {
+			version: 2,
+			migrate: (old) => migrateTodoItems(old as unknown as readonly TodoItemV1[]),
+		}),
+	),
+);
+
 /** The store's local contract: the live query a session's list is read through, and every write by the session id. */
 export const TodoStore = todoPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		/** The list rows by session (`ofSession`: the key, one row or none). */

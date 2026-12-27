@@ -81,6 +81,7 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 			status: "in_progress",
 			blockedBy: [],
 			owner: "",
+			important: false,
 		},
 		changed: true,
 	});
@@ -93,6 +94,7 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 			status: "in_progress",
 			blockedBy: [],
 			owner: "",
+			important: false,
 		},
 		blocks: [3],
 	});
@@ -113,6 +115,7 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 	assert.ok(section.includes("single lookup or one mechanical edit needs no task list"), section);
 	assert.ok(section.includes("blockedBy"), section);
 	assert.ok(section.includes("do not leave a stale list behind"), section);
+	assert.ok(section.includes("marked `important` is a priority"), section);
 });
 
 it("refuses an illegal transition as an error result, hides a deleted task and clears the list", async () => {

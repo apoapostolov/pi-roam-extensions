@@ -63,8 +63,9 @@ function updateTool(session: SessionId) {
 		description:
 			"Changes a task of the session's todo list by `id`: its `status` (pending, in_progress, completed, deleted; " +
 			"deleted is terminal and completed cannot go back to in_progress), `subject`, `description`, `activeForm`, " +
-			"`owner`, or adds/removes `addBlockedBy`/`removeBlockedBy` ids (no self-block, no cycle). At least one " +
-			"field besides `id`. Answers `{ task, changed }`.",
+			"`owner`, `important` (true marks it to be done before the rest of the list), or adds/removes " +
+			"`addBlockedBy`/`removeBlockedBy` ids (no self-block, no cycle). At least one field besides `id`. " +
+			"Answers `{ task, changed }`.",
 		parameters: UpdateArgs,
 		structuredOutputSchema: TodoUpdated,
 		execute: async (args, _api, context) =>

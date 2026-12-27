@@ -70,6 +70,7 @@ function newItem(id: number, raw: NewTask): TodoItem {
 		status: "pending",
 		blockedBy: cleanList(raw.blockedBy ?? []),
 		owner: (raw.owner ?? "").trim().slice(0, 120),
+		important: false,
 	};
 }
 
@@ -161,11 +162,12 @@ function patched(task: TodoItem, args: UpdateArgs, items: readonly TodoItem[]): 
 		args.activeForm !== undefined ||
 		args.owner !== undefined ||
 		args.status !== undefined ||
+		args.important !== undefined ||
 		args.addBlockedBy !== undefined ||
 		args.removeBlockedBy !== undefined;
 	if (!mutable) {
 		return failed(
-			"update requires at least one mutable field: subject, description, activeForm, owner, status, addBlockedBy, or removeBlockedBy",
+			"update requires at least one mutable field: subject, description, activeForm, owner, status, important, addBlockedBy, or removeBlockedBy",
 		);
 	}
 	let next: TodoItem = { ...task };
@@ -177,6 +179,7 @@ function patched(task: TodoItem, args: UpdateArgs, items: readonly TodoItem[]): 
 	if (args.description !== undefined) next = { ...next, description: args.description.trim().slice(0, 4000) };
 	if (args.activeForm !== undefined) next = { ...next, activeForm: args.activeForm.trim().slice(0, 400) };
 	if (args.owner !== undefined) next = { ...next, owner: args.owner.trim().slice(0, 120) };
+	if (args.important !== undefined) next = { ...next, important: args.important };
 	if (args.status !== undefined) {
 		const from = task.status;
 		const to = args.status;

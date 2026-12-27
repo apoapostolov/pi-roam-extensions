@@ -3,8 +3,10 @@
 // panel above it, as wide as the composer; a click pins it for touch and keyboard, Escape or a press outside closes it.
 
 import { Chip } from "@earendil-works/elanor-react";
-import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { createPortal, TaskAltIcon, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
+import { createPortal, TaskAltIcon, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { TodoBoard, type TodoItem } from "./contract.ts";
@@ -14,6 +16,9 @@ import { TodoTasks } from "./todo-tasks.tsx";
 
 /** What the pill reads of the board: its tasks. */
 const READ = ["items"] as const;
+
+/** What the pill reads of the conversation it can send a priority to: nothing, only its Send methods. */
+const NO_READ = [] as const;
 
 /** How long the panel stays open after the pointer leaves the pill, to cross the gap onto the panel. */
 const CLOSE_GRACE_MS = 140;
@@ -37,10 +42,13 @@ function composerOf(marker?: RefObject<HTMLElement | null>): HTMLElement | undef
 export function TodoPillView({
 	tasks,
 	marker,
+	onImportant,
 }: {
 	readonly tasks: readonly TodoItem[];
 	/** The hidden marker inside the composer's DOM: the composer around it is the pill's place. */
 	readonly marker?: RefObject<HTMLElement | null>;
+	/** Marks a task important or clears the mark; given, the rows draw the important button. */
+	readonly onImportant?: (task: TodoItem) => void;
 }) {
 	const { t } = useMessages(messages);
 	const panelId = useId();
@@ -165,7 +173,21 @@ export function TodoPillView({
 
 	if (shown.length === 0) return null;
 	return createPortal(
-		<div ref={layer} className={styles.layer} data-todo-layer="">
+		// biome-ignore lint/a11y/noStaticElementInteractions: no control of its own; it closes when the focus leaves the pill and its panel.
+		<div
+			ref={layer}
+			className={styles.layer}
+			data-todo-layer=""
+			onBlur={(event) => {
+				const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+				if (next !== null && layer.current?.contains(next)) return;
+				setFocused(false);
+				if (next !== null) {
+					setPinned(false);
+					setOver(false);
+				}
+			}}
+		>
 			<Chip.Root
 				ref={anchor}
 				className={styles.pill}
@@ -189,14 +211,6 @@ export function TodoPillView({
 						onFocus={() => {
 							cancelClose();
 							setFocused(true);
-						}}
-						onBlur={(event) => {
-							setFocused(false);
-							const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
-							if (next !== null && !panel.current?.contains(next)) {
-								setPinned(false);
-								setOver(false);
-							}
 						}}
 						onPointerEnter={holdOpen}
 						onPointerLeave={scheduleClose}
@@ -228,14 +242,17 @@ export function TodoPillView({
 				onPointerEnter={holdOpen}
 				onPointerLeave={scheduleClose}
 			>
-				<TodoTasks tasks={tasks} headingId={headingId} />
+				<TodoTasks tasks={tasks} headingId={headingId} onImportant={onImportant} />
 			</section>
 		</div>,
 		document.body,
 	);
 }
 
-/** The session's todo pill: nothing until the board is held or while it has no tasks. */
+/**
+ * The session's todo pill: nothing until the board is held or while it has no tasks. A press of a task's important
+ * button marks it important and sends the session's agent a priority message (steered in if it is working).
+ */
 export function TodoPill({
 	session,
 	marker,
@@ -244,10 +261,38 @@ export function TodoPill({
 	readonly marker?: RefObject<HTMLElement | null>;
 }) {
 	const hold = useHeld(TodoBoard, { session }, READ);
+	const mainHold = useMainConversation(session);
+	const main = mainHold.kind === "ready" ? mainHold.main : undefined;
+	const feed = useHeld(AgentConversation, main === undefined ? undefined : { session, conversation: main }, NO_READ);
+	const action = useAction();
+	const { t } = useMessages(messages);
+	const edit = hold.kind === "ready" ? hold.held.can.edit : undefined;
+	const sender = feed.kind === "ready" ? feed.held.can.send : undefined;
+	const onImportant = useCallback(
+		(task: TodoItem) => {
+			if (edit === undefined) return;
+			const next = !task.important;
+			void action.run(async (ctx) => {
+				await edit.update({ id: task.id, important: next }, ctx);
+				if (next && sender !== undefined) {
+					await sender.submit(
+						{
+							parts: [t("priorityMessage", task.id, task.subject)],
+							whenBusy: "steer",
+							to: "agent",
+							requestId: uuidv7(),
+						},
+						ctx,
+					);
+				}
+			});
+		},
+		[action, edit, sender, t],
+	);
 	if (hold.kind !== "ready") return null;
 	const tasks = hold.held.data.items;
 	if (!tasks.some((task) => task.status !== "deleted")) return null;
-	return <TodoPillView tasks={tasks} marker={marker} />;
+	return <TodoPillView tasks={tasks} marker={marker} onImportant={edit === undefined ? undefined : onImportant} />;
 }
 
 /**
