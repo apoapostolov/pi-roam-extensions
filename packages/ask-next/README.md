@@ -1,0 +1,68 @@
+# Ask & Next Steps
+
+How the agent asks you: proper questions with choices, your own words, comments and rephrases, handoffs for steps
+only you can do, and clickable next steps at the end of a reply. Two tools, two card layouts, one plugin and one
+visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next Steps) extensions to Pi Roam.
+
+## What it adds
+
+- **The `ask` tool** (`apo__ask_next__tools__ask`, behind code mode): takes one to ten `prompts`, each `{ title,
+  body?, multiple?, choices?: [{ label, description? }] }`. A question with no choices is answered in your own words;
+  `multiple: true` lets several choices be picked. `ask({})` answers the usage text. With `handoff: true` it opens a
+  handoff for a manual step (sign-in, authorisation, hardware, another step only you can do), with the prompts as its
+  steps.
+- **The questions card** (`apo.ask-next.prompts`, a session request): one tab per question and a **Review** tab.
+  Each question shows its title and body, its choices (a check when picked) or a free-text box, an **Other…** box for
+  your own answer, a **Comment** box, and **Rephrase** to ask the agent to put the question another way. Review lists
+  every answer and **Send answers** sends one message with one line per question (`Question: answer`, then
+  `  Comment: …` when you left one). An unanswered question is said and jumped to. The handoff card shows the steps,
+  a note box, **Mark done** and **Unable to complete**.
+- **The `next_steps` tool** (`apo__ask_next__tools__next_steps`, behind code mode): at a choice point or when a reply
+  would end with "say the word and I'll…", it offers 2 to 8 short options with `title`, `multi`, `rec` and `risky`
+  (1-based indexes), `subtitles`, display-only `tags`, `alternates` (groups like `"1,3|2"` whose options exclude one
+  another) and `other` (a free-text row).
+- **The next-steps card** (`apo.ask-next.options`, a session request): the offered options as selectable rows,
+  recommended ones starting picked, a risky option carrying its pill, a subtitle as a dim second line, a tag beside
+  the label, alternates greying out while a partner is picked, an optional free-text row, and Send (Confirm for a
+  single choice). Press `1`–`9` on the card to toggle an option and Enter to send. Recommended options are soft green
+  chips, risky ones soft amber.
+- **The answer comes back as the next message**: the first answer settles either request and its text reaches the
+  conversation as an input (steering a running turn). For next steps the text is a proper prompt — the offer's title
+  on its own line, then the picked labels (one alone, several as a list) and anything written in the other row, e.g.
+  `Ship it?\n- Push the branch\n- Write the release note`. For ask it is the question lines with answers and comments.
+  Pi Roam's settlement row draws that text as your message, so the transcript shows what you chose, not "Answered".
+- **Tools kind and prompt section**: both tools live on one seeded agent-tools thing (`Ask & Next Steps`) with two
+  switches (`ask`, `next_steps`), switched per place or hidden like Pi Roam's own tools. One guidance section teaches
+  the split — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply — and each
+  paragraph shows only while its tool is callable.
+
+## Setup
+
+Install the extension (the repository, or `npm:@apoapostolov/pi-roam-ask-next`). Nothing else is needed: the tools
+kind is seeded in Pi with both switches on, and the cards are drawn wherever a session's transcript is.
+
+To turn a tool off at a place, hide or override the `Ask & Next Steps` tools thing in its Settings.
+
+### Prompt templates (optional)
+
+The Pi extension's `/fold` and `/grill` prompt templates can be saved as prompt templates of Pi Roam
+(`~/.config/pi/prompts/` or a project's `.pi/prompts/`): see [`docs/prompt-templates.md`](docs/prompt-templates.md).
+
+## What it runs, downloads and connects to
+
+Nothing. It has no network access and runs no programs; its server facet only declares the two request types and the
+tools kind's switches.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+npm run test:page
+```
+
+`npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`) and both tools with an
+agent on a faux model (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`); `npm run test:page` runs both
+cards' component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).

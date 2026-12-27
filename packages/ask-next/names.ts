@@ -1,0 +1,17 @@
+// The names the plugin installs its tools under: the tools kind's agent form, the ask verb and the next-steps verb.
+// Data only.
+
+import { agentKind, agentTool } from "@earendil-works/pi-roam/v1";
+import { AskNextToolsKind } from "./contract.ts";
+
+/** The tools' namespace: the ask & next steps tools kind's. */
+export const ASK_NEXT_TOOLS = agentKind(AskNextToolsKind.name);
+
+/** The prefix every ask & next steps tool's name starts with (`apo__ask_next__tools__`). */
+export const ASK_NEXT_TOOL_PREFIX = `${ASK_NEXT_TOOLS}__`;
+
+/** `ask`: asks a person questions, or opens a handoff for a manual step. */
+export const ASK_TOOL = agentTool(AskNextToolsKind.name, "ask");
+
+/** `next_steps`: offers selectable next steps at the end of a reply. */
+export const NEXT_STEPS_TOOL = agentTool(AskNextToolsKind.name, "next-steps");

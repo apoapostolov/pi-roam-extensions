@@ -1,0 +1,164 @@
+// The next-steps card's form: the offered options as selectable rows (one or several, recommended ones starting
+// picked, alternates blocking one another), an optional free-text row, and a Send/Confirm row. A single pick sends its
+// label as it is; several become one message with a line each. The option row is the ask card's (`ui.tsx`).
+
+import { Button, Chip, Input } from "@earendil-works/elanor-react";
+import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { type KeyboardEvent, useState } from "react";
+import styles from "./ask-next.module.css";
+import type { NextStepsAnswer, NextStepsInput } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { answerOf, composeAnswerText, isBlocked, pickIndex, selectionFromText } from "./steps.ts";
+import { OptionRow, SettledAnswer } from "./ui.tsx";
+
+type Props = RequestFormProps<NextStepsInput, NextStepsAnswer>;
+
+/** The picks and other text a form starts with: the draft's text when it has one, else the recommended options. */
+export function initialState(
+	input: NextStepsInput,
+	draft: NextStepsAnswer | undefined,
+): { picked: number[]; other: string } {
+	if (draft !== undefined && draft.text !== "") return selectionFromText(input, draft.text);
+	const recommended = input.options.flatMap((option, index) => (option.recommended ? [index] : []));
+	return { picked: input.multi ? recommended : recommended.slice(0, 1), other: "" };
+}
+
+export function NextStepsForm({
+	input,
+	draft,
+	setDraft,
+	status,
+	canAnswer,
+	pending,
+	failed,
+	answer,
+	decline,
+	mine,
+	compact,
+}: Props) {
+	const { t } = useMessages(messages);
+	const [start] = useState(() => initialState(input, draft));
+	const [picked, setPicked] = useState<number[]>(start.picked);
+	const [other, setOther] = useState(start.other);
+
+	// Settled: the person's own pick stays as the record of what they sent.
+	if (status !== "open") {
+		if (mine === null || mine === undefined || mine.text === "") return null;
+		return <SettledAnswer attrs={{ "data-next-steps-settled": "" }} label={t("stepsYourChoice")} text={mine.text} />;
+	}
+
+	const count = picked.length + (other.trim() === "" ? 0 : 1);
+	const send = () => {
+		if (!canAnswer || pending || count === 0) return;
+		void answer(answerOf(input, picked, other));
+	};
+	const toggle = (index: number) => {
+		if (!canAnswer || pending || isBlocked(input, picked, index)) return;
+		const next = pickIndex(input, picked, index);
+		setPicked(next);
+		setDraft({ text: composeAnswerText(input, next, other) });
+	};
+	const changeOther = (text: string) => {
+		setOther(text);
+		setDraft({ text: composeAnswerText(input, picked, text) });
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+		if (!canAnswer || pending || event.metaKey || event.ctrlKey || event.altKey) return;
+		const target = event.target as HTMLElement | null;
+		const tag = target?.tagName;
+		if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable === true) {
+			if (event.key === "Enter" && tag === "INPUT") {
+				event.preventDefault();
+				send();
+			}
+			return;
+		}
+		if (/^[1-9]$/.test(event.key)) {
+			const index = Number(event.key) - 1;
+			if (index < input.options.length) {
+				event.preventDefault();
+				toggle(index);
+			}
+			return;
+		}
+		if (event.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
+			event.preventDefault();
+			send();
+		}
+	};
+	const single = !input.multi;
+	const action = single ? t("stepsConfirm") : count > 1 ? t("stepsSendCount", count) : t("stepsSend");
+	return (
+		<fieldset
+			className={styles.root}
+			data-next-steps-form=""
+			onKeyDown={onKeyDown}
+			aria-label={input.title === "" ? t("stepsLabel") : input.title}
+		>
+			<legend className={styles.legend}>{input.title === "" ? t("stepsLabel") : input.title}</legend>
+			<div className={styles.options}>
+				{input.options.map((option, index) => (
+					<OptionRow
+						attrs={{ "data-next-steps-option": String(index) }}
+						ariaLabel={t("stepsOptionLabel", option.label, option.recommended, option.risky)}
+						blocked={isBlocked(input, picked, index)}
+						disabled={!canAnswer || pending}
+						key={option.label}
+						label={option.label}
+						meta={option.subtitle}
+						multiple={input.multi}
+						number={index + 1}
+						onSelect={() => toggle(index)}
+						pills={
+							option.recommended || option.risky ? (
+								<>
+									{option.recommended ? (
+										<Chip.Root density="compact" semantic="positive" variant="soft">
+											<Chip.Label>{t("stepsRecommended")}</Chip.Label>
+										</Chip.Root>
+									) : null}
+									{option.risky ? (
+										<Chip.Root density="compact" semantic="warning" variant="soft">
+											<Chip.Label>{t("stepsRisky")}</Chip.Label>
+										</Chip.Root>
+									) : null}
+								</>
+							) : undefined
+						}
+						selected={picked.includes(index)}
+						tag={option.tag}
+					/>
+				))}
+			</div>
+			{canAnswer && input.other ? (
+				<Input
+					aria-label={t("stepsOtherLabel")}
+					className={styles.other}
+					data-next-steps-other=""
+					disabled={pending}
+					onChange={(event) => changeOther(event.target.value)}
+					placeholder={t("stepsOther")}
+					value={other}
+				/>
+			) : null}
+			{canAnswer ? (
+				<div className={styles.actions}>
+					<Button
+						data-next-steps-dismiss=""
+						disabled={pending}
+						hierarchy="tertiary"
+						onClick={() => void decline()}
+					>
+						{t("stepsNotNow")}
+					</Button>
+					<Button data-next-steps-send="" disabled={count === 0} onClick={send} pending={pending} type="button">
+						{action}
+					</Button>
+				</div>
+			) : null}
+			{failed ? <ErrorLine text={t("stepsFailed")} /> : null}
+			{canAnswer && !compact ? <p className={styles.hint}>{t("stepsHint")}</p> : null}
+		</fieldset>
+	);
+}

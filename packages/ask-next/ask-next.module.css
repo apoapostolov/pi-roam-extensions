@@ -1,0 +1,381 @@
+/* The ask & next steps cards' forms: questions tabs, option rows, fields, the review list, the handoff steps and the
+ * next-steps chips. One look for both cards; Elanor's tokens only. */
+
+.root {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.options {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.option {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-large);
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	cursor: pointer;
+	transition: var(--semantic-transition-feedback);
+}
+
+@media (pointer: coarse) {
+	.option {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+.option:hover:not(:disabled):not([data-blocked]) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.option:active:not(:disabled):not([data-blocked]) {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.option:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.option[data-selected] {
+	border-color: var(--semantic-color-border-primary);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.option[data-blocked] {
+	opacity: var(--semantic-number-opacity-disabled);
+	cursor: not-allowed;
+}
+
+.option:disabled {
+	cursor: default;
+}
+
+.check {
+	display: grid;
+	flex: none;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-on-secondary-fill-information);
+}
+
+.check[data-on] {
+	border-color: var(--semantic-color-background-fill-primary-information);
+	background: var(--semantic-color-background-fill-primary-information);
+}
+
+.check > svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.label {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+
+.meta {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.tag {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.number {
+	flex: none;
+	margin-inline-start: auto;
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.field {
+	inline-size: 100%;
+	resize: none;
+}
+
+.other {
+	inline-size: 100%;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.hint {
+	margin: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.warn {
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-warning);
+}
+
+.settled {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.settledLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	text-transform: uppercase;
+}
+
+.settledText {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.legend {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	padding: 0;
+	border: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* ── Ask: tabs, questions, review and handoff steps ─────────────────────────────────────────────────────── */
+
+.tabsRoot {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.tabNumber {
+	margin-inline-end: var(--semantic-dimension-space-gap-xx-small);
+	font-variant-numeric: tabular-nums;
+}
+
+.tabMark {
+	inline-size: var(--semantic-dimension-size-xxx-small);
+	block-size: var(--semantic-dimension-size-xxx-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+}
+
+.tabMark[data-answered] {
+	background: var(--semantic-color-icon-positive);
+}
+
+.tabCount {
+	margin-inline-start: var(--semantic-dimension-space-gap-xx-small);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.promptHead {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.promptTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+
+.promptBody {
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.rephraseRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.rephraseHint {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.reviewHint {
+	margin: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.reviewRows {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.reviewRow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-large);
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	text-align: start;
+	cursor: pointer;
+	transition: var(--semantic-transition-feedback);
+}
+
+.reviewRow:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.reviewRow:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.reviewRow[data-unanswered] {
+	border-style: dashed;
+}
+
+.reviewTitle {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+
+.reviewAnswer {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.steps {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+}
+
+.step {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.stepTitle {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+
+.stepBody {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* Tabs and review rows keep a comfortable target (44 px or more on a phone, as the option rows do). */
+.askTab {
+	min-block-size: var(--semantic-dimension-size-large);
+}
+
+@media (pointer: coarse) {
+	.askTab,
+	.reviewRow {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+.promptTitle,
+.stepTitle,
+.stepBody {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+/* Selected options take the selected weight; a several-choice row keeps a square check, a one-choice row a circle. */
+.option[data-selected] .label {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.option[data-multiple] .check {
+	border-radius: var(--semantic-dimension-radius-small);
+}
