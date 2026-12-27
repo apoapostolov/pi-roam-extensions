@@ -5,8 +5,8 @@ The Proceed buttons under a finished reply, ported from Tucano.
 ### Added
 
 - **Proceed and Propose alternative** (Tucano's one-click approval): a finished reply that offers one action in words
-  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** (with a check glyph) and
-  **Propose alternative** — detected by the ported `oneActionProposal` rule (English, Portuguese and German
+  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** (with a check glyph) and the
+  quieter, monochrome, smaller **Propose alternative** — detected by the ported `oneActionProposal` rule (English, Portuguese and German
   invitations; menus, lists, code and two-action paragraphs are left alone). Proceed sends the approval into the
   session's main conversation as the agent's task — "The person approved the proposal below and asked you to go ahead.
   Carry out only this action and bring back the result." followed by the proposal paragraph — and shows a disabled

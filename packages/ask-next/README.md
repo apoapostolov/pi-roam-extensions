@@ -42,8 +42,9 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   The options have no outer frame (the fieldset's default border is reset), the card carries the same glyph as the ask
   card, and neither card draws an outer border in the transcript.
 - **Proceed and Propose alternative** (Tucano's one-click approval): a finished reply that offers one action in words
-  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** with a check glyph and
-  **Propose alternative**; the one-action rule reads English, Portuguese and German, and leaves menus, lists, code and
+  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** with a check glyph and the
+  monochrome, smaller **Propose alternative** with a smaller font; the one-action rule reads English, Portuguese and
+  German, and leaves menus, lists, code and
   two-action paragraphs alone. Proceed sends the approval into the conversation as the agent's task — "The person
   approved the proposal below and asked you to go ahead…" followed by the proposal paragraph — and turns into a disabled
   **Approved** state; Propose alternative sends the request to decline that proposal and offer one different solution,

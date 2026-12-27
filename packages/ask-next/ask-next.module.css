@@ -481,8 +481,20 @@ input.commentField:focus-visible {
 	border-radius: var(--semantic-dimension-radius-large);
 }
 
+/* Propose alternative is the quieter side: monochrome, smaller, with a smaller font than Proceed. */
+.proceed .proceedAlternative {
+	padding-block: var(--semantic-dimension-space-gap-xx-small);
+	padding-inline: var(--semantic-dimension-space-control-padding-inline-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
 @media (pointer: coarse) {
 	.proceed .proceedButton {
 		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+
+	.proceed .proceedAlternative {
+		min-block-size: var(--semantic-dimension-size-large);
 	}
 }

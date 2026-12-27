@@ -40,16 +40,18 @@ export function ProceedActions({
 	const { t } = useMessages(messages);
 	if (choice !== null) {
 		const label = choice === "alternative" ? t("proceedAlternativeProposed") : t("proceedApproved");
+		const alternative = choice === "alternative";
 		return (
 			<div className={styles.proceed} data-proceed="">
 				<Button
 					aria-label={label}
-					className={styles.proceedButton}
+					className={alternative ? `${styles.proceedButton} ${styles.proceedAlternative}` : styles.proceedButton}
 					data-proceed-button=""
 					data-proceed-choice={choice}
 					disabled
-					hierarchy="secondary"
-					iconStart={choice === "proceed" ? <CheckIcon /> : undefined}
+					hierarchy={alternative ? "tertiary" : "secondary"}
+					iconStart={alternative ? undefined : <CheckIcon />}
+					semantic="neutral"
 					title={label}
 					type="button"
 				>
@@ -75,10 +77,11 @@ export function ProceedActions({
 			</Button>
 			<Button
 				aria-label={t("proceedAlternativeAria")}
-				className={styles.proceedButton}
+				className={`${styles.proceedButton} ${styles.proceedAlternative}`}
 				data-propose-alternative=""
-				hierarchy="secondary"
+				hierarchy="tertiary"
 				onClick={() => onChoose("alternative")}
+				semantic="neutral"
 				title={t("proceedAlternativeAria")}
 				type="button"
 			>

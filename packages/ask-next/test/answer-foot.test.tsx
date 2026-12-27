@@ -26,8 +26,19 @@ it("draws unfilled rounded Proceed and Propose alternative buttons and shows the
 	assert.equal(getComputedStyle(proceed).borderRadius, "12px", "Proceed has rounded corners");
 	assert.equal(alternative.textContent, "Propose alternative");
 	assert.equal(alternative.getAttribute("aria-label"), "Propose an alternative solution");
-	assert.equal(alternative.dataset.hierarchy, "secondary");
+	assert.equal(alternative.dataset.hierarchy, "tertiary", "Propose alternative is the quieter monochrome hierarchy");
 	assert.equal(getComputedStyle(alternative).borderRadius, "12px");
+	const proceedStyle = getComputedStyle(proceed);
+	const alternativeStyle = getComputedStyle(alternative);
+	assert.ok(
+		parseFloat(alternativeStyle.fontSize) < parseFloat(proceedStyle.fontSize),
+		"Propose alternative uses a smaller font than Proceed",
+	);
+	assert.ok(
+		parseFloat(alternativeStyle.paddingTop) < parseFloat(proceedStyle.paddingTop),
+		"Propose alternative is smaller than Proceed",
+	);
+	assert.equal(alternativeStyle.boxShadow, "none", "Propose alternative is monochrome with no outline");
 	await page.user.click(proceed);
 	await page.user.click(alternative);
 	assert.deepEqual(chosen, ["proceed", "alternative"]);
