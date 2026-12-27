@@ -39,13 +39,14 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 | [GenUI](packages/genui/README.md) | Visual, interactive blocks under the reply: charts, tables, checklists, forms and a calculator whose responses come back as the next message. | `pi-roam plugin install npm:@apoapostolov/pi-roam-genui` |
 | [Idle Compact](packages/idle-compact/README.md) | Compacts an idle session before its prompt cache expires, summarizing through the cached conversation prefix at cache-read rates. | `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` |
 | [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
+| [Service](packages/service/README.md) | Runs a project's web services from a session and previews them in a Service panel: a `.pi-service.json` the project declares, detection and agent tools, and a dropdown in the header for multiple services. | `pi-roam plugin install npm:@apoapostolov/pi-roam-service` |
 | [Todo](packages/todo/README.md) | The agent's todo list for a session: tasks with statuses and dependencies, in a pill above the chat that expands into a panel on hover. | `pi-roam plugin install npm:@apoapostolov/pi-roam-todo` |
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
 ## In the app
 
-Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, and the OpenCode Go pool's Settings page and quota chip in the window's title bar.
+Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, the OpenCode Go pool's Settings page and quota chip in the window's title bar, and Ask & Next Steps' two cards.
 
 <div align="center">
 <table>
@@ -56,6 +57,10 @@ Captures of the extensions' own surfaces from the running app: Idle Compact's co
   <tr>
     <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-settings.png" width="260" alt="OpenCode Go Account Manager settings page with three keys, square-segment period bars, and the check interval, rotate-below and show-below rows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The pool's Settings: keys, period bars, check interval, threshold and pill windows</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-chip.png" width="260" alt="The quota chip in the window's title bar: a ring gauge and the remaining quota in the 5h, week and month windows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The title bar chip: a ring gauge and the remaining quota, only the windows that matter</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%"><a href="packages/ask-next/README.md"><img src="packages/ask-next/docs/screenshot-ask.png" width="260" alt="The Ask card: numbered question tabs with Review, choice rows, the Other field as a two-line frame, and Rephrase left of the underlined Comment beside Not now and Send answers" /></a><br /><sub><a href="packages/ask-next/README.md"><strong>Ask &amp; Next Steps</strong></a><br />The Ask card: tabs, choices, Other and Rephrase beside the Comment</sub></td>
+    <td align="center" valign="top" width="33%"><a href="packages/ask-next/README.md"><img src="packages/ask-next/docs/screenshot-next-steps.png" width="260" alt="The Next steps card: option rows with a star Recommended pill and a warning-glyph Risky pill, the Something else field, and Explain options left of right-aligned Not now and Send" /></a><br /><sub><a href="packages/ask-next/README.md"><strong>Ask &amp; Next Steps</strong></a><br />The Next steps card: options, Recommended / Risky pills and Explain options</sub></td>
   </tr>
 </table>
 </div>

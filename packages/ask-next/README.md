@@ -4,6 +4,12 @@ How the agent asks you: proper questions with choices, your own words, comments 
 only you can do, and clickable next steps at the end of a reply. Two tools, two card layouts, one plugin and one
 visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next Steps) extensions to Pi Roam.
 
+## Screenshots
+
+![The Ask card: numbered question tabs with Review, choice rows, the Other field as a two-line frame, and Rephrase beside the underlined Comment](docs/screenshot-ask.png)
+
+![The Next steps card: option rows with the star Recommended and warning Risky pills, the Something else field, and Explain options beside Not now and Send](docs/screenshot-next-steps.png)
+
 ## What it adds
 
 - **The `ask` tool** (`apo__ask_next__tools__ask`, behind code mode): takes one to ten `prompts`, each `{ title,
