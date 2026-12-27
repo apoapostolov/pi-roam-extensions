@@ -46,7 +46,7 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
-## In the app
+## See the Plugins
 
 Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, the OpenCode Go pool's Settings page and quota chip in the window's title bar, and Ask & Next Steps' two cards.
 
