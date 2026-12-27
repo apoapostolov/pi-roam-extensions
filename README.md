@@ -25,6 +25,8 @@
 
 ## What's new
 
+**Todo 1.0.0** — The first release: the session's todo list for the agent and the people watching — six tools (`create`, `update`, `list`, `get`, `delete`, `clear`) over a per-session board with `pending`/`in_progress`/`completed`/`deleted` statuses, `blockedBy` dependencies and an `important` mark. A soft chip centered above the composer shows done/total and the active task; hovering expands a panel above it as wide as the composer, one line per task with ids when blocked, sublines after the subject or stacked under a long one, status colour on the circle glyph, a dim completed state, and a steer button in its own column that marks a task important and sends the agent a priority message. A Todo Settings page holds the six tool switches, and a lists table version 2 migration adds `important: false` to older tasks.
+
 **Ask & Next 1.0.0** — The first release of Ask & Next Steps: questions with choices, own words, comments, rephrase and handoffs in an Ask card, and selectable next steps under a reply (recommended and risky marks with glyphs, subtitles, tags, alternates, a free-text row, and an Explain options button that asks the agent for a plain-language pros, cons and risks explanation and re-offers the same steps). Both tools wait for the person and return the answer as the tool result, both cards share one look with no outer border, and a single Ask & Next Steps Settings page under Agent tools holds the two tool switches plus Recommended/Risky, own answers, comments and rephrase settings.
 
 **Idle Compact 1.0.0** — The first release: watches a conversation's prompt-cache lifetime and compacts an idle conversation before the cache expires, summarizing through the cached request prefix at cache-read rates. A durable timer wakes at the cache deadline; the idle gate is a configurable percentage of the model's context window (60% by default), and a Settings page turns automatic idle compaction on or off and sets that percentage. The composer footer's context figure popover gains idle status and saved-cost rows plus a full-width outline **Compact now** button.
@@ -42,13 +44,13 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 | [Idle Compact](packages/idle-compact/README.md) | Compacts an idle session before its prompt cache expires, summarizing through the cached conversation prefix at cache-read rates. | `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` |
 | [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
 | [Service](packages/service/README.md) | Runs a project's web services from a session and previews them in a Service panel: a `.pi-service.json` the project declares, detection and agent tools, and a dropdown in the header for multiple services. | `pi-roam plugin install npm:@apoapostolov/pi-roam-service` |
-| [Todo](packages/todo/README.md) | The agent's todo list for a session: tasks with statuses and dependencies, in a pill above the chat that expands into a panel on hover. | `pi-roam plugin install npm:@apoapostolov/pi-roam-todo` |
+| [Todo](packages/todo/README.md) | The agent's todo list for a session: tasks with statuses, dependencies and an important mark, in a pill above the composer that expands into a panel on hover. | `pi-roam plugin install npm:@apoapostolov/pi-roam-todo` |
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
 ## See the Plugins
 
-Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, the OpenCode Go pool's Settings page and quota chip in the window's title bar, and Ask & Next Steps' two cards.
+Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, the OpenCode Go pool's Settings page and quota chip in the window's title bar, Ask & Next Steps' two cards, and Todo's panel above the composer and Settings page.
 
 <div align="center">
 <table>
@@ -63,6 +65,10 @@ Captures of the extensions' own surfaces from the running app: Idle Compact's co
   <tr>
     <td align="center" valign="top" width="33%"><a href="packages/ask-next/README.md"><img src="packages/ask-next/docs/screenshot-ask.png" width="260" alt="The Ask card: numbered question tabs with Review, choice rows, the Other field as a two-line frame, and Rephrase left of the underlined Comment beside Not now and Send answers" /></a><br /><sub><a href="packages/ask-next/README.md"><strong>Ask &amp; Next Steps</strong></a><br />The Ask card: tabs, choices, Other and Rephrase beside the Comment</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/ask-next/README.md"><img src="packages/ask-next/docs/screenshot-next-steps.png" width="260" alt="The Next steps card: option rows with a star Recommended pill and a warning-glyph Risky pill, the Something else field, and Explain options left of right-aligned Not now and Send" /></a><br /><sub><a href="packages/ask-next/README.md"><strong>Ask &amp; Next Steps</strong></a><br />The Next steps card: options, Recommended / Risky pills and Explain options</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%"><a href="packages/todo/README.md"><img src="packages/todo/docs/screenshot-pill.png" width="260" alt="The Todo panel above the composer: one line per task with status glyphs, inline sublines, a steer button column and aligned state words" /></a><br /><sub><a href="packages/todo/README.md"><strong>Todo</strong></a><br />The panel above the composer: one line per task, steer buttons and states aligned</sub></td>
+    <td align="center" valign="top" width="33%"><a href="packages/todo/README.md"><img src="packages/todo/docs/screenshot-settings.png" width="260" alt="The Todo Settings page with its six tool switches and Agents pick their own tools" /></a><br /><sub><a href="packages/todo/README.md"><strong>Todo</strong></a><br />The Settings: one switch per tool and Agents pick their own tools</sub></td>
   </tr>
 </table>
 </div>

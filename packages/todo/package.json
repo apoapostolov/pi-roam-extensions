@@ -1,7 +1,7 @@
 {
 	"name": "@apoapostolov/pi-roam-todo",
-	"version": "0.1.0",
-	"description": "The agent's todo list for a session: tasks with statuses and dependencies, in a pill above the chat that expands into a panel on hover.",
+	"version": "1.0.0",
+	"description": "The agent's todo list for a session: tasks with statuses, dependencies and an important mark, in a pill above the composer that expands into a panel on hover.",
 	"keywords": [
 		"pi-roam-plugin",
 		"todo",
