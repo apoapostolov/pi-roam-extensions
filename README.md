@@ -25,6 +25,8 @@
 
 ## Latest extension update
 
+**Idle Compact 1.0.0** — The first release: watches a conversation's prompt-cache lifetime and compacts an idle conversation before the cache expires, summarizing through the cached request prefix at cache-read rates. A durable timer wakes at the cache deadline; the idle gate is a configurable percentage of the model's context window (60% by default), and a Settings page turns automatic idle compaction on or off and sets that percentage. The composer footer's context figure popover gains idle status and saved-cost rows plus a full-width outline **Compact now** button. Install or update with `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` (or Apply from this repo source) and reload open pages.
+
 **OpenCode Go Account Manager 1.0.0** — The first release: a pool of OpenCode Go API keys checked every 2 to 60 minutes (10 by default), rotating Pi's OpenCode Go model provider by priority (nearest renewal, least monthly left, most weekly left, then most 5-hour left) without switching back and forth; a title bar pill showing only the windows that matter; per-key name and account email editing, renewal days with square-segment period bars and pace warnings. Install or update with `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` (or Apply from this repo source) and reload open pages.
 
 Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
@@ -43,10 +45,14 @@ Each extension lives in `packages/<extension>/` and carries its own `README.md`:
 
 ## In the app
 
-Captures of the extension's own surfaces from the running app: the pool's Settings page and the quota chip in the window's title bar.
+Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, and the OpenCode Go pool's Settings page and quota chip in the window's title bar.
 
 <div align="center">
 <table>
+  <tr>
+    <td align="center" valign="top" width="33%"><a href="packages/idle-compact/README.md"><img src="packages/idle-compact/docs/screenshot-context.png" width="240" alt="The context figure popover with Used and Free rows, an Idle compact in ~58 min row, and a full-width outline Compact now button" /></a><br /><sub><a href="packages/idle-compact/README.md"><strong>Idle Compact</strong></a><br />The context popover: idle status, savings and Compact now</sub></td>
+    <td align="center" valign="top" width="33%"><a href="packages/idle-compact/README.md"><img src="packages/idle-compact/docs/screenshot-settings.png" width="260" alt="The Idle Compact Settings page with Automatic idle compaction on and Auto-compact at 60% of the context window" /></a><br /><sub><a href="packages/idle-compact/README.md"><strong>Idle Compact</strong></a><br />The Settings: automatic compaction and the auto-compact percentage</sub></td>
+  </tr>
   <tr>
     <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-settings.png" width="260" alt="OpenCode Go Account Manager settings page with three keys, square-segment period bars, and the check interval, rotate-below and show-below rows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The pool's Settings: keys, period bars, check interval, threshold and pill windows</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-chip.png" width="260" alt="The quota chip in the window's title bar: a ring gauge and the remaining quota in the 5h, week and month windows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The title bar chip: a ring gauge and the remaining quota, only the windows that matter</sub></td>

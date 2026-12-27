@@ -1,0 +1,41 @@
+/* The idle-compact rows and action inside the context figure's popover (and the display-contents carrier that lets
+ * the footer replacement find the context trigger without adding a flex item of its own). The data rows are real
+ * children of the popover's existing <dl class="rows">, so their spacing and typography come from the built-in rows
+ * and no heading or extra block is spent above them. */
+
+.carrier {
+	display: contents;
+}
+
+.action {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 100%;
+}
+
+.compactButton {
+	inline-size: 100%;
+}
+
+.glyph {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.glyph > svg {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+.error {
+	margin: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: var(--semantic-typography-ui-tertiary-letter-spacing);
+	color: var(--semantic-color-text-negative);
+}

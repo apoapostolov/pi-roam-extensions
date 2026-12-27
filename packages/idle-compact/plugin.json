@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "apo.idle-compact",
+	"version": "1.0.0",
+	"title": "Idle Compact",
+	"description": "Compacts an idle session's context before its prompt cache expires, using a cache-warm summarization request.",
+	"icon": "compress"
+}
