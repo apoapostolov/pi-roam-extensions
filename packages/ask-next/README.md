@@ -10,27 +10,32 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   body?, multiple?, choices?: [{ label, description? }] }`. A question with no choices is answered in your own words;
   `multiple: true` lets several choices be picked. `ask({})` answers the usage text. With `handoff: true` it opens a
   handoff for a manual step (sign-in, authorisation, hardware, another step only you can do), with the prompts as its
-  steps.
+  steps. The call waits for the person and returns `{ status: "resolved", text }` — the answers as the message they
+  sent — or `{ status: "declined" | "closed" | "expired" }` when nobody answered.
 - **The questions card** (`apo.ask-next.prompts`, a session request): one tab per question and a **Review** tab.
-  Each question shows its title and body, its choices (a check when picked) or a free-text box, an **Other…** box for
-  your own answer, a **Comment** box, and **Rephrase** to ask the agent to put the question another way. Review lists
-  every answer and **Send answers** sends one message with one line per question (`Question: answer`, then
-  `  Comment: …` when you left one). An unanswered question is said and jumped to. The handoff card shows the steps,
-  a note box, **Mark done** and **Unable to complete**.
+  Each question shows its title and body, its choices (a check when picked) or a free-text box, an **Other…** option
+  as a two-line option-shaped frame around a borderless multiline field, and **Rephrase** to ask the agent to put
+  the question another way. The **Comment** field is a bare underline on the same row as **Not now** and **Send
+  answers**, saving a row. Review lists every answer and **Send answers** sends one message with one line per
+  question (`Question: answer`, then `  Comment: …` when you left one). An unanswered question is said and jumped
+  to. The handoff card shows the steps, a note box, **Mark done** and **Unable to complete**.
 - **The `next_steps` tool** (`apo__ask_next__tools__next_steps`, behind code mode): at a choice point or when a reply
   would end with "say the word and I'll…", it offers 2 to 8 short options with `title`, `multi`, `rec` and `risky`
   (1-based indexes), `subtitles`, display-only `tags`, `alternates` (groups like `"1,3|2"` whose options exclude one
-  another) and `other` (a free-text row).
+  another) and `other` (a free-text row). It waits for the person's pick and returns `{ status: "resolved", text }`
+  with the pick as the message they sent, or the status it ended with when nobody picked.
 - **The next-steps card** (`apo.ask-next.options`, a session request): the offered options as selectable rows,
   recommended ones starting picked, a risky option carrying its pill, a subtitle as a dim second line, a tag beside
-  the label, alternates greying out while a partner is picked, an optional free-text row, and Send (Confirm for a
-  single choice). Press `1`–`9` on the card to toggle an option and Enter to send. Recommended options are soft green
-  chips, risky ones soft amber.
-- **The answer comes back as the next message**: the first answer settles either request and its text reaches the
-  conversation as an input (steering a running turn). For next steps the text is a proper prompt — the offer's title
-  on its own line, then the picked labels (one alone, several as a list) and anything written in the other row, e.g.
-  `Ship it?\n- Push the branch\n- Write the release note`. For ask it is the question lines with answers and comments.
-  Pi Roam's settlement row draws that text as your message, so the transcript shows what you chose, not "Answered".
+  the label, alternates greying out while a partner is picked, an optional **Something else…** option as the same
+  two-line frame around a borderless multiline field, and Send (Confirm for a single choice). Press `1`–`9` on the
+  card to toggle an option and Enter to send. Recommended options are soft green chips, risky ones soft amber. The
+  next-steps card carries the same glyph as the ask card and neither card draws an outer border in the transcript.
+- **The answer comes back to the agent as the tool's result**: both requests are `notice: false`, so settling one
+  wakes the parked tool call (`RequestSettled`) instead of posting a separate message. The tool returns
+  `{ status: "resolved", text }` and `text` is a proper prompt — for next steps the offer's title on its own line,
+  then the picked labels (one alone, several as a list) and anything written in the other row, e.g.
+  `Ship it?\n- Push the branch\n- Write the release note`; for ask the question lines with answers and comments. The
+  card itself shows the settled answer, so the transcript shows what you chose, not "Answered".
 - **Tools kind and prompt section**: both tools live on one seeded agent-tools thing (`Ask & Next Steps`) with two
   switches (`ask`, `next_steps`), switched per place or hidden like Pi Roam's own tools. One guidance section teaches
   the split — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply — and each
@@ -49,13 +54,27 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   The cards read these from the thing in effect at their place, so an override sets them per place too. (The Hermes
   classifier, Proceed button, grill interviews, steer mode and written-offer rewrite have no counterpart in Pi Roam and
   are not settings here.)
-- **Clean start from the old plugins**: the separate `apo.ask.tools` and `apo.next-steps.tools` things left in Pi by
-  the earlier Ask and Next Steps plugins are removed when the new thing is opened by a person who may remove them in
-  Pi, so their empty Settings pages don't linger.
+
+## Install
+
+Install from npm:
+
+```sh
+pi-roam plugin install npm:@apoapostolov/pi-roam-ask-next
+```
+
+Or install from a checkout of this repository:
+
+```sh
+git clone https://github.com/apoapostolov/pi-roam-extensions.git
+pi-roam plugin install ./pi-roam-extensions/packages/ask-next
+```
+
+After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
 
 ## Setup
 
-Install the extension (the repository, or `npm:@apoapostolov/pi-roam-ask-next`). Nothing else is needed: the tools
+Install the extension (see [Install](#install)). Nothing else is needed: the tools
 kind is seeded in Pi with both switches on and the default settings, and the cards are drawn wherever a session's
 transcript is.
 
@@ -70,7 +89,7 @@ The Pi extension's `/fold` and `/grill` prompt templates can be saved as prompt 
 ## What it runs, downloads and connects to
 
 Nothing. It has no network access and runs no programs; its server facet only declares the two request types, the
-tools kind's switches and settings, and the one-time removal of the old plugins' leftover tools things in Pi.
+tools kind's switches and settings.
 
 ## Develop
 
@@ -82,6 +101,7 @@ npm test
 npm run test:page
 ```
 
-`npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`) and both tools with an
-agent on a faux model (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`); `npm run test:page` runs both
+`npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`), both tools with an
+agent on a real session worker and a scripted faux model (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`),
+the prompt section (`test/guidance.test.ts`) and the settings (`test/settings.test.ts`); `npm run test:page` runs both
 cards' component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).

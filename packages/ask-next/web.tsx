@@ -2,7 +2,7 @@
 // handoff card and the next-steps card, its texts, and both tools' lines in the transcript.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { ForumIcon, type RequestFormProps, requestForm, StepsIcon } from "@earendil-works/pi-roam/v1/web";
+import { ForumIcon, type RequestFormProps, requestForm } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { AskForm } from "./ask-form.tsx";
@@ -75,7 +75,8 @@ export default defineFacet((_host, self) => {
 	// The agents' next steps: its options and other row drawn in the conversation's card.
 	requestForm(self, NextStepsRequest, NextStepsFormWithSettings, {
 		title: messages.message("stepsLabel"),
-		icon: StepsIcon,
+		// Same glyph as ask: one plugin, one look for both cards.
+		icon: ForumIcon,
 	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),

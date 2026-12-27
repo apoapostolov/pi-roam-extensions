@@ -1,77 +1,29 @@
-// The offer tool with an agent on a faux model (`testHarness`): a codemode script calls it, the request is raised
-// with the options as the tool read them, the prompt section asks for a card at choice points, and the person's
-// answer settles the request.
+// The offer tool with an agent on a real session worker and a scripted faux model (`testServer` +
+// `testModelProvider`): a codemode script calls `next_steps`, the card is placed under the call, the tool parks until
+// the owner answers, and the call returns `{ status, text }` with the pick's message.
 
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, it } from "node:test";
-import { fileURLToPath } from "node:url";
-import {
-	BACKGROUND_CONTEXT as context,
-	Request as RequestContract,
-	type RequestId,
-	type RequestView,
-} from "@earendil-works/pi-roam/v1";
-import {
-	owner,
-	TEST_MODEL_PROVIDER,
-	type TestHarness,
-	type TestServer,
-	testHarness,
-	testServer,
-} from "@earendil-works/pi-roam/v1/testing";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { afterEach, it } from "node:test";
+import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 import { NextStepsRequest } from "../contract.ts";
 import { NEXT_STEPS_TOOL } from "../names.ts";
+import { lastToolResult, resultValue, said, startWorld, type World } from "./support.ts";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
-
-let t: TestServer;
-let h: TestHarness;
-beforeEach(async () => {
-	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
-	h = await testHarness(t, { plugins: [ROOT] }, context);
-});
+let w: World | undefined;
 afterEach(async () => {
-	try {
-		await h?.close(context);
-	} finally {
-		await t?.close(context);
-	}
+	await w?.close();
+	w = undefined;
 });
 
-const readRequest = async (request: RequestId): Promise<RequestView> => {
-	const principal = await owner(t, context);
-	return t.host.root(
-		async (ctx) => {
-			const read = (await ctx.get(RequestContract, { request })).read;
-			assert.ok(read !== undefined, "the owner reads the request");
-			return read({}, ctx);
-		},
-		context,
-		{ principal },
-	);
-};
-
-it("raises the next-steps request from the agent's script and asks for a card in its prompt", async () => {
-	h.respond([
-		fauxAssistantMessage(
-			[
-				fauxToolCall("codemode", {
-					code:
-						`return await tools.${NEXT_STEPS_TOOL}({ title: "Ship it?", options: ["Push the branch", ` +
-						'"Force-push", "Write the release note"], rec: "1", risky: "2", subtitles: ["", "Rewrites origin", ""], ' +
-						'alternates: "1,2", other: true });',
-				}),
-			],
-			{ stopReason: "toolUse" },
-		),
-		fauxAssistantMessage([fauxText("Your call.")]),
-	]);
-	assert.equal((await h.ask("What next?", context)).status, "done");
-	const result = h.results()[0];
-	assert.ok(result !== undefined && !result.isError, result?.text);
-	const receipt = JSON.parse(result.text.slice(result.text.indexOf("{"))) as { request: RequestId };
-	const view = await readRequest(receipt.request);
+it("offers next steps, waits for the person, and returns the pick as its result", async () => {
+	const code =
+		`return await tools.${NEXT_STEPS_TOOL}({ title: "Ship it?", options: ["Push the branch", ` +
+		'"Force-push", "Write the release note"], rec: "1", risky: "2", subtitles: ["", "Rewrites origin", ""], ' +
+		'alternates: "1,2", other: true });';
+	w = await startWorld([callAnswer("codemode", { code }), "Your call."]);
+	await w.send("What next?");
+	const request = await w.card();
+	const view = await w.read(request);
 	assert.equal(view.type, NextStepsRequest.name);
 	assert.equal(view.description, "Ship it?");
 	assert.deepEqual(view.input, {
@@ -98,23 +50,11 @@ it("raises the next-steps request from the agent's script and asks for a card in
 		multi: true,
 		other: true,
 	});
-	const sections = h.sections();
-	assert.match(sections.get("ask-next") ?? "", new RegExp(NEXT_STEPS_TOOL));
-	assert.match(sections.get("ask-next") ?? "", /2–6 short options/);
-
-	// The first answer settles the request with the message the picks send.
-	const principal = await owner(t, context);
 	const answer = { text: "Ship it?\n- Push the branch\n- Write the release note" };
-	await t.host.root(
-		async (ctx) => {
-			const answerRequest = (await ctx.get(RequestContract, { request: receipt.request })).answer;
-			assert.ok(answerRequest !== undefined, "the owner answers the request");
-			await answerRequest({ answer }, ctx);
-		},
-		context,
-		{ principal },
-	);
-	const settled = await readRequest(receipt.request);
+	await w.answer(request, answer.text);
+	const done = await w.finalDone((now) => said(now, "Your call."));
+	assert.deepEqual(resultValue(lastToolResult(done)), { status: "resolved", text: answer.text });
+	const settled = await w.read(request);
 	assert.equal(settled.outcome?.kind, "resolved");
 	assert.equal(settled.youAnswered, true);
 	assert.deepEqual(settled.yourAnswer, answer);

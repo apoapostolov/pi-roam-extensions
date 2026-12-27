@@ -13,6 +13,7 @@ import {
 	participant,
 	type Static,
 	str,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -121,9 +122,20 @@ export const AskAnswer = obj({ text: str({ min: 1, max: 32000 }) });
 export type AskAnswer = Static<typeof AskAnswer>;
 
 /**
+ * What an ask or next-steps tool returns once its request settled: `resolved` with the message the card sent (its
+ * `text`), or how the request ended without an answer. Both requests are `notice: false`: settling wakes the parked
+ * tool call with this (`RequestSettled`), and the card itself shows the answer.
+ */
+export const AskNextOutcome = union([
+	obj({ status: oneOf("resolved"), text: str() }),
+	obj({ status: oneOf("declined", "closed", "expired") }),
+]);
+export type AskNextOutcome = Static<typeof AskNextOutcome>;
+
+/**
  * The agents' ask (`apo.ask-next.prompts`): one or more questions answered in a card under the reply, or a handoff
- * for a manual step the person marks done or unable to complete. The first answer settles it and its text reaches the
- * conversation as the next message.
+ * for a manual step the person marks done or unable to complete. The first answer settles it; the parked tool call
+ * wakes with the outcome and its text (the person's message).
  */
 export const AskRequest = askNextPlugin.request("prompts", {
 	version: 1,
@@ -132,6 +144,7 @@ export const AskRequest = askNextPlugin.request("prompts", {
 	title: messages.message("askLabel"),
 	raisedBy: "agents",
 	workerRaise: true,
+	notice: false,
 	answeredBy: { atLeast: participant },
 	describe: ({ handoff, prompts }) =>
 		handoff ? "Human action needed" : prompts.length === 1 ? prompts[0]!.title : `${prompts.length} questions`,
@@ -168,7 +181,8 @@ export type NextStepsAnswer = Static<typeof NextStepsAnswer>;
 
 /**
  * The agents' next-steps offer (`apo.ask-next.options`): a card under the reply with the options and, when offered, a
- * free-text row. The first answer settles it and its text reaches the conversation as the next message.
+ * free-text row. The first answer settles it; the parked tool call wakes with the outcome and its text (the person's
+ * message).
  */
 export const NextStepsRequest = askNextPlugin.request("options", {
 	version: 1,
@@ -177,6 +191,7 @@ export const NextStepsRequest = askNextPlugin.request("options", {
 	title: messages.message("stepsLabel"),
 	raisedBy: "agents",
 	workerRaise: true,
+	notice: false,
 	answeredBy: { atLeast: participant },
 	describe: ({ title }) => (title !== "" ? title : "Pick the next step"),
 });

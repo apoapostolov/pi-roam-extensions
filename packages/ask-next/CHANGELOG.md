@@ -14,8 +14,16 @@ One Settings page for both tools, carrying Hermes Next Steps' card settings and 
   (`recommended`, `risky`, `askOther`, `askComments`, `askRephrase`); added members keep an existing version 1 thing
   readable (no accepts needed). The card forms take the settings as a prop (`ASK_NEXT_SETTINGS_DEFAULTS` when none is
   given); the registered cards read them with `useAskNextSettings` from the thing in effect at the request's place.
-- The old separate plugins' leftover tools things (`apo.ask.tools`, `apo.next-steps.tools`) in Pi are removed once a
-  person who may remove them in Pi opens the new thing, so the two empty Settings pages don't linger.
+- The old separate plugins' leftover tools things (`apo.ask.tools`, `apo.next-steps.tools`) in Pi are left by the
+  earlier plugins; remove them from Pi data when upgrading from them, so the two empty Settings pages don't linger.
+- **The tools wait for the person and return the answer** (the bug where a resolved card's pick never reached the
+  agent): both request types are `notice: false`. A tool raises its request from its own call (with the invocation
+  bound), parks on `RequestSettled.key(request)`, and when the person answers the call wakes and returns
+  `{ status: "resolved", text }` — the message the card sent (the formatted prompt, e.g. `Ship it?\n- Push the branch`) —
+  or `{ status: "declined" | "closed" | "expired" }` when nobody answered. `ask({})` still answers `{ usage }`.
+- **Card look**: no outer border around either card in the transcript, the same `ForumIcon` glyph for ask and next
+  steps, the Other / Something else field as a two-line option-shaped frame around a borderless multiline text field,
+  and the ask Comment field as a bare underline on the same row as Not now / Send answers (one row shorter).
 
 ### Tests
 
@@ -27,6 +35,9 @@ One Settings page for both tools, carrying Hermes Next Steps' card settings and 
 - Forms (`test/ask-form.test.tsx`, `test/steps-form.test.tsx`): settings off hide Other, Comment and Rephrase on choice
   questions (open questions still take words); recommended off starts nothing picked and hides the pill while risky on
   shows it.
+- The tools on a real session worker (`test/harness-ask.test.ts`, `test/harness-steps.test.ts` with `test/support.ts`):
+  the card is placed, the tool parks, the owner answers, and the call returns `{ status: "resolved", text }` with the
+  answer (plus the handoff, `ask({})` usage); the prompt section (`test/guidance.test.ts`) teaches both tools.
 
 ## [0.1.0]
 

@@ -139,16 +139,106 @@
 	resize: none;
 }
 
-.other {
+/* An open question's answer: a soft bordered multiline field rather than the kit's hard box. */
+textarea.field {
+	border-color: var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+}
+
+/* The other-answer row: a two-line option-shaped frame around a borderless multiline field. */
+.otherRow {
+	display: flex;
+	align-items: center;
+	min-block-size: var(--semantic-dimension-size-large);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	transition: var(--semantic-transition-feedback);
+}
+
+@media (pointer: coarse) {
+	.otherRow {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+.otherRow:hover:has(textarea:not(:disabled)) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.otherRow:focus-within {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+textarea.otherInput {
+	flex: 1;
 	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	resize: none;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+}
+
+textarea.otherInput:focus,
+textarea.otherInput:focus-visible {
+	border: 0;
+	outline: none;
+	box-shadow: none;
+}
+
+textarea.otherInput::placeholder {
+	color: var(--semantic-color-text-secondary);
 }
 
 .actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* The comment sits on the actions' row as a bare underline, shaving a row off the card. */
+input.commentField {
+	flex: 1 1 8rem;
+	inline-size: auto;
+	min-inline-size: 0;
+	padding: 0 0 var(--semantic-dimension-space-padding-x-small);
+	border: 0;
+	border-bottom: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: 0;
+	background: transparent;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+}
+
+input.commentField::placeholder {
+	color: var(--semantic-color-text-secondary);
+}
+
+input.commentField:focus,
+input.commentField:focus-visible {
+	border-bottom-color: var(--semantic-color-border-primary);
+	outline: none;
+	box-shadow: none;
+}
+
+.actionButtons {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
 	justify-content: flex-end;
 	gap: var(--semantic-dimension-space-gap-small);
+	margin-inline-start: auto;
 }
 
 .hint {
@@ -378,4 +468,9 @@
 
 .option[data-multiple] .check {
 	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The cards sit flush in their transcript entry: drop the built-in request card's outer border around our forms. */
+[data-reveal-border]:has([data-ask-form], [data-next-steps-form]) {
+	border: 0;
 }

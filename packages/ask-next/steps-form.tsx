@@ -2,7 +2,7 @@
 // picked, alternates blocking one another), an optional free-text row, and a Send/Confirm row. A single pick sends its
 // label as it is; several become one message with a line each. The option row is the ask card's (`ui.tsx`).
 
-import { Button, Chip, Input } from "@earendil-works/elanor-react";
+import { Button, Chip, TextArea } from "@earendil-works/elanor-react";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type KeyboardEvent, useState } from "react";
@@ -150,15 +150,18 @@ export function NextStepsForm({
 				})}
 			</div>
 			{canAnswer && input.other ? (
-				<Input
-					aria-label={t("stepsOtherLabel")}
-					className={styles.other}
-					data-next-steps-other=""
-					disabled={pending}
-					onChange={(event) => changeOther(event.target.value)}
-					placeholder={t("stepsOther")}
-					value={other}
-				/>
+				<div className={styles.otherRow}>
+					<TextArea
+						aria-label={t("stepsOtherLabel")}
+						className={styles.otherInput}
+						data-next-steps-other=""
+						disabled={pending}
+						onValueChange={changeOther}
+						placeholder={t("stepsOther")}
+						rows={2}
+						value={other}
+					/>
+				</div>
 			) : null}
 			{canAnswer ? (
 				<div className={styles.actions}>

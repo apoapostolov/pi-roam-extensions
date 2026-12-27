@@ -200,7 +200,7 @@ function QuestionsPanel({
 								))}
 							</fieldset>
 						) : null}
-						{current.choices.length === 0 || settings.askOther ? (
+						{current.choices.length === 0 ? (
 							<TextArea
 								aria-label={t("askOtherLabel", current.title)}
 								className={styles.field}
@@ -208,9 +208,22 @@ function QuestionsPanel({
 								disabled={!canAnswer}
 								onValueChange={(text) => changeOther(tab, current, text)}
 								placeholder={t("askYourOwn")}
-								rows={current.choices.length === 0 ? 3 : 1}
+								rows={3}
 								value={state.other}
 							/>
+						) : settings.askOther ? (
+							<div className={styles.otherRow}>
+								<TextArea
+									aria-label={t("askOtherLabel", current.title)}
+									className={styles.otherInput}
+									data-ask-other=""
+									disabled={!canAnswer}
+									onValueChange={(text) => changeOther(tab, current, text)}
+									placeholder={t("askYourOwn")}
+									rows={2}
+									value={state.other}
+								/>
+							</div>
 						) : null}
 						{current.choices.length > 0 && settings.askRephrase ? (
 							<div className={styles.rephraseRow}>
@@ -227,17 +240,6 @@ function QuestionsPanel({
 								<span className={styles.rephraseHint}>{t("askRephraseHint")}</span>
 							</div>
 						) : null}
-						{settings.askComments ? (
-							<Input
-								aria-label={t("askCommentLabel", current.title)}
-								className={styles.field}
-								data-ask-comment=""
-								disabled={!canAnswer}
-								onChange={(event) => changeComment(tab, event.target.value)}
-								placeholder={t("askComment")}
-								value={state.comment}
-							/>
-						) : null}
 					</Tabs.Panel>
 				) : null}
 			</Tabs.Root>
@@ -248,18 +250,31 @@ function QuestionsPanel({
 			) : null}
 			{canAnswer ? (
 				<div className={styles.actions}>
-					<Button
-						data-ask-dismiss=""
-						disabled={pending}
-						hierarchy="tertiary"
-						onClick={() => void decline()}
-						type="button"
-					>
-						{t("askNotNow")}
-					</Button>
-					<Button data-ask-submit="" disabled={!interactive} onClick={submit} pending={pending} type="button">
-						{t("askSubmit")}
-					</Button>
+					{!review && settings.askComments && current !== undefined ? (
+						<Input
+							aria-label={t("askCommentLabel", current.title)}
+							className={styles.commentField}
+							data-ask-comment=""
+							disabled={pending}
+							onChange={(event) => changeComment(tab, event.target.value)}
+							placeholder={t("askComment")}
+							value={state.comment}
+						/>
+					) : null}
+					<div className={styles.actionButtons}>
+						<Button
+							data-ask-dismiss=""
+							disabled={pending}
+							hierarchy="tertiary"
+							onClick={() => void decline()}
+							type="button"
+						>
+							{t("askNotNow")}
+						</Button>
+						<Button data-ask-submit="" disabled={!interactive} onClick={submit} pending={pending} type="button">
+							{t("askSubmit")}
+						</Button>
+					</div>
 				</div>
 			) : null}
 			{failed ? <ErrorLine text={t("askFailed")} /> : null}
