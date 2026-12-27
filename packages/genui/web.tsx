@@ -2,12 +2,13 @@
 // show tool's line in the transcript.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { AutoAwesomeIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { AutoAwesomeIcon, ImageIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
-import { GenuiRequest, GenuiToolsKind } from "./contract.ts";
+import { GenuiPhotosKind, GenuiRequest, GenuiToolsKind } from "./contract.ts";
 import { GenuiForm } from "./form.tsx";
 import { messages } from "./messages.ts";
 import { GENUI_SHOW } from "./names.ts";
+import { GenuiPhotosSettings, PHOTOS_READ } from "./photos-settings.tsx";
 import { GenuiToolsMake, GenuiToolsSettings } from "./settings.tsx";
 
 export default defineFacet((_host, self) => {
@@ -22,6 +23,14 @@ export default defineFacet((_host, self) => {
 		make: { component: GenuiToolsMake },
 		settings: { component: GenuiToolsSettings },
 		hiddenLine: messages.message("hiddenLine"),
+	});
+	// The photo search's settings: the Unsplash access key (GenUI Photos, seeded in Pi, owners only).
+	thingPage(self, GenuiPhotosKind, {
+		title: messages.message("photosKindTitle"),
+		icon: ImageIcon,
+		configuration: true,
+		views: [],
+		settings: { component: GenuiPhotosSettings, read: PHOTOS_READ },
 	});
 	// The agents' board: its blocks drawn in the conversation's card.
 	requestForm(self, GenuiRequest, GenuiForm, {

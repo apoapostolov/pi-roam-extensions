@@ -3,7 +3,13 @@
 
 import { BLOCK_KINDS, type BlockKind } from "./blocks.ts";
 import { catalogText } from "./catalog.ts";
+import { GENUI_FIND_PHOTOS } from "./names.ts";
 import { SHOW_USAGE } from "./parse.ts";
+
+/** Whether the photo search is offered with these block kinds on: some photo block (image or images) is switched on. */
+export function photosOffered(enabled: readonly BlockKind[]): boolean {
+	return enabled.includes("images") || enabled.includes("image");
+}
 
 /** The namespace's one line in every request's code-mode section. */
 export const GENUI_DESCRIPTION =
@@ -16,9 +22,12 @@ export const GENUI_DESCRIPTION =
 export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS): string {
 	const head = `show draws one board under the reply. ${SHOW_USAGE.replace(/\n/g, " ")}`;
 	if (enabled.length === 0) return `${head}\n\nNo block kinds are switched on here: write the answer as text.`;
+	const find = photosOffered(enabled)
+		? `\n\nPHOTOS\n${GENUI_FIND_PHOTOS}({ query, limit? }) searches real photos (Wikimedia Commons and Openverse; Unsplash when an access key is set in Settings) and answers { photos: [{ url, caption, source, licence }], text }. Each photo is checked to load. Put the urls in an images or image block, with the caption and the credit. Never guess a photo url.`
+		: "";
 	const all = enabled.length === BLOCK_KINDS.length;
 	const guide = all ? catalogText() : catalogText(enabled);
-	return `${head}\n\nBLOCKS\n${guide}`;
+	return `${head}${find}\n\nBLOCKS\n${guide}`;
 }
 
 /** The prompt section, shown while the show tool is callable. */
@@ -28,3 +37,10 @@ export const GENUI_GUIDANCE =
 	'`codemode` script) with the blocks instead of prose. Read the block catalog first with api("apo__genui__tools"). ' +
 	"The board is drawn as a card under the reply; what the person sends from it arrives as their next message, so do " +
 	"not also ask the same questions in prose. Keep the words around the board short.";
+
+/** The prompt section with the photo search named when it is offered (a photo block is switched on). */
+export function genuiGuidance(photos: boolean): string {
+	return photos
+		? `${GENUI_GUIDANCE} For real photos call \`${GENUI_FIND_PHOTOS}\` first; never guess a photo url.`
+		: GENUI_GUIDANCE;
+}

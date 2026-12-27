@@ -9,12 +9,15 @@ import {
 	bool,
 	editor,
 	type IdOf,
+	int,
 	invalid,
 	method,
+	nul,
 	obj,
 	oneOf,
 	opt,
 	participant,
+	Server,
 	type Static,
 	str,
 	unknown,
@@ -136,5 +139,65 @@ export const GenuiRequest = genuiPlugin.request("board", {
 	waiting: "Waiting for your response",
 	validateAnswer: (_input, answer) => {
 		if (answer.text.trim() === "") throw invalid("args", "genui: the response is empty");
+	},
+});
+
+/** A photo a search found: its https url, a caption, the credit line and its licence ("" when unknown). */
+export const FoundPhoto = obj({ url: str(), caption: str(), source: str(), licence: str() });
+export type FoundPhoto = Static<typeof FoundPhoto>;
+
+/** The photos a search found, in the order to show them. */
+export const FoundPhotos = arr(FoundPhoto, { max: 12 });
+export type FoundPhotos = Static<typeof FoundPhotos>;
+
+/**
+ * The photo search's settings (kind "photos", seeded in Pi as "GenUI Photos"): the Unsplash access key that lets the
+ * agents' photo search ask Unsplash. It is kept in Pi's vault (Secrets), never in the thing's state: the state carries
+ * only whether a key is set and the last 4 characters as a hint. Without a key the search still asks Wikimedia
+ * Commons and Openverse, which need none.
+ */
+export const GenuiPhotosKind = genuiPlugin.thing("photos", {
+	version: 1,
+	make: { atLeast: { people: editor, agents: admin } },
+	state: { unsplashKeySet: bool(), unsplashKeyHint: str() },
+	methods: {
+		/** Saves the Unsplash access key (trimmed) in Pi's vault; a key set before is replaced. */
+		setUnsplashKey: method(obj({ key: str({ min: 8, max: 400 }) }), nul()),
+		/** Forgets the Unsplash access key and its vault value. */
+		removeUnsplashKey: method(obj({}), nul()),
+	},
+	ticks: {
+		read: {
+			label: messages.message("photosTickRead"),
+			gives: ["unsplashKeySet", "unsplashKeyHint"],
+			atLeast: viewer,
+		},
+		edit: {
+			label: messages.message("photosTickEdit"),
+			gives: ["read", "setUnsplashKey", "removeUnsplashKey"],
+			atLeast: { people: admin, agents: admin },
+		},
+	},
+	input: obj({}),
+	seed: { name: "GenUI Photos", input: {} },
+});
+
+/** A genui photos settings thing's id. */
+export type GenuiPhotosId = IdOf<typeof GenuiPhotosKind>;
+export const GenuiPhotosId = str<GenuiPhotosId>();
+
+/**
+ * The photo search the find_photos tool asks, on the server (held for one call by a session's worker): "find"
+ * searches Wikimedia Commons and Openverse, and Unsplash when an access key is set in Settings, checks each photo
+ * loads and answers the photos in the order to show them.
+ */
+export const PhotosSearch = genuiPlugin.remote("photo-search", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {},
+	methods: {
+		find: method(obj({ query: str({ min: 1, max: 120 }), limit: int({ min: 1, max: 12 }) }), FoundPhotos),
 	},
 });

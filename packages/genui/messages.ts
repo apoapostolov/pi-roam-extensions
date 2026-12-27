@@ -35,6 +35,23 @@ export const messages = genuiPlugin.messages({
 		switchShowLabel: "Use GenUI here",
 		switchShowLine: "Let the agent draw boards in this project. Off takes the tool away.",
 		hiddenLine: "Hidden here: agents here and below draw no boards.",
+		// The photos settings: the Unsplash access key.
+		photosKindTitle: "GenUI Photos",
+		photosTickRead: "See the photo search settings",
+		photosTickEdit: "Change the Unsplash key",
+		photosSearchNote:
+			"The agent's photo search (find_photos) asks Wikimedia Commons and Openverse, which need no key. With an Unsplash Access Key it asks Unsplash too.",
+		photosUnsplashHeading: "Unsplash",
+		photosUnsplashLabel: "Access Key",
+		photosUnsplashPlaceholder: "Paste your Unsplash Access Key",
+		photosUnsplashDescription:
+			"From your app on unsplash.com/developers: the Access Key, not the Secret Key. It is kept encrypted in Pi's vault and never shown in full again.",
+		photosUnsplashSaved: (hint: string) => `Key saved, ending in ${hint}`,
+		photosUnsplashSet: "A key is set",
+		photosUnsplashNotSet: "No key set: photos come from Wikimedia Commons and Openverse only.",
+		photosUnsplashTooShort: "An Unsplash Access Key is at least 8 characters long.",
+		photosSaveKey: "Save key",
+		photosRemoveKey: "Remove key",
 		// Groups.
 		groupBasics: "Basics",
 		groupBasicsLine: "Text, layout and links. The frame of most boards.",
@@ -139,6 +156,23 @@ export const messages = genuiPlugin.messages({
 		switchShowLabel: "GenUI hier verwenden",
 		switchShowLine: "Der Agent darf hier Tafeln zeichnen. Aus nimmt das Werkzeug weg.",
 		hiddenLine: "Hier ausgeblendet: Agenten hier und darunter zeichnen keine Tafeln.",
+		// Die Foto-Einstellungen: der Unsplash Access Key.
+		photosKindTitle: "GenUI Fotos",
+		photosTickRead: "Foto-Sucheinstellungen sehen",
+		photosTickEdit: "Unsplash-Schlüssel ändern",
+		photosSearchNote:
+			"Die Fotosuche der Agenten (find_photos) fragt Wikimedia Commons und Openverse, die keinen Schlüssel brauchen. Mit einem Unsplash Access Key fragt sie auch Unsplash.",
+		photosUnsplashHeading: "Unsplash",
+		photosUnsplashLabel: "Access Key",
+		photosUnsplashPlaceholder: "Unsplash Access Key einfügen",
+		photosUnsplashDescription:
+			"Aus deiner App auf unsplash.com/developers: der Access Key, nicht der Secret Key. Er liegt verschlüsselt in Pis Vault und wird nie mehr ganz angezeigt.",
+		photosUnsplashSaved: (hint: string) => `Schlüssel gespeichert, endet auf ${hint}`,
+		photosUnsplashSet: "Ein Schlüssel ist gesetzt",
+		photosUnsplashNotSet: "Kein Schlüssel gesetzt: Fotos kommen nur aus Wikimedia Commons und Openverse.",
+		photosUnsplashTooShort: "Ein Unsplash Access Key hat mindestens 8 Zeichen.",
+		photosSaveKey: "Schlüssel speichern",
+		photosRemoveKey: "Schlüssel entfernen",
 		groupBasics: "Grundlagen",
 		groupBasicsLine: "Text, Aufbau und Links. Der Rahmen der meisten Tafeln.",
 		groupData: "Daten und Zahlen",

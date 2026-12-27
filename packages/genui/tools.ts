@@ -5,6 +5,8 @@
 
 import {
 	arr,
+	described,
+	int,
 	invalid,
 	type JsonValue,
 	obj,
@@ -14,12 +16,13 @@ import {
 	union,
 	unknown,
 } from "@earendil-works/pi-roam/v1";
-import { raiseAsAgents } from "@earendil-works/pi-roam/v1/worker";
+import { chord, raiseAsAgents } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { BLOCK_KINDS, type BlockKind, FOLLOW_UPS_MAX, MAX_BLOCKS } from "./blocks.ts";
-import { type GenuiInput, GenuiRequest } from "./contract.ts";
-import { GENUI_SHOW } from "./names.ts";
+import { FoundPhotos, type GenuiInput, GenuiRequest, PhotosSearch } from "./contract.ts";
+import { GENUI_FIND_PHOTOS, GENUI_SHOW } from "./names.ts";
 import { SHOW_USAGE, type ShowArgs, toShowInput } from "./parse.ts";
+import { photoAnswer } from "./photos.ts";
 
 /** The tool's answer: the request's receipt, or the usage text when called without blocks. */
 const ShowReceipt = union([SessionRequestReceipt, obj({ usage: str() })]);
@@ -49,6 +52,34 @@ export function showTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 			// The blocks are canonical JSON (readBoard writes plain values): what the request's input schema checks.
 			const input = parsed.input as unknown as GenuiInput & JsonValue;
 			return answered(await raiseAsAgents(GenuiRequest, { input, why: "" }, context));
+		},
+	});
+}
+
+/** What find_photos answers: the photos it found, and the same list as lines of text to read. */
+const PhotosAnswer = obj({ photos: FoundPhotos, text: str() });
+
+/** The find_photos tool: real photos for an images or image block, from the server's photo search. */
+export function photosTool() {
+	return defineTool({
+		name: GENUI_FIND_PHOTOS,
+		description:
+			"Searches real photos of a place, landmark or thing to put in an images or image block. Returns { photos: " +
+			"[{ url, caption, source, licence }], text }: https urls from Wikimedia Commons and Openverse, and Unsplash " +
+			"when an access key is set in Settings, each checked to load. Never guess a photo url: call this, or use a " +
+			"url the person gave.",
+		parameters: obj({
+			query: described(str({ min: 1, max: 120 }), "What to show, e.g. 'Lisbon Alfama', 'Pena Palace'."),
+			limit: opt(described(int({ min: 1, max: 12 }), "How many photos at most (default 8).")),
+		}),
+		structuredOutputSchema: PhotosAnswer,
+		replay: "safe",
+		execute: async ({ query, limit }, _api, context) => {
+			const found = await chord(
+				async (ctx) => (await ctx.get(PhotosSearch, {})).find({ query, limit: limit ?? 8 }, ctx),
+				context,
+			);
+			return answered(photoAnswer(query, found));
 		},
 	});
 }

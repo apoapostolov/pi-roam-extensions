@@ -8,9 +8,9 @@ import { type Context, defineFacet, forbidden, until, withTicks } from "@earendi
 import { againWhen, type HarnessTool, type HeldThing, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { BLOCK_KINDS } from "./blocks.ts";
 import { GENUI_SWITCHES, type GenuiToolsId, GenuiToolsKind } from "./contract.ts";
-import { GENUI_DESCRIPTION, GENUI_GUIDANCE, genuiInstructions } from "./guide.ts";
-import { GENUI_SHOW } from "./names.ts";
-import { showTool } from "./tools.ts";
+import { GENUI_DESCRIPTION, genuiGuidance, genuiInstructions, photosOffered } from "./guide.ts";
+import { GENUI_FIND_PHOTOS, GENUI_SHOW } from "./names.ts";
+import { photosTool, showTool } from "./tools.ts";
 
 /** A genui tools thing the agent holds. */
 type Held = HeldThing<typeof GenuiToolsKind>;
@@ -28,11 +28,25 @@ export default defineFacet((_host, self) => {
 		const disabled = use.disabled.value;
 		const enabled = BLOCK_KINDS.filter((kind) => !disabled.includes(kind));
 		const showOn = !disabled.includes("show");
+		const photosOn = photosOffered(enabled);
+		// show draws the board; find-photos (with a photo block switched on) finds the photos it shows.
+		const tools: HarnessTool[] = showOn
+			? [
+					guarded(showTool(enabled), nearest, inEffect, GENUI_SHOW, (off) => !off.includes("show")),
+					...(photosOn
+						? [
+								guarded(photosTool(), nearest, inEffect, GENUI_FIND_PHOTOS, (off) =>
+									photosOffered(BLOCK_KINDS.filter((kind) => !off.includes(kind))),
+								),
+							]
+						: []),
+				]
+			: [];
 		return {
 			description: GENUI_DESCRIPTION,
 			instructions: genuiInstructions(enabled),
-			tools: showOn ? [guarded(showTool(enabled), nearest, inEffect)] : [],
-			prompt: showOn ? [{ key: "genui", render: () => GENUI_GUIDANCE }] : [],
+			tools,
+			prompt: showOn ? [{ key: "genui", render: () => genuiGuidance(photosOn) }] : [],
 			again: againWhen([use.disabled], (off) => GENUI_SWITCHES.filter((name) => off.includes(name)).join(",")),
 		};
 	});
@@ -40,19 +54,25 @@ export default defineFacet((_host, self) => {
 
 /**
  * `tool` offered to the model, refusing a call once `held` is no longer the thing in effect, its reference no longer
- * gives the agents Use, or `show` is switched off.
+ * gives the agents Use, or `allowed` says the switches off at the call no longer leave the tool on.
  */
-function guarded(tool: HarnessTool, held: Held, inEffect: (thing: GenuiToolsId) => boolean): HarnessTool {
+function guarded(
+	tool: HarnessTool,
+	held: Held,
+	inEffect: (thing: GenuiToolsId) => boolean,
+	name: string,
+	allowed: (disabled: readonly string[]) => boolean,
+): HarnessTool {
 	return {
 		...tool,
 		execute: async (args, api, context) => {
 			// Loading (a link down a moment, a reload) says nothing about access: the call waits until it settles. In
 			// every other state but live the grant and the switches are only their last values: refused, on purpose.
 			if (held.ref.state.value.kind === "loading") await settled(held, context);
-			if (!inEffect(held.thing)) throw forbidden(`${GENUI_SHOW} comes from GenUI settings no longer in effect`);
+			if (!inEffect(held.thing)) throw forbidden(`${name} comes from GenUI settings no longer in effect`);
 			const use = held.ref.state.value.kind === "live" ? withTicks(held.ref, "use") : undefined;
-			if (use === undefined) throw forbidden(`${GENUI_SHOW} is no longer given here`);
-			if (use.disabled.value.includes("show")) throw forbidden(`${GENUI_SHOW} is switched off here`);
+			if (use === undefined) throw forbidden(`${name} is no longer given here`);
+			if (!allowed(use.disabled.value)) throw forbidden(`${name} is switched off here`);
 			return tool.execute(args, api, context);
 		},
 	} as HarnessTool;

@@ -1,3 +1,42 @@
+## [1.0.0]
+
+The first stable release: the boards of 0.3.0 — 31 block kinds with photos, the per-project switches and the
+example panels — plus the photo search and its settings page.
+
+### Added
+
+- **The `find_photos` tool** (`apo__genui__tools__find_photos`): real photos for an `images` or `image` block,
+  offered while a photo block is switched on with `show` (and refused when the switches move under a call). It
+  searches Wikimedia Commons and Openverse without any key, and Unsplash when an access key is set; a named place puts
+  Wikimedia first, a mood or theme Unsplash, providers are taken in turns and each picture kept once, watermarked
+  stock previews left out. Every photo is checked to load — https only, a host resolving to public addresses, at most
+  3 redirects, an `image/*` answer (HEAD, one-byte GET when HEAD is refused); a provider's own image host needs no
+  check. It answers `{ photos: [{ url, caption, source, licence }], text }` and is marked `replay: "safe"`.
+- **The GenUI Photos settings page** (`apo.genui.photos`, a seeded thing in Pi, Settings → GenUI Photos): enter the
+  Unsplash Access Key once. It is written into Pi's vault through `Secrets` — the thing's state carries only whether
+  a key is set and its last 4 characters as a hint; replacing or removing it clears the old vault value. Owners
+  (Admin at Pi) may change it; others read whether a key is set.
+- **The server's photo search** (`apo.genui.photo-search`, a remote admitted for a session's worker only): reads the
+  key from the vault with `withSecret` per call (never the state), asks the providers under a 6-second budget each
+  (a failing provider is skipped) and checks each photo (3 s each). The key row lives in the plugin's `keys` table;
+  the `store` local object feeds the settings page and the search.
+
+### Tests
+
+- `test/photos.test.ts`: each provider's answer read (Wikimedia, Openverse, Unsplash), mixing and de-duplication,
+  places vs themes, stock previews, trusted hosts and photo lines.
+- `test/photos-net.test.ts`: the search against a stand-in fetch — which providers are asked and with what
+  headers, load checks dropping non-images, dead links, plain-http hops and private addresses, a failing provider
+  costing nothing, the limit holding.
+- `test/photos-kind.test.ts`: the seeded thing on a real Pi — the owner saves the key into the vault (hint of its
+  last 4 characters), replaces it and removes it; a person who is no owner gets the read only.
+- `test/photos-settings.test.tsx`: the settings part in a browser — the state line, a secret input whose Save waits
+  for a long-enough key, saving trimmed, the Remove action, and read only without controls.
+- `test/find-photos.test.ts`: `find_photos` end to end through the worker, the server remote and a stand-in fetch:
+  no Unsplash call without a key, the key used as `Client-ID` once the owner saves one in Settings.
+- `test/harness.test.ts`: `find_photos` among the tools and named in the prompt while a photo block is on; gone
+  (and unnamed) once both photo blocks are switched off.
+
 ## [0.3.0]
 
 Photos, and four real-world panels.

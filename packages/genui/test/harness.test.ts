@@ -196,3 +196,73 @@ it("leaves out blocks switched off here, refuses a board that uses one, and drop
 	assert.equal((await h.ask("Hello", context)).status, "done");
 	assert.equal(h.sections().get("genui"), undefined);
 });
+
+it("offers find_photos only while a photo block is switched on, and names it in the prompt and the guide", async () => {
+	// Every block on: find_photos is among the codemode tools and the prompt names it.
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code: "return Object.keys(tools);" })], {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage([fauxText("Ready.")]),
+	]);
+	assert.equal((await h.ask("Hello", context)).status, "done");
+	const listed = h.results()[0];
+	assert.ok(listed !== undefined && !listed.isError, listed?.text);
+	assert.match(listed.text, /apo__genui__tools__find_photos/);
+	assert.match(h.sections().get("genui") ?? "", /find_photos/);
+	h.respond([
+		fauxAssistantMessage(
+			[
+				fauxToolCall("codemode", {
+					code: 'const ns = await describeNamespace("apo__genui__tools"); return { photos: (ns.instructions ?? "").includes("find_photos") };',
+				}),
+			],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage([fauxText("Noted.")]),
+	]);
+	assert.equal((await h.ask("Which tools?", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /"photos":true/);
+
+	// The owner switches both photo blocks off on Pi's GenUI thing: the tool and its mentions go.
+	const things = await thingsStore(t.host, context);
+	const seeded = (await things.placesIn(things.pi, context)).find((row) => row.kind === GenuiToolsKind.name);
+	assert.ok(seeded !== undefined, "the GenUI thing is seeded in Pi");
+	const principal = await owner(t, context);
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(GenuiToolsKind.contract, { workspace: things.pi, thing: seeded.thing });
+			try {
+				assert.ok(ref.switchTool !== undefined, "the owner may switch GenUI");
+				await ref.switchTool({ tool: "images", on: false }, ctx);
+				await ref.switchTool({ tool: "image", on: false }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal },
+	);
+	h.respond([
+		fauxAssistantMessage([fauxToolCall("codemode", { code: "return Object.keys(tools);" })], {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage([fauxText("No photos then.")]),
+	]);
+	assert.equal((await h.ask("Again", context)).status, "done");
+	assert.doesNotMatch(h.results().at(-1)?.text ?? "", /find_photos/);
+	assert.doesNotMatch(h.sections().get("genui") ?? "", /find_photos/);
+	h.respond([
+		fauxAssistantMessage(
+			[
+				fauxToolCall("codemode", {
+					code: 'const ns = await describeNamespace("apo__genui__tools"); return { photos: (ns.instructions ?? "").includes("find_photos") };',
+				}),
+			],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage([fauxText("Noted.")]),
+	]);
+	assert.equal((await h.ask("Which now?", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /"photos":false/);
+});

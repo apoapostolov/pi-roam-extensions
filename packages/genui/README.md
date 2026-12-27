@@ -30,7 +30,18 @@ next message.
   it with the person's sender block; the request is then answered and the card shows the response. No status notice is
   placed on settlement (`notice: false`), so the agent hears the person alone.
 - **Prompt section**: a short section asks for a board when a reply reads better drawn than written, only while the
-  show tool is callable.
+  show tool is callable; it names `find_photos` for real photos while a photo block is on.
+- **Photo search** (`find_photos`, `apo__genui__tools__find_photos`): real photos for an `images` or `image`
+  block — offered while a photo block is switched on with `show`. It asks Wikimedia Commons and Openverse (no key)
+  and Unsplash (a free Access Key set in **Settings → GenUI Photos**), mixes what they answer (a named place puts
+  Wikimedia first, a mood or theme Unsplash first, providers taken in turns, each picture once, stock previews left
+  out), checks every photo loads (https only, a public address, an image, a few redirects at most; a provider's own
+  image host is trusted without the check) and answers `{ photos: [{ url, caption, source, licence }], text }`.
+- **GenUI Photos settings** (`apo.genui.photos`, seeded in Pi in Settings, owners only): the Unsplash Access Key is
+  entered once and kept encrypted in Pi's vault (Secrets), never in the thing's state — only whether a key is set and
+  its last 4 characters show. `find_photos` reads the key on the server for each call (the `apo.genui.photo-search`
+  remote the worker holds); without a key it searches Wikimedia Commons and Openverse alone.
+
 - **Photos**: the `image` atom (one photo with a caption) and the `images` block (a strip of two or three, or a
   2-column grid from four, up to 12 photos with captions and credits). A photo is an https url; a press opens it full
   size over the page (Escape or a press closes it); a photo that fails to load hides itself. The server facet
@@ -94,9 +105,14 @@ the board drawn by the plugin's own `Board` on Elanor tokens (dark), 640 px wide
 
 ## What it runs, downloads and connects to
 
-No programs, no server-side network. When a board shows a photo block, the person's browser loads the photo's https
-url directly (the server facet's `Http` csp adds `https:` to the page's `img-src`); a board without photos loads
-nothing. The agent hands the blocks over, and the card is drawn and answered in the page.
+No programs. When a board shows a photo block, the person's browser loads the photo's https url directly (the
+server facet's `Http` csp adds `https:` to the page's `img-src`); a board without photos loads nothing.
+
+When the agent calls `find_photos`, the **server** (not the page, not the worker) asks the photo providers over
+https: Wikimedia Commons (`commons.wikimedia.org`), Openverse (`api.openverse.org`), and Unsplash
+(`api.unsplash.com`, with the key saved in GenUI Photos) — 6 s per provider, a failing provider skipped — and
+checks each photo it would return loads (HEAD, or a one-byte GET when HEAD is refused; 3 s each; only https
+addresses whose host resolves to public IPs, at most 3 redirects). Nothing else is fetched.
 
 ## Develop
 
@@ -109,5 +125,7 @@ npm run test:page
 ```
 
 `npm test` covers the block reader, the formula reader, the tool's parsing and composition rules, the switches, the
-example panels and the tool with an agent on a faux model (`testHarness`); `npm run test:page` runs the board's component tests in Chrome or Chromium
+photo search (its pure parts, its network checks against a stand-in fetch, the settings thing with Pi's vault and
+`find_photos` end to end through the server's remote), the example panels and the tool with an agent on a faux model
+(`testHarness`); `npm run test:page` runs the board's component tests in Chrome or Chromium
 (`CHROMIUM_BIN` names a browser it does not find by itself).

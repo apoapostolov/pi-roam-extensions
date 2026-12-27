@@ -23,6 +23,7 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { type BlockGroupId, groupKinds } from "./blocks.ts";
 import { Disabled, GENUI_SWITCHES, GenuiRequest, type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
+import { servePhotos } from "./photos-server.ts";
 import { genuiPlugin } from "./plugin.ts";
 
 /** The switches named in `names`, in the order Settings lists them (names no longer known are left out). */
@@ -106,4 +107,6 @@ export default defineFacet((host, self) => {
 	serveTools(host, GenuiToolsKind);
 	// The page's CSP starts with 'self' data: blob: for images; ours adds any https host the board's photos come from.
 	contribute(host, genuiPlugin.id("page-photos"), (self) => self.contribute(Http, { csp: PHOTO_CSP }));
+	// The photos settings kind (the Unsplash access key in Pi's vault) and the photo search the agents' tool asks.
+	servePhotos(host);
 });
