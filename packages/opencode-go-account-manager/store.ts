@@ -17,7 +17,6 @@ import {
 	obj,
 	oneOf,
 	type PiRoamPrincipal,
-	plugin,
 	query,
 	reportError,
 	type Static,
@@ -28,9 +27,9 @@ import {
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
 import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
-import { OneThing, ServerRuntime, thingAs } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, thingAs } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
-import { DEFAULT_THRESHOLD, KeyInfo, KeyUsage, PoolData, PoolId, PoolKind } from "./contract.ts";
+import { DEFAULT_THRESHOLD, KeyInfo, KeyUsage, PoolData, PoolId } from "./contract.ts";
 import { opencodeGoAccountManagerPlugin } from "./plugin.ts";
 import { bestKey, CHECK_INTERVAL_MS, fetchUsage, pickKey } from "./quota.ts";
 import { applyKey } from "./rotate.ts";
@@ -134,54 +133,6 @@ export const Rows = evolveTable(RowsV2, (t) =>
 	),
 );
 
-/**
- * The old plugin name `apo.opencode-go-quota`, whose `pools` table is read once to carry an existing pool's settings
- * (keys, labels, renewal days, accounts and their vault secrets) over to this plugin's store.
- */
-const legacyPlugin = plugin("apo.opencode-go-quota");
-
-/** The pool table as the old name declared it: version 1, then its two migrations. */
-const LegacyRowsV1 = legacyPlugin.table("pools", {
-	version: 1,
-	columns: {
-		pool: PoolId,
-		data: json(PoolDataV1, { version: 1 }),
-		tokens: json(arr(KeyToken), { version: 1 }),
-	},
-	key: ["pool"],
-});
-const LegacyRowsV2 = evolveTable(LegacyRowsV1, (t) =>
-	t.json(
-		"data",
-		json(PoolDataV2, {
-			version: 2,
-			migrate: (old) => migratePoolData(old as unknown as Static<typeof PoolDataV1>),
-		}),
-	),
-);
-const LegacyRows = evolveTable(LegacyRowsV2, (t) =>
-	t.json(
-		"data",
-		json(PoolData, {
-			version: 3,
-			migrate: (old, from) => {
-				let value = old as unknown as Static<typeof PoolDataV2>;
-				if (from < 2) value = migratePoolData(old as unknown as Static<typeof PoolDataV1>);
-				return migratePoolDataV2(value);
-			},
-		}),
-	),
-);
-
-/** The old store's rows, read only: what was saved under `apo.opencode-go-quota` before the rename. */
-const LegacyStore = legacyPlugin.local("store", {
-	version: 3,
-	params: {},
-	members: {
-		pools: arr(obj({ pool: PoolId, data: PoolData, tokens: arr(KeyToken) })),
-	},
-});
-
 type Row = { readonly pool: PoolId; readonly data: PoolData; readonly tokens: KeyToken[] };
 
 const ZERO = 0 as EpochMs;
@@ -224,20 +175,6 @@ export const PoolStore = opencodeGoAccountManagerPlugin.local("store", {
 
 /** Serves the pool's store, its check every ten minutes and the rotation of Pi's OpenCode Go model provider. */
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
-	host.serve(LegacyStore, (_params, self) => {
-		const rows = self.table(LegacyRows);
-		const all = self.query(
-			rows,
-			query(LegacyRows).orderBy((row) => row.pool, "asc"),
-			1,
-		);
-		return {
-			pools: self.derive([all], ([items]) =>
-				items.map((row) => ({ pool: row.pool, data: row.data, tokens: row.tokens })),
-			),
-		};
-	});
-
 	host.serve(PoolStore, (_params, self) => {
 		const rows = self.table(Rows);
 		const all = self.query(
@@ -249,46 +186,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const poolIdOf = self.derive([all], ([items]) => items[0]?.pool ?? ("" as PoolId));
 		const providers = thingAs(self, ModelProvider);
 		const runtime = self.registry(ServerRuntime);
-		const legacy = self.get(LegacyStore, {});
-		const seeded = self.get(OneThing, { kind: PoolKind.name });
 		// The server's own context while the object is live: background checks run under it.
 		const live = Promise.withResolvers<Ctx<PiRoamPrincipal>>();
-
-		/**
-		 * Carries a pool saved under the old plugin name (`apo.opencode-go-quota`) over to this store, once: its keys'
-		 * rows are copied to the new pool thing and each key's vault secret is re-sealed for it; the old secrets go
-		 * after the copy is saved. Does nothing when this store already has a pool or the old one has no rows.
-		 */
-		const carryOver = async (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
-			const old = legacy.pools.value;
-			// Only a pool with no keys of its own takes the old one's: a pool with keys is already in use.
-			if (old.length === 0 || (all.value[0]?.data.keys.length ?? 0) > 0) return;
-			// The seeded pool thing, once the things layer has made it.
-			let target = seeded.thing.value;
-			for (let tries = 0; tries < 150 && target === ""; tries += 1) {
-				await sleep(100, ctx);
-				target = seeded.thing.value;
-			}
-			const id = (all.value[0]?.pool ?? target) as PoolId;
-			if (id === "") return;
-			const secrets = await ctx.get(Secrets, {});
-			for (const row of old) {
-				if (row.data.keys.length === 0) continue;
-				const tokens: KeyToken[] = [];
-				for (const token of row.tokens) {
-					const fresh = await withSecret(
-						secrets,
-						{ thing: row.pool, token: token.token },
-						(bytes) => secrets.put({ thing: id, value: bytes }, ctx),
-						ctx,
-					);
-					tokens.push({ id: token.id, token: fresh });
-				}
-				await self.tx((tx) => tx.put(rows, { pool: id, data: row.data, tokens }), ctx);
-				// The old pool's secrets go once its copy is saved; a vault that refuses leaves them for a later start.
-				await secrets.keepOnly({ thing: row.pool }, ctx).catch(() => undefined);
-			}
-		};
 
 		const readRow = async (tx: Tx, id: PoolId): Promise<Row> => {
 			const found = await tx.get(rows, { pool: id });
@@ -394,10 +293,6 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		self.onLive(async (ctx) => {
 			live.resolve(ctx);
 			try {
-				await carryOver(ctx).catch((error: unknown) => {
-					if (ctx.abortSignal?.aborted) return;
-					reportError("opencode-go-account-manager: carrying over the old pool failed", error, ctx);
-				});
 				for (;;) {
 					const id = poolIdOf.value;
 					if (id !== "")
