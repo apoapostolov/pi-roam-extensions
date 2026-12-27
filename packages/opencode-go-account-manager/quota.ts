@@ -168,7 +168,7 @@ export async function fetchUsage(key: string, fetchImpl: typeof fetch = fetch): 
 			headers: {
 				Authorization: `Bearer ${key}`,
 				Accept: "application/json",
-				"User-Agent": "pi-roam-opencode-go-account-manager/1.0.0",
+				"User-Agent": "pi-roam-opencode-go-account-manager/1.0.1",
 			},
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		});

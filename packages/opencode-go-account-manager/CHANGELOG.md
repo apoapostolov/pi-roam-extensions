@@ -1,3 +1,12 @@
+## [1.0.1]
+
+### Changed
+
+- The edit pencil beside a saved key's name stays out of sight until the key's row is hovered, or something in the row
+  is focused from the keyboard; it shows while renaming (the check mark stays visible too), and on touch screens, where
+  nothing hovers, it stays quietly visible. The pill's key attribute is now `data-quota-active-key`, apart from a row's
+  `data-quota-key`.
+
 ## [1.0.0]
 
 The first release.

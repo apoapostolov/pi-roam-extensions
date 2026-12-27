@@ -33,7 +33,7 @@
 
 **Idle Compact 1.0.0** — The first release: watches a conversation's prompt-cache lifetime and compacts an idle conversation before the cache expires, summarizing through the cached request prefix at cache-read rates. A durable timer wakes at the cache deadline; the idle gate is a configurable percentage of the model's context window (60% by default), and a Settings page turns automatic idle compaction on or off and sets that percentage. The composer footer's context figure popover gains idle status and saved-cost rows plus a full-width outline **Compact now** button.
 
-**OpenCode Go Account Manager 1.0.0** — The first release: a pool of OpenCode Go API keys checked every 2 to 60 minutes (10 by default), rotating Pi's OpenCode Go model provider by priority (nearest renewal, least monthly left, most weekly left, then most 5-hour left) without switching back and forth; a title bar pill showing only the windows that matter; per-key name and account email editing, renewal days with square-segment period bars and pace warnings.
+**OpenCode Go Account Manager 1.0.1** — The edit pencil beside a saved key's name now stays hidden until you hover that key's row (or focus it from the keyboard), so the glyph no longer sits on every row; it still shows while renaming, and on touch screens it stays quietly visible.
 
 Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
 
