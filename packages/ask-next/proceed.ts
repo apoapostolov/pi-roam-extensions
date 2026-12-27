@@ -1,6 +1,6 @@
-// The Proceed button's rules: a finished reply that offers one action in words ("say the word and I'll…") gets a
-// one-click approval button under it. Ported from Tucano's one-action detector, with German invitations beside its
-// English and Portuguese. Pure: no React, no storage.
+// The Proceed buttons' rules: a finished reply that offers one action in words ("say the word and I'll…") gets
+// one-click approval buttons under it. The one-action detector reads English and Portuguese invitations, with German
+// beside them. Pure: no React, no storage.
 
 // The family the agent actually writes, in its languages. One match per paragraph and one action clause: two
 // invitations or two things it offers to do are a menu, not one proposal.

@@ -1,5 +1,5 @@
-// The Proceed buttons under a finished answer, ported from Tucano: a reply that offers one action in words ("say the
-// word and I'll…") gets a one-click Proceed button and a Propose alternative button beside it. A click sends the
+// The Proceed buttons under a finished answer: a reply that offers one action in words ("say the word and I'll…") gets
+// a one-click Proceed button and a Propose alternative button beside it. A click sends the
 // approval (or the request for a different solution) into the conversation as a task, and the row stays as its
 // Approved or Alternative proposed state, remembered per answer.
 
