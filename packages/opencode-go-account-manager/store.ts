@@ -261,17 +261,19 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		 */
 		const carryOver = async (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
 			const old = legacy.pools.value;
-			if (old.length === 0 || all.value.length > 0) return;
+			// Only a pool with no keys of its own takes the old one's: a pool with keys is already in use.
+			if (old.length === 0 || (all.value[0]?.data.keys.length ?? 0) > 0) return;
 			// The seeded pool thing, once the things layer has made it.
 			let target = seeded.thing.value;
 			for (let tries = 0; tries < 150 && target === ""; tries += 1) {
 				await sleep(100, ctx);
 				target = seeded.thing.value;
 			}
-			if (target === "") return;
-			const id = target as PoolId;
+			const id = (all.value[0]?.pool ?? target) as PoolId;
+			if (id === "") return;
 			const secrets = await ctx.get(Secrets, {});
 			for (const row of old) {
+				if (row.data.keys.length === 0) continue;
 				const tokens: KeyToken[] = [];
 				for (const token of row.tokens) {
 					const fresh = await withSecret(
