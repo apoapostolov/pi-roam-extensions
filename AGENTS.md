@@ -1,0 +1,112 @@
+# AGENTS.md
+
+Repo rules for the `pi-roam-extensions` monorepo. Pi Roam's own rules live in its docs: `pi:plugins` (`docs/plugins.md`), `pi:writing-plugins` (`docs/writing-plugins.md`), `pi:names` (`docs/names.md`), `pi:testing` (`docs/testing.md`), `pi:data` (`docs/data.md`). This file adds what is true of this repository. When the two disagree, Pi Roam's docs win; fix this file in the same change.
+
+## What this repository is
+
+- A public monorepo of Pi Roam extensions. Every folder under `packages/` is one extension: one Pi Roam plugin, one npm workspace, one publishable npm package (`@apoapostolov/pi-roam-<extension>`).
+- The repo root is one Pi Roam plugin source in layout E of Pi Roam's `docs/plugins.md`: the root `package.json` carries the `workspaces` and `"chord": { "plugins": ["packages/*"] }`. Adding this folder as a source loads every extension in it, and the Plugins page turns each one on and off. There is no pack pin file: the repo is the pack.
+- An extension also installs alone: `pi-roam plugin install npm:@apoapostolov/pi-roam-<extension>` once it is published, or a folder source pointing at `packages/<extension>`.
+- Everything here is public. Nothing in this repo may depend on a particular Pi, its owners, a local path, or private data. No personal edition: an extension that only works on one machine belongs in that machine's Pi, not here.
+
+## Layout
+
+```text
+packages/<extension>/
+  package.json       npm package: @apoapostolov/pi-roam-<extension>
+  plugin.json        manifest: name apo.<extension>, title, description, version
+  plugin.ts          the maker of every name the plugin declares
+  contract.ts        data-only API other plugins may import
+  messages.ts        every text a person reads
+  server.ts          server facet (optional)
+  worker.ts          worker facet (optional)
+  web.tsx            page facet (optional)
+  store.ts, own.ts   when the plugin needs them
+  test/              one test file per source file
+  docs/<topic>.md    optional, read by people and the agents' docs tools
+  README.md          required: a `# Title` line and one paragraph
+  CHANGELOG.md       one `## [<version>]` heading per release
+  tsconfig.json      extends @earendil-works/pi-roam/tsconfig.plugin.json
+  biome.json         `"root": true`, extends @earendil-works/pi-roam/biome.plugin.json
+```
+
+- One extension, one job, one plugin name. Never two plugins in one package.
+- The folder name is the kebab case of the title (`reading-list` for "Reading List"). It names the npm package and the release tags, so pick it once and do not rename it after a publish.
+- The plugin name is `apo.<extension>`: dot-separated kebab-case parts of our own (`pi.` and `earendil.` are Pi Roam's and refused). Every other name is `<name>.<short>` through `plugin(...)`. Prefer one-word parts: a dash reads `_` and a dot `__` in agent tool names.
+- Start every extension from Pi Roam's own scaffold (`pi-roam plugin new`) and keep its configs: `tsconfig.json` and `biome.json` extend Pi Roam's and are never loosened or pointed at a checkout.
+- Root `workspaces` is `["packages/*", "shared/*"]`; root `chord.plugins` stays `["packages/*"]` so a `shared/` package is never read as a plugin. A `shared/<name>/` workspace package exists only when two extensions need the same code: it is imported by package name, pinned like any dependency, never imported across packages by relative path. Do not create one before a second consumer exists.
+- An extension's dependencies are those of `packages/<extension>/package.json`; one `npm install` at the repo root serves them all. Commit the root `package-lock.json`; never a per-package lockfile.
+
+## Manifest and package rules
+
+- `plugin.json`'s `version` equals `package.json`'s `version` in every commit. `title` is the name people see; `description` is one or two sentences and is the summary the agents' docs list shows (it is read without an apply, so keep it true).
+- `requires` lists only plugin names the extension cannot work at all without. A type import, a schema from a contract, or a contribution to another plugin's registry is not a requirement.
+- `package.json`: `"type": "module"`, `"keywords": ["pi-roam-plugin"]`, `"license": "MIT"`, a `repository` object pointing at this repo with `"directory": "packages/<extension>"`, and no `"private": true`. `exports` names the contract files only (`"./contract": "./contract.ts"`), never `own*.ts`.
+- `@earendil-works/pi-roam` is a peer dependency (the `^` range you test against) and a dev dependency (pinned exactly), never in `dependencies`. React, React DOM, Elanor and the other host packages are never dependencies.
+- No extension imports another extension's files or Pi Roam's internal `src/`. Another extension's contract comes as an npm dependency pinned to a version, and that extension must also be installed in the Pi for anything to serve it. Never ship a `pi.` or `earendil.`-named copy of a built-in.
+- Stored data that shipped to any Pi changes only by a version bump and a migration, with a test that opens the old store (`pi:data`). Nothing stored is edited in place.
+- Every `README.md` starts with the `# Title` line and a paragraph; `docs/<topic>.md` pages use headings that say what follows, because agents read a section by its heading.
+
+## Configuration, secrets, programs and downloads
+
+Follow the table in `pi:writing-plugins` `5 in order; the first row that fits wins. Settings live in the app's own things. Files only through `defineConfigFile` and `keepThingsFrom`. A secret appears only as a reference (`"$NAME"` or `"!command"`), never as a value in a file, a log, a test fixture or this repo. Personal preferences, interactive sign-ins and data people make never go in a file or a policy.
+
+A tool that can run a program the user did not start, or fetch and run a binary, asks first:
+
+- A kind that runs a program or fetches from the network declares `policy: { restrict: { runs: { prepared, prepare, runsOf, recover } } }` so an admin's `allow`, `deny` and `make` bind it. No child process or fetch from a web facet, and none from a server or worker facet outside that declaration.
+- Verify every download against a digest pinned in the plugin. Take the version from the plugin's own setting or constant, never from a tool argument, and never trust the release's own checksums file.
+- The README and the manifest `description` say what the extension runs, downloads or connects to; the CHANGELOG says when the gate or the digest changed.
+- Tests prove the restricted paths are declared and reachable, that an undeclared run is refused, and that a wrong digest is rejected before anything executes.
+
+## Checks and tests
+
+From the repo root: `npm install --ignore-scripts` once, then:
+
+```sh
+npm run format       # Biome writes Pi Roam's formatting
+npm run check        # tsc, Biome with --error-on-warnings, pi-roam plugin check .
+npm test             # server and pure tests, node --test through @earendil-works/pi-roam/v1/testing/register
+npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a browser)
+```
+
+- Each root script is `npm run <script> --workspaces --if-present`; it runs the same script in every package. Single extension: run the same commands inside `packages/<extension>`.
+- One test file per source file in `test/`. A kind's server is tested with `kindServer`, a view with `componentPage`, an agent tool with `testHarness`, end to end with `testServer`. There is no fake server; do not add one.
+- No commit with `npm run check` failing or formatting stale. `npm run test:page` is required for any change to a `web.tsx`, a component or a `contract.web` file.
+- A change to a stored shape ships with its migration test (above).
+- Lockfile changes come from `npm install` at the root, never hand-edited.
+- When a change touches a `shared/` package, run the checks of every extension that depends on it.
+
+## Versions and releases
+
+- Each extension follows semver on its own. A change to one extension bumps that extension only. A change to a `shared/` package bumps every extension depending on it, in the same commit.
+- A release commit sets the same version in `package.json` and `plugin.json`, adds the `## [<version>]` heading in that extension's `CHANGELOG.md` (newest first), and is titled `release(<extension>): <version>`. Bump only when asked or the change needs it; a README wording fix does not need one. Never lower a version and never reuse a published version.
+- Tag the release commit `<extension>-v<version>` (for example `reading-list-v0.2.0`): the tag prefix is the folder name. Annotated tags. Never move or delete a tag that was pushed.
+- Publish after the tag, only when asked: `npm publish --workspace packages/<extension>`. Packages ship as source: no build output, no lockfile, `@earendil-works/pi-roam` never in `dependencies`.
+- The GitHub repo keeps the topic `pi-roam-plugin` and every package the keyword `pi-roam-plugin`, so Pi Roam's and npm's searches find them. Do not rename a published package; publish under a new name instead.
+- Removing an extension: `git rm -r packages/<extension>`, drop its row from the root README, drop a `shared/` package only it used, and if it was published run `npm deprecate`. Tags and published versions stay. Its folder name and plugin name are not reused for a different extension.
+
+## Latest extension update
+
+`README.md` carries one "Latest extension update" section: a rolling record of the extensions tagged in this repo in the last 7 days, one entry per extension.
+
+Edit it in the same commit as every tagged release in this repo:
+
+- If the released extension has no entry, add one at the top of the section.
+- If it already has an entry, replace that entry with the new version. Never leave the old version beside the new one.
+- After that, drop every entry whose release is older than 7 days. Age comes from the release tag's date (`git for-each-ref --format='%(creatordate:unix)' refs/tags/<extension>-v<version>`, read in UTC). An extension tagged more than once inside the window keeps only its newest entry.
+
+Each entry opens `**<Extension Title> <version>**` (the title's words are the folder name's words), says what the release adds for someone who already has it installed, and ends with the install or update line it needs, including the Apply or restart. Name a version that exists as a tag. Keep the closing sentence of the section even when no entry survives the 7-day cut.
+
+Run `python3 scripts/check_latest_extension_update.py` before tagging. It fails on a duplicate extension, an entry with no tag, or an entry older than 7 days. The `latest extension update` workflow runs the same check on every push and pull request, and `python3 -m unittest discover -s scripts/tests -t scripts -v` runs the checked-in cases. A release that stacks a second entry for one extension, leaves a stale version in place, or keeps an entry past its 7th day is a release defect, not a copy edit.
+
+## Root README
+
+The root `README.md` lists every extension in one table: the title linking to `packages/<extension>/README.md`, what you get in a sentence or two, and the install line. Update it in the same change that adds, renames, removes or releases an extension. Do not list an extension before its package exists.
+
+## Working here
+
+- For parallel work, use a branch in a worktree: `python3 scripts/worktree.py new <branch>` creates `/Users/apoapostolov/git-public/pre-wt--<branch slug>`; `ls`, `path <branch>` and `rm <branch>` manage them. Do not edit the main checkout while a worktree holds the branch.
+- Before pushing: `python3 -m unittest discover -s scripts/tests -t scripts -v`, `python3 scripts/check_latest_extension_update.py`, and the touched extension's `npm run format`, `npm run check`, `npm test` (`npm run test:page` when a view changed).
+- Never commit `node_modules`, `dist`, `.env*`, tokens, keys, Pi runtime folders or `.DS_Store`.
+- Commit messages name the scope: `feat(<extension>): …`, `fix(<extension>): …`, `release(<extension>): <version>`, `chore(repo): …`, `docs(<extension>): …`. State the behaviour change first.
+

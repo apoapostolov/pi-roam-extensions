@@ -1,0 +1,25 @@
+{
+	"name": "pi-roam-extensions",
+	"private": true,
+	"description": "Public monorepo of extensions for Pi Roam: one npm workspace per plugin.",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/apoapostolov/pi-roam-extensions.git"
+	},
+	"workspaces": [
+		"packages/*",
+		"shared/*"
+	],
+	"chord": {
+		"plugins": [
+			"packages/*"
+		]
+	},
+	"scripts": {
+		"format": "npm run format --workspaces --if-present",
+		"check": "npm run check --workspaces --if-present",
+		"test": "npm run test --workspaces --if-present",
+		"test:page": "npm run test:page --workspaces --if-present"
+	}
+}
