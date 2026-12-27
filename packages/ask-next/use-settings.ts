@@ -33,5 +33,6 @@ function defaulted(data: Partial<AskNextSettings> | undefined): AskNextSettings 
 		askOther: data?.askOther ?? ASK_NEXT_SETTINGS_DEFAULTS.askOther,
 		askComments: data?.askComments ?? ASK_NEXT_SETTINGS_DEFAULTS.askComments,
 		askRephrase: data?.askRephrase ?? ASK_NEXT_SETTINGS_DEFAULTS.askRephrase,
+		proceed: data?.proceed ?? ASK_NEXT_SETTINGS_DEFAULTS.proceed,
 	};
 }

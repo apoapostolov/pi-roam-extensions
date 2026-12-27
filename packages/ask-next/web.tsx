@@ -1,10 +1,12 @@
-// The plugin on the page: the tools kind's Settings page (its switches and the cards' settings), the questions/
-// handoff card and the next-steps card, its texts, and both tools' lines in the transcript.
+// The plugin on the page: the tools kind's Settings page (its switches and the cards' and reply's settings), the
+// questions/handoff card and the next-steps card, the Proceed button under a reply offering one action, its texts, and
+// both tools' lines in the transcript.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { ForumIcon, type RequestFormProps, requestForm } from "@earendil-works/pi-roam/v1/web";
+import { Components, componentOf, ForumIcon, type RequestFormProps, requestForm } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import { AnswerFoot, type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import { AnswerFootWithProceed } from "./answer-foot.tsx";
 import { AskForm } from "./ask-form.tsx";
 import {
 	ASK_NEXT_SWITCHES,
@@ -50,6 +52,8 @@ function askLabel(running: boolean, call: CardCall): Label {
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	// The whole foot row under a finished answer: our Proceed button (a reply offering one action) above the built-in.
+	self.contribute(Components, [componentOf(AnswerFoot, AnswerFootWithProceed, { replaces: true })]);
 	// The tools kind's one Settings page: the two tool switches, then the next-steps and ask card settings.
 	switchesPage(self, AskNextToolsKind, {
 		title: messages.message("kindTitle"),

@@ -28,38 +28,22 @@ export const ASK_NEXT_SWITCHES = ["ask", "next_steps"] as const;
 /** The tools kind's first version: only the two switches. */
 export const AskNextToolsKindV1 = askNextPlugin.thing("tools", toolSwitches(ASK_NEXT_SWITCHES, "Ask & Next Steps"));
 
-/** The cards' settings, by their names: both cards read them from the thing in effect at their place. */
-export const ASK_NEXT_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
-export type AskNextSettingName = (typeof ASK_NEXT_SETTING_NAMES)[number];
-
-/** The cards' settings of an ask & next steps thing. */
-export const AskNextSettings = obj({
+/** Version 2's five card settings (frozen: they are that version's schemas). */
+const V2_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
+const V2_SETTINGS = obj({
 	recommended: bool(),
 	risky: bool(),
 	askOther: bool(),
 	askComments: bool(),
 	askRephrase: bool(),
 });
-export type AskNextSettings = Static<typeof AskNextSettings>;
-
-/** Until changed: recommended options marked and picked, risky not marked; ask takes own words, comments and rephrase. */
-export const ASK_NEXT_SETTINGS_DEFAULTS: AskNextSettings = {
-	recommended: true,
-	risky: false,
-	askOther: true,
-	askComments: true,
-	askRephrase: true,
-};
-
-/** What a card reads for the settings: the settings, by their names. */
-export const ASK_NEXT_SETTINGS_READ = ASK_NEXT_SETTING_NAMES;
 
 /**
  * Version 2: the tools kind also keeps the cards' settings — `recommended` and `risky` for the next-steps card, and
  * `askOther`, `askComments` and `askRephrase` for the ask card — set by `setSetting` (Edit gives it; Read gives the
  * values to the cards). Added members leave a version 1 thing readable.
  */
-export const AskNextToolsKind = AskNextToolsKindV1.evolve((e) =>
+export const AskNextToolsKindV2 = AskNextToolsKindV1.evolve((e) =>
 	e
 		.addMembers({
 			state: {
@@ -70,11 +54,52 @@ export const AskNextToolsKind = AskNextToolsKindV1.evolve((e) =>
 				askRephrase: bool(),
 			},
 			methods: {
-				setSetting: method(obj({ name: oneOf(...ASK_NEXT_SETTING_NAMES), on: bool() }), AskNextSettings),
+				setSetting: method(obj({ name: oneOf(...V2_SETTING_NAMES), on: bool() }), V2_SETTINGS),
 			},
 		})
-		.changeTick("read", { gives: ["disabled", ...ASK_NEXT_SETTING_NAMES] })
+		.changeTick("read", { gives: ["disabled", ...V2_SETTING_NAMES] })
 		.changeTick("edit", { gives: ["read", "switchTool", "setSetting"] }),
+);
+
+/** The cards' settings, by their names: the cards, the Proceed button and the settings page read them from the thing in effect at their place. */
+export const ASK_NEXT_SETTING_NAMES = [...V2_SETTING_NAMES, "proceed"] as const;
+export type AskNextSettingName = (typeof ASK_NEXT_SETTING_NAMES)[number];
+
+/** The cards' settings of an ask & next steps thing: the five card settings and the reply's Proceed button. */
+export const AskNextSettings = obj({
+	recommended: bool(),
+	risky: bool(),
+	askOther: bool(),
+	askComments: bool(),
+	askRephrase: bool(),
+	proceed: bool(),
+});
+export type AskNextSettings = Static<typeof AskNextSettings>;
+
+/** Until changed: recommended options marked and picked, risky not marked; ask takes own words, comments and rephrase; a reply offering one action gets Proceed. */
+export const ASK_NEXT_SETTINGS_DEFAULTS: AskNextSettings = {
+	recommended: true,
+	risky: false,
+	askOther: true,
+	askComments: true,
+	askRephrase: true,
+	proceed: true,
+};
+
+/** What a card reads for the settings: the settings, by their names. */
+export const ASK_NEXT_SETTINGS_READ = ASK_NEXT_SETTING_NAMES;
+
+/**
+ * Version 3: the kind also keeps `proceed`, whether a finished reply that offers one action in words gets the
+ * one-click Proceed button under it, set by `setProceed` (a new method, so the version 2 `setSetting` stays as it
+ * was); Read gives it too.
+ */
+export const AskNextToolsKind = AskNextToolsKindV2.evolve((e) =>
+	e
+		.addState("proceed", bool())
+		.addMethod("setProceed", obj({ on: bool() }), bool())
+		.changeTick("read", { gives: ["disabled", ...ASK_NEXT_SETTING_NAMES] })
+		.changeTick("edit", { gives: ["read", "switchTool", "setSetting", "setProceed"] }),
 );
 
 /** The tools: one switch per tool, plus the cards' settings; Use gives the agents the tools switched on. Seeded in Pi. */

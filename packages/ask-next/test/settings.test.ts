@@ -50,6 +50,7 @@ async function shownAs(principal: PiRoamPrincipal): Promise<AskNextSettings & { 
 				askOther: shown.askOther.value as boolean,
 				askComments: shown.askComments.value as boolean,
 				askRephrase: shown.askRephrase.value as boolean,
+				proceed: shown.proceed.value as boolean,
 			};
 		},
 		context,
@@ -84,9 +85,11 @@ it("changes one setting at a time with Edit, keeping the others and the switches
 			const ref = await ctx.get(AskNextToolsKind.contract, { workspace: place.pi, thing: place.thing });
 			const edit = withTicks(ref, "edit");
 			assert.ok(edit !== undefined, "the owner may edit in Pi");
+			const { proceed: _proceed, ...fiveDefaults } = ASK_NEXT_SETTINGS_DEFAULTS;
 			const after = await edit.setSetting({ name: "risky", on: true }, ctx);
-			assert.deepEqual(after, { ...ASK_NEXT_SETTINGS_DEFAULTS, risky: true });
+			assert.deepEqual(after, { ...fiveDefaults, risky: true });
 			await edit.setSetting({ name: "askComments", on: false }, ctx);
+			assert.equal(await edit.setProceed({ on: false }, ctx), false);
 			const off = await edit.switchTool({ tool: "ask", on: false }, ctx);
 			assert.deepEqual(off, ["ask"]);
 		},
@@ -98,6 +101,7 @@ it("changes one setting at a time with Edit, keeping the others and the switches
 		...ASK_NEXT_SETTINGS_DEFAULTS,
 		risky: true,
 		askComments: false,
+		proceed: false,
 	});
 });
 

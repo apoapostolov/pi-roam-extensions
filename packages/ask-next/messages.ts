@@ -22,6 +22,10 @@ export const messages = askNextPlugin.messages({
 			"option unmarked and nothing picked.",
 		settingRisky: "Mark risky options",
 		settingRiskyLine: "Show a Risky pill on options that could damage files, a build or money. Off hides the mark.",
+		settingProceed: "Proceed button",
+		settingProceedLine:
+			'Show a one-click Proceed button under a finished reply that offers a single action in words ("say the word ' +
+			"and I'll…\"): a click sends the approval and asks the agent to carry out that action.",
 		settingsHeadAsk: "Ask",
 		settingAskOther: "Own answers on choice questions",
 		settingAskOtherLine:
@@ -83,6 +87,10 @@ export const messages = askNextPlugin.messages({
 			`${label}${recommended ? " (recommended)" : ""}${risky ? " (risky)" : ""}`,
 		stepsOffering: "Offering next steps",
 		stepsOffered: "Offered next steps",
+		// The Proceed button under a reply that offers one action in words.
+		proceed: "Proceed",
+		proceedAria: "Approve the proposed next step",
+		proceedApproved: "Approved",
 	},
 	de: {
 		kindTitle: "Fragen & nächste Schritte",
@@ -105,6 +113,11 @@ export const messages = askNextPlugin.messages({
 		settingRisky: "Riskante Optionen markieren",
 		settingRiskyLine:
 			"Zeigt die Marke „Riskant“ an Optionen, die Dateien, ein Build oder Geld gefährden könnten. Aus verbirgt die Marke.",
+		settingProceed: "Fortfahren-Schaltfläche",
+		settingProceedLine:
+			"Zeigt eine Ein-Klick-Schaltfläche „Fortfahren“ unter einer fertigen Antwort, die eine einzelne Aktion in " +
+			"Worten anbietet („Sag Bescheid und ich …“): Ein Klick sendet die Zustimmung und bittet den Agenten, die " +
+			"Aktion auszuführen.",
 		settingsHeadAsk: "Fragen",
 		settingAskOther: "Eigene Antworten bei Auswahlfragen",
 		settingAskOtherLine:
@@ -162,5 +175,8 @@ export const messages = askNextPlugin.messages({
 			`${label}${recommended ? " (empfohlen)" : ""}${risky ? " (riskant)" : ""}`,
 		stepsOffering: "Nächste Schritte anbieten",
 		stepsOffered: "Nächste Schritte angeboten",
+		proceed: "Fortfahren",
+		proceedAria: "Den vorgeschlagenen nächsten Schritt genehmigen",
+		proceedApproved: "Genehmigt",
 	},
 });

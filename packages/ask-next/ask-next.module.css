@@ -466,3 +466,12 @@ input.commentField:focus-visible {
 [data-reveal-border]:has([data-ask-form], [data-next-steps-form]) {
 	border: 0;
 }
+
+/* The Proceed button under a reply that offers one action in words: a primary button on its own row above the foot. */
+.proceed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin-block-start: var(--semantic-dimension-space-gap-small);
+}

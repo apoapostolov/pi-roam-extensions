@@ -41,6 +41,12 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   low-technical language (pros, cons and risks) and then offer the same next steps again at the end of its reply.
   The options have no outer frame (the fieldset's default border is reset), the card carries the same glyph as the ask
   card, and neither card draws an outer border in the transcript.
+- **The Proceed button** (Tucano's one-click approval): a finished reply that offers one action in words ("say the word
+  and I'll…") gets a primary **Proceed** button with a check glyph under it; the one-action rule reads English,
+  Portuguese and German, and leaves menus, lists, code and two-action paragraphs alone. A click sends the approval into
+  the conversation as the agent's task — "The person approved the proposal below and asked you to go ahead…" followed
+  by the proposal paragraph — and the button turns into a disabled **Approved** state, remembered per answer in this
+  browser. Copy, Quote and the time stay below it.
 - **The answer comes back to the agent as the tool's result**: both requests are `notice: false`, so settling one
   wakes the parked tool call (`RequestSettled`) instead of posting a separate message. The tool returns
   `{ status: "resolved", text }` and `text` is a proper prompt — for next steps the offer's title on its own line,
@@ -57,14 +63,15 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
     picked. Off leaves every option unmarked and nothing picked.
   - **Mark risky options** (off): show a Risky pill on options the agent marks risky (ones that could damage files, a
     build or money). Off hides the mark.
+  - **Proceed button** (on): show the one-click Proceed button under a reply that offers a single action in words.
   - **Own answers on choice questions** (on): let people answer a question with choices in their own words, under the
     choices. Off makes choice questions pick-from-the-list only (a question with no choices still takes a written
     answer).
   - **Comments on questions** (on): let people add an optional comment to each question.
   - **Ask to rephrase** (on): let people ask the agent to put a choice question another way.
   The cards read these from the thing in effect at their place, so an override sets them per place too. (The Hermes
-  classifier, Proceed button, grill interviews, steer mode and written-offer rewrite have no counterpart in Pi Roam and
-  are not settings here.)
+  classifier, grill interviews, steer mode and written-offer rewrite have no counterpart in Pi Roam and are not
+  settings here.)
 
 ## Install
 
@@ -112,7 +119,9 @@ npm test
 npm run test:page
 ```
 
-`npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`), both tools with an
-agent on a real session worker and a scripted faux model (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`),
-the prompt section (`test/guidance.test.ts`) and the settings (`test/settings.test.ts`); `npm run test:page` runs both
-cards' component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).
+`npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`), the Proceed detector
+and prompt (`test/proceed.test.ts`), both tools with an agent on a real session worker and a scripted faux model
+(`test/harness-ask.test.ts`, `test/harness-steps.test.ts`), the prompt section (`test/guidance.test.ts`), the settings
+(`test/settings.test.ts`) and the Proceed button on a full page with a real session (`test/proceed-page.test.ts`);
+`npm run test:page` runs both cards' and the Proceed button's component tests in Chrome or Chromium (`CHROMIUM_BIN`
+names a browser it does not find by itself).

@@ -1,3 +1,27 @@
+## [1.1.0]
+
+The Proceed button under a finished reply, ported from Tucano.
+
+### Added
+
+- **The Proceed button** (Tucano's one-click approval): a finished reply that offers one action in words ("say the word
+  and I'll…") gets a primary **Proceed** button (with a check glyph) under it, detected by the ported `oneActionProposal`
+  rule (English, Portuguese and German invitations; menus, lists, code and two-action paragraphs are left alone). One
+  click sends the approval into the session's main conversation as the agent's task — "The person approved the proposal
+  below and asked you to go ahead. Carry out only this action and bring back the result." followed by the proposal
+  paragraph — and the button turns into a disabled **Approved** state, remembered per answer in this browser. The Reply's
+  foot keeps its built-in Copy, Quote and time row below it.
+- **The `proceed` setting** (on by default): **Proceed button** in the Next steps group of the single Settings page,
+  saving through the new `setProceed` method (tools kind version 3; the settings value moves to version 2, a version 1
+  value reads with its default).
+
+### Tests
+
+- Proceed detector corpus and approval prompt (`test/proceed.test.ts`).
+- Proceed button in a browser (`test/answer-foot.test.tsx`) and a full page with a real session: the proposal reply
+  shows Proceed, a click approves it and the agent's next answer arrives (`test/proceed-page.test.ts`).
+- The Settings tests cover `proceed`'s default, `setProceed` and its row.
+
 ## [1.0.0]
 
 The first release: Pi Ask and Next Steps unified into one extension.

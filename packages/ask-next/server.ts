@@ -1,19 +1,11 @@
 // The plugin on the server: its two request types (questions and handoffs, next-step options), which the agents raise
 // from their session and a person answers in the transcript's cards, and its tools kind (one switch per tool plus the
-// cards' settings, seeded in Pi): the switches live in the kind's switches value, the settings in its settings value,
-// and its state and methods read and write both.
+// cards' and the reply's settings, seeded in Pi): the switches live in the kind's switches value, the settings in its
+// settings value, and its state and methods read and write both.
 
-import {
-	type Ctx,
-	defineFacet,
-	type FacetHost,
-	type KindName,
-	type PiRoamPrincipal,
-	type ThingListRow,
-	ThingsList,
-} from "@earendil-works/pi-roam/v1";
+import { defineFacet, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { serveRequestTypes, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { serveRequestTypes, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
 	ASK_NEXT_SETTINGS_DEFAULTS,
 	ASK_NEXT_SWITCHES,
@@ -29,11 +21,19 @@ import { askNextPlugin } from "./plugin.ts";
 /** The tools' switches, a value per thing: none off until written. */
 const Switches = askNextPlugin.thingValue(AskNextToolsKind, "switches", switchesValue(ASK_NEXT_SWITCHES));
 
-/** The cards' settings, a value per thing: `ASK_NEXT_SETTINGS_DEFAULTS` until written. */
+/**
+ * The cards' and the reply's settings, a value per thing: `ASK_NEXT_SETTINGS_DEFAULTS` until written. Version 2 adds
+ * `proceed`; a version 1 value (the five card settings) is read with its default filled in.
+ */
 const Settings = askNextPlugin.thingValue(AskNextToolsKind, "settings", {
-	version: 1,
+	version: 2,
 	schema: AskNextSettings,
 	empty: ASK_NEXT_SETTINGS_DEFAULTS,
+	migrate: (old) => {
+		const prior =
+			typeof old === "object" && old !== null && !Array.isArray(old) ? (old as Partial<AskNextSettings>) : {};
+		return filled(prior);
+	},
 });
 
 /** The settings with defaults filled in for any field a stored value lacks. */
@@ -44,8 +44,12 @@ function filled(settings: Partial<AskNextSettings>): AskNextSettings {
 		askOther: settings.askOther ?? ASK_NEXT_SETTINGS_DEFAULTS.askOther,
 		askComments: settings.askComments ?? ASK_NEXT_SETTINGS_DEFAULTS.askComments,
 		askRephrase: settings.askRephrase ?? ASK_NEXT_SETTINGS_DEFAULTS.askRephrase,
+		proceed: settings.proceed ?? ASK_NEXT_SETTINGS_DEFAULTS.proceed,
 	};
 }
+
+/** The five card settings `setSetting` changes (version 2's schema; `proceed` has `setProceed`). */
+type CardSettingName = Exclude<AskNextSettingName, "proceed">;
 
 /** A switch the kind knows: a tool's or `manage`. */
 type SwitchName = (typeof ASK_NEXT_SWITCHES)[number] | typeof MANAGE;
@@ -58,42 +62,22 @@ function inOrder(names: readonly string[]): SwitchName[] {
 	return KNOWN.filter((name) => names.includes(name));
 }
 
-/** The old separate plugins' tools kinds: their things are left in Pi when this plugin replaces them. */
-const OLD_TOOLS_KINDS = ["apo.ask.tools", "apo.next-steps.tools"] as const;
-
-/** Whether this server process has already found no old tools things left to remove. */
-let oldToolsGone = false;
-
-/**
- * Removes the things the old separate ask and next-steps plugins seeded in Pi (`OLD_TOOLS_KINDS`): without their kinds
- * registered they linger as settings pages with no content. Runs with the caller's rights, so a caller who may not
- * remove them in Pi leaves it for one who may; nothing to remove marks it done.
- */
-async function forgetOldTools(ctx: Ctx<PiRoamPrincipal>): Promise<void> {
-	if (oldToolsGone) return;
-	const things = await ctx.get(Things, {});
-	const pi = await things.pi({}, ctx);
-	for (const kind of OLD_TOOLS_KINDS) {
-		const list = await ctx.get(ThingsList, { workspace: pi, kind: kind as KindName, from: "" });
-		let rows: readonly ThingListRow[];
-		try {
-			const watching = await list.list.watch(ctx);
-			rows = watching.value.rows;
-			await watching.stop();
-		} finally {
-			list.release();
-		}
-		for (const row of rows) await things.remove({ thing: row.thing }, ctx);
-	}
-	oldToolsGone = true;
+/** The five card settings as `setSetting` answers them (version 2's schema: no `proceed`). */
+function cardSettings(settings: AskNextSettings) {
+	return {
+		recommended: settings.recommended,
+		risky: settings.risky,
+		askOther: settings.askOther,
+		askComments: settings.askComments,
+		askRephrase: settings.askRephrase,
+	};
 }
 
 /**
  * Serves the tools kind: the switches value behind `disabled` (Read, Viewer) and `switchTool` (Edit, people at Editor,
- * agents at Admin), the settings value behind the five settings state members and `setSetting` (Edit), `making`
- * starting a made thing's switches from its input's `disabled`, and the removal of the old separate plugins' tools
- * things (`forgetOldTools`) when the thing opens for a caller who may remove them. The kind is seeded by `seed` with
- * every switch on and the default settings.
+ * agents at Admin), the settings value behind the six settings state members, `setSetting` (the five card settings)
+ * and `setProceed` (Edit), and `making` starting a made thing's switches from its input's `disabled`. The kind is
+ * seeded by `seed` with every switch on and the default settings.
  */
 function serveTools(host: FacetHost<PiRoamPrincipal>): void {
 	thingServer(host, AskNextToolsKind, {
@@ -103,18 +87,6 @@ function serveTools(host: FacetHost<PiRoamPrincipal>): void {
 			const settings = Settings.at(self, thing as AskNextToolsId);
 			const setting = (name: AskNextSettingName) => () =>
 				self.derive([settings.value], ([stored]) => filled(stored)[name]);
-			// Not a member: run once while the object lives; a caller who may not remove old things leaves it for one who may.
-			self.open(
-				async (ctx) => {
-					try {
-						await forgetOldTools(ctx as Ctx<PiRoamPrincipal>);
-					} catch {
-						// Not this caller's to do: the next one who opens the thing tries again.
-					}
-					return undefined;
-				},
-				() => undefined,
-			);
 			return {
 				disabled: () => self.derive([switches.value], ([off]) => inOrder(off)),
 				recommended: setting("recommended"),
@@ -122,6 +94,7 @@ function serveTools(host: FacetHost<PiRoamPrincipal>): void {
 				askOther: setting("askOther"),
 				askComments: setting("askComments"),
 				askRephrase: setting("askRephrase"),
+				proceed: setting("proceed"),
 				switchTool: async ({ tool, on }, ctx) => {
 					// The switches as this flip wrote them, the others as the value held them then.
 					let written: SwitchName[] = [];
@@ -132,12 +105,16 @@ function serveTools(host: FacetHost<PiRoamPrincipal>): void {
 					return written;
 				},
 				setSetting: async ({ name, on }, ctx) => {
-					let next: AskNextSettings = { ...ASK_NEXT_SETTINGS_DEFAULTS };
+					let next: AskNextSettings = filled({});
 					await settings.update((current) => {
-						next = { ...filled(current), [name]: on };
+						next = { ...filled(current), [name as CardSettingName]: on };
 						return next;
 					}, ctx);
-					return next;
+					return cardSettings(next);
+				},
+				setProceed: async ({ on }, ctx) => {
+					await settings.update((current) => ({ ...filled(current), proceed: on }), ctx);
+					return on;
 				},
 			};
 		},

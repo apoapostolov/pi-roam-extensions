@@ -9,7 +9,7 @@ import { ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { AskNextToolsKind } from "../contract.ts";
 
-const SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
+const SETTING_NAMES = ["recommended", "risky", "proceed", "askOther", "askComments", "askRephrase"] as const;
 
 it("draws the tools kind's one settings page and saves a changed setting", async () => {
 	const page = await componentPage({ as: "owner" });
@@ -33,6 +33,11 @@ it("draws the tools kind's one settings page and saves a changed setting", async
 	const recommended = () => document.querySelector<HTMLElement>('[data-ask-next-setting="recommended"]');
 	assert.equal(recommended()?.getAttribute("aria-checked"), "true", "recommended marks start on");
 	assert.equal(risky()?.getAttribute("aria-checked"), "false", "risky marks start off");
+	assert.equal(
+		document.querySelector('[data-ask-next-setting="proceed"]')?.getAttribute("aria-checked"),
+		"true",
+		"the Proceed button starts on",
+	);
 	await page.user.click(risky() ?? document.body);
 	await waitFor(() => assert.equal(risky()?.getAttribute("aria-checked"), "true"));
 	// Drawn again from the server: the change was saved, not only shown.
