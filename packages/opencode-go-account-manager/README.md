@@ -29,7 +29,7 @@ the pool's Settings.
   wash of the logo's colours, a ring around the gauge mark for the least remaining quota, and (a space apart) only the windows that matter: the 5-hour window while its
   remaining quota is under its threshold, the week window while under its threshold (both picked in Settings: Always,
   below 50%, 20% or 10%; default 50%), and the month always. Neutral on pace, warning near the threshold or ahead of
-  pace, negative when exhausted, failed or far over pace. A press opens the pool's Settings.
+  pace, negative when exhausted, failed or far over pace. A press opens the pool's Settings; a press while they already show closes them again.
 - **Each key's row**: its name and account email (the email dim, to remember which account to open in a browser),
   renamed in place — a dim pencil turns name and email into borderless fields; Enter or the check mark saves, Escape
   cancels. Its usage line keeps the percentages bright and the labels dim. A menu sets the day of the month (1st–31st)

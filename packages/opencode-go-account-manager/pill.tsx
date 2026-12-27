@@ -146,11 +146,15 @@ function Pill({
 	];
 	const aria = monthly === undefined ? t("pillNoKey") : t("pillLabel", parts.join(", "));
 	const target = { kind: "thing", workspace, thing: pool } as const;
-	// A press opens the pool's Settings; pressed while they already show, it leaves them be (never closes the
-	// sidebar).
-	const openSettings = () => {
-		if (showsSettingsOf(window.location.pathname, pool)) return;
-		links.open(target, { kind: "settings" });
+	// A press opens the pool's Settings; pressed while they already show, it closes them again (one step back, as
+	// the app's own Settings button closes; a deep link with no step to go back opens the workspace instead).
+	const toggleSettings = () => {
+		if (!showsSettingsOf(window.location.pathname, pool)) {
+			links.open(target, { kind: "settings" });
+			return;
+		}
+		if (window.history.length > 1) window.history.back();
+		else links.open({ kind: "workspace", workspace });
 	};
 	const ring = `${Math.max(0, Math.min(100, room))}`;
 	return (
@@ -161,7 +165,7 @@ function Pill({
 			data-quota-state={severity}
 			data-quota-key={key?.id ?? ""}
 			aria-label={aria}
-			onClick={openSettings}
+			onClick={toggleSettings}
 		>
 			<span className={styles.mark} aria-hidden="true" style={{ "--quota-room": ring } as CSSProperties}>
 				<MonitoringIcon />

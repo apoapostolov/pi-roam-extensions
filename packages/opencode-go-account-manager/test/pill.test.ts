@@ -117,10 +117,11 @@ it("shows the active key's quota beside the account in the title bar and opens t
 	assert.match(cycle, /\d+ of \d+ days left/);
 	assert.equal(await page.browser.text("[data-quota-renew]").then((text) => /13/.test(text)), true);
 
-	// A second press on the pill while the Settings show keeps them open.
+	// A second press on the pill while the Settings show closes them again; a third opens them.
 	await page.browser.click("[data-quota-pill]");
-	await new Promise((resolve) => setTimeout(resolve, 300));
-	assert.equal(await page.browser.evaluate(`document.querySelector("[data-quota-settings]") !== null`), true);
+	await page.browser.wait(`document.querySelector("[data-quota-settings]") === null`);
+	await page.browser.click("[data-quota-pill]");
+	await page.browser.wait(`document.querySelector("[data-quota-settings]") !== null`);
 
 	// "Show 5h below" set to Always puts the 5h window back in the pill.
 	await page.browser.click("[data-quota-show-rolling]");
