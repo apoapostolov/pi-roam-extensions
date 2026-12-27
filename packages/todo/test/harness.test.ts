@@ -107,6 +107,12 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 	const section = h.sections().get("todo") ?? "";
 	assert.ok(section.includes(TODO_CREATE), section);
 	assert.ok(section.includes(TODO_UPDATE), section);
+	assert.ok(section.includes(TODO_LIST), section);
+	assert.ok(section.includes(TODO_GET), section);
+	assert.ok(section.includes("three or more steps"), section);
+	assert.ok(section.includes("single lookup or one mechanical edit needs no task list"), section);
+	assert.ok(section.includes("blockedBy"), section);
+	assert.ok(section.includes("do not leave a stale list behind"), section);
 });
 
 it("refuses an illegal transition as an error result, hides a deleted task and clears the list", async () => {

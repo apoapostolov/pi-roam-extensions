@@ -4,6 +4,12 @@ The agent's task list for a session: tasks with pending, in-progress and complet
 dependencies, in a pill above the chat that expands into a panel of the tasks on hover. A port of the Pi
 **rpiv-todo** extension to Pi Roam.
 
+## Screenshots
+
+![The todo pill in the title bar above the chat, expanded into the panel of tasks](docs/screenshot-pill.png)
+
+![The Todo Settings page with its six tool switches](docs/screenshot-settings.png)
+
 ## What it adds
 
 - **Six tools** (`apo__todo__tools__create`, `__update`, `__list`, `__get`, `__delete`, `__clear`, behind code mode):
@@ -16,24 +22,48 @@ dependencies, in a pill above the chat that expands into a panel of the tasks on
   - `list({ status?, includeDeleted? })`, `get({ id })` (with the ids the task blocks), `delete({ id })` (a
     tombstone, kept so historic `blockedBy` references resolve), `clear()` (empties the list, ids start again at 1).
   - A refused call leaves the list untouched and comes back to the script as an error.
-- **The todo pill above the chat**: a small pill in the window's title bar while a session shows, with
+- **The todo pill above the chat**: an Elanor soft chip in the window's title bar while a session shows, with
   `done/total` and the present-continuous label (`activeForm`) of the task in progress, live; nothing without tasks.
-- **The panel the pill expands into on hover** (focus or a click pins it, Escape closes it): `Todos (done/total)`
-  and every task in fine type — prose serif subjects, small letter-spaced caps for the heading and statuses — with
-  its status glyph (empty circle pending, ring in progress, checked completed), the active label in italic, what it
-  waits on, its owner and its status word. Tombstones are hidden; an empty list says so. The pill's rectangle grows
-  into the panel (the scale runs from the pill's own measured size; reduced motion skips it).
-- **The tools kind and prompt section**: one switch per tool on a seeded agent-tools thing (`Todo`), switched per
-  place or hidden like Pi Roam's own tools. A short prompt section asks for a todo list on multi-step work while any
-  todo tool is callable.
+  On touch screens it keeps a 44 px target around its small bar size.
+- **The panel the pill expands into on hover** (focus or a click pins it; Escape or a press outside closes it, and
+  focus stays on the pill): `Todos (done/total)` as its heading and every task in fine type — prose serif subjects,
+  small letter-spaced caps for the heading and statuses — with its status glyph (empty circle pending, ring in
+  progress, checked completed), the active label in italic, what it waits on and who owns it, and its status word.
+  Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so the dependency names a
+  row. Tombstones are hidden; an empty list says so. The panel opens under the pill, stays inside the viewport (it
+  scrolls past 26 rem and never grows past the room below the pill), and grows out of the pill's own measured
+  rectangle around its middle (reduced motion skips the animation).
+- **The tools kind, Settings page and prompt section**: one switch per tool on a seeded agent-tools thing (`Todo`),
+  switched per place or hidden like Pi Roam's own tools. Its Settings page draws one row per switch with what the
+  tool does, then Agents pick their own tools and Manage. A short prompt section asks for a todo list on multi-step
+  work while any todo tool is callable.
+- **The transcript's tool lines**: each call says what it did to what — a created task's subject or a batch's count,
+  an updated, read or deleted task's `#id`, and a list's status filter.
 - **Storage per session**: one row per session (`lists`), written in one transaction per call so two calls at once
   both hold; the list survives worker restarts and goes when the session is removed for good.
 
+## Install
+
+Install from npm:
+
+```sh
+pi-roam plugin install npm:@apoapostolov/pi-roam-todo
+```
+
+Or install from a checkout of this repository:
+
+```sh
+git clone https://github.com/apoapostolov/pi-roam-extensions.git
+pi-roam plugin install ./pi-roam-extensions/packages/todo
+```
+
+After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
+
 ## Setup
 
-Install the extension (the repository, or `npm:@apoapostolov/pi-roam-todo`). Nothing else is needed: the tools kind
-is seeded in Pi with every switch on. To turn a tool off at a place, hide or override the `Todo` tools thing in its
-Settings.
+Install the extension (see [Install](#install)). Nothing else is needed: the tools kind
+is seeded in Pi with every switch on. To turn a tool off at a place, open the seeded `Todo` tools thing's Settings
+(Settings → Things → Todo), or hide or override it in that place's Settings.
 
 ## What it runs, downloads and connects to
 
@@ -58,5 +88,5 @@ npm run test:page
 
 `npm test` covers the pure rules (`test/todo.test.ts`), the board's admission (`test/server.test.ts`) and the tools
 with an agent on a faux model, including a worker restart (`test/harness.test.ts`); `npm run test:page` runs the
-panel and pill (hover expand, pin, Escape) component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser
-it does not find by itself).
+panel and pill (hover expand, pin, keyboard focus, Escape, press outside, phone) and the Todo Settings page component
+tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).

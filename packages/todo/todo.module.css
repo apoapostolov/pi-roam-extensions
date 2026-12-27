@@ -1,38 +1,28 @@
 /* The todo pill in the title bar above the chat, and the panel it expands into on hover. Fine type: prose serif
  * subjects, tiny letter-spaced caps for the heading and statuses. Elanor's tokens only. */
 
+/* The chip's own look is Elanor's (Chip.Root variant="soft"); this only caps its width and trims the active label. */
 .pill {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
 	max-inline-size: 22rem;
 	min-inline-size: 0;
-	margin: 0;
-	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
-	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-full);
-	background: var(--semantic-color-background-fill-secondary);
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-secondary);
-	cursor: pointer;
-	transition: var(--semantic-transition-feedback);
 }
 
-.pill:hover,
+/* While open, the chip keeps the pressed fill even when the pointer moved away from it. */
 .pill[data-open] {
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	--chip-fill: var(--semantic-color-background-fill-secondary-hover);
 }
 
-.pill:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
-	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
-}
-
-.pill > svg {
-	flex: none;
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
-	color: var(--semantic-color-icon-secondary);
+/* On touch the pill keeps its small bar size but takes a 44 px target around itself. */
+@media (pointer: coarse) {
+	.pill::before {
+		position: absolute;
+		content: "";
+		inset-block: calc(
+			-1 *
+			(var(--semantic-dimension-space-padding-medium) + var(--semantic-dimension-space-padding-xx-small))
+		);
+		inset-inline: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+	}
 }
 
 .pillCount {
@@ -42,36 +32,32 @@
 }
 
 .pillNow {
-	min-inline-size: 0;
-	overflow: hidden;
+	margin-inline-start: var(--semantic-dimension-space-gap-x-small);
 	font-family: var(--semantic-font-family-prose);
-	font-size: var(--semantic-typography-ui-secondary-font-size);
 	font-style: italic;
-	font-weight: var(--semantic-font-weight-ui-regular);
+	font-weight: var(--semantic-typography-ui-secondary-font-weight);
 	color: var(--semantic-color-text-secondary);
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
-/* The panel the pill expands into: fixed at the pill's top and start, scaled from the pill's rectangle when closed to
- * its own full size when open (the scale comes from `todo-pill.tsx`'s own measurement). */
+/* The panel the pill expands into: fixed under the pill, scaled from the pill's own rectangle when closed to its full
+ * size when open (the geometry and origin come from `todo-pill.tsx`'s own measurement). */
 .panel {
 	position: fixed;
 	inset-block-start: var(--todo-top, 0px);
 	inset-inline-start: var(--todo-left, 0px);
 	z-index: 60;
 	box-sizing: border-box;
-	inline-size: min(22rem, calc(100vw - 1rem));
-	max-block-size: min(26rem, calc(100vh - 4rem));
+	inline-size: min(24rem, calc(100vw - 1rem));
+	max-block-size: min(26rem, var(--todo-max, calc(100vh - 4rem)));
 	overflow-y: auto;
-	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium)
-		var(--semantic-dimension-space-padding-medium);
+	overscroll-behavior: contain;
+	padding: var(--semantic-dimension-space-padding-medium);
 	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 	border-radius: var(--semantic-dimension-radius-medium);
 	background: var(--semantic-color-background-surface);
 	box-shadow: var(--semantic-shadow-popup);
 	color: var(--semantic-color-text-primary);
-	transform-origin: top left;
+	transform-origin: var(--todo-origin, 0px) top;
 	transform: scale(var(--todo-sx, 1), var(--todo-sy, 1));
 	opacity: 0;
 	visibility: hidden;
@@ -108,6 +94,7 @@
 }
 
 .heading {
+	margin: 0;
 	font: var(--semantic-typography-ui-tertiary);
 	color: var(--semantic-color-text-secondary);
 	font-variant-numeric: tabular-nums;
@@ -134,7 +121,7 @@
 .task {
 	display: flex;
 	align-items: flex-start;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
 }
 
@@ -142,9 +129,10 @@
 	display: grid;
 	flex: none;
 	place-items: center;
-	inline-size: var(--semantic-dimension-size-xxx-small);
-	block-size: var(--semantic-dimension-size-xxx-small);
-	margin-block-start: calc(var(--semantic-dimension-space-gap-x-small) - 1px);
+	box-sizing: border-box;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
 	border-radius: var(--semantic-dimension-radius-full);
 	background: var(--semantic-color-background-canvas);
@@ -162,8 +150,8 @@
 }
 
 .glyph > svg {
-	inline-size: var(--semantic-dimension-size-xxx-small);
-	block-size: var(--semantic-dimension-size-xxx-small);
+	inline-size: var(--semantic-dimension-size-xx-small);
+	block-size: var(--semantic-dimension-size-xx-small);
 }
 
 .taskBody {
@@ -174,10 +162,25 @@
 	min-inline-size: 0;
 }
 
+.subjectLine {
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.taskId {
+	flex: none;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
 .subject {
+	min-inline-size: 0;
 	font-family: var(--semantic-font-family-prose);
 	font-size: var(--semantic-typography-ui-secondary-font-size);
-	font-weight: var(--semantic-font-weight-ui-regular);
+	font-weight: var(--semantic-typography-ui-secondary-font-weight);
 	line-height: var(--semantic-typography-ui-secondary-line-height);
 	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
 	color: var(--semantic-color-text-primary);

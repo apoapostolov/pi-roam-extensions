@@ -7,9 +7,17 @@ import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
 
 /** The heading and the tasks in their stored order, tombstones left out. */
-export function TodoTasks({ tasks }: { readonly tasks: readonly TodoItem[] }) {
+export function TodoTasks({
+	tasks,
+	headingId,
+}: {
+	readonly tasks: readonly TodoItem[];
+	/** The id the panel labels itself by; the heading carries it when given. */
+	readonly headingId?: string;
+}) {
 	const { t } = useMessages(messages);
 	const shown = tasks.filter((item) => item.status !== "deleted");
+	const showIds = shown.some((task) => task.blockedBy.length > 0);
 	const status = (state: TodoStatus): string => {
 		switch (state) {
 			case "pending":
@@ -25,9 +33,9 @@ export function TodoTasks({ tasks }: { readonly tasks: readonly TodoItem[] }) {
 	const done = shown.filter((item) => item.status === "completed").length;
 	return (
 		<div className={styles.tasks} data-todo-tasks="">
-			<span className={styles.heading} data-todo-heading="">
+			<h2 id={headingId} className={styles.heading} data-todo-heading="">
 				{t("heading", done, shown.length)}
-			</span>
+			</h2>
 			{shown.length === 0 ? (
 				<span className={styles.empty} data-todo-empty="">
 					{t("empty")}
@@ -36,22 +44,30 @@ export function TodoTasks({ tasks }: { readonly tasks: readonly TodoItem[] }) {
 				<ol className={styles.list}>
 					{shown.map((task) => {
 						const now = task.status === "in_progress" ? task.activeForm : "";
+						const meta = [
+							...(task.blockedBy.length === 0
+								? []
+								: [t("blockedBy", task.blockedBy.map((id) => `#${id}`).join(", "))]),
+							...(task.owner === "" ? [] : [t("owner", task.owner)]),
+						];
 						return (
 							<li key={task.id} className={styles.task} data-todo-item={task.id} data-status={task.status}>
 								<span className={styles.glyph} data-status={task.status} aria-hidden="true">
 									{task.status === "completed" ? <CheckIcon /> : null}
 								</span>
 								<span className={styles.taskBody}>
-									<span className={styles.subject} data-done={task.status === "completed" ? "" : undefined}>
-										{task.subject}
+									<span className={styles.subjectLine}>
+										{showIds ? (
+											<span className={styles.taskId} data-todo-task-id={task.id}>
+												#{task.id}
+											</span>
+										) : null}
+										<span className={styles.subject} data-done={task.status === "completed" ? "" : undefined}>
+											{task.subject}
+										</span>
 									</span>
 									{now === "" ? null : <span className={styles.active}>{now}</span>}
-									{task.blockedBy.length === 0 ? null : (
-										<span className={styles.meta}>
-											{t("blockedBy", task.blockedBy.map((id) => `#${id}`).join(", "))}
-										</span>
-									)}
-									{task.owner === "" ? null : <span className={styles.meta}>{t("owner", task.owner)}</span>}
+									{meta.length === 0 ? null : <span className={styles.meta}>{meta.join(" · ")}</span>}
 								</span>
 								<span className={styles.status} data-status={task.status}>
 									{status(task.status)}

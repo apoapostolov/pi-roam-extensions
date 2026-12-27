@@ -1,8 +1,11 @@
-// The plugin on the page: the todo pill declared in the window's title bar (above the chat) whose hover expands it into
-// the session's task panel, the todo tools' lines in the transcript, and its texts.
+// The plugin on the page: the todo tools kind's Settings page, the todo pill declared in the window's title bar (above the
+// chat) whose hover expands it into the session's task panel, the todo tools' lines in the transcript, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { composerPart, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import { TaskAltIcon } from "@earendil-works/pi-roam/v1/web";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
+import { type CardCall, composerPart, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import { TODO_SWITCHES, TodoToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { TODO_CLEAR, TODO_CREATE, TODO_DELETE, TODO_GET, TODO_LIST, TODO_UPDATE } from "./names.ts";
 import { TodoPillMount } from "./todo-pill.tsx";
@@ -17,15 +20,80 @@ const CARD_WORDS = [
 	{ tool: TODO_CLEAR, running: "clearing", done: "cleared" },
 ] as const;
 
+type CardWord = (typeof CARD_WORDS)[number];
+
+/** The status filter a list call names, as its message key. */
+const STATUS_KEYS: Readonly<
+	Record<string, "statusPending" | "statusInProgress" | "statusCompleted" | "statusDeleted">
+> = {
+	pending: "statusPending",
+	in_progress: "statusInProgress",
+	completed: "statusCompleted",
+	deleted: "statusDeleted",
+};
+
+/** A call's arguments as an object, or none while they are cut. */
+function argsOf(call: CardCall): Readonly<Record<string, unknown>> {
+	return call.args.kind === "object" ? call.args.value : {};
+}
+
+/** A task id as the call names it (`#3`), or undefined. */
+function taskId(value: unknown): string | undefined {
+	return typeof value === "number" ? `#${value}` : undefined;
+}
+
+/** What one call's line says: the verb, plus the task subject, id, count or status filter where the call names one. */
+function cardLabel({ tool, running, done }: CardWord, isRunning: boolean, call: CardCall): Label {
+	const args = argsOf(call);
+	const base: Label = { kind: "tool", verb: messages.message(isRunning ? running : done) };
+	if (tool === TODO_CREATE) {
+		if (Array.isArray(args.tasks)) {
+			return { ...base, extra: messages.message("taskCount", args.tasks.length) };
+		}
+		const subject = typeof args.subject === "string" ? args.subject.trim() : "";
+		return subject === "" ? base : { ...base, object: subject };
+	}
+	if (tool === TODO_UPDATE || tool === TODO_GET || tool === TODO_DELETE) {
+		const object = taskId(args.id);
+		return object === undefined ? base : { ...base, object };
+	}
+	if (tool === TODO_LIST && typeof args.status === "string") {
+		const key = STATUS_KEYS[args.status];
+		return key === undefined ? base : { ...base, extra: messages.message(key) };
+	}
+	return base;
+}
+
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	// The tools kind's Settings page: the six switches, the manage row and the note above them, so a place can turn one
+	// tool off or override the kind as Pi Roam's own tools are.
+	switchesPage(self, TodoToolsKind, {
+		title: messages.message("kindTitle"),
+		icon: TaskAltIcon,
+		switches: TODO_SWITCHES,
+		note: messages.message("toolsNote"),
+		hiddenLine: messages.message("toolsHidden"),
+		labels: {
+			create: {
+				heading: messages.message("settingsHeadTools"),
+				label: messages.message("createSwitch"),
+				line: messages.message("createSwitchLine"),
+			},
+			update: { label: messages.message("updateSwitch"), line: messages.message("updateSwitchLine") },
+			list: { label: messages.message("listSwitch"), line: messages.message("listSwitchLine") },
+			get: { label: messages.message("getSwitch"), line: messages.message("getSwitchLine") },
+			delete: { label: messages.message("deleteSwitch"), line: messages.message("deleteSwitchLine") },
+			clear: { label: messages.message("clearSwitch"), line: messages.message("clearSwitchLine") },
+		},
+	});
 	// The composer part draws nothing inline: mounted in a session, it declares the pill in the title bar above the
 	// chat, so the pill exists only while a session shows.
 	composerPart(self, { slot: "below", part: "apo.todo.pill", component: TodoPillMount });
-	for (const { tool, running, done } of CARD_WORDS) {
-		toolCard(self, tool, {
-			describe: () => ({ kind: "tool", verb: messages.message(done) }),
-			running: () => ({ kind: "tool", verb: messages.message(running) }),
+	for (const words of CARD_WORDS) {
+		toolCard(self, words.tool, {
+			describe: (call) => cardLabel(words, false, call),
+			running: (call) => cardLabel(words, true, call),
 			input: () => null,
 			detail: () => null,
 			callDetail: () => null,

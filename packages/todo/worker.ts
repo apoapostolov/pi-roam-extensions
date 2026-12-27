@@ -24,10 +24,13 @@ export const TODO_INSTRUCTIONS =
 
 /** The prompt section, shown while any todo tool is callable. */
 export const TODO_GUIDANCE =
-	`For work with several steps, keep the session's todo list: add tasks with \`${TODO_CREATE}\` (independent ones ` +
-	`in one \`tasks\` call), change status with \`${TODO_UPDATE}\` (keep exactly one \`in_progress\`; mark a task ` +
-	"`completed` as soon as it is done, never with failing tests), and read it with `" +
-	`${TODO_LIST}\` or \`${TODO_GET}\`. The people in the session see the list live.`;
+	`Use the session's todo list for work with three or more steps, more than one file, or anything another session ` +
+	`could pick up; a single lookup or one mechanical edit needs no task list. Add tasks with \`${TODO_CREATE}\` ` +
+	`(independent ones in one \`tasks\` call), change status with \`${TODO_UPDATE}\`: keep exactly one \`in_progress\` ` +
+	"at a time and finish it before starting the next, mark a task `completed` as soon as it lands (never with failing " +
+	"tests), use `blockedBy` only for real ordering dependencies, and complete or delete tasks that turned out to be " +
+	`unnecessary instead of leaving them pending. Read the list with \`${TODO_LIST}\` or \`${TODO_GET}\`; do not leave ` +
+	"a stale list behind when the work is done. The people in the session see the list live.";
 
 export default defineFacet((host, self) => {
 	contribute(host, todoPlugin.id("prompt"), (part) => {
