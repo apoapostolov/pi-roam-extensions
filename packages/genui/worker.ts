@@ -1,0 +1,71 @@
+// The plugin on a session's worker: the genui tools kind's harness part (target §6). The nearest genui tools thing
+// held with Use decides what the agents get: `show` as long as its own switch is on, and the block kinds switched on
+// there (the catalog on demand lists only those; a board using another is refused). A switch flip is followed
+// (`againWhen`), so the next request has the new tool and guide; a call is checked again (its thing still the nearest,
+// live, with Use, and `show` on now), so a call the model emitted before the switch flipped is refused.
+
+import { type Context, defineFacet, forbidden, until, withTicks } from "@earendil-works/pi-roam/v1";
+import { againWhen, type HarnessTool, type HeldThing, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { BLOCK_KINDS } from "./blocks.ts";
+import { GENUI_SWITCHES, type GenuiToolsId, GenuiToolsKind } from "./contract.ts";
+import { GENUI_DESCRIPTION, GENUI_GUIDANCE, genuiInstructions } from "./guide.ts";
+import { GENUI_SHOW } from "./names.ts";
+import { showTool } from "./tools.ts";
+
+/** A genui tools thing the agent holds. */
+type Held = HeldThing<typeof GenuiToolsKind>;
+
+export default defineFacet((_host, self) => {
+	// The thing the part was last given as the nearest: a nearer one made since (or none held any more) calls the part
+	// again, and a tool built from the one before refuses its call from then on.
+	let nearestNow: GenuiToolsId | undefined;
+	const inEffect = (thing: GenuiToolsId) => thing === nearestNow;
+	thingHarness(self, GenuiToolsKind, (things) => {
+		const nearest = things.at(-1);
+		nearestNow = nearest?.thing;
+		const use = nearest === undefined ? undefined : withTicks(nearest.ref, "use");
+		if (nearest === undefined || use === undefined) return {};
+		const disabled = use.disabled.value;
+		const enabled = BLOCK_KINDS.filter((kind) => !disabled.includes(kind));
+		const showOn = !disabled.includes("show");
+		return {
+			description: GENUI_DESCRIPTION,
+			instructions: genuiInstructions(enabled),
+			tools: showOn ? [guarded(showTool(enabled), nearest, inEffect)] : [],
+			prompt: showOn ? [{ key: "genui", render: () => GENUI_GUIDANCE }] : [],
+			again: againWhen([use.disabled], (off) => GENUI_SWITCHES.filter((name) => off.includes(name)).join(",")),
+		};
+	});
+});
+
+/**
+ * `tool` offered to the model, refusing a call once `held` is no longer the thing in effect, its reference no longer
+ * gives the agents Use, or `show` is switched off.
+ */
+function guarded(tool: HarnessTool, held: Held, inEffect: (thing: GenuiToolsId) => boolean): HarnessTool {
+	return {
+		...tool,
+		execute: async (args, api, context) => {
+			// Loading (a link down a moment, a reload) says nothing about access: the call waits until it settles. In
+			// every other state but live the grant and the switches are only their last values: refused, on purpose.
+			if (held.ref.state.value.kind === "loading") await settled(held, context);
+			if (!inEffect(held.thing)) throw forbidden(`${GENUI_SHOW} comes from GenUI settings no longer in effect`);
+			const use = held.ref.state.value.kind === "live" ? withTicks(held.ref, "use") : undefined;
+			if (use === undefined) throw forbidden(`${GENUI_SHOW} is no longer given here`);
+			if (use.disabled.value.includes("show")) throw forbidden(`${GENUI_SHOW} is switched off here`);
+			return tool.execute(args, api, context);
+		},
+	} as HarnessTool;
+}
+
+/**
+ * Waits until `held`'s reference leaves `loading` (its reference ending ends the wait too); rejects only with
+ * `context`'s abort reason.
+ */
+async function settled(held: Held, context: Context): Promise<void> {
+	try {
+		await until(held.ref.state, (now) => now.kind !== "loading", context);
+	} catch {
+		context.abortSignal?.throwIfAborted();
+	}
+}

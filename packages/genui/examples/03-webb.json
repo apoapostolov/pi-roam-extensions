@@ -1,0 +1,118 @@
+{
+	"title": "Webb — the first year of pictures",
+	"blocks": [
+		{
+			"type": "text",
+			"text": "The James Webb Space Telescope reads the first galaxies in infrared, from 1.5 million km beyond Earth."
+		},
+		{
+			"type": "kpis",
+			"items": [
+				{
+					"label": "Mirror",
+					"value": 6.5,
+					"unit": "m"
+				},
+				{
+					"label": "Sunshield",
+					"value": 21,
+					"unit": "m"
+				},
+				{
+					"label": "Orbit",
+					"value": 1.5,
+					"unit": "M km"
+				},
+				{
+					"label": "Cost, $ billion",
+					"value": 10
+				}
+			]
+		},
+		{
+			"type": "images",
+			"title": "From cleanroom to deep field",
+			"images": [
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/47/James_Webb_Space_Telescope_2009_top.jpg/960px-James_Webb_Space_Telescope_2009_top.jpg",
+					"caption": "Webb's gold mirror and sunshield (2009)",
+					"source": "NASA"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/bf/Webb%27s_First_Deep_Field.jpg/960px-Webb%27s_First_Deep_Field.jpg",
+					"caption": "Webb's First Deep Field — SMACS 0723",
+					"source": "NASA/STScI"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/49/The_star_formation_region_NGC_3324.jpg/960px-The_star_formation_region_NGC_3324.jpg",
+					"caption": "Cosmic Cliffs, NGC 3324",
+					"source": "NASA/STScI"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/29/Southern_Ring_Nebula_%28NIRCam_Image%29.png/960px-Southern_Ring_Nebula_%28NIRCam_Image%29.png",
+					"caption": "Southern Ring Nebula, NIRCam",
+					"source": "NASA/STScI"
+				}
+			]
+		},
+		{
+			"type": "table",
+			"title": "Webb beside Hubble",
+			"columns": ["Feature", "Hubble", "Webb"],
+			"rows": [
+				["Mirror", "2.4 m", "6.5 m"],
+				["Light", "Visible, ultraviolet", "Infrared"],
+				["Orbit", "547 km above Earth", "1.5 million km, L2"],
+				["Launched", "1990", "2021"]
+			]
+		},
+		{
+			"type": "timeline",
+			"title": "Launch to first pictures",
+			"groups": [
+				{
+					"label": "2021",
+					"items": [
+						{
+							"time": "25 Dec",
+							"title": "Launch",
+							"place": "Kourou, French Guiana",
+							"note": "On an Ariane 5"
+						}
+					]
+				},
+				{
+					"label": "2022",
+					"items": [
+						{
+							"time": "4 Jan",
+							"title": "Sunshield fully opened",
+							"note": "Five layers, the size of a tennis court"
+						},
+						{
+							"time": "11 Feb",
+							"title": "First starlight",
+							"note": "One star seen eighteen times — once per mirror segment"
+						},
+						{
+							"time": "12 Jul",
+							"title": "First images",
+							"note": "Deep Field, Cosmic Cliffs, Southern Ring, Stephan's Quintet"
+						}
+					]
+				}
+			]
+		},
+		{
+			"type": "callout",
+			"tone": "info",
+			"title": "Why infrared",
+			"text": "Infrared light slips through dust that hides stars from Hubble, and stretches redder as it crosses space."
+		},
+		{
+			"type": "source",
+			"text": "Data: NASA, ESA, CSA, STScI. Photos: NASA/STScI via Wikimedia Commons.",
+			"url": "https://webb.nasa.gov/"
+		}
+	]
+}

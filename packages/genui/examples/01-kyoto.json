@@ -1,0 +1,166 @@
+{
+	"title": "Kyoto — four days in autumn",
+	"blocks": [
+		{
+			"type": "text",
+			"text": "Japan's capital for over a thousand years: 1,600 temples, 400 shrines, and the country's most famous autumn colour."
+		},
+		{
+			"type": "kpis",
+			"items": [
+				{
+					"label": "Capital",
+					"value": 794,
+					"unit": "AD"
+				},
+				{
+					"label": "Temples",
+					"value": 1600,
+					"unit": "+"
+				},
+				{
+					"label": "Shrines",
+					"value": 400,
+					"unit": "+"
+				},
+				{
+					"label": "UNESCO sites",
+					"value": 17
+				}
+			]
+		},
+		{
+			"type": "images",
+			"title": "Four corners of the old capital",
+			"images": [
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0c/Fushimi-Inari-Shrine-Senbon-Torii-2018-Luka-Peternel.jpg/960px-Fushimi-Inari-Shrine-Senbon-Torii-2018-Luka-Peternel.jpg",
+					"caption": "Fushimi Inari's thousand torii",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0f/Golden_Pavilion_Kinkaku-ji_water_mirror_2024.jpg/960px-Golden_Pavilion_Kinkaku-ji_water_mirror_2024.jpg",
+					"caption": "Kinkaku-ji, the Golden Pavilion",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/Arashiyama%2C_Part_II_-_Arashiyama7534.jpg/960px-Arashiyama%2C_Part_II_-_Arashiyama7534.jpg",
+					"caption": "Arashiyama, western Kyoto",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ae/Kiyomizu-dera%2C_Kyoto%2C_November_2016_-02.jpg/960px-Kiyomizu-dera%2C_Kyoto%2C_November_2016_-02.jpg",
+					"caption": "Kiyomizu-dera in November",
+					"source": "Wikimedia Commons"
+				}
+			]
+		},
+		{
+			"type": "chart",
+			"kind": "line",
+			"title": "Average daily high, °C",
+			"x": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+			"series": [
+				{
+					"name": "High",
+					"data": [7.6, 8.6, 12.4, 17.9, 22.7, 26.1, 29.5, 31.1, 26.9, 21.2, 15.6, 10.1]
+				}
+			],
+			"unit": "°C",
+			"highlight": 10,
+			"height": 220
+		},
+		{
+			"type": "timeline",
+			"title": "Four days, south to east",
+			"groups": [
+				{
+					"label": "Day 1 — south",
+					"items": [
+						{
+							"time": "07:00",
+							"title": "Fushimi Inari",
+							"place": "Fushimi-ku",
+							"note": "Open all day; go before eight"
+						},
+						{
+							"time": "12:00",
+							"title": "Nishiki Market",
+							"place": "Downtown",
+							"note": "Street food for lunch"
+						}
+					]
+				},
+				{
+					"label": "Day 2 — west",
+					"items": [
+						{
+							"time": "08:00",
+							"title": "Arashiyama bamboo grove",
+							"place": "Arashiyama"
+						},
+						{
+							"time": "13:00",
+							"title": "Tenryu-ji garden",
+							"place": "Arashiyama"
+						}
+					]
+				},
+				{
+					"label": "Day 3 — north",
+					"items": [
+						{
+							"time": "09:00",
+							"title": "Kinkaku-ji",
+							"place": "Kita-ku",
+							"note": "The Golden Pavilion"
+						},
+						{
+							"time": "14:00",
+							"title": "Ryoan-ji",
+							"place": "Kita-ku",
+							"note": "Rock garden"
+						}
+					]
+				},
+				{
+					"label": "Day 4 — east",
+					"items": [
+						{
+							"time": "06:30",
+							"title": "Kiyomizu-dera",
+							"place": "Higashiyama"
+						},
+						{
+							"time": "10:00",
+							"title": "Higashiyama lanes",
+							"place": "Sannenzaka"
+						}
+					]
+				}
+			]
+		},
+		{
+			"type": "table",
+			"title": "When the maples turn",
+			"columns": ["Spot", "Usual peak"],
+			"rows": [
+				["Kiyomizu-dera", "Late November"],
+				["Fushimi Inari", "Late November"],
+				["Kinkaku-ji", "Mid to late November"],
+				["Arashiyama", "Late November to early December"]
+			]
+		},
+		{
+			"type": "callout",
+			"tone": "tip",
+			"title": "Go early",
+			"text": "Fushimi Inari never closes. Before 08:00 the torii tunnels are nearly empty."
+		},
+		{
+			"type": "source",
+			"text": "Data: Open-Meteo ERA5 reanalysis, 1991–2020 normals; Kyoto City Tourism Association. Photos: Wikimedia Commons.",
+			"url": "https://open-meteo.com/"
+		}
+	]
+}

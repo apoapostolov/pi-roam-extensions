@@ -1,0 +1,137 @@
+{
+	"title": "Coffee — from cherry to cup",
+	"blocks": [
+		{
+			"type": "text",
+			"text": "Two species fill the world's cups: Coffea arabica, prized for its acidity, and C. canephora — robusta — for its strength."
+		},
+		{
+			"type": "kpis",
+			"items": [
+				{
+					"label": "Cups a day",
+					"value": 2.25,
+					"unit": "B"
+				},
+				{
+					"label": "Producer countries",
+					"value": 70,
+					"unit": "+"
+				},
+				{
+					"label": "Brazil's share",
+					"value": 37,
+					"unit": "%"
+				}
+			]
+		},
+		{
+			"type": "images",
+			"title": "The plant and the bean",
+			"images": [
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/74/Coffee_arabica_cherry.jpg/960px-Coffee_arabica_cherry.jpg",
+					"caption": "Ripe arabica cherries",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c7/Coffee_Flowers.JPG/960px-Coffee_Flowers.JPG",
+					"caption": "Coffea arabica in flower",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/DirkvdM_coffee-drying.jpg/960px-DirkvdM_coffee-drying.jpg",
+					"caption": "Beans drying on raised beds",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/49/Roasted_arabica_coffee_beans_Minca.jpg/960px-Roasted_arabica_coffee_beans_Minca.jpg",
+					"caption": "Roasted arabica beans",
+					"source": "Wikimedia Commons"
+				}
+			]
+		},
+		{
+			"type": "chart",
+			"kind": "bar",
+			"title": "Five largest harvests, 2022",
+			"x": ["Brazil", "Vietnam", "Indonesia", "Colombia", "Ethiopia"],
+			"series": [
+				{
+					"name": "Coffee",
+					"data": [3.17, 1.95, 0.76, 0.67, 0.5]
+				}
+			],
+			"unit": "M t",
+			"height": 240
+		},
+		{
+			"type": "steps",
+			"title": "Cherry to cup",
+			"items": [
+				{
+					"title": "Pick",
+					"text": "Ripe red cherries are picked by hand or by machine."
+				},
+				{
+					"title": "Process",
+					"text": "Washed, natural or honey — the method shapes the flavour."
+				},
+				{
+					"title": "Roast",
+					"text": "Heated to roughly 180–240 °C, the beans crack, brown and release aroma."
+				},
+				{
+					"title": "Brew",
+					"text": "Ground and steeped or pressed, the last step is yours."
+				}
+			]
+		},
+		{
+			"type": "calculator",
+			"title": "Your yearly coffee habit",
+			"inputs": [
+				{
+					"id": "cups",
+					"label": "Cups a day",
+					"min": 1,
+					"max": 6,
+					"step": 1,
+					"value": 2
+				},
+				{
+					"id": "price",
+					"label": "Price a cup",
+					"min": 1,
+					"max": 8,
+					"step": 0.5,
+					"value": 4,
+					"unit": "$"
+				}
+			],
+			"outputs": [
+				{
+					"label": "A year",
+					"formula": "cups * price * 365",
+					"unit": "$"
+				},
+				{
+					"label": "Ten years",
+					"formula": "cups * price * 3650",
+					"unit": "$"
+				}
+			]
+		},
+		{
+			"type": "callout",
+			"tone": "tip",
+			"title": "Arabica and robusta",
+			"text": "Arabica prefers cool highlands and tastes brighter; robusta tolerates heat and carries about twice the caffeine."
+		},
+		{
+			"type": "source",
+			"text": "Data: FAO; International Coffee Organization. Photos: Wikimedia Commons.",
+			"url": "https://www.ico.org/"
+		}
+	]
+}

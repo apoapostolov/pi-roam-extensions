@@ -1,0 +1,109 @@
+// The plugin on the server: its board request type, and the genui tools kind (`show` and every block kind as a
+// switch, seeded in Pi, overridden per place). The switches are a value per thing: one flips in the value's
+// transaction, a group flips all its kinds in it, and a thing's first value is its input's. The stored value is
+// version 3 (version 2 was "show" and the first 30 block kinds; version 1 only "show" beside "manage"), migrated
+// by dropping names no longer known.
+
+import type {
+	Contract,
+	Ctx,
+	FacetHost,
+	JsonValue,
+	PiRoamPrincipal,
+	ThingId,
+	ThingKind,
+} from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import {
+	Http,
+	serveRequestTypes,
+	type ThingImplementArgs,
+	type ThingImplementation,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
+import { type BlockGroupId, groupKinds } from "./blocks.ts";
+import { Disabled, GENUI_SWITCHES, GenuiRequest, type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
+import { genuiPlugin } from "./plugin.ts";
+
+/** The switches named in `names`, in the order Settings lists them (names no longer known are left out). */
+export function inOrder(names: readonly string[]): GenuiSwitch[] {
+	return GENUI_SWITCHES.filter((name) => names.includes(name));
+}
+
+/** A stored value of an older version as the switches of version 3: `show` and the block kinds it knows kept. */
+export function migrateSwitches(old: JsonValue, from: number): GenuiSwitch[] {
+	if (from > 3 || !Array.isArray(old)) return [];
+	return inOrder(old.filter((name): name is string => typeof name === "string"));
+}
+
+/** The switches off with `tool` switched on or off, in Settings order. */
+export function flipSwitch(off: readonly GenuiSwitch[], tool: GenuiSwitch, on: boolean): GenuiSwitch[] {
+	return inOrder(on ? off.filter((name) => name !== tool) : [...off, tool]);
+}
+
+/** The switches off with every kind of `group` switched on or off, in Settings order; the rest stay. */
+export function flipGroup(off: readonly GenuiSwitch[], group: BlockGroupId, on: boolean): GenuiSwitch[] {
+	const kinds = groupKinds(group) as readonly GenuiSwitch[];
+	const rest = off.filter((name) => !kinds.includes(name));
+	return inOrder(on ? rest : [...rest, ...kinds]);
+}
+
+/** The switches, a value per thing: none off until written; version 3 is `show` and every block kind. */
+export const Switches = genuiPlugin.thingValue(GenuiToolsKind, "switches", {
+	version: 3,
+	schema: Disabled,
+	empty: [],
+	migrate: migrateSwitches,
+});
+
+/**
+ * Registers genui tools kind `Kind` on `host` over its switches value `Switches`: `disabled` in Settings order, a
+ * flip of one switch, a flip of a whole group, and a made thing's switches from its input.
+ */
+function serveTools<C extends Contract, I extends { readonly disabled?: readonly GenuiSwitch[] }, F>(
+	host: FacetHost<PiRoamPrincipal>,
+	Kind: ThingKind<C, I, F>,
+): void {
+	const implementation = {
+		values: [Switches],
+		implement: ({ thing, self }: ThingImplementArgs<C>) => {
+			const switches = Switches.at(self, thing as never);
+			return {
+				disabled: () => self.derive([switches.value], ([off]) => inOrder(off)),
+				switchTool: async ({ tool, on }: { tool: GenuiSwitch; on: boolean }, ctx: Ctx<PiRoamPrincipal>) => {
+					// The switches as this flip wrote them, the others as the value held them then.
+					let written: GenuiSwitch[] = [];
+					await switches.update((off) => {
+						written = flipSwitch(off, tool, on);
+						return written;
+					}, ctx);
+					return written;
+				},
+				switchGroup: async ({ group, on }: { group: BlockGroupId; on: boolean }, ctx: Ctx<PiRoamPrincipal>) => {
+					// The group's kinds all on or all off; the rest stay as they were.
+					let written: GenuiSwitch[] = [];
+					await switches.update((off) => {
+						written = flipGroup(off, group, on);
+						return written;
+					}, ctx);
+					return written;
+				},
+			};
+		},
+		making: async ({ thing, input }: { readonly thing: ThingId; readonly input: I }, ctx: Ctx<PiRoamPrincipal>) => {
+			await Switches.start(thing as never, inOrder(input.disabled ?? []), ctx);
+		},
+	};
+	// The kind's members are the ones the declaration names; TypeScript can't follow them through the generic call.
+	thingServer(host, Kind, implementation as unknown as ThingImplementation<C, I, F>);
+}
+
+// A photo block (`image`, `images`) shows a photo straight from its https url: the page lets `https:` images in for us.
+const PHOTO_CSP: Readonly<Record<string, readonly string[]>> = { "img-src": ["https:"] };
+
+export default defineFacet((host, self) => {
+	serveRequestTypes(self, [GenuiRequest]);
+	serveTools(host, GenuiToolsKind);
+	// The page's CSP starts with 'self' data: blob: for images; ours adds any https host the board's photos come from.
+	contribute(host, genuiPlugin.id("page-photos"), (self) => self.contribute(Http, { csp: PHOTO_CSP }));
+});

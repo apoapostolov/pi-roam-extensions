@@ -1,0 +1,148 @@
+// The genui tools Settings part in a page: the show switch, the four groups with their counts, a switch per block with
+// its one-line description, and each press saving through switchTool or switchGroup. And the make form (Override
+// here) staging its switches and reporting them ready.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import { waitFor } from "@testing-library/dom";
+import type { ReactNode } from "react";
+import { BLOCK_GROUPS, BLOCK_KINDS, type BlockGroupId } from "../blocks.ts";
+import type { GenuiSwitch } from "../contract.ts";
+import { GenuiToolsMake, GenuiToolsSettings } from "../settings.tsx";
+
+/** A stand-in for a held value's member: reads `get()` once and never changes on its own. */
+function watchable<T>(get: () => T) {
+	return {
+		get value() {
+			return get();
+		},
+		watch: async () => ({ start: () => undefined, stop: () => undefined }),
+	};
+}
+
+type Call = { readonly tool?: [GenuiSwitch, boolean]; readonly group?: [BlockGroupId, boolean] };
+
+/** A `held` of the settings part with `off` switched off, recording each write it is asked to make. */
+function fakeHeld(off: readonly GenuiSwitch[]) {
+	const calls: Call[] = [];
+	const held = {
+		data: {},
+		can: {
+			read: { disabled: watchable(() => off) },
+			edit: {
+				switchTool: async (args: { tool: GenuiSwitch; on: boolean }) => {
+					calls.push({ tool: [args.tool, args.on] });
+					return [...off];
+				},
+				switchGroup: async (args: { group: BlockGroupId; on: boolean }) => {
+					calls.push({ group: [args.group, args.on] });
+					return [...off];
+				},
+			},
+		},
+	};
+	return { held, calls };
+}
+
+/** Renders the Settings part with a stand-in `held` (the part reads only `held.can`). */
+function Settings({ held, readOnly }: { readonly held: unknown; readonly readOnly: boolean }): ReactNode {
+	const Part = GenuiToolsSettings as unknown as (props: {
+		readonly held: unknown;
+		readonly readOnly: boolean;
+	}) => ReactNode;
+	return <Part held={held} readOnly={readOnly} />;
+}
+
+const find = (selector: string): HTMLElement => {
+	const found = document.querySelector<HTMLElement>(selector);
+	assert.ok(found !== null, `${selector} is drawn`);
+	return found;
+};
+
+it("draws the show switch, four group switches with counts, and every block with its line", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held } = fakeHeld([]);
+	page.render(<Settings held={held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector('[data-genui-switch="show"]') !== null));
+	assert.equal(document.querySelectorAll("[data-genui-block]").length, BLOCK_KINDS.length);
+	assert.equal(document.querySelectorAll("[data-genui-group-switch]").length, BLOCK_GROUPS.length);
+	const text = document.body.textContent ?? "";
+	for (const line of [
+		"A title line that starts a part of the board.",
+		"Wrap words in **two stars** to make them bold.",
+		"A line, bar, pie or donut chart for a trend or a share.",
+		"Things to tick. The reader sends back the ticked ones.",
+	]) {
+		assert.ok(text.includes(line), `the line ${JSON.stringify(line)} is drawn`);
+	}
+	assert.match(find("[data-genui-group-switch='basics']").closest("label")?.textContent ?? "", /All 12 on/);
+	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /All 8 on/);
+	assert.match(find("[data-genui-group-switch='explain']").closest("label")?.textContent ?? "", /All 6 on/);
+	assert.match(find("[data-genui-group-switch='interactive']").closest("label")?.textContent ?? "", /All 5 on/);
+});
+
+it("shows a group's count and switch state from the switches off", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held } = fakeHeld(["chart", "kpis", "stat", "table", "list", "bar", "progress", "calculator", "show"]);
+	page.render(<Settings held={held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-group-switch]") !== null));
+	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /None on/);
+	assert.equal(find("[data-genui-group-switch='data']").getAttribute("aria-checked"), "false");
+	assert.equal(find("[data-genui-group-switch='basics']").getAttribute("aria-checked"), "true");
+	assert.equal(find('[data-genui-switch="show"]').getAttribute("aria-checked"), "false");
+});
+
+it("saves a block switch and a group switch through the kind's methods", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held, calls } = fakeHeld(["chart"]);
+	page.render(<Settings held={held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-block]") !== null));
+	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /7 of 8 on/);
+	await page.user.click(find('[data-genui-switch="show"]'));
+	await waitFor(() => assert.equal(calls.length, 1));
+	assert.deepEqual(calls[0], { tool: ["show", false] });
+	// The data group is not fully on, so its switch reads off and a press switches the whole group on.
+	await page.user.click(find('[data-genui-group-switch="data"]'));
+	await waitFor(() => assert.equal(calls.length, 2));
+	assert.deepEqual(calls[1], { group: ["data", true] });
+	// A block that is on switches off.
+	await page.user.click(find('[data-genui-block="checklist"]'));
+	await waitFor(() => assert.equal(calls.length, 3));
+	assert.deepEqual(calls[2], { tool: ["checklist", false] });
+});
+
+it("draws read only without actions when the screen writes elsewhere", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held, calls } = fakeHeld([]);
+	page.render(<Settings held={held} readOnly />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-block]") !== null));
+	const chart = find('[data-genui-block="chart"]');
+	// A Switch.Root turned off: disabled (the attribute, or aria-disabled, by the control's own markup).
+	assert.ok(
+		chart.hasAttribute("disabled") || chart.getAttribute("aria-disabled") === "true",
+		chart.outerHTML.slice(0, 200),
+	);
+	assert.equal(calls.length, 0);
+});
+
+it("stages the switches in the make form and reports the switches off ready", async () => {
+	const page = await componentPage({ as: "editor" });
+	const states: unknown[] = [];
+	const Make = GenuiToolsMake as unknown as (props: {
+		readonly workspace: string;
+		readonly blocked: boolean;
+		readonly onState: (state: unknown) => void;
+	}) => ReactNode;
+	page.render(<Make blocked={false} onState={(state) => void states.push(state)} workspace="w1" />);
+	await waitFor(() => assert.ok(states.some((state) => (state as { kind: string }).kind === "ready")));
+	assert.ok(document.querySelectorAll("[data-genui-block]").length === BLOCK_KINDS.length);
+	assert.equal(find('[data-genui-block="chart"]').getAttribute("aria-checked"), "true");
+	await page.user.click(find('[data-genui-block="chart"]'));
+	await page.user.click(find('[data-genui-group-switch="interactive"]'));
+	await waitFor(() => {
+		const last = states.at(-1) as { kind: string; input?: { disabled: string[] } };
+		assert.equal(last.kind, "ready");
+		assert.deepEqual(last.input?.disabled, ["chart", "checklist", "form", "actions", "suggestions", "button"]);
+	});
+});

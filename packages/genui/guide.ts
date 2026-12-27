@@ -1,0 +1,30 @@
+// What the model reads about the tool: the namespace description and instructions (on demand, `api("apo__genui__tools")`)
+// and the short prompt section shown while the tool is callable.
+
+import { BLOCK_KINDS, type BlockKind } from "./blocks.ts";
+import { catalogText } from "./catalog.ts";
+import { SHOW_USAGE } from "./parse.ts";
+
+/** The namespace's one line in every request's code-mode section. */
+export const GENUI_DESCRIPTION =
+	"GenUI: draws a board of visual, interactive blocks in the reply (charts, tables, checklists, forms, a calculator) and takes the person's response as a message.";
+
+/**
+ * What the model reads on demand (`api("apo__genui__tools")`): how to call show, then the blocks switched on where the
+ * session works (every block by default). A kind switched off is left out, so the guide costs what a project uses.
+ */
+export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS): string {
+	const head = `show draws one board under the reply. ${SHOW_USAGE.replace(/\n/g, " ")}`;
+	if (enabled.length === 0) return `${head}\n\nNo block kinds are switched on here: write the answer as text.`;
+	const all = enabled.length === BLOCK_KINDS.length;
+	const guide = all ? catalogText() : catalogText(enabled);
+	return `${head}\n\nBLOCKS\n${guide}`;
+}
+
+/** The prompt section, shown while the show tool is callable. */
+export const GENUI_GUIDANCE =
+	"When a reply reads better drawn than written — a plan, a comparison, a trend, headline numbers, a checklist to " +
+	"tick, a small form to fill in, a what-if calculator, or choices to offer — call `apo__genui__tools__show` (in a " +
+	'`codemode` script) with the blocks instead of prose. Read the block catalog first with api("apo__genui__tools"). ' +
+	"The board is drawn as a card under the reply; what the person sends from it arrives as their next message, so do " +
+	"not also ask the same questions in prose. Keep the words around the board short.";

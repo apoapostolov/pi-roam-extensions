@@ -1,0 +1,97 @@
+// The genui switches' pure rules: the four groups cover every block kind once, a flip leaves the other switches
+// alone, a group flip turns all its kinds on or off, the old stored value migrates, and the catalog and guide list
+// only the kinds switched on.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { BLOCK_GROUP_IDS, BLOCK_GROUPS, BLOCK_KINDS, groupKinds, isBlockKind } from "../blocks.ts";
+import { catalogText } from "../catalog.ts";
+import { GENUI_SWITCHES } from "../contract.ts";
+import { genuiInstructions } from "../guide.ts";
+import { toShowInput } from "../parse.ts";
+import { flipGroup, flipSwitch, inOrder, migrateSwitches } from "../server.ts";
+
+it("puts every block kind in one of four groups", () => {
+	assert.equal(BLOCK_GROUPS.length, 4);
+	const seen = new Map<string, string>();
+	for (const group of BLOCK_GROUPS) {
+		for (const kind of group.kinds) {
+			assert.equal(seen.get(kind), undefined, `${kind} is in two groups`);
+			seen.set(kind, group.id);
+		}
+	}
+	assert.deepEqual([...seen.keys()].sort(), [...BLOCK_KINDS].sort());
+	assert.deepEqual(BLOCK_GROUP_IDS, ["basics", "data", "explain", "interactive"]);
+	assert.equal(isBlockKind("chart"), true);
+	assert.equal(isBlockKind("show"), false);
+	assert.deepEqual(groupKinds("nope"), []);
+});
+
+it("lists show first, then the block kinds, each once", () => {
+	assert.equal(GENUI_SWITCHES[0], "show");
+	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 1);
+	assert.equal(new Set(GENUI_SWITCHES).size, GENUI_SWITCHES.length);
+});
+
+it("flips one switch and leaves the others as they were", () => {
+	assert.deepEqual(flipSwitch([], "chart", false), ["chart"]);
+	assert.deepEqual(flipSwitch(["chart", "form"], "chart", true), ["form"]);
+	assert.deepEqual(flipSwitch(["form"], "chart", false), ["chart", "form"]);
+	assert.deepEqual(flipSwitch(["show"], "chart", false), ["show", "chart"]);
+});
+
+it("flips a whole group on or off, keeping the rest", () => {
+	assert.deepEqual(flipGroup([], "interactive", false), ["checklist", "form", "actions", "suggestions", "button"]);
+	assert.deepEqual(flipGroup(["show", "chart"], "interactive", false), [
+		"show",
+		"chart",
+		"checklist",
+		"form",
+		"actions",
+		"suggestions",
+		"button",
+	]);
+	assert.deepEqual(flipGroup(["show", "chart", "form", "actions"], "interactive", true), ["show", "chart"]);
+});
+
+it("orders switches as Settings lists them and drops names it doesn't know", () => {
+	assert.deepEqual(inOrder(["timeline", "show", "nope"]), ["show", "timeline"]);
+});
+
+it("migrates the old one-switch value to the block switches", () => {
+	assert.deepEqual(migrateSwitches([], 1), []);
+	assert.deepEqual(migrateSwitches(["show", "manage"], 1), ["show"]);
+	assert.deepEqual(migrateSwitches(["form", "bogus", "chart"], 1), ["chart", "form"]);
+	assert.deepEqual(migrateSwitches({ old: true }, 1), []);
+	// Version 2 (before the photos kind): its names kept, the new kind on.
+	assert.deepEqual(migrateSwitches(["show", "chart", "manage"], 2), ["show", "chart"]);
+	assert.deepEqual(migrateSwitches([], 3), []);
+	assert.deepEqual(migrateSwitches(["chart"], 4), []);
+});
+
+it("lists only the block kinds switched on in the catalog and the guide", () => {
+	const small = catalogText(["chart", "table"]);
+	assert.match(small, /chart \(/);
+	assert.match(small, /table \(/);
+	assert.doesNotMatch(small, /checklist \(/);
+	const guide = genuiInstructions(["heading", "text"]);
+	assert.match(guide, /heading \(/);
+	assert.doesNotMatch(guide, /chart \(/);
+	assert.match(genuiInstructions([]), /No block kinds are switched on here/);
+});
+
+it("refuses a board that uses a block switched off here, naming what may be drawn", () => {
+	const parsed = toShowInput(
+		{ blocks: [{ type: "chart", kind: "bar", x: ["A"], series: [{ name: "S", data: [1] }] }] },
+		{ enabled: ["heading", "table"] },
+	);
+	assert.equal(parsed.kind, "refused");
+	if (parsed.kind !== "refused") return;
+	assert.match(parsed.problem, /^Not drawn\. These blocks are switched off here: chart\./);
+	assert.match(parsed.problem, /Blocks you can draw here: heading, table\./);
+	const none = toShowInput({ blocks: [{ type: "text", text: "x" }] }, { enabled: [] });
+	assert.equal(none.kind, "refused");
+	if (none.kind === "refused") assert.match(none.problem, /write the answer as text instead/);
+	const ok = toShowInput({ blocks: [{ type: "text", text: "x" }] }, { enabled: ["text"] });
+	assert.equal(ok.kind, "ok");
+});

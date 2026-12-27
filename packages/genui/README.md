@@ -1,0 +1,113 @@
+# GenUI
+
+Visual, interactive blocks drawn as a card under the reply — charts, KPIs, tables, lists, timelines, progress, callouts,
+steps, flash cards, a calculator, photos with captions and credits — plus blocks the person answers with: a checklist to tick, a form to fill in, action
+buttons, suggestions and follow-up prompts. What the person sends from the board arrives in the conversation as their
+next message.
+
+## What it adds
+
+- **The show tool** (`apo__genui__tools__show`, behind code mode, switched on a `GenUI` agent-tools thing): the agent
+  hands over `blocks` (a list of block objects, at most 40, containers nested at most 6 deep), an optional `title`
+  and up to 4 `follow_ups` (`{ label, run }`). Every block is checked before the board is raised; a wrong block is
+  refused with the reason and how to write the block, so the model can fix it in the same turn. The tool returns a
+  receipt at once.
+- **The block catalog** reads on demand: `api("apo__genui__tools")` lists every block kind with its fields and an
+  example (31 kinds: `chart`, `kpis`, `stat`, `table`, `list`, `timeline`, `progress`, `callout`, `steps`,
+  `flip`, `quote`, `source`, `checklist`, `form`, `calculator`, `actions`, `suggestions`, the containers `row`,
+  `grid`, `columns`, `section`, `tabs`, and the atoms `heading`, `text`, `badge`, `divider`, `link`, `button`,
+  `bar`, `image`, `images`).
+- **The board card** (`apo.genui.board`, a session request): the blocks drawn with Pi Roam's own components and
+  tokens — an SVG chart for each chart kind (line, area, bar, stacked, horizontal bar, pie, donut), tables, lists,
+  timings, rings and bars, a live calculator whose outputs follow its sliders through a formula reader (arithmetic,
+  comparisons, `if`, loan and savings helpers), tabs, Back/Next steps and flash cards that turn over.
+- **Blocks that take a response**: a checklist's ticks and a form's fields (select, radio, checkbox, slider, text) —
+  the card's Send composes them into one message (`Pack:\n- Passport`, `Trip:\n- Where: Beach`) and clears the
+  required fields first; action buttons, suggestion buttons, list rows with a run, run buttons and follow-up prompts
+  send their message at once.
+- **The response as the next message**: the form submits the composed message into the asking conversation through
+  the session's agent conversation, as the person's own message (the same way the composer sends), so the agent reads
+  it with the person's sender block; the request is then answered and the card shows the response. No status notice is
+  placed on settlement (`notice: false`), so the agent hears the person alone.
+- **Prompt section**: a short section asks for a board when a reply reads better drawn than written, only while the
+  show tool is callable.
+- **Photos**: the `image` atom (one photo with a caption) and the `images` block (a strip of two or three, or a
+  2-column grid from four, up to 12 photos with captions and credits). A photo is an https url; a press opens it full
+  size over the page (Escape or a press closes it); a photo that fails to load hides itself. The server facet
+  contributes `img-src https:` to the page's CSP through `Http` so the app shows photos from their hosts.
+- **Per-project switches (economic use)**: the `GenUI` settings thing (seeded in Pi, overridable at any project or
+  place — *Override here* in that place's Settings) carries `show` plus a switch for each of the 31 block kinds,
+  grouped in four sections: **Basics** (layout, text, links, photos — 12), **Data and figures** (chart, kpis, stat,
+  table, list, bar, progress, calculator — 8), **Explainers** (callout, timeline, steps, flip, quote, source — 6) and
+  **Interactive** (checklist, form, actions, suggestions, button — 5). Each section has one switch for the whole
+  group (its label says how many of its blocks are on: "All 12 on", "7 of 8 on", "None on"); each block has its own
+  switch and a one-line description in plain words. Turned off, a block is refused by `show` (naming the blocks
+  still on) and left out of the catalog the model reads, so a project pays only for the blocks it uses; `show` off
+  takes the tool and its prompt section away. The settings live in the kind's value (migrated from the earlier
+  one-switch value) and follow the nearest thing: Pi's, or a project's override.
+
+
+## Install
+
+Install from npm:
+
+```sh
+pi-roam plugin install npm:@apoapostolov/pi-roam-genui
+```
+
+Or install from a checkout of this repository:
+
+```sh
+git clone https://github.com/apoapostolov/pi-roam-extensions.git
+pi-roam plugin install ./pi-roam-extensions/packages/genui
+```
+
+After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
+
+## Setup
+
+Install the extension (see [Install](#install)). It requires Pi Roam's built-in
+`pi.sessions` (the conversation it sends the response through). Nothing else: the tools kind is seeded in Pi with
+every switch on, and the board is drawn in any session's transcript.
+
+To shape a project (economic use), open its Settings → **Agent tools** → **GenUI** (or Global Settings for everywhere):
+switch a whole group off with its section switch, or single blocks with theirs; **Override here** makes a project's
+own list starting from the one above. Hidden at a place, GenUI is gone there and below.
+
+## Example panels
+
+Four real-world boards in `examples/`, each an ordinary `show` input (the tests read them through the tool's parser
+and the block reader) with photos from Wikimedia Commons, captioned and credited. Screenshots in `docs/panels/` are
+the board drawn by the plugin's own `Board` on Elanor tokens (dark), 640 px wide.
+
+### Kyoto — four days in autumn · `examples/01-kyoto.json`
+![Kyoto panel](docs/panels/01-kyoto.jpg)
+
+### The Colosseum — Rome, AD 80 · `examples/02-colosseum.json`
+![Colosseum panel](docs/panels/02-colosseum.jpg)
+
+### Webb — the first year of pictures · `examples/03-webb.json`
+![Webb panel](docs/panels/03-webb.jpg)
+
+### Coffee — from cherry to cup · `examples/04-coffee.json`
+![Coffee panel](docs/panels/04-coffee.jpg)
+
+## What it runs, downloads and connects to
+
+No programs, no server-side network. When a board shows a photo block, the person's browser loads the photo's https
+url directly (the server facet's `Http` csp adds `https:` to the page's `img-src`); a board without photos loads
+nothing. The agent hands the blocks over, and the card is drawn and answered in the page.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+npm run test:page
+```
+
+`npm test` covers the block reader, the formula reader, the tool's parsing and composition rules, the switches, the
+example panels and the tool with an agent on a faux model (`testHarness`); `npm run test:page` runs the board's component tests in Chrome or Chromium
+(`CHROMIUM_BIN` names a browser it does not find by itself).

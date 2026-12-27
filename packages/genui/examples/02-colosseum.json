@@ -1,0 +1,127 @@
+{
+	"title": "The Colosseum — Rome, AD 80",
+	"blocks": [
+		{
+			"type": "text",
+			"text": "The Flavian Amphitheatre, begun by Vespasian and opened by Titus in AD 80 with a hundred days of games."
+		},
+		{
+			"type": "kpis",
+			"items": [
+				{
+					"label": "Opened",
+					"value": 80,
+					"unit": "AD"
+				},
+				{
+					"label": "Height",
+					"value": 48,
+					"unit": "m"
+				},
+				{
+					"label": "Seats",
+					"value": 50000,
+					"unit": "+"
+				},
+				{
+					"label": "Long axis",
+					"value": 189,
+					"unit": "m"
+				}
+			]
+		},
+		{
+			"type": "images",
+			"title": "Stone, tiers and shadow",
+			"images": [
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/960px-Colosseo_2020.jpg",
+					"caption": "The Colosseum today",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6a/Colosseum%2C_Eastern_Interior.jpg/960px-Colosseum%2C_Eastern_Interior.jpg",
+					"caption": "Inside: arena and seating tiers",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Colosseum_exterior%2C_inner_and_outer_wall_AvL.jpg/960px-Colosseum_exterior%2C_inner_and_outer_wall_AvL.jpg",
+					"caption": "Outer wall and inner rings",
+					"source": "Wikimedia Commons"
+				},
+				{
+					"url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/72/Colosseum_and_Arch_of_Constantine_seen_from_Palatine.jpg/960px-Colosseum_and_Arch_of_Constantine_seen_from_Palatine.jpg",
+					"caption": "From the Palatine, beside the Arch of Constantine",
+					"source": "Wikimedia Commons"
+				}
+			]
+		},
+		{
+			"type": "table",
+			"title": "The building in numbers",
+			"columns": ["Measure", "Size"],
+			"rows": [
+				["Long axis", "189 m"],
+				["Short axis", "156 m"],
+				["Height", "48 m"],
+				["Arena", "87 × 55 m"],
+				["Outer arches", "80 per tier"]
+			]
+		},
+		{
+			"type": "timeline",
+			"title": "Built, burnt, quarried",
+			"groups": [
+				{
+					"label": "Flavian Rome",
+					"items": [
+						{
+							"time": "AD 70",
+							"title": "Vespasian begins",
+							"place": "Nero's lake",
+							"note": "The lake of the Golden House is drained"
+						},
+						{
+							"time": "AD 80",
+							"title": "Titus opens it",
+							"note": "A hundred days of games"
+						},
+						{
+							"time": "AD 217",
+							"title": "Fire",
+							"note": "Lightning burns out the upper wooden tiers"
+						}
+					]
+				},
+				{
+					"label": "After Rome",
+					"items": [
+						{
+							"time": "AD 1349",
+							"title": "Earthquake",
+							"place": "South side",
+							"note": "Collapses the outer wall; its stone is later quarried"
+						}
+					]
+				}
+			]
+		},
+		{
+			"type": "callout",
+			"tone": "info",
+			"title": "On a drained lake",
+			"text": "Nero's Golden House had a lake here. Vespasian drained it and gave the land back to the people."
+		},
+		{
+			"type": "quote",
+			"text": "While the Colosseum stands, Rome shall stand; when the Colosseum falls, Rome shall fall; and when Rome falls, the world shall fall.",
+			"author": "Venerable Bede, attributed",
+			"source": "8th-century pilgrims' proverb"
+		},
+		{
+			"type": "source",
+			"text": "Data: Parco archeologico del Colosseo; Encyclopaedia Britannica. Photos: Wikimedia Commons.",
+			"url": "https://colosseo.it/"
+		}
+	]
+}
