@@ -1,10 +1,11 @@
-name: latest extension update
+name: what's new
 
-# The root README's "Latest extension update" section is a 7-day rolling record,
-# one entry per extension. This is the mechanical half of that rule: it runs the
-# same checker a release pass runs before tagging, so a duplicate extension, an
-# entry with no tag, or an entry past its window fails the push instead of
-# piling up on the repository front page.
+# The root README's "What's new" section is a 7-day rolling record, one
+# paragraph per new product or update version, one entry per extension. This is
+# the mechanical half of that rule: it runs the same checker a release pass runs
+# before tagging, so a duplicate extension, an entry with no tag, or an entry
+# past its window fails the push instead of piling up on the repository front
+# page.
 #
 # Tag creation dates come from git and the checker reads them in UTC, so the
 # checkout needs full history and tags rather than the default shallow fetch.
@@ -30,6 +31,6 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s scripts/tests -t scripts -v
 
-      - name: Check the Latest extension update block
+      - name: Check the What's new block
         shell: bash
-        run: python3 scripts/check_latest_extension_update.py
+        run: python3 scripts/check_whats_new.py

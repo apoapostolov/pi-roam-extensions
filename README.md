@@ -23,7 +23,7 @@
   <img src="docs/hero.png" width="100%" alt="Pi Roam Extensions: the Pi Roam blocks symbol and ROAM wordmark over a block grid" />
 </div>
 
-## Latest extension update
+## What's new
 
 **Idle Compact 1.0.0** — The first release: watches a conversation's prompt-cache lifetime and compacts an idle conversation before the cache expires, summarizing through the cached request prefix at cache-read rates. A durable timer wakes at the cache deadline; the idle gate is a configurable percentage of the model's context window (60% by default), and a Settings page turns automatic idle compaction on or off and sets that percentage. The composer footer's context figure popover gains idle status and saved-cost rows plus a full-width outline **Compact now** button. Install or update with `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` (or Apply from this repo source) and reload open pages.
 

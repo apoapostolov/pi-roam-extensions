@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the root README's Latest extension update block against the release rule.
+"""Check the root README's What's new block against the release rule.
 
 Fails when the block holds two entries for one extension, an entry with no tag,
 or an entry whose release tag is older than seven days.
@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SECTION = "## Latest extension update"
+SECTION = "## What's new"
 ENTRY = re.compile(r"^\*\*(.+?) (\d+\.\d+\.\d+)\*\*", re.MULTILINE)
 
 
@@ -80,11 +80,11 @@ def main() -> int:
             )
 
     if problems:
-        print("Latest extension update: FAIL")
+        print("What's new: FAIL")
         for problem in problems:
             print(f"  - {problem}")
         return 1
-    print(f"Latest extension update: OK ({len(seen)} entries, within 7 days)")
+    print(f"What's new: OK ({len(seen)} entries, within 7 days)")
     return 0
 
 

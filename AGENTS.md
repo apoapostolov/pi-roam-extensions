@@ -85,9 +85,9 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
 - The GitHub repo keeps the topic `pi-roam-plugin` and every package the keyword `pi-roam-plugin`, so Pi Roam's and npm's searches find them. Do not rename a published package; publish under a new name instead.
 - Removing an extension: `git rm -r packages/<extension>`, drop its row from the root README, drop a `shared/` package only it used, and if it was published run `npm deprecate`. Tags and published versions stay. Its folder name and plugin name are not reused for a different extension.
 
-## Latest extension update
+## What's new
 
-`README.md` carries one "Latest extension update" section: a rolling record of the extensions tagged in this repo in the last 7 days, one entry per extension.
+`README.md` carries one "What's new" section: a rolling 7-day record of newly added extensions and extension releases tagged in this repo, with one paragraph per new product or update version and one entry per extension.
 
 Edit it in the same commit as every tagged release in this repo:
 
@@ -97,7 +97,7 @@ Edit it in the same commit as every tagged release in this repo:
 
 Each entry opens `**<Extension Title> <version>**` (the title's words are the folder name's words), says what the release adds for someone who already has it installed, and ends with the install or update line it needs, including the Apply or restart. Name a version that exists as a tag. Keep the closing sentence of the section even when no entry survives the 7-day cut.
 
-Run `python3 scripts/check_latest_extension_update.py` before tagging. It fails on a duplicate extension, an entry with no tag, or an entry older than 7 days. The `latest extension update` workflow runs the same check on every push and pull request, and `python3 -m unittest discover -s scripts/tests -t scripts -v` runs the checked-in cases. A release that stacks a second entry for one extension, leaves a stale version in place, or keeps an entry past its 7th day is a release defect, not a copy edit.
+Run `python3 scripts/check_whats_new.py` before tagging. It fails on a duplicate extension, an entry with no tag, or an entry older than 7 days. The `what's new` workflow runs the same check on every push and pull request, and `python3 -m unittest discover -s scripts/tests -t scripts -v` runs the checked-in cases. A release that stacks a second entry for one extension, leaves a stale version in place, or keeps an entry past its 7th day is a release defect, not a copy edit.
 
 ## Root README
 
@@ -108,7 +108,7 @@ The README opens with the centered `docs/icon.png` (512 × 512, the Pi Roam bloc
 ## Working here
 
 - For parallel work, use a branch in a worktree: `python3 scripts/worktree.py new <branch>` creates `/Users/apoapostolov/git-public/pre-wt--<branch slug>`; `ls`, `path <branch>` and `rm <branch>` manage them. Do not edit the main checkout while a worktree holds the branch.
-- Before pushing: `python3 -m unittest discover -s scripts/tests -t scripts -v`, `python3 scripts/check_latest_extension_update.py`, and the touched extension's `npm run format`, `npm run check`, `npm test` (`npm run test:page` when a view changed).
+- Before pushing: `python3 -m unittest discover -s scripts/tests -t scripts -v`, `python3 scripts/check_whats_new.py`, and the touched extension's `npm run format`, `npm run check`, `npm test` (`npm run test:page` when a view changed).
 - Never commit `node_modules`, `dist`, `.env*`, tokens, keys, Pi runtime folders or `.DS_Store`.
 - Commit messages name the scope: `feat(<extension>): …`, `fix(<extension>): …`, `release(<extension>): <version>`, `chore(repo): …`, `docs(<extension>): …`. State the behaviour change first.
 

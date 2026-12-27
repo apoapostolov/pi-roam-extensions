@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dependency-free tests for scripts/check_latest_extension_update.py.
+"""Dependency-free tests for scripts/check_whats_new.py.
 
 Each case builds a throwaway git repo with real tags, then runs the shipped
 checker against it. That exercises the git date lookup as well as the rule.
@@ -16,7 +16,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-CHECKER = Path(__file__).resolve().parents[1] / "check_latest_extension_update.py"
+CHECKER = Path(__file__).resolve().parents[1] / "check_whats_new.py"
 
 
 class CheckerTest(unittest.TestCase):
@@ -43,7 +43,7 @@ class CheckerTest(unittest.TestCase):
         )
 
     def _write(self, *entries):
-        body = "## Latest extension update\n" + "\n\n".join(entries) + "\n\n## Extensions\n"
+        body = "## What's new\n" + "\n\n".join(entries) + "\n\n## Extensions\n"
         (self.root / "README.md").write_text(body, encoding="utf-8")
 
     def _commit(self, when):
@@ -52,7 +52,7 @@ class CheckerTest(unittest.TestCase):
 
     def _run(self):
         proc = subprocess.run(
-            [sys.executable, "scripts/check_latest_extension_update.py"],
+            [sys.executable, "scripts/check_whats_new.py"],
             cwd=self.root,
             capture_output=True,
             text=True,
