@@ -89,7 +89,7 @@ it("floats the pill inside the composer's upper right corner and opens its panel
 	const w = wrapper.getBoundingClientRect();
 	// The pill floats over the composer box, 8px in from its top and right edges (not in the row below it).
 	assert.ok(Math.abs(w.top - (c.top + 8)) <= 2, `pill top ${w.top} vs ${c.top + 8}`);
-	assert.ok(Math.abs(c.right - w.right + 1) <= 2, `pill right gap ${c.right - w.right}`);
+	assert.ok(Math.abs(c.right - w.right - 2) <= 1, `pill right gap ${c.right - w.right}`);
 	assert.ok(w.bottom <= c.bottom, "pill inside the composer box");
 	const rowTop = (document.querySelector("[data-test-below]") as HTMLElement).getBoundingClientRect().top;
 	assert.ok(w.bottom < rowTop, "pill not left in the row below");

@@ -69,7 +69,7 @@ export function spotFor(pill: HTMLElement, element: HTMLElement | null = null): 
 	if (box !== null) {
 		const width = Math.min(340, Math.max(220, Math.round(box.width - 16)));
 		const top = Math.round(box.top + 8);
-		const right = Math.round(viewW - box.right - 1);
+		const right = Math.round(viewW - box.right + 2);
 		return { top, right, maxPanel: Math.max(48, Math.min(360, top - 10)), width };
 	}
 	const rect = pill.getBoundingClientRect();
