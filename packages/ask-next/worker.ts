@@ -45,7 +45,8 @@ export const ASK_GUIDANCE =
 	`\`${ASK_TOOL}\` (in a \`codemode\` script) instead of asking in prose: present each question with clear choices ` +
 	"(natural options as `choices`, `multiple: true` when several may be picked), or `handoff: true` for a manual step. " +
 	'The call waits for the person\'s answer and returns it (`{ status: "resolved", text }`); do not also ask the ' +
-	"questions in prose.";
+	"questions in prose. Use `kind` for typed questions (number, range, date, datetime, time, window, availability) " +
+	"and `evidence: true` when files may be attached.";
 
 /** The prompt section's words for `next_steps`, shown while that tool is callable. */
 export const NEXT_STEPS_GUIDANCE =

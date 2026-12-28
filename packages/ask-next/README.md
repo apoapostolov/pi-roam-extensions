@@ -4,6 +4,21 @@ How the agent asks you: proper questions with choices, your own words, comments 
 only you can do, and clickable next steps at the end of a reply. Two tools, two card layouts, one plugin and one
 visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next Steps) extensions to Pi Roam.
 
+## New in 1.1.0
+
+Beyond questions, next steps, artifacts and Proceed, the plugin now offers the full interactive asking suite:
+
+- **Vote** (`vote`): live-tally questions with ordering, quorum, multi-pick ballots and anonymous counts.
+- **Secret** (`secret`): masked vault-backed entry; the agent only receives a reference and last-four hint.
+- **Consent** (`consent`): exact action previews, impact bullets, risk, once/session/place scopes and typed high-risk confirmation.
+- **Target** (`target`): machine, folder, branch and handoff-session pickers.
+- **Redline review** (`redline`): block-by-block accept/reject/edit with comments and a verdict.
+- **Grill** (`grill`): adaptive branching interview with a one-question wizard and review.
+- **Preference** (`prefer`): pairwise image/style comparisons with A/B/Tie/Neither and comments.
+- **Typed questions and evidence** on Ask: number, range, date, datetime, time, time window and availability grid questions, plus file attachments uploaded through Files.
+
+All tools have their own switch on the Settings page and guidance paragraph shown while callable.
+
 ## Screenshots
 
 ![The Ask card: numbered question tabs with Review, choice rows, the Other field as a two-line frame, and Rephrase beside the underlined Comment](docs/screenshot-ask.png)

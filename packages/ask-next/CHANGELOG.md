@@ -1,3 +1,19 @@
+## [1.1.0]
+
+The interactive asking suite: vote, secret, consent, target/handoff picker, redline review, grill interview, pairwise preference, typed questions and evidence answers.
+
+### Added
+
+- **Vote** (`apo__ask_next__tools__vote` / `apo.ask-next.vote`): 2–12 choices with optional multiple picks, fixed voters, quorum and optional voter names; live counts and ordering (most votes first, ties in original order); changeable ballot while open; 15-minute lifetime; card shows bars, counts, percentages, rank, quorum, countdown and final tally.
+- **Secret** (`apo__ask_next__tools__secret` / `apo.ask-next.secret`): masked card whose value is posted directly to the server route and stored via Pi's `Secrets` vault; holder thing carries metadata only and the server keeps the opaque token table; agent receives only a reference and last-four hint; replacement requires `replace: true`; no draft persistence; server-only `AskNextSecrets` lookup/read API.
+- **Consent** (`apo__ask_next__tools__consent` / `apo.ask-next.consent`): exact action preview (command/edit/http/other), 1–8 impact lines, low/medium/high risk, offered scopes once/session/place (place only when explicitly requested, 24h), typed confirmation phrase for high-risk allows, optional denial reason; canonical SHA-256 action key; server-stored session/place grants with check/consume/list/revoke and decision route.
+- **Target** (`apo__ask_next__tools__target` / `apo.ask-next.target`): pick machine, folder, branch and/or handoff session; reachable machines, inline Files FolderPicker, branch suggestions + text, searchable project session picker; returns the chosen target text without sending a handoff automatically.
+- **Redline review** (`apo__ask_next__tools__redline` / `apo.ask-next.redline`): markdown sections or unified diff hunks reviewed block by block with accept/reject/edit, optional comments, inferred or overridden verdict (approve/request changes), all-blocks-required validation, reconstructed content and summary.
+- **Grill** (`apo__ask_next__tools__grill` / `apo.ask-next.grill`): 2–25 question adaptive interview with choices or free text, optional recommended choice pill, earlier-only `showIf` conditions, one question at a time with Back/Next, Skip/Ask later, Not sure, Review and summary.
+- **Prefer** (`apo__ask_next__tools__prefer` / `apo.ask-next.prefer`): 1–12 image or style pairs compared one at a time with A/B/Tie/Neither (keys 1–4), optional comments, image previews via Files, and a preference profile with tally.
+- **Typed ask questions**: `kind` on ask prompts for number, range (min/max/step/unit), date, datetime, time, time window and availability grid; `AskRequest` versioned with migrations. **Evidence answers**: `evidence: true` prompts accept picked/dropped/pasted files uploaded through Files `attach`, returning paths and an `Evidence:` summary in the answer; `AskAnswer` carries the evidence array (`AskRequest` version 3).
+- **Settings, guidance and tests** for all new switches (`vote`, `secret`, `consent`, `target`, `redline`, `grill`, `prefer`), tool card labels, en/de messages, and the full suite of pure, harness, component and page tests.
+
 ## [1.0.2]
 
 The artifact choice tool and its card: pick between 2 to 6 documents, images, videos or files.

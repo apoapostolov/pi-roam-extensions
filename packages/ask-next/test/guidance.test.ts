@@ -12,7 +12,18 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-roam/v1/worker";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "../names.ts";
+import {
+	ARTIFACTS_TOOL,
+	ASK_TOOL,
+	CONSENT_TOOL,
+	GRILL_TOOL,
+	NEXT_STEPS_TOOL,
+	PREFER_TOOL,
+	REDLINE_TOOL,
+	SECRET_TOOL,
+	TARGET_TOOL,
+	VOTE_TOOL,
+} from "../names.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -37,7 +48,11 @@ it("shows one section teaching the split between ask, next steps and artifacts w
 	assert.ok(section.includes(ASK_TOOL), section);
 	assert.ok(section.includes(NEXT_STEPS_TOOL), section);
 	assert.ok(section.includes(ARTIFACTS_TOOL), section);
+	for (const tool of [VOTE_TOOL, SECRET_TOOL, CONSENT_TOOL, TARGET_TOOL, REDLINE_TOOL, GRILL_TOOL, PREFER_TOOL]) {
+		assert.ok(section.includes(tool), `guidance names ${tool}`);
+	}
 	assert.ok(section.includes("handoff: true"), section);
+	assert.ok(section.includes("evidence"), section);
 	assert.ok(section.includes('mode: "ranked"'), section);
 	assert.ok(section.includes('status: "resolved"'), section);
 });

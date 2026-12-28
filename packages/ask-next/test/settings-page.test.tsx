@@ -7,7 +7,7 @@ import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { AskNextToolsKind } from "../contract.ts";
+import { ASK_NEXT_SWITCHES, AskNextToolsKind } from "../contract.ts";
 
 const SETTING_NAMES = ["recommended", "risky", "proceed", "askOther", "askComments", "askRephrase"] as const;
 
@@ -19,7 +19,7 @@ it("draws the tools kind's one settings page and saves a changed setting", async
 	const draw = () => page.render(<ThingPart part="Settings" thing={seeded.thing} workspace={page.pi} />);
 	draw();
 	await waitFor(() => assert.ok(document.querySelector('[data-switch="ask"]') !== null));
-	for (const name of ["ask", "next_steps", "artifacts"]) {
+	for (const name of ASK_NEXT_SWITCHES) {
 		assert.ok(document.querySelector(`[data-switch="${name}"]`) !== null, `the ${name} switch is drawn`);
 	}
 	for (const name of SETTING_NAMES) {
