@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.1]
+
+### Fixed
+
+- **Each thread's row counts that thread's own todo list**: the todo chip now holds the todo plugin's `TodoThreadBoard` for the thread's own conversation (`{ session, conversation }`) instead of the session's `TodoBoard`, so a thread no longer shows the orchestrator's tasks done of all; a thread with no list shows no chip. Needs the Todo plugin 1.1.0 or newer (its `apo.todo.thread-board`).
+
 ## [1.0.0]
 
 Project Orchestrator: the plugin formerly called Projects (`benv.projects`, package `@benvinegar/pi-roam-projects`) is
