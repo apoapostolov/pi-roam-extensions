@@ -26,6 +26,10 @@ feel stays Pi Roam (tokens only); 1.0.0's blocks, switches, photo blocks and pho
   prompt_ideas (15 shipped templates + saved prompts store), assistant (waiting items, states, ideas),
   standin_photos (testing aid).
 - boards-blocks-text.ts: boardMarkdown() writes every block as Markdown for surfaces that do not draw the card.
+- Every agent tool has its own switch and a group switch in the GenUI settings (show, the block kinds, and find_photos,
+  check_render_capability, block_guide, market_history, videos, recipes, save_recipe, boards, board_page, prompt_ideas,
+  assistant, standin_photos grouped as lookups / boards and records); switches value schema version 5, tools kind
+  version 2.
 - Settings page renamed to GenUI: Unsplash Access Key (needed for Unsplash) and optional Openverse app credentials
   (client ID + secret, kept in Pi's vault, exchanged for a bearer token; Openverse is asked anonymously without them,
   Wikimedia Commons needs no key).

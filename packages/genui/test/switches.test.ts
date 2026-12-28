@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BLOCK_GROUP_IDS, BLOCK_GROUPS, BLOCK_KINDS, groupKinds, isBlockKind } from "../blocks.ts";
+import { BLOCK_GROUP_IDS, BLOCK_GROUPS, BLOCK_KINDS, groupKinds, isBlockKind, TOOL_SWITCHES } from "../blocks.ts";
 import { catalogText } from "../catalog.ts";
 import { GENUI_SWITCHES } from "../contract.ts";
 import { genuiInstructions } from "../guide.ts";
@@ -29,7 +29,7 @@ it("puts every block kind in one of four groups", () => {
 
 it("lists show first, then the block kinds, each once", () => {
 	assert.equal(GENUI_SWITCHES[0], "show");
-	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 1);
+	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 1 + TOOL_SWITCHES.length);
 	assert.equal(new Set(GENUI_SWITCHES).size, GENUI_SWITCHES.length);
 });
 
@@ -75,7 +75,8 @@ it("migrates the old one-switch value to the block switches", () => {
 	assert.deepEqual(migrateSwitches(["show", "chart", "manage"], 2), ["show", "chart"]);
 	assert.deepEqual(migrateSwitches([], 3), []);
 	assert.deepEqual(migrateSwitches(["chart"], 4), ["chart"]);
-	assert.deepEqual(migrateSwitches(["chart"], 5), []);
+	assert.deepEqual(migrateSwitches(["chart", "boards"], 5), ["chart", "boards"]);
+	assert.deepEqual(migrateSwitches(["chart"], 6), []);
 });
 
 it("lists only the block kinds switched on in the catalog and the guide", () => {
@@ -103,4 +104,22 @@ it("refuses a board that uses a block switched off here, naming what may be draw
 	if (none.kind === "refused") assert.match(none.problem, /write the answer as text instead/);
 	const ok = toShowInput({ blocks: [{ type: "text", text: "x" }] }, { enabled: ["text"] });
 	assert.equal(ok.kind, "ok");
+});
+
+it("groups cover the agent tools too: flipGroup flips a tool group in Settings order", () => {
+	const off = flipGroup([], "lookup", false);
+	assert.deepEqual(off, [
+		"find_photos",
+		"check_render_capability",
+		"block_guide",
+		"market_history",
+		"videos",
+		"recipes",
+		"prompt_ideas",
+	]);
+	assert.deepEqual(flipGroup(off, "lookup", true), []);
+	const work = flipGroup([], "work", false);
+	assert.deepEqual(work, ["save_recipe", "boards", "board_page", "assistant", "standin_photos"]);
+	assert.deepEqual(inOrder(["boards", "show"]), ["show", "boards"]);
+	assert.deepEqual(flipSwitch([], "boards", false), ["boards"]);
 });

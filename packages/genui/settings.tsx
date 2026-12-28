@@ -23,8 +23,16 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { ComponentType, ReactNode } from "react";
 import { Fragment, useState } from "react";
-import { BLOCK_GROUPS, type BlockGroupId, type BlockKind, groupKinds } from "./blocks.ts";
-import { type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
+import {
+	BLOCK_GROUPS,
+	type BlockGroupId,
+	type BlockKind,
+	type GenuiTool,
+	groupSwitches,
+	TOOL_GROUPS,
+	type ToolGroupId,
+} from "./blocks.ts";
+import { type BlockGroupName, type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the form and the override read: the switches off. */
@@ -98,6 +106,28 @@ const GROUP_WORDS: Record<BlockGroupId, { readonly title: Key; readonly line: Ke
 	interactive: { title: "groupInteractive", line: "groupInteractiveLine" },
 };
 
+/** Each agent tool's label and subline, by its switch name. */
+const TOOL_WORDS: Record<GenuiTool, readonly [Key, Key]> = {
+	find_photos: ["toolFindPhotosLabel", "toolFindPhotosLine"],
+	check_render_capability: ["toolCheckRenderLabel", "toolCheckRenderLine"],
+	block_guide: ["toolBlockGuideLabel", "toolBlockGuideLine"],
+	market_history: ["toolMarketHistoryLabel", "toolMarketHistoryLine"],
+	videos: ["toolVideosLabel", "toolVideosLine"],
+	recipes: ["toolRecipesLabel", "toolRecipesLine"],
+	save_recipe: ["toolSaveRecipeLabel", "toolSaveRecipeLine"],
+	boards: ["toolBoardsLabel", "toolBoardsLine"],
+	board_page: ["toolBoardPageLabel", "toolBoardPageLine"],
+	prompt_ideas: ["toolPromptIdeasLabel", "toolPromptIdeasLine"],
+	assistant: ["toolAssistantLabel", "toolAssistantLine"],
+	standin_photos: ["toolStandinLabel", "toolStandinLine"],
+};
+
+/** Each agent tool group's title and line, by its id. */
+const TOOL_GROUP_WORDS: Record<ToolGroupId, { readonly title: Key; readonly line: Key }> = {
+	lookup: { title: "toolGroupLookupTitle", line: "toolGroupLookupLine" },
+	work: { title: "toolGroupWorkTitle", line: "toolGroupWorkLine" },
+};
+
 /** What a row needs: `SwitchRow` in Settings, `CheckRow` in the make form. */
 type RowProps = {
 	readonly label: ReactNode;
@@ -115,8 +145,8 @@ function switched(off: readonly GenuiSwitch[], tool: GenuiSwitch, on: boolean): 
 }
 
 /** The switches off with a whole group switched on or off, in Settings order. */
-function switchedGroup(off: readonly GenuiSwitch[], group: BlockGroupId, on: boolean): GenuiSwitch[] {
-	const kinds = groupKinds(group) as readonly GenuiSwitch[];
+function switchedGroup(off: readonly GenuiSwitch[], group: BlockGroupName, on: boolean): GenuiSwitch[] {
+	const kinds = groupSwitches(group) as readonly GenuiSwitch[];
 	const rest = off.filter((name) => !kinds.includes(name));
 	return order(on ? rest : [...rest, ...kinds]);
 }
@@ -128,7 +158,11 @@ function order(names: readonly GenuiSwitch[]): GenuiSwitch[] {
 }
 
 /** Every switch the kind knows, in its listed order. */
-const GENUI_ORDER: readonly GenuiSwitch[] = ["show", ...BLOCK_GROUPS.flatMap((group) => group.kinds)];
+const GENUI_ORDER: readonly GenuiSwitch[] = [
+	"show",
+	...BLOCK_GROUPS.flatMap((group) => group.kinds),
+	...TOOL_GROUPS.flatMap((group) => group.tools),
+];
 
 /** The Settings part: the show switch, then the four groups; each change saves on its own. */
 export function GenuiToolsSettings({ held, readOnly }: ThingSettingsProps<typeof GenuiToolsKind>) {
@@ -145,7 +179,7 @@ export function GenuiToolsSettings({ held, readOnly }: ThingSettingsProps<typeof
 	const saveGroup =
 		editing === undefined
 			? undefined
-			: (group: BlockGroupId, on: boolean) => void action.run((ctx) => editing.switchGroup({ group, on }, ctx));
+			: (group: BlockGroupName, on: boolean) => void action.run((ctx) => editing.switchGroup({ group, on }, ctx));
 	return (
 		<div data-genui-settings="">
 			<Stack aria-busy={action.pending} gap="xxSmall">
@@ -176,7 +210,7 @@ function Sections({
 }: {
 	readonly off: readonly GenuiSwitch[];
 	readonly onSwitch?: (kind: GenuiSwitch, on: boolean) => void;
-	readonly onGroup?: (group: BlockGroupId, on: boolean) => void;
+	readonly onGroup?: (group: BlockGroupName, on: boolean) => void;
 	readonly disabled?: boolean;
 	readonly row?: ComponentType<RowProps>;
 }) {
@@ -209,6 +243,40 @@ function Sections({
 									disabled={disabled === true || onSwitch === undefined}
 									label={t(WORDS[kind][0])}
 									onChange={onSwitch === undefined ? undefined : (next) => onSwitch(kind, next)}
+								/>
+							))}
+						</RowList>
+					</Fragment>
+				);
+			})}
+
+			<RowHeading>{t("toolsHeading")}</RowHeading>
+			{TOOL_GROUPS.map((group) => {
+				const on = group.tools.filter((tool) => !off.includes(tool)).length;
+				const total = group.tools.length;
+				const allOn = on === total;
+				const label = allOn ? t("groupAllOn", total) : on === 0 ? t("groupNoneOn") : t("groupSomeOn", on, total);
+				return (
+					<Fragment key={group.id}>
+						<RowHeading>{t(TOOL_GROUP_WORDS[group.id].title)}</RowHeading>
+						<RowList>
+							<Row
+								checked={allOn}
+								data={{ "data-genui-group-switch": group.id }}
+								description={t(TOOL_GROUP_WORDS[group.id].line)}
+								disabled={disabled === true || onGroup === undefined}
+								label={label}
+								onChange={onGroup === undefined ? undefined : (next) => onGroup(group.id, next)}
+							/>
+							{group.tools.map((tool) => (
+								<Row
+									key={tool}
+									checked={!off.includes(tool)}
+									data={{ "data-genui-tool": tool }}
+									description={t(TOOL_WORDS[tool][1])}
+									disabled={disabled === true || onSwitch === undefined}
+									label={t(TOOL_WORDS[tool][0])}
+									onChange={onSwitch === undefined ? undefined : (next) => onSwitch(tool, next)}
 								/>
 							))}
 						</RowList>
@@ -267,7 +335,7 @@ function MakeForm({
 	useMakeState(onState, () => ({ kind: "ready", input: { disabled: [...fields.disabled] } }), [fields]);
 	const flip = (tool: GenuiSwitch, on: boolean) =>
 		setFields({ ...fields, disabled: switched(fields.disabled, tool, on) });
-	const flipGroup = (group: BlockGroupId, on: boolean) =>
+	const flipGroup = (group: BlockGroupName, on: boolean) =>
 		setFields({ ...fields, disabled: switchedGroup(fields.disabled, group, on) });
 	return (
 		<div data-genui-override-source={source}>

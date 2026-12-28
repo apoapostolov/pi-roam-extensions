@@ -24,7 +24,15 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { AgentTools } from "@earendil-works/pi-roam/v1/harness";
-import { BLOCK_GROUP_IDS, BLOCK_KINDS, describeBoard, FOLLOW_UPS_MAX, MAX_BLOCKS } from "./blocks.ts";
+import {
+	BLOCK_GROUP_IDS,
+	BLOCK_KINDS,
+	describeBoard,
+	FOLLOW_UPS_MAX,
+	MAX_BLOCKS,
+	TOOL_GROUP_IDS,
+	TOOL_SWITCHES,
+} from "./blocks.ts";
 import { messages } from "./messages.ts";
 import { genuiPlugin } from "./plugin.ts";
 
@@ -38,9 +46,9 @@ export type GenuiBlock = Static<typeof GenuiBlock>;
 
 /**
  * The genui switches, in the order Settings lists them: `show` (the agent draws boards here at all), then every
- * block kind (the kinds a board may use here). A switch absent is on.
+ * block kind (the kinds a board may use here), then every agent tool beside show. A switch absent is on.
  */
-export const GENUI_SWITCHES = ["show", ...BLOCK_KINDS] as const;
+export const GENUI_SWITCHES = ["show", ...BLOCK_KINDS, ...TOOL_SWITCHES] as const;
 
 /** One genui switch's name: `show` or a block kind. */
 export const GenuiSwitch = oneOf(...GENUI_SWITCHES);
@@ -52,8 +60,8 @@ export const Disabled = arr(GenuiSwitch);
 /** The switches switched off (see `Disabled`). */
 export type Disabled = Static<typeof Disabled>;
 
-/** A block group, as `switchGroup` names it. */
-export const BlockGroupName = oneOf(...BLOCK_GROUP_IDS);
+/** A switch group (a block group, or a tool group), as `switchGroup` names it. */
+export const BlockGroupName = oneOf(...BLOCK_GROUP_IDS, ...TOOL_GROUP_IDS);
 /** A block group's id (see `BlockGroupName`). */
 export type BlockGroupName = Static<typeof BlockGroupName>;
 
@@ -65,14 +73,14 @@ export type BlockGroupName = Static<typeof BlockGroupName>;
  */
 export const GenuiToolsKind = genuiPlugin.thing("tools", {
 	implements: AgentTools,
-	version: 1,
+	version: 2,
 	make: { atLeast: { people: editor, agents: admin } },
 	override: true,
 	state: { disabled: Disabled },
 	methods: {
 		/** Switches one switch on or off (its block kind, or `show`); the others stay. Answers `disabled` then. */
 		switchTool: method(obj({ tool: GenuiSwitch, on: bool() }), Disabled),
-		/** Switches a whole group of block kinds on or off; the rest stay. Answers `disabled` then. */
+		/** Switches a whole group (of block kinds, or of agent tools) on or off; the rest stay. Answers `disabled` then. */
 		switchGroup: method(obj({ group: BlockGroupName, on: bool() }), Disabled),
 	},
 	ticks: {

@@ -58,24 +58,58 @@ export default defineFacet((_host, self) => {
 		const showOn = !disabled.includes("show");
 		const photosOn = photosOffered(enabled);
 		// show draws the board; find-photos (with a photo block switched on) finds the photos it shows.
+		/** A tool beside show: offered while show and its own switch are on; refuses at the call if flipped off since. */
+		const on = (tool: string) => (off: readonly string[]) => !off.includes("show") && !off.includes(tool);
+		const has = (tool: string) => !(disabled as readonly string[]).includes(tool);
 		const tools: HarnessTool[] = showOn
 			? [
 					guarded(showTool(enabled), nearest, inEffect, GENUI_SHOW, (off) => !off.includes("show")),
-					guarded(capabilityTool(enabled), nearest, inEffect, GENUI_CHECK_RENDER, (off) => !off.includes("show")),
-					guarded(blockGuideTool(enabled), nearest, inEffect, GENUI_BLOCK_GUIDE, (off) => !off.includes("show")),
-					guarded(marketTool(), nearest, inEffect, GENUI_MARKET_HISTORY, (off) => !off.includes("show")),
-					guarded(standinTool(), nearest, inEffect, GENUI_STANDIN_PHOTOS, (off) => !off.includes("show")),
-					guarded(recipesTool(), nearest, inEffect, GENUI_RECIPES, (off) => !off.includes("show")),
-					guarded(saveRecipeTool(), nearest, inEffect, GENUI_SAVE_RECIPE, (off) => !off.includes("show")),
-					guarded(videosTool(), nearest, inEffect, GENUI_VIDEOS, (off) => !off.includes("show")),
-					guarded(boardPageTool(enabled), nearest, inEffect, GENUI_BOARD_PAGE, (off) => !off.includes("show")),
-					guarded(promptIdeasTool(), nearest, inEffect, GENUI_PROMPT_IDEAS, (off) => !off.includes("show")),
-					guarded(assistantTool(), nearest, inEffect, GENUI_ASSISTANT, (off) => !off.includes("show")),
-					guarded(boardsTool(enabled), nearest, inEffect, GENUI_BOARDS, (off) => !off.includes("show")),
-					...(photosOn
+					...(has("check_render_capability")
 						? [
-								guarded(photosTool(), nearest, inEffect, GENUI_FIND_PHOTOS, (off) =>
-									photosOffered(BLOCK_KINDS.filter((kind) => !off.includes(kind))),
+								guarded(
+									capabilityTool(enabled),
+									nearest,
+									inEffect,
+									GENUI_CHECK_RENDER,
+									on("check_render_capability"),
+								),
+							]
+						: []),
+					...(has("block_guide")
+						? [guarded(blockGuideTool(enabled), nearest, inEffect, GENUI_BLOCK_GUIDE, on("block_guide"))]
+						: []),
+					...(has("market_history")
+						? [guarded(marketTool(), nearest, inEffect, GENUI_MARKET_HISTORY, on("market_history"))]
+						: []),
+					...(has("standin_photos")
+						? [guarded(standinTool(), nearest, inEffect, GENUI_STANDIN_PHOTOS, on("standin_photos"))]
+						: []),
+					...(has("recipes") ? [guarded(recipesTool(), nearest, inEffect, GENUI_RECIPES, on("recipes"))] : []),
+					...(has("save_recipe")
+						? [guarded(saveRecipeTool(), nearest, inEffect, GENUI_SAVE_RECIPE, on("save_recipe"))]
+						: []),
+					...(has("videos") ? [guarded(videosTool(), nearest, inEffect, GENUI_VIDEOS, on("videos"))] : []),
+					...(has("board_page")
+						? [guarded(boardPageTool(enabled), nearest, inEffect, GENUI_BOARD_PAGE, on("board_page"))]
+						: []),
+					...(has("prompt_ideas")
+						? [guarded(promptIdeasTool(), nearest, inEffect, GENUI_PROMPT_IDEAS, on("prompt_ideas"))]
+						: []),
+					...(has("assistant")
+						? [guarded(assistantTool(), nearest, inEffect, GENUI_ASSISTANT, on("assistant"))]
+						: []),
+					...(has("boards") ? [guarded(boardsTool(enabled), nearest, inEffect, GENUI_BOARDS, on("boards"))] : []),
+					...(photosOn && has("find_photos")
+						? [
+								guarded(
+									photosTool(),
+									nearest,
+									inEffect,
+									GENUI_FIND_PHOTOS,
+									(off) =>
+										!off.includes("show") &&
+										!off.includes("find_photos") &&
+										photosOffered(BLOCK_KINDS.filter((kind) => !off.includes(kind))),
 								),
 							]
 						: []),

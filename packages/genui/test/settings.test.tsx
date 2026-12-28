@@ -7,7 +7,7 @@ import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import type { ReactNode } from "react";
-import { BLOCK_GROUPS, BLOCK_KINDS, type BlockGroupId } from "../blocks.ts";
+import { BLOCK_GROUPS, BLOCK_KINDS, TOOL_GROUPS, TOOL_SWITCHES } from "../blocks.ts";
 import type { GenuiSwitch } from "../contract.ts";
 import { GenuiToolsMake, GenuiToolsSettings } from "../settings.tsx";
 
@@ -21,7 +21,7 @@ function watchable<T>(get: () => T) {
 	};
 }
 
-type Call = { readonly tool?: [GenuiSwitch, boolean]; readonly group?: [BlockGroupId, boolean] };
+type Call = { readonly tool?: [GenuiSwitch, boolean]; readonly group?: [string, boolean] };
 
 /** A `held` of the settings part with `off` switched off, recording each write it is asked to make. */
 function fakeHeld(off: readonly GenuiSwitch[]) {
@@ -35,7 +35,7 @@ function fakeHeld(off: readonly GenuiSwitch[]) {
 					calls.push({ tool: [args.tool, args.on] });
 					return [...off];
 				},
-				switchGroup: async (args: { group: BlockGroupId; on: boolean }) => {
+				switchGroup: async (args: { group: string; on: boolean }) => {
 					calls.push({ group: [args.group, args.on] });
 					return [...off];
 				},
@@ -66,13 +66,21 @@ it("draws the show switch, four group switches with counts, and every block with
 	page.render(<Settings held={held} readOnly={false} />);
 	await waitFor(() => assert.ok(document.querySelector('[data-genui-switch="show"]') !== null));
 	assert.equal(document.querySelectorAll("[data-genui-block]").length, BLOCK_KINDS.length);
-	assert.equal(document.querySelectorAll("[data-genui-group-switch]").length, BLOCK_GROUPS.length);
+	assert.equal(document.querySelectorAll("[data-genui-tool]").length, TOOL_SWITCHES.length);
+	assert.equal(
+		document.querySelectorAll("[data-genui-group-switch]").length,
+		BLOCK_GROUPS.length + TOOL_GROUPS.length,
+	);
+	assert.match(document.body.textContent ?? "", /Agent tools/);
 	const text = document.body.textContent ?? "";
 	for (const line of [
 		"A title line that starts a part of the board.",
 		"Wrap words in **two stars** to make them bold.",
 		"A line, bar, pie or donut chart for a trend or a share.",
 		"Things to tick. The reader sends back the ticked ones.",
+		"Searches real photos (Wikimedia Commons, Openverse; Unsplash with a key) for image and images blocks.",
+		"Yahoo Finance prices for tickers, as text to chart or quote.",
+		"List, get, save (in place), mark live and remove boards by id.",
 	]) {
 		assert.ok(text.includes(line), `the line ${JSON.stringify(line)} is drawn`);
 	}
@@ -80,6 +88,9 @@ it("draws the show switch, four group switches with counts, and every block with
 	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /All 21 on/);
 	assert.match(find("[data-genui-group-switch='explain']").closest("label")?.textContent ?? "", /All 11 on/);
 	assert.match(find("[data-genui-group-switch='interactive']").closest("label")?.textContent ?? "", /All 6 on/);
+	assert.match(find("[data-genui-group-switch='lookup']").closest("label")?.textContent ?? "", /All 7 on/);
+	assert.match(find("[data-genui-group-switch='work']").closest("label")?.textContent ?? "", /All 5 on/);
+	assert.match(find("[data-genui-tool='boards']").closest("label")?.textContent ?? "", /Saved boards/);
 });
 
 it("shows a group's count and switch state from the switches off", async () => {
@@ -176,4 +187,17 @@ it("stages the switches in the make form and reports the switches off ready", as
 			"calendar_add",
 		]);
 	});
+});
+
+it("saves a tool switch and a tool group switch through the kind's methods", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held, calls } = fakeHeld([]);
+	page.render(<Settings held={held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-tool]") !== null));
+	await page.user.click(find("[data-genui-tool='boards']"));
+	await waitFor(() => assert.equal(calls.length, 1));
+	assert.deepEqual(calls[0], { tool: ["boards", false] });
+	await page.user.click(find("[data-genui-group-switch='lookup']"));
+	await waitFor(() => assert.equal(calls.length, 2));
+	assert.deepEqual(calls[1], { group: ["lookup", false] });
 });

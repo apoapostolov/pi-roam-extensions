@@ -1,7 +1,7 @@
 // The plugin on the server: its board request type, and the genui tools kind (`show` and every block kind as a
 // switch, seeded in Pi, overridden per place). The switches are a value per thing: one flips in the value's
 // transaction, a group flips all its kinds in it, and a thing's first value is its input's. The stored value is
-// version 4 (version 3 was "show" and the 31 kinds before 0.6 parity; version 2 "show" and the first 30;
+// version 5 (version 4 added the tools; version 3 was "show" and the 31 kinds before 0.6 parity; version 2 "show" and the first 30;
 // version 1 only "show" beside "manage"), migrated
 // by dropping names no longer known.
 
@@ -22,8 +22,15 @@ import {
 	type ThingImplementation,
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
-import { type BlockGroupId, groupKinds } from "./blocks.ts";
-import { Disabled, GENUI_SWITCHES, GenuiRequest, type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
+import { groupSwitches } from "./blocks.ts";
+import {
+	type BlockGroupName,
+	Disabled,
+	GENUI_SWITCHES,
+	GenuiRequest,
+	type GenuiSwitch,
+	GenuiToolsKind,
+} from "./contract.ts";
 import { servePhotos } from "./photos-server.ts";
 import { genuiPlugin } from "./plugin.ts";
 
@@ -32,9 +39,9 @@ export function inOrder(names: readonly string[]): GenuiSwitch[] {
 	return GENUI_SWITCHES.filter((name) => names.includes(name));
 }
 
-/** A stored value of an older version as the switches of version 4: `show` and the block kinds it knows kept. */
+/** A stored value of an older version as the switches of version 5: `show`, the block kinds and tools it knows kept. */
 export function migrateSwitches(old: JsonValue, from: number): GenuiSwitch[] {
-	if (from > 4 || !Array.isArray(old)) return [];
+	if (from > 5 || !Array.isArray(old)) return [];
 	return inOrder(old.filter((name): name is string => typeof name === "string"));
 }
 
@@ -44,15 +51,15 @@ export function flipSwitch(off: readonly GenuiSwitch[], tool: GenuiSwitch, on: b
 }
 
 /** The switches off with every kind of `group` switched on or off, in Settings order; the rest stay. */
-export function flipGroup(off: readonly GenuiSwitch[], group: BlockGroupId, on: boolean): GenuiSwitch[] {
-	const kinds = groupKinds(group) as readonly GenuiSwitch[];
+export function flipGroup(off: readonly GenuiSwitch[], group: BlockGroupName, on: boolean): GenuiSwitch[] {
+	const kinds = groupSwitches(group) as readonly GenuiSwitch[];
 	const rest = off.filter((name) => !kinds.includes(name));
 	return inOrder(on ? rest : [...rest, ...kinds]);
 }
 
-/** The switches, a value per thing: none off until written; version 4 is `show` and every block kind. */
+/** The switches, a value per thing: none off until written; version 5 is `show`, every block kind and every tool. */
 export const Switches = genuiPlugin.thingValue(GenuiToolsKind, "switches", {
-	version: 4,
+	version: 5,
 	schema: Disabled,
 	empty: [],
 	migrate: migrateSwitches,
@@ -81,7 +88,7 @@ function serveTools<C extends Contract, I extends { readonly disabled?: readonly
 					}, ctx);
 					return written;
 				},
-				switchGroup: async ({ group, on }: { group: BlockGroupId; on: boolean }, ctx: Ctx<PiRoamPrincipal>) => {
+				switchGroup: async ({ group, on }: { group: BlockGroupName; on: boolean }, ctx: Ctx<PiRoamPrincipal>) => {
 					// The group's kinds all on or all off; the rest stay as they were.
 					let written: GenuiSwitch[] = [];
 					await switches.update((off) => {

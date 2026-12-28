@@ -4151,3 +4151,47 @@ export function isBlockKind(name: string): name is BlockKind {
 export function groupKinds(group: string): readonly BlockKind[] {
 	return BLOCK_GROUPS.find((one) => one.id === group)?.kinds ?? [];
 }
+
+/** The agent tools besides `show`, each a switch of its own under the block kinds. */
+export const TOOL_SWITCHES = [
+	"find_photos",
+	"check_render_capability",
+	"block_guide",
+	"market_history",
+	"videos",
+	"recipes",
+	"save_recipe",
+	"boards",
+	"board_page",
+	"prompt_ideas",
+	"assistant",
+	"standin_photos",
+] as const;
+/** One of the agent tools a switch covers. */
+export type GenuiTool = (typeof TOOL_SWITCHES)[number];
+
+/** The agent tools' groups: lookups and guides on one hand, boards and records on the other. */
+export const TOOL_GROUPS: readonly { readonly id: "lookup" | "work"; readonly tools: readonly GenuiTool[] }[] = [
+	{
+		id: "lookup",
+		tools: [
+			"find_photos",
+			"check_render_capability",
+			"block_guide",
+			"market_history",
+			"videos",
+			"recipes",
+			"prompt_ideas",
+		],
+	},
+	{ id: "work", tools: ["boards", "board_page", "save_recipe", "assistant", "standin_photos"] },
+];
+export type ToolGroupId = (typeof TOOL_GROUPS)[number]["id"];
+export const TOOL_GROUP_IDS: readonly ToolGroupId[] = TOOL_GROUPS.map((group) => group.id);
+
+/** The switches of one group: a block group's kinds, or a tool group's tools (none for an unknown id). */
+export function groupSwitches(group: string): readonly string[] {
+	const blocks = BLOCK_GROUPS.find((one) => one.id === group);
+	if (blocks !== undefined) return blocks.kinds;
+	return TOOL_GROUPS.find((one) => one.id === group)?.tools ?? [];
+}
