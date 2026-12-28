@@ -9,8 +9,36 @@ import { againWhen, type HarnessTool, type HeldThing, thingHarness } from "@eare
 import { BLOCK_KINDS } from "./blocks.ts";
 import { GENUI_SWITCHES, type GenuiToolsId, GenuiToolsKind } from "./contract.ts";
 import { GENUI_DESCRIPTION, genuiGuidance, genuiInstructions, photosOffered } from "./guide.ts";
-import { GENUI_FIND_PHOTOS, GENUI_SHOW } from "./names.ts";
-import { photosTool, showTool } from "./tools.ts";
+import {
+	GENUI_ASSISTANT,
+	GENUI_BLOCK_GUIDE,
+	GENUI_BOARD_PAGE,
+	GENUI_BOARDS,
+	GENUI_CHECK_RENDER,
+	GENUI_FIND_PHOTOS,
+	GENUI_MARKET_HISTORY,
+	GENUI_PROMPT_IDEAS,
+	GENUI_RECIPES,
+	GENUI_SAVE_RECIPE,
+	GENUI_SHOW,
+	GENUI_STANDIN_PHOTOS,
+	GENUI_VIDEOS,
+} from "./names.ts";
+import {
+	assistantTool,
+	blockGuideTool,
+	boardPageTool,
+	boardsTool,
+	capabilityTool,
+	marketTool,
+	photosTool,
+	promptIdeasTool,
+	recipesTool,
+	saveRecipeTool,
+	showTool,
+	standinTool,
+	videosTool,
+} from "./tools.ts";
 
 /** A genui tools thing the agent holds. */
 type Held = HeldThing<typeof GenuiToolsKind>;
@@ -33,6 +61,17 @@ export default defineFacet((_host, self) => {
 		const tools: HarnessTool[] = showOn
 			? [
 					guarded(showTool(enabled), nearest, inEffect, GENUI_SHOW, (off) => !off.includes("show")),
+					guarded(capabilityTool(enabled), nearest, inEffect, GENUI_CHECK_RENDER, (off) => !off.includes("show")),
+					guarded(blockGuideTool(enabled), nearest, inEffect, GENUI_BLOCK_GUIDE, (off) => !off.includes("show")),
+					guarded(marketTool(), nearest, inEffect, GENUI_MARKET_HISTORY, (off) => !off.includes("show")),
+					guarded(standinTool(), nearest, inEffect, GENUI_STANDIN_PHOTOS, (off) => !off.includes("show")),
+					guarded(recipesTool(), nearest, inEffect, GENUI_RECIPES, (off) => !off.includes("show")),
+					guarded(saveRecipeTool(), nearest, inEffect, GENUI_SAVE_RECIPE, (off) => !off.includes("show")),
+					guarded(videosTool(), nearest, inEffect, GENUI_VIDEOS, (off) => !off.includes("show")),
+					guarded(boardPageTool(enabled), nearest, inEffect, GENUI_BOARD_PAGE, (off) => !off.includes("show")),
+					guarded(promptIdeasTool(), nearest, inEffect, GENUI_PROMPT_IDEAS, (off) => !off.includes("show")),
+					guarded(assistantTool(), nearest, inEffect, GENUI_ASSISTANT, (off) => !off.includes("show")),
+					guarded(boardsTool(enabled), nearest, inEffect, GENUI_BOARDS, (off) => !off.includes("show")),
 					...(photosOn
 						? [
 								guarded(photosTool(), nearest, inEffect, GENUI_FIND_PHOTOS, (off) =>

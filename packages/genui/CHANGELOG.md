@@ -1,3 +1,43 @@
+## [1.1.0]
+
+Hermes-genui 0.6 parity: 37 new block kinds (53 total), 11 new tools, live feeds, boards and a phone layout. Look and
+feel stays Pi Roam (tokens only); 1.0.0's blocks, switches, photo blocks and photo search are unchanged.
+
+### Blocks
+- Shared envelope: `align` / `text_align` on any block; 31 icons (`icon` on list rows, timeline stops, figure items);
+  `info` / `info_title` details (ⓘ peek, Escape closes) on blocks, list rows, timeline stops, checklist items, figures
+  and photos.
+- Charts: all 21 kinds (adds combo, scatter, waterfall, histogram, range, gauge, bullet, funnel, pareto, radar,
+  control, bubble, box, treemap/heatmap), plus stepped lines, tone: change, sort_desc, right axis, labels, caveat and
+  point_info chips.
+- New kinds: calendar, calendar_add, person, streak, heatmap, flow, layers, tiles, cards, tasks, result, upnext,
+  weather, simulate (sliders, formulas, dots or chart, Play/Pause/Restart), widget (expression-checked state and view
+  tree), story (2-12 slides, four themes, full-screen Present with arrow keys, Play and shown-one-at-a-time points),
+  notes (book / newspaper / magazine looks, marks, paragraphs, rules, figures), motion (race, lines, donut, stack,
+  bubbles played frame by frame), drawing (SVG sanitised by cleanSvg to an element/attribute allow-list, no scripts,
+  links, styles, handlers or url()), video (YouTube, Vimeo or https file; poster with Play, then the player; CSP
+  frame-src/media-src for those hosts only), briefing (Today's top: weather, stocks, waiting items, live boards, machine)
+  and include (a saved board placed by id, nested two deep, cycles refused).
+
+### Tools
+- check_render_capability, block_guide (compact menu), market_history (Yahoo Finance prices), videos (oEmbed facts),
+  recipes + save_recipe (six shipped layouts, recipe checks), boards (saved boards: list/get/save/live/remove; show({ id })
+  updates a board in place with versions and state), board_page (a board as one self-contained HTML page),
+  prompt_ideas (15 shipped templates + saved prompts store), assistant (waiting items, states, ideas),
+  standin_photos (testing aid).
+- boards-blocks-text.ts: boardMarkdown() writes every block as Markdown for surfaces that do not draw the card.
+
+### Stores, feeds and pages
+- Board store with versions, live flag and cleaned state; the card restores ticks, fields, sliders and tabs from the
+  draft and writes them back.
+- Feeds with one cache and stale-while-revalidate: weather (Open-Meteo), stocks (market.ts), system (uptime, memory);
+  todayBriefing() gathers them with the assistant's waiting items and live boards.
+- Phone layout under 560px: one column, tables and tab strips scroll, peeks open in place, Present fits the screen.
+
+### Polish
+- Shared focus rings, quiet hovers, reduced-motion stops, no raw colours anywhere in the sheet; tests for tokens, the
+  phone breakpoint and the catalog/settings/messages audit (53 kinds, every kind in exactly one group).
+
 ## [1.0.0]
 
 The first stable release: the boards of 0.3.0 — 31 block kinds with photos, the per-project switches and the

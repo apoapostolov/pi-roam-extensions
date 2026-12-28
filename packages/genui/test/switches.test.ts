@@ -41,7 +41,14 @@ it("flips one switch and leaves the others as they were", () => {
 });
 
 it("flips a whole group on or off, keeping the rest", () => {
-	assert.deepEqual(flipGroup([], "interactive", false), ["checklist", "form", "actions", "suggestions", "button"]);
+	assert.deepEqual(flipGroup([], "interactive", false), [
+		"checklist",
+		"form",
+		"actions",
+		"suggestions",
+		"button",
+		"calendar_add",
+	]);
 	assert.deepEqual(flipGroup(["show", "chart"], "interactive", false), [
 		"show",
 		"chart",
@@ -50,6 +57,7 @@ it("flips a whole group on or off, keeping the rest", () => {
 		"actions",
 		"suggestions",
 		"button",
+		"calendar_add",
 	]);
 	assert.deepEqual(flipGroup(["show", "chart", "form", "actions"], "interactive", true), ["show", "chart"]);
 });

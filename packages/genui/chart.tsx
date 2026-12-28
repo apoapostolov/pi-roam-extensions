@@ -3,12 +3,29 @@
 // (the `--viz-N` custom properties the CSS module defines from them).
 
 // biome-ignore-all lint/suspicious/noArrayIndexKey: a chart's series and x labels are its own static order (never reordered)
-import { type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChartBlock, ChartSeries } from "./blocks.ts";
+import { InfoIcon } from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Block, ChartBlock, ChartSeries } from "./blocks.ts";
+import {
+	BoxChart,
+	BubbleChart,
+	BulletChart,
+	ComboChart,
+	ControlChart,
+	FunnelChart,
+	GaugeChart,
+	HistogramChart,
+	ParetoChart,
+	RadarChart,
+	RangeChart,
+	ScatterChart,
+	TreemapChart,
+	WaterfallChart,
+} from "./chart-more.tsx";
 import styles from "./genui.module.css";
 
 /** The fill/stroke of series `index` (0-5), by CSS custom property. */
-function viz(index: number): string {
+export function viz(index: number): string {
 	return `var(--viz-${(index % 6) + 1})`;
 }
 
@@ -53,15 +70,15 @@ export function shortNumber(value: number): string {
 	return String(round(value, 2));
 }
 
-function round(value: number, digits: number): number {
+export function round(value: number, digits: number): number {
 	const scale = 10 ** digits;
 	return Math.round(value * scale) / scale;
 }
 
-type Domain = { readonly min: number; readonly max: number; readonly ticks: number[] };
+export type Domain = { readonly min: number; readonly max: number; readonly ticks: number[] };
 
 /** The value axis: the data's lowest and highest, rounded out to whole steps (0 kept for bars and areas). */
-function domainOf(series: readonly ChartSeries[], includeZero: boolean): Domain {
+export function domainOf(series: readonly ChartSeries[], includeZero: boolean): Domain {
 	let low = Number.POSITIVE_INFINITY;
 	let high = Number.NEGATIVE_INFINITY;
 	for (const one of series) {
@@ -94,7 +111,7 @@ function domainOf(series: readonly ChartSeries[], includeZero: boolean): Domain 
 }
 
 /** The x label indexes shown under a chart: all when few, else evenly spaced (first and last kept). */
-function labelIndexes(count: number, room: number): Set<number> {
+export function labelIndexes(count: number, room: number): Set<number> {
 	const shown = new Set<number>();
 	if (count <= 0) return shown;
 	if (count <= room) {
@@ -107,10 +124,10 @@ function labelIndexes(count: number, room: number): Set<number> {
 	return shown;
 }
 
-const PAD = { left: 50, right: 12, top: 12, bottom: 24 } as const;
+export const PAD = { left: 50, right: 12, top: 12, bottom: 24 } as const;
 
 /** The value axis: horizontal hairlines with their rounded numbers on the left. */
-function ValueAxis({
+export function ValueAxis({
 	domain,
 	yAt,
 	width,
@@ -186,21 +203,36 @@ function LineChart({
 			{block.series.map((series, s) => {
 				const segments: string[] = [];
 				let open = false;
+				let lastY: number | null = null;
 				for (const [i, value] of series.data.entries()) {
 					if (value === null) {
 						open = false;
+						lastY = null;
 						continue;
 					}
-					segments.push(`${open ? "L" : "M"}${round(xAt(i), 2)} ${round(yAt(value), 2)}`);
+					const x = round(xAt(i), 2);
+					const y = round(yAt(value), 2);
+					if (!open) segments.push(`M${x} ${y}`);
+					else if (block.stepped === true && lastY !== null) segments.push(`L${x} ${lastY} L${x} ${y}`);
+					else segments.push(`L${x} ${y}`);
 					open = true;
+					lastY = y;
 				}
+				const known = series.data.filter((v): v is number => v !== null);
+				const rising = (known.at(-1) ?? 0) >= (known[0] ?? 0);
+				const lineColour =
+					block.tone === "change" && block.series.length === 1
+						? rising
+							? "var(--semantic-color-background-fill-primary-positive)"
+							: "var(--semantic-color-background-fill-primary-negative)"
+						: viz(s);
 				return (
 					<g key={s}>
 						{area ? <path d={areaFill(series, xAt, yAt, baseline)} fill={`url(#${uid}-fill-${s})`} /> : null}
 						<path
 							className={styles.chartLine}
 							d={segments.join(" ")}
-							stroke={viz(s)}
+							stroke={lineColour}
 							strokeLinecap="round"
 							strokeLinejoin="round"
 						/>
@@ -212,7 +244,7 @@ function LineChart({
 											className={styles.chartDot}
 											cx={xAt(i)}
 											cy={yAt(value)}
-											fill={viz(s)}
+											fill={lineColour}
 											r={3}
 										/>
 									),
@@ -265,9 +297,22 @@ function areaFill(
 	return parts.join(" ");
 }
 
+/** Bars ranked by the first series when sort_desc is set: a copy with x and every series reordered. */
+function sortBlock(block: ChartBlock): ChartBlock {
+	if (block.sort_desc !== true) return block;
+	const first = block.series[0]?.data ?? [];
+	const order = block.x.map((_, i) => i);
+	order.sort((a, b) => (first[b] ?? Number.NEGATIVE_INFINITY) - (first[a] ?? Number.NEGATIVE_INFINITY));
+	return {
+		...block,
+		x: order.map((i) => block.x[i] ?? ""),
+		series: block.series.map((series) => ({ ...series, data: order.map((i) => series.data[i] ?? null) })),
+	};
+}
+
 /** Grouped or stacked vertical bars: one band per x label. */
 function BarChart({
-	block,
+	block: given,
 	width,
 	stacked,
 }: {
@@ -275,6 +320,7 @@ function BarChart({
 	readonly width: number;
 	readonly stacked: boolean;
 }) {
+	const block = useMemo(() => sortBlock(given), [given]);
 	const height = block.height;
 	const plotW = Math.max(10, width - PAD.left - PAD.right);
 	const plotH = Math.max(10, height - PAD.top - PAD.bottom);
@@ -385,7 +431,8 @@ function stackedSeries(block: ChartBlock): ChartSeries[] {
 }
 
 /** Horizontal bars: one row per x label, its label on the left and its value at the end of the bar. */
-function HBarChart({ block, width }: { readonly block: ChartBlock; readonly width: number }) {
+function HBarChart({ block: given, width }: { readonly block: ChartBlock; readonly width: number }) {
+	const block = useMemo(() => sortBlock(given), [given]);
 	const series = block.series[0];
 	const rowH = 28;
 	const labelW = Math.min(132, Math.max(64, width * 0.3));
@@ -514,7 +561,64 @@ function Legend({ block }: { readonly block: ChartBlock }) {
 }
 
 /** A chart block: the SVG drawing and its legend. */
-export function ChartView({ block }: { readonly block: ChartBlock }) {
+/** A point's details: a chip named by its x label that opens the blocks under the chart; Escape closes it. */
+function PointDetails({
+	label,
+	blocks,
+	path,
+	renderBlock,
+}: {
+	readonly label: string;
+	readonly blocks: readonly Block[];
+	readonly path: string;
+	readonly renderBlock: (block: Block, path: string) => ReactNode;
+}) {
+	const [open, setOpen] = useState(false);
+	useEffect(() => {
+		if (!open) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setOpen(false);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [open]);
+	return (
+		<span className={styles.pointWrap}>
+			<button
+				aria-expanded={open}
+				aria-label={`Details: ${label}`}
+				className={styles.pointChip}
+				data-genui-point={label}
+				onClick={() => setOpen((before) => !before)}
+				type="button"
+			>
+				<InfoIcon size={12} />
+				{label}
+			</button>
+			{open ? (
+				// biome-ignore lint/a11y/useSemanticElements: opens inline inside the chart's flow; a section would not be valid inside its wrapper span
+				<span
+					className={styles.pointPanel}
+					data-genui-point-info={label}
+					role="region"
+					aria-label={`Details: ${label}`}
+				>
+					{blocks.map((child, i) => renderBlock(child, `${path}.${i}`))}
+				</span>
+			) : null}
+		</span>
+	);
+}
+
+export function ChartView({
+	block,
+	path,
+	renderBlock,
+}: {
+	readonly block: ChartBlock;
+	readonly path?: string;
+	readonly renderBlock?: (block: Block, path: string) => ReactNode;
+}) {
 	const [ref, measured] = useWidth<HTMLDivElement>();
 	const width = Math.max(220, measured === 0 ? 480 : measured);
 	const height = block.kind === "hbar" ? Math.max(32, block.x.length * 28 + 4) : block.height;
@@ -534,11 +638,46 @@ export function ChartView({ block }: { readonly block: ChartBlock }) {
 				return <PieChart block={block} donut={false} width={width} />;
 			case "donut":
 				return <PieChart block={block} donut width={width} />;
+			case "combo":
+				return <ComboChart block={block} width={width} />;
+			case "scatter":
+				return <ScatterChart block={block} width={width} />;
+			case "bubble":
+				return <BubbleChart block={block} width={width} />;
+			case "waterfall":
+				return <WaterfallChart block={block} width={width} />;
+			case "histogram":
+				return <HistogramChart block={block} width={width} />;
+			case "range":
+				return <RangeChart block={block} width={width} />;
+			case "gauge":
+				return <GaugeChart block={block} width={width} />;
+			case "bullet":
+				return <BulletChart block={block} width={width} />;
+			case "funnel":
+				return <FunnelChart block={block} width={width} />;
+			case "pareto":
+				return <ParetoChart block={block} width={width} />;
+			case "radar":
+				return <RadarChart block={block} width={width} />;
+			case "control":
+				return <ControlChart block={block} width={width} />;
+			case "box":
+				return <BoxChart block={block} width={width} />;
+			case "treemap":
+				return <TreemapChart block={block} width={width} />;
 			default:
 				return null;
 		}
 	})();
-	const barLike = block.kind === "bar" || block.kind === "stacked" || block.kind === "hbar";
+	const barLike =
+		block.kind === "bar" ||
+		block.kind === "stacked" ||
+		block.kind === "hbar" ||
+		block.kind === "histogram" ||
+		block.kind === "waterfall" ||
+		block.kind === "funnel" ||
+		block.kind === "pareto";
 	const unitInHead = barLike && block.unit !== "";
 	return (
 		<div className={styles.chart} data-genui-chart={block.kind} ref={ref}>
@@ -559,6 +698,20 @@ export function ChartView({ block }: { readonly block: ChartBlock }) {
 				{chart}
 			</svg>
 			<Legend block={block} />
+			{block.caveat === undefined ? null : <p className={styles.chartCaveat}>{block.caveat}</p>}
+			{block.point_info === undefined || renderBlock === undefined ? null : (
+				<div className={styles.pointList} data-genui-points="">
+					{Object.entries(block.point_info).map(([label, blocks]) => (
+						<PointDetails
+							key={label}
+							blocks={blocks}
+							label={label}
+							path={`${path ?? "chart"}.point_info.${label}`}
+							renderBlock={renderBlock}
+						/>
+					))}
+				</div>
+			)}
 		</div>
 	);
 }

@@ -85,6 +85,7 @@ it("composes a checklist's ticked items and a form's filled fields in block orde
 			[fieldKey("1", "notes")]: "Early check-in",
 		},
 		sliders: {},
+		tabs: {},
 	};
 	assert.equal(
 		composeAnswer(read.blocks, state),
@@ -112,7 +113,7 @@ it("names the required fields still empty", () => {
 		},
 	]);
 	assert.deepEqual(missingRequired(read.blocks, EMPTY_STATE), ["Where"]);
-	const filled: BoardState = { ticks: {}, fields: { [fieldKey("0", "where")]: "Beach" }, sliders: {} };
+	const filled: BoardState = { ticks: {}, fields: { [fieldKey("0", "where")]: "Beach" }, sliders: {}, tabs: {} };
 	assert.deepEqual(missingRequired(read.blocks, filled), []);
 });
 
@@ -122,7 +123,13 @@ it("reads a draft's state back, ignoring what it does not know", () => {
 		ticks: { a: true, b: 1 },
 		fields: { f: "x", g: ["a"], h: 3 },
 		sliders: { s: 5, t: "no" },
+		tabs: { "0#tab": 2, bad: -1, frac: 1.5, word: "no" },
 	});
-	assert.deepEqual(state, { ticks: { a: true }, fields: { f: "x", g: ["a"], h: 3 }, sliders: { s: 5 } });
+	assert.deepEqual(state, {
+		ticks: { a: true },
+		fields: { f: "x", g: ["a"], h: 3 },
+		sliders: { s: 5 },
+		tabs: { "0#tab": 2 },
+	});
 	assert.deepEqual(readState(state), state);
 });

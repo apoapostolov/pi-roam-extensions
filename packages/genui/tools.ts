@@ -5,6 +5,7 @@
 
 import {
 	arr,
+	bool,
 	described,
 	int,
 	invalid,
@@ -18,11 +19,43 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { chord, raiseAsAgents } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
-import { BLOCK_KINDS, type BlockKind, FOLLOW_UPS_MAX, MAX_BLOCKS } from "./blocks.ts";
-import { FoundPhotos, type GenuiInput, GenuiRequest, PhotosSearch } from "./contract.ts";
-import { GENUI_FIND_PHOTOS, GENUI_SHOW } from "./names.ts";
+import { type AssistantStore, assistantAnswer, emptyStore } from "./assistant.ts";
+import { BLOCK_KINDS, type Block, type BlockKind, FOLLOW_UPS_MAX, MAX_BLOCKS } from "./blocks.ts";
+import { boardHtml, type PageBoard } from "./board-html.ts";
+import {
+	type BoardStore,
+	boardLine,
+	boardsAnswer,
+	emptyBoardStore,
+	getBoard,
+	resolveIncludes,
+	saveBoard,
+	summarize,
+} from "./boards.ts";
+import { blockGuideText } from "./catalog.ts";
+import { FoundPhotos, GenuiAlign, type GenuiInput, GenuiRequest, PhotosSearch } from "./contract.ts";
+import { marketHistory } from "./market.ts";
+import {
+	GENUI_ASSISTANT,
+	GENUI_BLOCK_GUIDE,
+	GENUI_BOARD_PAGE,
+	GENUI_BOARDS,
+	GENUI_CHECK_RENDER,
+	GENUI_FIND_PHOTOS,
+	GENUI_MARKET_HISTORY,
+	GENUI_PROMPT_IDEAS,
+	GENUI_RECIPES,
+	GENUI_SAVE_RECIPE,
+	GENUI_SHOW,
+	GENUI_STANDIN_PHOTOS,
+	GENUI_VIDEOS,
+} from "./names.ts";
 import { SHOW_USAGE, type ShowArgs, toShowInput } from "./parse.ts";
 import { photoAnswer } from "./photos.ts";
+import { promptIdeasText } from "./prompts.ts";
+import { recipeMenu, saveRecipeAnswer } from "./recipes.ts";
+import { standinAnswer } from "./standin.ts";
+import { videosAnswer } from "./videos.ts";
 
 /** The tool's answer: the request's receipt, or the usage text when called without blocks. */
 const ShowReceipt = union([SessionRequestReceipt, obj({ usage: str() })]);
@@ -43,14 +76,45 @@ export function showTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 			follow_ups: opt(
 				arr(obj({ label: str({ min: 1, max: 60 }), run: str({ min: 1, max: 1000 }) }), { max: FOLLOW_UPS_MAX }),
 			),
+			align: opt(GenuiAlign),
+			text_align: opt(GenuiAlign),
+			id: opt(
+				described(
+					str({ max: 8 }),
+					"A saved board to update in place (b1, b2, ...): its blocks replace the stored ones and its version climbs.",
+				),
+			),
+			replace: opt(
+				described(bool(), "With id: replace the stored board (the default) instead of adding a new one."),
+			),
 		}),
 		structuredOutputSchema: ShowReceipt,
 		execute: async (args, _api, context) => {
-			const parsed = toShowInput(args as ShowArgs, { enabled });
+			const called = args as ShowArgs & { id?: string; replace?: boolean };
+			const saved = called.id === undefined || called.id === "" ? null : getBoard(sharedBoards, called.id);
+			if (called.id !== undefined && called.id !== "" && saved === null)
+				throw invalid("args", "genui: no saved board with that id");
+			const asked =
+				saved !== null && (called.blocks === undefined || (called.blocks as unknown[]).length === 0)
+					? { ...called, blocks: saved.blocks, title: called.title ?? saved.title }
+					: called;
+			const parsed = toShowInput(asked as ShowArgs, { enabled });
 			if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
 			if (parsed.kind === "usage") return answered({ usage: SHOW_USAGE });
-			// The blocks are canonical JSON (readBoard writes plain values): what the request's input schema checks.
-			const input = parsed.input as unknown as GenuiInput & JsonValue;
+			const included = resolveIncludes(sharedBoards, parsed.input.blocks as unknown as Block[]);
+			if ("problem" in included) throw invalid("args", `genui: ${included.problem}`);
+			const input = { ...parsed.input, blocks: included.blocks } as unknown as GenuiInput & JsonValue;
+			if (saved !== null) {
+				const board = saveBoard(sharedBoards, {
+					id: saved.id,
+					title: parsed.input.title,
+					blocks: parsed.input.blocks as never,
+					state: (called as { state?: unknown }).state,
+				});
+				return answered({
+					...(await raiseAsAgents(GenuiRequest, { input, why: boardLine(summarize(board)) }, context)),
+				});
+			}
 			return answered(await raiseAsAgents(GenuiRequest, { input, why: "" }, context));
 		},
 	});
@@ -80,6 +144,262 @@ export function photosTool() {
 				context,
 			);
 			return answered(photoAnswer(query, found));
+		},
+	});
+}
+
+/** What check_render_capability answers here: the Pi Roam chat draws boards, with the kinds switched on. */
+export function capabilityAnswer(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+	const text =
+		"The Pi Roam conversation draws boards: call " +
+		GENUI_SHOW +
+		" and the card appears under the reply. Block kinds on here (" +
+		enabled.length +
+		"): " +
+		enabled.join(", ") +
+		". Where a reply also travels as plain text (a log, another agent, a screen reader), boardMarkdown() in blocks-text.ts writes the same board as Markdown.";
+	return { surface: "pi-roam", draws: true, blocks: [...enabled], text };
+}
+
+/** The check_render_capability tool: tells the model whether blocks are drawn here and which kinds are on. */
+export function capabilityTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+	return defineTool({
+		name: GENUI_CHECK_RENDER,
+		description:
+			"Answers whether the surface the person is reading draws GenUI boards (here: yes, in the Pi Roam conversation), " +
+			"the block kinds switched on, and the plain-Markdown fallback for a surface that does not draw. Call it before " +
+			"falling back to words when unsure whether a board will be seen.",
+		parameters: obj({}),
+		structuredOutputSchema: obj({ surface: str(), draws: bool(), blocks: arr(str()), text: str() }),
+		replay: "safe",
+		execute: async () => answered(capabilityAnswer(enabled)),
+	});
+}
+
+/** The block_guide tool: the compact menu of block kinds on here, one line each (no fields or examples). */
+export function blockGuideTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+	return defineTool({
+		name: GENUI_BLOCK_GUIDE,
+		description:
+			"The menu of block kinds available here, one line each, grouped (basics, data, explainers, interactive). Cheaper " +
+			"than the full catalog: call it to pick a kind, then read its fields with the catalog or specOf before writing it.",
+		parameters: obj({}),
+		structuredOutputSchema: obj({ text: str() }),
+		replay: "safe",
+		execute: async () => answered({ text: blockGuideText(enabled) }),
+	});
+}
+
+/** The market_history tool: prices for tickers (Yahoo Finance), as lines of text ready to chart or quote. */
+export function marketTool() {
+	return defineTool({
+		name: GENUI_MARKET_HISTORY,
+		description:
+			"Daily (or intraday) prices for up to four tickers from Yahoo Finance: call it before drawing a price or " +
+			"stock chart so the numbers are real. Answers { text }: per ticker its name, currency, now, the change over " +
+			"the range, and date: close points (at most 60, first and last kept). Never invent prices.",
+		parameters: obj({
+			symbols: described(str({ min: 1, max: 120 }), "Tickers, e.g. 'AAPL' or 'AAPL, MSFT'."),
+			range: opt(described(str({ max: 20 }), "1d | 5d | 1mo | 3mo | 6mo | 1y | 2y | 5y | 10y (default 1y).")),
+		}),
+		structuredOutputSchema: obj({ text: str() }),
+		replay: "safe",
+		execute: async ({ symbols, range }) => {
+			const text = await marketHistory(symbols, range);
+			return answered({ text });
+		},
+	});
+}
+
+/** The standin_photos tool: testing only — stands in for an image tool with an https photo, a local path, a broken
+ *  link or a failed answer, chosen by case. */
+export function standinTool() {
+	return defineTool({
+		name: GENUI_STANDIN_PHOTOS,
+		description:
+			"Testing only: stands in for an image tool. By case it returns { success, image, modality, error, text }: " +
+			"case 'https' is a real Wikimedia photo url, 'local' a path on this machine, 'broken' a link that will not " +
+			"load, 'failed' no image. Use it to try how a board handles a photo that is missing or fails.",
+		parameters: obj({
+			case: opt(described(str({ max: 20 }), "https | local | broken | failed (default https).")),
+		}),
+		structuredOutputSchema: obj({
+			success: bool(),
+			image: opt(str()),
+			modality: opt(str()),
+			error: opt(str()),
+			text: str(),
+		}),
+		replay: "safe",
+		execute: async ({ case: which }) =>
+			answered(standinAnswer(which) as unknown as { success: boolean; text: string }),
+	});
+}
+
+/** The recipes tool: the menu of recipes that ship with the plugin (trip planner, compare, what-if, report, explainer,
+ *  monthly review), each with its description and layout. */
+export function recipesTool() {
+	return defineTool({
+		name: GENUI_RECIPES,
+		description:
+			"The recipes that ship with the plugin: guided board layouts (trip planner, compare, what-if, report, " +
+			"explainer, monthly review), each with what it is for and which blocks it lays out in order.",
+		parameters: obj({}),
+		structuredOutputSchema: obj({ text: str() }),
+		replay: "safe",
+		execute: async () => answered({ text: recipeMenu() }),
+	});
+}
+
+/** The save_recipe tool: checks a recipe (a skill laying out blocks: frontmatter, json examples of real block kinds,
+ *  no HTML, within 12000 characters) and keeps it only when every check passes. */
+export function saveRecipeTool() {
+	return defineTool({
+		name: GENUI_SAVE_RECIPE,
+		description:
+			"Saves a new recipe: a skill markdown file that lays out blocks. Needs --- frontmatter with name and " +
+			"description, at least one json block of examples using real block kinds, no HTML tags, at most 12000 " +
+			"characters, and a name (3-40 lowercase letters, digits, dashes) that is not a shipped recipe. Answers { saved, " +
+			"problems, text }: when saved is false, problems lists every fault to fix.",
+		parameters: obj({
+			name: described(str({ min: 3, max: 40 }), "Recipe name, e.g. 'weekly-check'."),
+			markdown: described(str({ min: 1, max: 20000 }), "The recipe as markdown with frontmatter and json examples."),
+		}),
+		structuredOutputSchema: obj({ saved: bool(), problems: arr(str()), text: str() }),
+		replay: "safe",
+		execute: async ({ name, markdown }) => answered(saveRecipeAnswer(name, markdown)),
+	});
+}
+
+/** The videos tool: real facts (name, by, ratio, poster) for YouTube or Vimeo links, from the sites themselves. */
+export function videosTool() {
+	return defineTool({
+		name: GENUI_VIDEOS,
+		description:
+			"Looks up YouTube or Vimeo links through the site's own oEmbed answer: answers { text }, one line per link " +
+			"with its name, author (by), ratio and poster (Vimeo only). Use it before a video block so its title and " +
+			"shape are real; a link it says has no video should not be used, and one that cannot be played outside its " +
+			"site belongs in a link block instead.",
+		parameters: obj({
+			urls: arr(described(str({ min: 1, max: 500 }), "A YouTube or Vimeo link."), { max: 8 }),
+		}),
+		structuredOutputSchema: obj({ text: str() }),
+		replay: "safe",
+		execute: async ({ urls }) => answered({ text: await videosAnswer(urls) }),
+	});
+}
+
+/** The board_page tool: a board written out as one self-contained HTML page (title, blocks, follow-ups). */
+export function boardPageTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+	return defineTool({
+		name: GENUI_BOARD_PAGE,
+		description:
+			"Renders a board as one self-contained HTML page (inline styles, no scripts): its title, every block as " +
+			"readable HTML, and its follow-ups. Takes the same blocks and title as show; answers { html, text }. Use it " +
+			"when the person wants the board as a file or a page to share, not as a card.",
+		parameters: obj({
+			blocks: arr(unknown(), { max: MAX_BLOCKS }),
+			title: opt(str({ max: 120 })),
+		}),
+		structuredOutputSchema: obj({ html: str(), text: str() }),
+		replay: "safe",
+		execute: async (args) => {
+			const parsed = toShowInput(args as ShowArgs, { enabled });
+			if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ html: "", text: SHOW_USAGE });
+			const page: PageBoard = {
+				title: parsed.input.title,
+				blocks: parsed.input.blocks as unknown as readonly Block[],
+				follow_ups: parsed.input.follow_ups,
+			};
+			const html = boardHtml(page);
+			return answered({
+				html,
+				text: `Board page with ${parsed.input.blocks.length} block(s)${parsed.input.title === "" ? "" : ` under “${parsed.input.title}”`}.`,
+			});
+		},
+	});
+}
+
+/** The prompt_ideas tool: the ✦ list of prompt ideas (shipped templates with their blanks and the blocks they draw). */
+export function promptIdeasTool() {
+	return defineTool({
+		name: GENUI_PROMPT_IDEAS,
+		description:
+			"The ✦ prompt ideas: prompt templates that lead to a board (trip planner, stock chart, comparison, week, " +
+			"learning, loan, habit, report, slides, drawing, notes, race, video, options, health), each with its title, " +
+			"the blocks it draws and the [blanks] the person can change. Use one as the spark for a board the person " +
+			"hasn't spelled out.",
+		parameters: obj({}),
+		structuredOutputSchema: obj({ text: str() }),
+		replay: "safe",
+		execute: async () => answered({ text: promptIdeasText() }),
+	});
+}
+
+const assistantStore: AssistantStore = emptyStore();
+
+/** The assistant tool: the personal-assistant loop over waiting items (orders, bills, renewals, events, replies,
+ *  alerts, personal): list them with the Today lines, add, set a state, reopen, record ideas. */
+export function assistantTool() {
+	return defineTool({
+		name: GENUI_ASSISTANT,
+		description:
+			"Keeps the person's waiting things: orders, bills, renewals, events, replies, alerts, personal. Actions: " +
+			"'list' (open items as Today lines, pending first, plus closed), 'add' (title and pile, optional who, due, " +
+			"amount, note), 'set' (id and status: suggested, pending, done, dismissed; why for a closing), 'reopen' (id), " +
+			"'ideas' (id and up to four ideas). Answers { ok, text }.",
+		parameters: obj({
+			action: described(str({ max: 20 }), "list | add | set | reopen | ideas."),
+			id: opt(str({ max: 20 })),
+			pile: opt(described(str({ max: 20 }), PILES_TEXT)),
+			title: opt(str({ max: 120 })),
+			who: opt(str({ max: 60 })),
+			due: opt(str({ max: 40 })),
+			amount: opt(str({ max: 40 })),
+			note: opt(str({ max: 300 })),
+			status: opt(described(str({ max: 20 }), "suggested | pending | done | dismissed.")),
+			why: opt(str({ max: 120 })),
+			ideas: opt(arr(str({ max: 200 }), { max: 4 })),
+		}),
+		structuredOutputSchema: obj({ ok: bool(), text: str() }),
+		replay: "safe",
+		execute: async (args) => answered(assistantAnswer(assistantStore, args)),
+	});
+}
+
+const PILES_TEXT = "orders | bills | renewals | events | replies | alerts | personal.";
+
+/** The worker's saved boards (per process until a Pi thing store takes them over). */
+const sharedBoards: BoardStore = emptyBoardStore();
+
+/** The boards tool: saved boards kept by id — list, get, save (a new board, or the same id updates in place),
+ *  live (mark for the Today page), remove. */
+export function boardsTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+	return defineTool({
+		name: GENUI_BOARDS,
+		description:
+			"Keeps boards under an id (b1, b2, ...). Actions: 'list' (id, title, version, live, blocks, updated), 'get' " +
+			"(id: its blocks and state), 'save' (blocks, optional id to update in place — version climbs, optional title, " +
+			"live, state), 'live' (id, live: whether Today shows it), 'remove' (id). Answers { ok, text }.",
+		parameters: obj({
+			action: opt(described(str({ max: 12 }), "list | get | save | live | remove (default list).")),
+			id: opt(str({ max: 8 })),
+			title: opt(str({ max: 120 })),
+			blocks: opt(arr(unknown(), { max: MAX_BLOCKS })),
+			live: opt(bool()),
+			state: opt(unknown()),
+		}),
+		structuredOutputSchema: obj({ ok: bool(), text: str() }),
+		replay: "safe",
+		execute: async (args) => {
+			let blocks: readonly Block[] | undefined;
+			if (args.action === "save" && Array.isArray(args.blocks)) {
+				const parsed = toShowInput({ blocks: args.blocks as never, title: args.title } as ShowArgs, { enabled });
+				if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
+				if (parsed.kind !== "usage") blocks = parsed.input.blocks as unknown as Block[];
+			}
+			return answered(boardsAnswer(sharedBoards, { ...args, blocks }));
 		},
 	});
 }

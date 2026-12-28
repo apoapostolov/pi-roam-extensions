@@ -17,12 +17,13 @@ import type { GenuiAnswer, GenuiFollowUp, GenuiInput } from "./contract.ts";
 
 /** What `show({})` answers: how to call the tool. */
 export const SHOW_USAGE =
-	"show({ blocks, title?, follow_ups? })\n" +
+	"show({ blocks, title?, follow_ups?, align?, text_align? })\n" +
 	"blocks: the board's blocks in order (a chart, kpis, table, list, timeline, progress, callout, steps, flip, quote, " +
 	"source, checklist, form, calculator, actions, suggestions, and the layout blocks row, grid, columns, section, tabs; " +
 	'atoms heading, text, badge, divider, link, button, bar, image). Each has a "type".\n' +
 	"title?: the card's title (read off its first heading or block title when left out).\n" +
 	'follow_ups?: 1-4 buttons under the board, each { label, run } (a tap sends "run" as the person\'s next message).\n' +
+	"align?: left | center | right (where the blocks sit; a block's own align wins); text_align?: the same words for how words read.\n" +
 	'Read the block catalog with api("apo__genui__tools"). Returns a receipt at once; what the person sends from the ' +
 	"board arrives in this conversation as their next message.";
 
@@ -31,7 +32,16 @@ export type ShowArgs = {
 	readonly title?: unknown;
 	readonly blocks?: unknown;
 	readonly follow_ups?: unknown;
+	readonly align?: unknown;
+	readonly text_align?: unknown;
 };
+
+/** One of the placement words, trimmed and caseless; undefined for anything else. */
+function alignWord(value: unknown): "left" | "center" | "right" | undefined {
+	if (typeof value !== "string") return undefined;
+	const word = value.trim().toLowerCase();
+	return word === "left" || word === "center" || word === "right" ? word : undefined;
+}
 
 /** What the tool's arguments became: the request's input, the usage text, or why they are refused. */
 export type ShowParse =
@@ -149,7 +159,18 @@ export function toShowInput(args: ShowArgs, options: ShowParseOptions = {}): Sho
 		const off = used.filter((kind) => !enabled.includes(kind));
 		if (off.length > 0) return { kind: "refused", problem: disabledText(off, enabled) };
 	}
-	return { kind: "ok", input: { title, blocks: read.blocks, follow_ups: ups.followUps } };
+	const align = alignWord(args.align);
+	const text_align = alignWord(args.text_align);
+	return {
+		kind: "ok",
+		input: {
+			title,
+			blocks: read.blocks,
+			follow_ups: ups.followUps,
+			...(align === undefined ? {} : { align }),
+			...(text_align === undefined ? {} : { text_align }),
+		},
+	};
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -163,10 +184,16 @@ export type BoardState = {
 	readonly ticks: Readonly<Record<string, boolean>>;
 	readonly fields: Readonly<Record<string, FieldValue>>;
 	readonly sliders: Readonly<Record<string, number>>;
+	readonly tabs: Readonly<Record<string, number>>;
 };
 
 /** A board nothing was answered in yet. */
-export const EMPTY_STATE: BoardState = { ticks: {}, fields: {}, sliders: {} };
+export const EMPTY_STATE: BoardState = { ticks: {}, fields: {}, sliders: {}, tabs: {} };
+
+/** The key a tab strip remembers its open tab under. */
+export function tabKey(path: string): string {
+	return `${path}#tab`;
+}
 
 /** The key a checklist item's tick is kept under. */
 export function tickKey(path: string, index: number): string {
@@ -203,7 +230,11 @@ export function readState(raw: unknown): BoardState {
 	for (const [key, value] of Object.entries(record(source.sliders))) {
 		if (typeof value === "number" && Number.isFinite(value)) sliders[key] = value;
 	}
-	return { ticks, fields, sliders };
+	const tabs: Record<string, number> = {};
+	for (const [key, value] of Object.entries(record(source.tabs))) {
+		if (typeof value === "number" && Number.isInteger(value) && value >= 0) tabs[key] = value;
+	}
+	return { ticks, fields, sliders, tabs };
 }
 
 /** A block with where it sits in the board, in drawing order. */

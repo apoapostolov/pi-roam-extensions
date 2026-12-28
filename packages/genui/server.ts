@@ -101,12 +101,19 @@ function serveTools<C extends Contract, I extends { readonly disabled?: readonly
 
 // A photo block (`image`, `images`) shows a photo straight from its https url: the page lets `https:` images in for us.
 const PHOTO_CSP: Readonly<Record<string, readonly string[]>> = { "img-src": ["https:"] };
+// A video block embeds the YouTube and Vimeo players, or plays an https file: only those frames and media pass.
+const VIDEO_CSP: Readonly<Record<string, readonly string[]>> = {
+	"frame-src": ["https://www.youtube-nocookie.com", "https://www.youtube.com", "https://player.vimeo.com"],
+	"media-src": ["https:"],
+};
 
 export default defineFacet((host, self) => {
 	serveRequestTypes(self, [GenuiRequest]);
 	serveTools(host, GenuiToolsKind);
 	// The page's CSP starts with 'self' data: blob: for images; ours adds any https host the board's photos come from.
-	contribute(host, genuiPlugin.id("page-photos"), (self) => self.contribute(Http, { csp: PHOTO_CSP }));
+	contribute(host, genuiPlugin.id("page-photos"), (self) =>
+		self.contribute(Http, { csp: { ...PHOTO_CSP, ...VIDEO_CSP } }),
+	);
 	// The photos settings kind (the Unsplash access key in Pi's vault) and the photo search the agents' tool asks.
 	servePhotos(host);
 });

@@ -1453,3 +1453,2552 @@ button.listRow:disabled {
 		transform: none;
 	}
 }
+
+/* Placement (align / text_align) and the details behind an info mark */
+.slot {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.slot[data-align="center"] {
+	align-items: center;
+	align-self: center;
+	justify-self: center;
+	max-inline-size: 100%;
+}
+
+.slot[data-align="right"] {
+	align-items: flex-end;
+	align-self: flex-end;
+	justify-self: end;
+	max-inline-size: 100%;
+}
+
+.slot[data-text-align] {
+	text-align: start;
+}
+
+.slot[data-text-align="center"] {
+	text-align: center;
+}
+
+.slot[data-text-align="right"] {
+	text-align: right;
+}
+
+.slotInfo {
+	display: flex;
+	justify-content: flex-start;
+	margin-block-start: 2px;
+}
+
+.info {
+	position: relative;
+	display: inline-flex;
+	vertical-align: middle;
+}
+
+.infoMark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 22px;
+	block-size: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out;
+}
+
+.infoMark:hover,
+.infoMark[aria-expanded="true"] {
+	background: var(--semantic-color-background-fill-secondary-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.infoMark:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+
+.peek {
+	position: absolute;
+	inset-block-start: calc(100% + 4px);
+	inset-inline-start: 0;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: min(320px, 78vw);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	box-shadow: var(--semantic-shadow-popup);
+	text-align: start;
+}
+
+.peekTitle {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+}
+
+.statLabel {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.statName {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.statIcon,
+.rowIcon {
+	display: inline-flex;
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+}
+
+.listItem,
+.checkItem {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-inline-size: 0;
+}
+
+.listItem > .listRow,
+.checkItem > .checkRow {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.timelineTitle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.timelineTitle .infoMark {
+	inline-size: 18px;
+	block-size: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.infoMark {
+		transition: none;
+	}
+}
+
+.chartGaugeTrack {
+	fill: none;
+	stroke: var(--semantic-color-background-slider-track);
+}
+
+.chartCaveat {
+	margin: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-wrap: pretty;
+}
+
+.pointList {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.pointWrap {
+	position: relative;
+	display: inline-flex;
+}
+
+.pointChip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 9px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+
+.pointChip:hover,
+.pointChip[aria-expanded="true"] {
+	background: var(--semantic-color-background-fill-secondary-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.pointChip:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+
+.pointPanel {
+	position: absolute;
+	inset-block-start: calc(100% + 4px);
+	inset-inline-start: 0;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: min(320px, 78vw);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	box-shadow: var(--semantic-shadow-popup);
+	text-align: start;
+}
+
+/* Calendar: a day at a glance and an add-to-calendar row */
+.calendar {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.calendarHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.calendarDay {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	padding: 6px 12px 6px 10px;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.calendarDayNumber {
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.calendarDayWords {
+	display: flex;
+	flex-direction: column;
+	line-height: 1.15;
+}
+
+.calendarWeekday {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+}
+
+.calendarMonth {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.calendarTitle {
+	font: var(--semantic-typography-heading-app-6);
+	color: var(--semantic-color-text-primary);
+}
+
+.calendarAsk {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	margin-inline-start: auto;
+}
+
+.calendarEvents {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.calendarEvent {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: 6px 4px;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.calendarTime {
+	flex: none;
+	min-inline-size: 4.4em;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.calendarEventBody {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+}
+
+.calendarEventTitle {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.calendarPlace {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.calendarWeek {
+	display: flex;
+	gap: 4px;
+	padding-block-start: 4px;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+
+.calendarCell {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	padding: 4px 0;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.calendarCell[data-on] {
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.calendarCellLetter {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.calendarCellDay {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.calendarDot {
+	inline-size: 5px;
+	block-size: 5px;
+	border-radius: var(--semantic-dimension-radius-full);
+}
+
+.calendarDot[data-busy] {
+	background: var(--semantic-color-background-fill-primary-information);
+}
+
+.calendarAdd {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	text-decoration: none;
+	color: inherit;
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+
+.calendarAdd:hover {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+
+.calendarAdd:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+
+.calendarAddBody {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+	flex: 1;
+}
+
+.calendarAddTitle {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.calendarAddWhen,
+.calendarAddNote {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.calendarAddAction {
+	flex: none;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-link);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.calendarAdd {
+		transition: none;
+	}
+}
+
+/* Person: a round photo or initials, the name and the role */
+.person {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.personPhoto {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: 44px;
+	block-size: 44px;
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+}
+
+.personImg {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	object-fit: cover;
+}
+
+.personWords {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+}
+
+.personName {
+	font: var(--semantic-typography-ui-lead);
+	color: var(--semantic-color-text-primary);
+}
+
+.personRole {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Streak: the big count and the week's days */
+.streak {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.streakHead {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+}
+
+.streakCount {
+	font: var(--semantic-typography-heading-app-3);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.streakWords {
+	display: flex;
+	flex-direction: column;
+	line-height: 1.2;
+}
+
+.streakUnit {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+}
+
+.streakLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.streakDays {
+	display: flex;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.streakDay {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	padding: 6px 2px;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.streakDay[data-today] {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-border-primary);
+	outline-offset: -1px;
+}
+
+.streakPip {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 20px;
+	block-size: 20px;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: 2px solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+
+.streakDay[data-done] .streakPip {
+	border-color: transparent;
+	background: var(--semantic-color-background-fill-primary-positive);
+}
+
+.streakDayLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.streakDate {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Heatmap: a grid of tinted cells with their numbers */
+.heatmap {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.heatGrid {
+	display: grid;
+	gap: 3px;
+	align-items: center;
+}
+
+.heatCol,
+.heatRow {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.heatCol {
+	text-align: center;
+}
+
+.heatRow {
+	padding-inline-end: 6px;
+	color: var(--semantic-color-text-primary);
+}
+
+.heatCell {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 28px;
+	padding: 2px 4px;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	overflow: hidden;
+}
+
+.heatTint {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
+
+.heatValue {
+	position: relative;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.heatUnit {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Flow: boxes joined by arrows */
+.flow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.flowNodes {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.flow[data-direction="right"] .flowNodes {
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+
+.flowStep {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.flowNode {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.flowLabel {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+}
+
+.flowChips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px;
+}
+
+.flowChip {
+	padding: 1px 6px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	border: 1px solid var(--semantic-color-border-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.flowChip[data-accent] {
+	background: var(--semantic-color-background-fill-primary-information);
+	border-color: transparent;
+	color: var(--semantic-color-text-on-primary-fill);
+}
+
+.flowNote {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-wrap: pretty;
+}
+
+.flowArrow {
+	flex: none;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+}
+
+.flowGroups {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.flowGroup {
+	padding: 1px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: 1px dashed var(--semantic-color-border-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Layers: a stack of slabs */
+.layers {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.layerStack {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+}
+
+.layer {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	block-size: 24px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	cursor: pointer;
+	opacity: 0.6;
+	transition:
+		opacity 140ms ease-out,
+		transform 140ms ease-out;
+}
+
+.layer:hover,
+.layer[data-active] {
+	opacity: 1;
+}
+
+.layer[data-active] {
+	transform: translateY(-2px);
+}
+
+.layer:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 2px;
+}
+
+.layerLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-on-primary-fill);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.layersFoot {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: 28px;
+}
+
+.layerNote {
+	flex: 1;
+	margin: 0;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-wrap: pretty;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.layer {
+		transition: none;
+	}
+}
+
+/* Tiles: cover cards or option cards */
+.tilesCover {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.tilesOptions {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.tileCell {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.tile {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 4px;
+	min-inline-size: 0;
+	padding: 0 0 8px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	overflow: hidden;
+}
+
+button.tile {
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+
+button.tile:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+
+button.tile:disabled {
+	cursor: default;
+	opacity: var(--semantic-number-opacity-disabled);
+}
+
+button.tile:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+
+.tileCover {
+	display: block;
+	inline-size: 100%;
+	aspect-ratio: 16 / 9;
+	object-fit: cover;
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.tileCoverFallback {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 100%;
+	aspect-ratio: 16 / 9;
+	background: var(--semantic-color-background-fill-secondary);
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-secondary);
+}
+
+.tilesOptions .tileCoverFallback {
+	display: none;
+}
+
+.tileHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding-inline: 10px;
+}
+
+.tilesCover .tileHead {
+	padding-block-start: 8px;
+}
+
+.tileTitle {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+	text-wrap: balance;
+}
+
+.tilePick {
+	flex: none;
+	padding: 1px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-primary-information);
+	color: var(--semantic-color-text-on-primary-fill);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.tileValue {
+	padding-inline: 10px;
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.tileValueLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	margin-inline-start: 6px;
+}
+
+.tileBadgeChip {
+	align-self: flex-start;
+	margin-inline: 10px;
+	padding: 1px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	border: 1px solid var(--semantic-color-border-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.tileSubtitle {
+	padding-inline: 10px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-wrap: pretty;
+}
+
+.tileFacts {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding-inline: 10px;
+}
+
+.tileFact {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.tileFactLabel {
+	color: var(--semantic-color-text-secondary);
+}
+
+.tileFactValue {
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Cards: a wall of project cards */
+.cards {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.cardsShelfLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardsGrid {
+	display: grid;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.cardHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.cardTitle {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+	text-wrap: balance;
+}
+
+.cardStatus {
+	flex: none;
+	padding: 1px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	border: 1px solid var(--semantic-color-border-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardStatus[data-status="active"] {
+	border-color: var(--semantic-color-border-information);
+	color: var(--semantic-color-text-link);
+}
+
+.cardRing {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.ringTrack {
+	stroke: var(--semantic-color-background-slider-track);
+}
+
+.cardRingText {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardMetrics {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+
+.cardMetric {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	font-variant-numeric: tabular-nums;
+}
+
+.cardMetricLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardMetricValue {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+}
+
+.cardMetric[data-tone="good"] .cardMetricValue {
+	color: var(--semantic-color-text-positive);
+}
+
+.cardMetric[data-tone="bad"] .cardMetricValue {
+	color: var(--semantic-color-text-negative);
+}
+
+.cardMetric[data-tone="warn"] .cardMetricValue {
+	color: var(--semantic-color-text-warning);
+}
+
+.cardNeeds {
+	padding: 4px 8px;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-primary);
+}
+
+.cardNeeds[data-tone="warn"] {
+	border-inline-start: 3px solid var(--semantic-color-border-warning);
+}
+
+.cardNeeds[data-tone="bad"] {
+	border-inline-start: 3px solid var(--semantic-color-border-negative);
+}
+
+.cardNeeds[data-tone="good"] {
+	border-inline-start: 3px solid var(--semantic-color-border-positive);
+}
+
+.cardTags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.cardTag {
+	padding: 1px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardLine {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.cardActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-block-start: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	button.tile {
+		transition: none;
+	}
+}
+
+/* Tasks: work-order rows */
+.tasks {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.taskRows {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.taskRow {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	padding: 8px 10px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	color: inherit;
+	font: inherit;
+	text-align: start;
+}
+
+button.taskRow {
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+
+button.taskRow:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+
+button.taskRow:disabled {
+	cursor: default;
+	opacity: var(--semantic-number-opacity-disabled);
+}
+
+button.taskRow:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+
+.taskItem {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-inline-size: 0;
+}
+
+.taskItem > .taskRow {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.taskGlyph {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: 18px;
+	block-size: 18px;
+	margin-block-start: 1px;
+	border-radius: var(--semantic-dimension-radius-small);
+	border: 2px solid var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-on-primary-fill);
+}
+
+.taskGlyph[data-status="done"] {
+	border-color: transparent;
+	background: var(--semantic-color-background-fill-primary-positive);
+}
+
+.taskGlyph[data-status="blocked"] {
+	border-color: transparent;
+	background: var(--semantic-color-background-fill-primary-warning);
+}
+
+.taskGlyph[data-status="doing"] {
+	border-color: var(--semantic-color-border-information);
+}
+
+.taskDoingDot {
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-primary-information);
+}
+
+.taskBody {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+	flex: 1;
+}
+
+.taskTitle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.taskRow[data-status="done"] .taskTitle {
+	color: var(--semantic-color-text-secondary);
+	text-decoration: line-through;
+}
+
+.taskPriority {
+	padding: 0 6px;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: 1px solid var(--semantic-color-border-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.taskPriority[data-priority="high"] {
+	border-color: var(--semantic-color-border-negative);
+	color: var(--semantic-color-text-negative);
+}
+
+.taskPriority[data-priority="med"] {
+	border-color: var(--semantic-color-border-warning);
+	color: var(--semantic-color-text-warning);
+}
+
+.taskMeta {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.taskNote {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-wrap: pretty;
+}
+
+/* Result: a delivered result card */
+.result {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.resultBody {
+	margin: 0;
+	font: var(--semantic-typography-prose-primary);
+	color: var(--semantic-color-text-primary);
+	text-wrap: pretty;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.resultSources {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.resultModel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	button.taskRow {
+		transition: none;
+	}
+}
+
+/* Up next: dated cards */
+.upnext {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.upnextStrip {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	overflow-x: auto;
+	padding-block-end: 6px;
+	scrollbar-width: thin;
+}
+
+.upnextGrid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.upnextCard {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-small) 10px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.upnextDate {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.upnextState {
+	padding: 0 6px;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: 1px solid var(--semantic-color-border-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.upnextState[data-state="overdue"] {
+	border-color: var(--semantic-color-border-negative);
+	color: var(--semantic-color-text-negative);
+}
+
+.upnextState[data-state="today"] {
+	border-color: var(--semantic-color-border-information);
+	color: var(--semantic-color-text-link);
+}
+
+.upnextState[data-state="soon"] {
+	border-color: var(--semantic-color-border-warning);
+	color: var(--semantic-color-text-warning);
+}
+
+.upnextArt {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	block-size: 44px;
+	margin-block: 2px;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-secondary);
+}
+
+.upnextTitle {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+	text-wrap: pretty;
+}
+
+.upnextMeta {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Weather: the strip */
+.weather {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.weatherArt {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: 44px;
+	block-size: 44px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-secondary);
+}
+
+.weatherTemp {
+	font: var(--semantic-typography-heading-app-3);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.weatherWords {
+	display: flex;
+	flex-direction: column;
+	line-height: 1.2;
+	min-inline-size: 0;
+	flex: 1;
+}
+
+.weatherPlace {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+}
+
+.weatherSky {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.weatherRange {
+	flex: none;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.upnextStrip > .upnextCard {
+	flex: 0 0 172px;
+}
+
+/* Simulate: a formula played over time */
+.simulate {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.simHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.simTime {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.simButtons {
+	display: flex;
+	gap: 6px;
+}
+
+.simSliders {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.simSlider {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.simSliderHead {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.simSliderValue {
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.simRange {
+	inline-size: 100%;
+	accent-color: var(--semantic-color-background-fill-primary-information);
+}
+
+.simDots {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.simPile {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.simPileHead {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.simPileName {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.simPileValue {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+
+.simDotRow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px;
+	min-block-size: 10px;
+}
+
+.simDot {
+	inline-size: 10px;
+	block-size: 10px;
+	border-radius: var(--semantic-dimension-radius-full);
+	opacity: 0.85;
+}
+
+.simChart {
+	display: block;
+	inline-size: 100%;
+	block-size: 120px;
+}
+
+.simLegend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+}
+
+.simLegendItem {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.simLegendDot {
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+}
+
+/* Widget: a small interactive card */
+.widget {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	min-inline-size: 0;
+}
+
+.wgStack {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-inline-size: 0;
+}
+.wgRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.wgSurface {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+}
+.wgGrid {
+	display: grid;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.wgText {
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+}
+.wgText[data-tone="muted"] {
+	color: var(--semantic-color-text-secondary);
+}
+.wgText[data-tone="good"] {
+	color: var(--semantic-color-text-positive);
+}
+.wgText[data-tone="warn"] {
+	color: var(--semantic-color-text-warning);
+}
+.wgText[data-tone="bad"] {
+	color: var(--semantic-color-text-negative);
+}
+.wgText[data-tone="info"] {
+	color: var(--semantic-color-text-link);
+}
+.wgBadge {
+	align-self: flex-start;
+	padding: 1px 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	border: 1px solid var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-surface);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.wgNumber {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.wgNumberLabel {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.wgNumberValue {
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+.wgNumberUnit {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.wgNumber[data-tone="good"] .wgNumberValue {
+	color: var(--semantic-color-text-positive);
+}
+.wgNumber[data-tone="warn"] .wgNumberValue {
+	color: var(--semantic-color-text-warning);
+}
+.wgNumber[data-tone="bad"] .wgNumberValue {
+	color: var(--semantic-color-text-negative);
+}
+.wgDivider {
+	margin: 2px 0;
+	border: 0;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.wgImage {
+	display: block;
+	max-inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+.wgField {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+}
+.wgFieldLabel {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.wgFieldValue {
+	color: var(--semantic-color-text-primary);
+	font-variant-numeric: tabular-nums;
+}
+.wgRange {
+	inline-size: 100%;
+	accent-color: var(--semantic-color-background-fill-primary-information);
+}
+.wgSelect,
+.wgTextInput {
+	padding: 4px 8px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+.wgCheck {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+}
+.wgButton {
+	align-self: flex-start;
+	padding: 4px 12px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-label);
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+.wgButton:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+.wgButton:disabled {
+	cursor: default;
+	opacity: var(--semantic-number-opacity-disabled);
+}
+.wgButton:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+	.wgButton {
+		transition: none;
+	}
+}
+
+/* Story: slides in the reply and a full-screen deck */
+.story {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.slideFrame {
+	display: flex;
+	flex-direction: column;
+	min-block-size: 160px;
+	padding: 14px 16px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+.story[data-theme="ink"] .slideFrame {
+	background: var(--semantic-color-background-canvas);
+}
+.story[data-theme="signal"] .slideFrame {
+	border-block-start: 4px solid var(--semantic-color-background-fill-primary-information);
+}
+.story[data-theme="paper"] .slideFrame {
+	background: var(--semantic-color-background-surface);
+}
+.slideBody,
+.slideCover {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.slideCover {
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+}
+.slideTitle {
+	margin: 0;
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-primary);
+	text-wrap: balance;
+}
+.slideCover .slideTitle {
+	font: var(--semantic-typography-heading-app-3);
+}
+.slideBy {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+.slideText {
+	margin: 0;
+	font: var(--semantic-typography-prose-primary);
+	color: var(--semantic-color-text-primary);
+	text-wrap: pretty;
+}
+.slidePoints {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding-inline-start: 18px;
+}
+.slidePoints li {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.slidePointHead {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+.slidePointDetail {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.slideBlocks {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.storyBar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.storyDots {
+	display: inline-flex;
+	gap: 4px;
+}
+.storyDot {
+	inline-size: 7px;
+	block-size: 7px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-slider-track);
+	cursor: pointer;
+}
+.storyDot[data-on] {
+	background: var(--semantic-color-background-fill-primary-information);
+}
+.storyCount {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.storyBar .storyCount {
+	margin-inline-start: auto;
+}
+.storyPresent {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	display: flex;
+	flex-direction: column;
+	background: var(--semantic-color-background-canvas);
+}
+.storyPresent[data-theme="paper"] .slideFrame {
+	background: var(--semantic-color-background-surface);
+}
+.storyPresentStage {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	overflow: auto;
+}
+.storyPresentStage > * {
+	inline-size: min(860px, 94vw);
+	min-block-size: min(480px, 70vh);
+	padding: 28px 34px;
+	justify-content: center;
+}
+.storyPresentStage .slideTitle {
+	font: var(--semantic-typography-heading-app-2);
+}
+.storyPresentStage .slideText,
+.storyPresentStage .slidePointHead {
+	font: var(--semantic-typography-ui-lead);
+}
+.storyPresentBar {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	padding: 12px;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+	background: var(--semantic-color-background-surface);
+}
+
+/* Notes: book, newspaper and magazine looks */
+.notes {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.notesLooks {
+	display: flex;
+	gap: 4px;
+}
+.notesLook {
+	padding: 3px 10px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+.notesLook[data-on] {
+	border-color: var(--semantic-color-border-primary);
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-text-primary);
+}
+.notesPage {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding: 20px 22px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+.notesCover {
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+.notesHead {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.notesTitle {
+	margin: 0;
+	font: var(--semantic-typography-heading-app-3);
+	color: var(--semantic-color-text-primary);
+	text-wrap: balance;
+}
+.notesBy {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+.notesIntro {
+	margin: 2px 0 0;
+	font: var(--semantic-typography-prose-primary);
+	color: var(--semantic-color-text-secondary);
+	text-wrap: pretty;
+}
+.notesSection {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.notesSectionTitle {
+	margin: 0;
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-primary);
+}
+.notesProse {
+	margin: 0;
+	font: var(--semantic-typography-prose-primary);
+	color: var(--semantic-color-text-primary);
+	text-wrap: pretty;
+}
+.notesRule {
+	padding: 8px 12px;
+	border-inline-start: 3px solid var(--semantic-color-border-information);
+	background: var(--semantic-color-background-fill-secondary);
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+.notesFigure {
+	min-inline-size: 0;
+}
+/* newspaper: ruled columns, ruled sections, uppercase deck */
+.notes[data-look="newspaper"] .notesPage {
+	border-radius: 0;
+	padding: 16px 18px;
+}
+.notes[data-look="newspaper"] .notesTitle {
+	font: var(--semantic-typography-heading-app-2);
+	text-align: center;
+}
+.notes[data-look="newspaper"] .notesHead {
+	padding-block-end: 8px;
+	border-block-end: 2px solid var(--semantic-color-border-primary);
+	align-items: center;
+	text-align: center;
+}
+.notes[data-look="newspaper"] .notesSection {
+	padding-block-start: 8px;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.notes[data-look="newspaper"] .notesProse {
+	text-align: justify;
+	hyphens: auto;
+}
+.notes[data-look="newspaper"] .notesRule {
+	border-inline-start: 0;
+	background: transparent;
+	font-style: italic;
+	text-align: center;
+}
+/* magazine: display title with an accent rule, roomy sections */
+.notes[data-look="magazine"] .notesPage {
+	border: 0;
+	background: transparent;
+	padding: 0;
+	gap: 20px;
+}
+.notes[data-look="magazine"] .notesTitle {
+	font: var(--semantic-typography-heading-app-1);
+	letter-spacing: -0.01em;
+}
+.notes[data-look="magazine"] .notesHead {
+	padding-block-end: 14px;
+	border-block-end: 4px solid var(--semantic-color-background-fill-primary-information);
+}
+.notes[data-look="magazine"] .notesSectionTitle {
+	font: var(--semantic-typography-heading-app-2);
+}
+.notes[data-look="magazine"] .notesRule {
+	border-inline-start: 0;
+	padding: 10px 0;
+	background: transparent;
+	font: var(--semantic-typography-heading-app-4);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Motion: frames of numbers or bubbles */
+.motion {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.motionRows {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.motionRow {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.motionName {
+	inline-size: 84px;
+	flex: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+.motionTrack {
+	flex: 1;
+	block-size: 12px;
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+.motionFill {
+	display: block;
+	block-size: 100%;
+	background: var(--semantic-color-text-primary);
+	transition: inline-size 400ms ease;
+}
+.motionValue {
+	inline-size: 72px;
+	flex: none;
+	text-align: end;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.motionStackWrap {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.motionStack {
+	display: flex;
+	block-size: 20px;
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+}
+.motionLegend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+}
+.motionKey {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.motionSwatch {
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-text-primary);
+}
+.motionDonut {
+	inline-size: 140px;
+	block-size: 140px;
+	align-self: center;
+}
+.motionSvg {
+	inline-size: 100%;
+	block-size: auto;
+	max-block-size: 240px;
+}
+.motionAxes {
+	display: flex;
+	justify-content: space-between;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.motionBar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.motionRange {
+	flex: 1;
+	accent-color: var(--semantic-color-background-fill-primary-information);
+}
+.motionFrame {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* Drawing: cleaned SVG */
+.drawing {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	min-inline-size: 0;
+}
+.drawingFrame {
+	overflow: hidden;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+}
+.drawingArt {
+	block-size: 100%;
+	inline-size: 100%;
+}
+.drawingArt svg {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+}
+.drawingCaption {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Video: poster, then the site's player or the browser's */
+.video {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	min-inline-size: 0;
+}
+.videoFrameStyle {
+	overflow: hidden;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+.videoPoster {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 100%;
+	padding: 0;
+	border: 0;
+	background: var(--semantic-color-background-fill-secondary);
+	cursor: pointer;
+}
+.videoPosterArt {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	block-size: 100%;
+	object-fit: cover;
+}
+.videoPlayBadge {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 16px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	box-shadow: var(--semantic-shadow-low);
+}
+.videoPlayGlyph {
+	inline-size: 0;
+	block-size: 0;
+	border-block: 6px solid transparent;
+	border-inline-start: 10px solid var(--semantic-color-text-primary);
+}
+.videoPlayer {
+	display: block;
+	inline-size: 100%;
+	border: 0;
+}
+.videoCaption {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.videoFoot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.videoLink {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-link);
+	text-decoration: none;
+}
+.videoLink:hover {
+	text-decoration: underline;
+}
+.videoBy {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Include: a saved board placed by id (unresolved note) */
+.includeNote {
+	padding: 8px 12px;
+	border: 1px dashed var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Briefing: the Today page's top */
+.briefing {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-inline-size: 0;
+}
+.briefingRows {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.briefingRow {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	padding: 8px 12px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	min-inline-size: 0;
+}
+.briefingKind {
+	flex: none;
+	inline-size: 64px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+.briefingText {
+	display: flex;
+	flex: 1;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 10px;
+	min-inline-size: 0;
+}
+.briefingTitle {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+.briefingLine {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
+}
+.briefingSource {
+	flex: none;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	white-space: nowrap;
+}
+
+/* Multi-column grids (cards shelves, widget grids) take their count from data-cols, so the phone breakpoint can
+   stack them without !important. */
+.cardsGrid[data-cols="2"],
+.wgGrid[data-cols="2"] {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cardsGrid[data-cols="3"],
+.wgGrid[data-cols="3"] {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cardsGrid[data-cols="4"],
+.wgGrid[data-cols="4"] {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.cardsGrid[data-cols="5"],
+.wgGrid[data-cols="5"] {
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.cardsGrid[data-cols="6"],
+.wgGrid[data-cols="6"] {
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+/* Phone: a board read on a narrow screen (under 560px): one column, no sideways scroll except tables and tab strips,
+   smaller display type, peeks and the story deck fitted to the screen. */
+@media (max-width: 560px) {
+	.board {
+		gap: var(--semantic-dimension-space-gap-small);
+	}
+	.row,
+	.row[data-genui-row="2"],
+	.row[data-genui-row="3"],
+	.grid,
+	.columns,
+	.cardsGrid,
+	.cardsGrid[data-cols],
+	.wgRow,
+	.wgGrid,
+	.wgGrid[data-cols] {
+		grid-template-columns: minmax(0, 1fr);
+		grid-auto-flow: row;
+	}
+	.kpis {
+		grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+	}
+	/* Tables keep their columns and scroll sideways inside their own frame. */
+	.tableWrap {
+		overflow-x: auto;
+		max-inline-size: 100%;
+		-webkit-overflow-scrolling: touch;
+	}
+	.table {
+		min-inline-size: 100%;
+	}
+	/* A tab strip scrolls rather than stacking tall. */
+	.tabStrip {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.tabStrip::-webkit-scrollbar {
+		display: none;
+	}
+	.tab {
+		flex: none;
+	}
+	/* Peeks open in place, nearly the full width. */
+	.peek {
+		inline-size: min(92vw, 320px);
+	}
+	/* Story: the deck covers the screen with room for the slide and its bar. */
+	.storyPresentStage {
+		padding: 12px;
+		align-items: stretch;
+	}
+	.storyPresentStage > * {
+		inline-size: 100%;
+		min-block-size: 0;
+		padding: 18px 16px;
+	}
+	.storyPresentStage .slideTitle {
+		font: var(--semantic-typography-heading-app-3);
+	}
+	.storyPresentStage .slideText,
+	.storyPresentStage .slidePointHead {
+		font: var(--semantic-typography-prose-primary);
+	}
+	.storyPresentBar {
+		flex-wrap: wrap;
+		gap: 6px;
+		padding: 8px;
+	}
+	/* Articles and covers: tighter padding, smaller display titles. */
+	.notesPage,
+	.notes[data-look="newspaper"] .notesPage {
+		padding: 14px 14px;
+	}
+	.notes[data-look="magazine"] .notesTitle {
+		font: var(--semantic-typography-heading-app-2);
+	}
+	.slideFrame {
+		padding: 12px;
+	}
+	.notesCover,
+	.tilesCover,
+	.videoFrameStyle,
+	.drawingFrame {
+		border-radius: var(--semantic-dimension-radius-small);
+	}
+	/* Motion and charts keep their height sensible. */
+	.motionSvg {
+		max-block-size: 190px;
+	}
+	.motionDonut {
+		inline-size: 120px;
+		block-size: 120px;
+	}
+	/* Briefing rows: the kind above the line instead of beside it. */
+	.briefingRow {
+		flex-wrap: wrap;
+		row-gap: 2px;
+	}
+	.briefingKind {
+		inline-size: auto;
+	}
+	.briefingText {
+		flex-basis: 100%;
+		order: 3;
+	}
+	/* The video footer wraps. */
+	.videoFoot {
+		flex-wrap: wrap;
+	}
+	/* Buttons and actions get comfortable touch targets. */
+	.board button,
+	.board a {
+		min-block-size: 32px;
+	}
+}
+
+/* Looks polish over the blocks added in 0.6 parity: one focus ring, quiet hovers, a readable drawing on any surface,
+   and motion that stops for people who ask it to. Tokens only, same as the rest of the sheet. */
+
+/* Focus ring: every new control answers the keyboard the same way the old ones do. */
+.storyDot:focus-visible,
+.notesLook:focus-visible,
+.videoPoster:focus-visible,
+.videoLink:focus-visible,
+.motionBar button:focus-visible,
+.motionRange:focus-visible,
+.briefingRow a:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+
+/* Hovers stay quiet: a step in fill, never a jump. */
+.notesLook:hover {
+	background: var(--semantic-color-background-fill-secondary-hover);
+	color: var(--semantic-color-text-primary);
+}
+.notesLook[data-on]:hover {
+	background: var(--semantic-color-background-fill-primary);
+}
+.storyDot:hover {
+	background: var(--semantic-color-text-secondary);
+}
+.videoPoster:hover .videoPlayBadge {
+	background: var(--semantic-color-background-fill-primary);
+}
+.videoPoster:hover .videoPlayGlyph {
+	border-inline-start-color: var(--semantic-color-text-on-primary);
+}
+.videoPoster:hover .videoPlayBadge,
+.videoPlayBadge,
+.videoPlayGlyph,
+.notesLook,
+.storyDot {
+	transition:
+		background-color 160ms ease,
+		border-color 160ms ease;
+}
+
+/* Story: the dots keep their row centred, the bar stands still while the count changes. */
+.storyCount {
+	font-variant-numeric: tabular-nums;
+}
+.storyPresentStage .slideFrame {
+	box-shadow: var(--semantic-shadow-popup);
+}
+
+/* Notes: a rule reads as a pull-quote; the look buttons breathe with the article. */
+.notesRule {
+	border-radius: var(--semantic-dimension-radius-small);
+}
+.notes[data-look="magazine"] .notesRule {
+	padding-inline: 0;
+}
+.notesLooks + .notesPage {
+	margin-block-start: 2px;
+}
+
+/* Motion: the bars and the slider share one quiet accent; the frame label never wraps mid-number. */
+.motionRange {
+	min-inline-size: 80px;
+}
+.motionFrame {
+	font-variant-numeric: tabular-nums;
+}
+
+/* Drawing: vector art keeps its edges crisp and never overflows its frame. */
+.drawingArt svg {
+	shape-rendering: geometricPrecision;
+}
+
+/* Video: the badge stays readable over any poster with a soft halo, and the link aligns with the footer. */
+.videoPlayBadge {
+	border: 1px solid var(--semantic-color-border-secondary);
+}
+.videoBy {
+	min-inline-size: 0;
+}
+
+/* Briefing: the last row and card edges share one rhythm with the rest of the board. */
+.briefingRow {
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+/* Small screens: same hovers, tighter rings so touch targets don't wiggle. */
+@media (hover: none) {
+	.notesLook:hover {
+		background: transparent;
+	}
+	.notesLook[data-on]:hover {
+		background: var(--semantic-color-background-fill-primary);
+	}
+}
+
+/* Reduced motion: everything added in this pass stops too. */
+@media (prefers-reduced-motion: reduce) {
+	.notesLook,
+	.storyDot,
+	.videoPlayBadge,
+	.videoPlayGlyph,
+	.motionFill {
+		transition: none;
+	}
+}

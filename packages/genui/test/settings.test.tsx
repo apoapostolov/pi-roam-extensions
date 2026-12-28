@@ -76,15 +76,38 @@ it("draws the show switch, four group switches with counts, and every block with
 	]) {
 		assert.ok(text.includes(line), `the line ${JSON.stringify(line)} is drawn`);
 	}
-	assert.match(find("[data-genui-group-switch='basics']").closest("label")?.textContent ?? "", /All 12 on/);
-	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /All 8 on/);
-	assert.match(find("[data-genui-group-switch='explain']").closest("label")?.textContent ?? "", /All 6 on/);
-	assert.match(find("[data-genui-group-switch='interactive']").closest("label")?.textContent ?? "", /All 5 on/);
+	assert.match(find("[data-genui-group-switch='basics']").closest("label")?.textContent ?? "", /All 15 on/);
+	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /All 21 on/);
+	assert.match(find("[data-genui-group-switch='explain']").closest("label")?.textContent ?? "", /All 11 on/);
+	assert.match(find("[data-genui-group-switch='interactive']").closest("label")?.textContent ?? "", /All 6 on/);
 });
 
 it("shows a group's count and switch state from the switches off", async () => {
 	const page = await componentPage({ as: "editor" });
-	const { held } = fakeHeld(["chart", "kpis", "stat", "table", "list", "bar", "progress", "calculator", "show"]);
+	const { held } = fakeHeld([
+		"chart",
+		"kpis",
+		"stat",
+		"table",
+		"list",
+		"bar",
+		"progress",
+		"calculator",
+		"calendar",
+		"streak",
+		"heatmap",
+		"tiles",
+		"cards",
+		"tasks",
+		"upnext",
+		"weather",
+		"simulate",
+		"widget",
+		"show",
+		"notes",
+		"motion",
+		"briefing",
+	]);
 	page.render(<Settings held={held} readOnly={false} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-group-switch]") !== null));
 	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /None on/);
@@ -98,7 +121,7 @@ it("saves a block switch and a group switch through the kind's methods", async (
 	const { held, calls } = fakeHeld(["chart"]);
 	page.render(<Settings held={held} readOnly={false} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-block]") !== null));
-	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /7 of 8 on/);
+	assert.match(find("[data-genui-group-switch='data']").closest("label")?.textContent ?? "", /20 of 21 on/);
 	await page.user.click(find('[data-genui-switch="show"]'));
 	await waitFor(() => assert.equal(calls.length, 1));
 	assert.deepEqual(calls[0], { tool: ["show", false] });
@@ -143,6 +166,14 @@ it("stages the switches in the make form and reports the switches off ready", as
 	await waitFor(() => {
 		const last = states.at(-1) as { kind: string; input?: { disabled: string[] } };
 		assert.equal(last.kind, "ready");
-		assert.deepEqual(last.input?.disabled, ["chart", "checklist", "form", "actions", "suggestions", "button"]);
+		assert.deepEqual(last.input?.disabled, [
+			"chart",
+			"checklist",
+			"form",
+			"actions",
+			"suggestions",
+			"button",
+			"calendar_add",
+		]);
 	});
 });

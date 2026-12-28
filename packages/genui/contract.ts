@@ -99,14 +99,21 @@ export const GenuiFollowUp = obj({
 });
 export type GenuiFollowUp = Static<typeof GenuiFollowUp>;
 
+/** Where a block sits across its column, or how its words read. */
+export const GenuiAlign = oneOf("left", "center", "right");
+export type GenuiAlign = Static<typeof GenuiAlign>;
+
 /**
  * What a board holds: its card title ("" for one read off its blocks), its blocks (the canonical blocks `readBoard`
- * wrote) and the optional follow-up buttons under them.
+ * wrote), the optional follow-up buttons under them, and the board's default placement (`align`) and word reading
+ * (`text_align`), each block's own overriding them.
  */
 export const GenuiInput = obj({
 	title: str({ max: 120 }),
 	blocks: arr(unknown(), { min: 1, max: MAX_BLOCKS }),
 	follow_ups: arr(GenuiFollowUp, { max: FOLLOW_UPS_MAX }),
+	align: opt(GenuiAlign),
+	text_align: opt(GenuiAlign),
 });
 export type GenuiInput = Static<typeof GenuiInput>;
 

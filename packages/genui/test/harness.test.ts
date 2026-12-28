@@ -143,7 +143,7 @@ it("leaves out blocks switched off here, refuses a board that uses one, and drop
 		context,
 		{ principal },
 	);
-	assert.deepEqual(off, ["chart", "checklist", "form", "actions", "suggestions", "button"]);
+	assert.deepEqual(off, ["chart", "checklist", "form", "actions", "suggestions", "button", "calendar_add"]);
 
 	// The catalog read on demand lists only the kinds still on.
 	h.respond([
