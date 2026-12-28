@@ -1766,3 +1766,124 @@ input.commentField:focus-visible {
 .artifactTools .artifactTool:active:not([data-disabled])::before {
 	background: var(--icon-button-fill-active);
 }
+
+/* The vote card: option rows reordered live by votes, with counts, percent and a thin bar along the row's bottom. */
+.artifactsStatusLine {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.voteList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.voteRow {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-large);
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	cursor: pointer;
+	transition: var(--semantic-transition-feedback);
+}
+
+@media (pointer: coarse) {
+	.voteRow {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+.voteRow:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.voteRow:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.voteRow[data-selected] {
+	border-color: var(--semantic-color-border-primary);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.voteRow:disabled {
+	cursor: default;
+}
+
+.voteRank {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-small);
+	text-align: center;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.voteBody {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.voteLabel {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	overflow-wrap: anywhere;
+}
+
+.voteDesc,
+.voteVoters {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.voteCount {
+	display: flex;
+	flex: 0 0 auto;
+	flex-direction: column;
+	align-items: flex-end;
+	min-inline-size: 4.5rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.voteCountNumber {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.votePercent {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.voteBar {
+	position: absolute;
+	inset-block-end: 0;
+	inset-inline-start: 0;
+	block-size: var(--semantic-dimension-border-width-small);
+	background: var(--semantic-color-background-fill-primary-information);
+	opacity: 0.75;
+}

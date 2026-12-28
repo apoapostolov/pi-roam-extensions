@@ -8,7 +8,7 @@ import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ASK_NEXT_SWITCHES, AskNextToolsKind } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, VOTE_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { askNextTools } from "./tools.ts";
 
@@ -57,12 +57,26 @@ export const ARTIFACTS_GUIDANCE =
 	'`mode: "ranked"` and `max` they rank up to that many (rank 1 is primary). The call waits for the person and ' +
 	'returns the primary and backups (`{ status: "resolved", text }`).';
 
+/** The prompt section's words for `vote`, shown while that tool is callable. */
+export const VOTE_GUIDANCE =
+	`When a group (or one person) should vote on a question and the tally should be visible live, call ` +
+	`\`${VOTE_TOOL}\` (in a \`codemode\` script) with 2–12 \`choices\` and a \`title\`. Options reorder from most ` +
+	"selected to least selected as ballots arrive. Set `multiple: true` to allow several picks per ballot, `quorum` " +
+	"to close early after that many ballots, or `voters` to fix the electorate; `showVoters` reveals names " +
+	'(counts are anonymous by default). The call waits for the tally (`{ status: "resolved", text }`).';
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
-export function guidanceFor(hasAsk: boolean, hasSteps: boolean, hasArtifacts = false): string | undefined {
+export function guidanceFor(
+	hasAsk: boolean,
+	hasSteps: boolean,
+	hasArtifacts = false,
+	hasVote = false,
+): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
 		hasSteps ? NEXT_STEPS_GUIDANCE : "",
 		hasArtifacts ? ARTIFACTS_GUIDANCE : "",
+		hasVote ? VOTE_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -78,6 +92,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === ASK_TOOL),
 							agent.callable.some(({ name }) => name === NEXT_STEPS_TOOL),
 							agent.callable.some(({ name }) => name === ARTIFACTS_TOOL),
+							agent.callable.some(({ name }) => name === VOTE_TOOL),
 						),
 					),
 				],

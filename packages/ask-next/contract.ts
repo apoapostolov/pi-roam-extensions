@@ -5,6 +5,7 @@
 import {
 	arr,
 	bool,
+	custom,
 	type IdOf,
 	int,
 	method,
@@ -18,6 +19,7 @@ import {
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { decideVote, validateVoteAnswer } from "./vote.ts";
 
 /** The plugin's message catalog, for translations. */
 export { messages } from "./messages.ts";
@@ -26,8 +28,20 @@ export { messages } from "./messages.ts";
 export const ASK_NEXT_SWITCHES_V1 = ["ask", "next_steps"] as const;
 export const AskNextToolsKindV1 = askNextPlugin.thing("tools", toolSwitches(ASK_NEXT_SWITCHES_V1, "Ask & Next Steps"));
 
+/** The plugin's tool switches at version 4: the three tools before vote, secret, consent, target, redline, grill and prefer. */
+export const ASK_NEXT_SWITCHES_V4 = ["ask", "next_steps", "artifacts"] as const;
+
 /** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
-export const ASK_NEXT_SWITCHES = ["ask", "next_steps", "artifacts"] as const;
+export const ASK_NEXT_SWITCHES = [
+	...ASK_NEXT_SWITCHES_V4,
+	"vote",
+	"secret",
+	"consent",
+	"target",
+	"redline",
+	"grill",
+	"prefer",
+] as const;
 
 /** Version 2's five card settings (frozen: they are that version's schemas). */
 const V2_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
@@ -103,13 +117,27 @@ export const AskNextToolsKindV3 = AskNextToolsKindV2.evolve((e) =>
 		.changeTick("edit", { gives: ["read", "switchTool", "setSetting", "setProceed"] }),
 );
 
-const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+const { Tool: AskNextSwitchV4, Disabled: AskNextDisabledV4 } = switchSchemas(ASK_NEXT_SWITCHES_V4);
 
 /**
  * Version 4: a third switch, `artifacts`, for the artifact choice tool. A version 3 thing keeps its stored switches;
  * the new switch starts on.
  */
-export const AskNextToolsKind = AskNextToolsKindV3.evolve(
+export const AskNextToolsKindV4 = AskNextToolsKindV3.evolve(
+	(e) =>
+		e
+			.state("disabled", AskNextDisabledV4)
+			.method("switchTool", obj({ tool: AskNextSwitchV4, on: bool() }), AskNextDisabledV4),
+	{ input: obj({ disabled: AskNextDisabledV4 }) },
+);
+
+const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+
+/**
+ * Version 5: the switches of vote, secret, consent, target, redline, grill and prefer. Older things keep their stored
+ * switches; the new switches start on.
+ */
+export const AskNextToolsKind = AskNextToolsKindV4.evolve(
 	(e) =>
 		e
 			.state("disabled", AskNextDisabled)
@@ -284,4 +312,63 @@ export const ArtifactsRequest = askNextPlugin.request("artifacts", {
 	notice: false,
 	answeredBy: { atLeast: participant },
 	describe: ({ artifacts }) => `${artifacts.length} artifacts`,
+});
+
+// ── Vote: a question voted on with live ordering ──
+
+/** One choice offered in a vote: its label and an optional description. */
+export const VoteChoice = obj({
+	label: str({ min: 1, max: 200 }),
+	description: str({ max: 600 }),
+});
+export type VoteChoice = Static<typeof VoteChoice>;
+
+/** What a vote holds: its question, choices, single/multi ballots, optional fixed voters, quorum and anonymity. */
+export const VoteInput = obj({
+	title: str({ min: 1, max: 300 }),
+	body: str({ max: 4000 }),
+	choices: arr(VoteChoice, { min: 2, max: CHOICES_MAX }),
+	multiple: bool(),
+	voters: arr(str({ min: 1, max: 120 }), { max: 100 }),
+	quorum: int({ min: 0, max: 100 }),
+	showVoters: bool(),
+});
+export type VoteInput = Static<typeof VoteInput>;
+
+/** One ballot: the chosen choice labels (one, or several when the vote is multiple). */
+export const VoteAnswer = obj({
+	picks: arr(str({ min: 1, max: 200 }), { min: 1, max: CHOICES_MAX }),
+});
+export type VoteAnswer = Static<typeof VoteAnswer>;
+
+/** How a vote ended: the tally ordered most votes first, and the answer text for the agent. */
+export const VoteResult = obj({
+	text: str(),
+	order: arr(obj({ label: str(), votes: int({ min: 0 }) }), { max: CHOICES_MAX }),
+	ballots: int({ min: 0 }),
+});
+export type VoteResult = Static<typeof VoteResult>;
+
+/**
+ * The agents' vote (`apo.ask-next.vote`): a question answered by ballots, counts visible live (tally: always), resolving
+ * when the quorum is reached, every fixed voter responded, or the request's lifetime ends.
+ */
+export const VoteRequest = askNextPlugin.request("vote", {
+	version: 1,
+	input: VoteInput,
+	answer: VoteAnswer,
+	title: messages.message("voteLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 15 * 60 * 1000,
+	tally: "always",
+	resolve: (input) =>
+		custom(
+			(tally) => decideVote(input, tally.responses as Parameters<typeof decideVote>[1], tally.expired),
+			VoteResult,
+		),
+	validateAnswer: (input, answer) => validateVoteAnswer(input, answer),
+	describe: ({ title }) => title,
 });

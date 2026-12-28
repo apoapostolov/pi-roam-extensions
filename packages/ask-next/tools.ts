@@ -3,7 +3,19 @@
 // tool returns the outcome — `{ status: "resolved", text }` with the message the card sent (the person's answer), or
 // how the request ended when nobody answered. `ask({})` and `artifacts({})` answer the usage text instead of asking.
 
-import { arr, bool, int, invalid, obj, oneOf, opt, type RequestId, str, union } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	int,
+	invalid,
+	obj,
+	oneOf,
+	opt,
+	type PersonId,
+	type RequestId,
+	str,
+	union,
+} from "@earendil-works/pi-roam/v1";
 import {
 	RequestSettled,
 	type RequestSettledValue,
@@ -23,10 +35,12 @@ import {
 	CHOICES_MAX,
 	NextStepsRequest,
 	PROMPTS_MAX,
+	VoteRequest,
 } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, VOTE_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
+import { toVoteInput, VOTE_USAGE } from "./vote.ts";
 
 /** What `ask` returns: the outcome, or the usage text for `ask({})`. */
 const AskToolResult = union([
@@ -55,6 +69,7 @@ type Asked = { readonly request: RequestId };
 const ASK_ASKED = askNextPlugin.id("ask-asked");
 const STEPS_ASKED = askNextPlugin.id("steps-asked");
 const ARTIFACTS_ASKED = askNextPlugin.id("artifacts-asked");
+const VOTE_ASKED = askNextPlugin.id("vote-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -70,7 +85,7 @@ const ToolPrompt = obj({
 
 /** The plugin's tools, offered through its tools kind. */
 export function askNextTools() {
-	return [askTool(), nextStepsTool(), artifactsTool()];
+	return [askTool(), nextStepsTool(), artifactsTool(), voteTool()];
 }
 
 /** The outcome of a settled request as the tools answer it: the answer's text, or the status it ended with. */
@@ -217,6 +232,64 @@ function artifactsTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(ARTIFACTS_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function voteTool() {
+	return defineTool({
+		name: VOTE_TOOL,
+		description:
+			"Asks a group (or one person) to vote on a question in a card under the reply, with 2 to 12 choices. " +
+			"Counts are live and options reorder from most selected to least selected. With `multiple: true` a ballot " +
+			"picks several choices. Optional `voters` fixes the electorate to person ids; `quorum` closes as soon as " +
+			"that many ballots are cast; otherwise the vote closes after 15 minutes. `showVoters` shows voter names " +
+			"beside counts (anonymous counts by default). Call `vote({})` for usage. Waits for the person: returns " +
+			'`{ status: "resolved", text }` with the ordered tally, or the status it ended with.',
+		parameters: obj({
+			title: opt(str({ max: 300 })),
+			body: opt(str({ max: 4000 })),
+			choices: opt(
+				arr(obj({ label: str({ min: 1, max: 200 }), description: opt(str({ max: 600 })) }), {
+					min: 2,
+					max: CHOICES_MAX,
+				}),
+			),
+			multiple: opt(bool()),
+			voters: opt(arr(str({ min: 1, max: 120 }), { max: 100 })),
+			quorum: opt(int({ min: 0, max: 100 })),
+			showVoters: opt(bool()),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(VOTE_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			if (args.title === undefined && args.choices === undefined) return answered({ usage: VOTE_USAGE });
+			const parsed = toVoteInput({
+				title: args.title,
+				body: args.body,
+				choices: args.choices ?? [],
+				multiple: args.multiple,
+				voters: args.voters,
+				quorum: args.quorum,
+				showVoters: args.showVoters,
+			});
+			if (parsed.kind === "refused") throw invalid("args", `vote: ${parsed.problem}`);
+			const to = parsed.input.voters.length > 0 ? (parsed.input.voters as unknown as PersonId[]) : undefined;
+			const receipt = await raiseAsAgents(
+				VoteRequest,
+				{ input: parsed.input, why: "", ...(to === undefined ? {} : { to }) },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(VOTE_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});

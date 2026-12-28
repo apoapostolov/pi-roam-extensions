@@ -18,3 +18,6 @@ export const NEXT_STEPS_TOOL = agentTool(AskNextToolsKind.name, "next-steps");
 
 /** `artifacts`: asks a person to pick 2 to 6 artifacts (or rank several) at the end of a reply. */
 export const ARTIFACTS_TOOL = agentTool(AskNextToolsKind.name, "artifacts");
+
+/** `vote`: asks a group (or one person) to vote on a question with live ordering. */
+export const VOTE_TOOL = agentTool(AskNextToolsKind.name, "vote");

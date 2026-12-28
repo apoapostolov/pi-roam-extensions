@@ -16,6 +16,7 @@ import {
 	AskNextToolsKind,
 	AskRequest,
 	NextStepsRequest,
+	VoteRequest,
 } from "./contract.ts";
 import { askNextPlugin } from "./plugin.ts";
 
@@ -27,10 +28,10 @@ export function migrateSwitches(old: unknown): string[] {
 	return [...new Set(kept)];
 }
 
-/** The tools' switches, a value per thing: none off until written; version 2 adds the `artifacts` switch. */
+/** The tools' switches, a value per thing: none off until written; version 2 adds `artifacts`, version 3 the new tools. */
 const Switches = askNextPlugin.thingValue(AskNextToolsKind, "switches", {
 	...switchesValue(ASK_NEXT_SWITCHES),
-	version: 2,
+	version: 3,
 	migrate: migrateSwitches,
 });
 
@@ -138,6 +139,6 @@ function serveTools(host: FacetHost<PiRoamPrincipal>): void {
 }
 
 export default defineFacet((host, self) => {
-	serveRequestTypes(self, [AskRequest, NextStepsRequest, ArtifactsRequest]);
+	serveRequestTypes(self, [AskRequest, NextStepsRequest, ArtifactsRequest, VoteRequest]);
 	serveTools(host);
 });
