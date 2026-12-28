@@ -1,0 +1,116 @@
+# Routines
+
+Things your agent does on a schedule. Small scripts do the checking, so you only hear about it when there is something
+to hear. A port of the Howaboua **Routines** plugin to Apo's own extension, published as
+`@apoapostolov/pi-roam-routines`.
+
+## What it adds
+
+Ask in your own words:
+
+> Check Hacker News every hour and tell me when somebody mentions Pi Roam.
+
+The agent does the job once, saves the script that worked and sets the time. From then on **the script runs without the
+agent**, so a check that finds nothing costs nothing.
+
+| Ask for | What happens |
+| --- | --- |
+| "Tell me when Pi Roam is mentioned on Hacker News" | A script checks and posts what it finds. No model runs. |
+| "Every Friday at 4, sum up what I shipped" | The agent does it at that time and posts its answer. |
+| "When a new issue comes in, check if it's a duplicate" | A script looks for new issues. Only when there is one does the agent get to work. |
+
+- **Six agent tools** behind code mode (one switch each on a seeded `Routines` tools kind): `save`, `list`,
+  `pause`, `resume`, `run` and `remove`. `save` runs the script once first, so a broken script is never saved;
+  a routine whose schedule is already past, or one whose script is done on its first run, is refused.
+- **Content stays small.** The agent does scheduled work aside, in a fresh conversation each time, with the prompt,
+  what the script found and its last few reports. Only the answer lands in the chat. People see every post, while the
+  agent gets one short note about the posts it hasn't read and can look up the rest with `list`.
+- **Scripts do the deciding.** A script returns nothing (quiet), `{ post }` (Markdown shown in the chat as is),
+  `{ wake }` (starts the agent with the prompt plus this text), `{ memory }` (what the next run knows) or
+  `{ done: true }` (never runs again). Words alone are done by the agent, in the chat or aside; with both, the
+  script decides when the agent starts.
+- **Suggestions wait in the Inbox.** The agent can offer a routine of its own (with `suggest`); it starts only when
+  the person says yes, and a no counts for good.
+- **Schedules** in the routine's time zone (or the machine's): `every 30m`, `every 2h`, `every 1d`,
+  `daily 09:00`, `weekdays 09:00`, `mon,thu 17:30`, `in 10m` and `at 2027-01-05T09:00`; a script at most every
+  5 minutes, words alone at most every 15.
+- **The Routines row in the sidebar**, below Search, opens the routines page (`?modal=apo.routines.page`) drawn in
+  the coding app's content area beside the rail: every routine of this Pi by group (needs a fix, suggested, active,
+  paused, done), each naming its chat.
+- **The Routines pane** beside a conversation (`+ → Routines`): the same list for that chat or everywhere, with pause,
+  run now, delete, the prompt, the script, what it remembers and its recent runs.
+- **Retries and failure.** A failed run retries once after five minutes; a second failure in a row pauses the routine
+  and tells the agent why, so a broken routine never just goes quiet.
+- **Storage**: per-session routines with their recent runs and memory, a clock that runs the due ones on the session's
+  worker, and the runs removed when the session is removed. A routine's conversation is its own, owned by no one.
+
+## Install
+
+Install from npm:
+
+```sh
+pi-roam plugin install npm:@apoapostolov/pi-roam-routines
+```
+
+Or install from a checkout of this repository:
+
+```sh
+git clone https://github.com/apoapostolov/pi-roam-extensions.git
+pi-roam plugin install ./pi-roam-extensions/packages/routines
+```
+
+After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
+
+## Setup
+
+Install the extension (see [Install](#install)). It needs Code Mode (and works with or without PCC). To keep routines
+away from agents somewhere, turn off **Routines** under Agent tools there. Routines belong to their conversation:
+removing it removes them, and while it is archived they don't run.
+
+## What it runs, downloads and connects to
+
+Nothing of its own. It has no network access, downloads nothing and declares no gated runs. A routine's script runs
+through the session's own tool task, so it reaches whatever tools that session's agent has, with the same permissions,
+also while the person is away.
+
+## Limits
+
+- At most 50 routines per session and at most 3 unanswered suggestions at once. A suggestion can't be changed, run or
+  deleted until the person answers it in the Inbox.
+- A script runs at most every 5 minutes; a prompt without a script at most every 15. A run times out after 5 minutes
+  and a routine's memory holds at most 64 KB.
+- A routine keeps its last 10 runs, each text cut at 4,000 characters. A failed run's error is cut at 4,000.
+- If Roam was off at a due time, a routine runs once when it is back. An interval counts from when the routine was
+  saved.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+npm run test:page
+```
+
+`npm test` covers the schedules (`test/schedule.test.ts`), the script cell and its result (`test/script.test.ts`),
+the stored rows (`test/rows.test.ts`), the clock (`test/timer.test.ts`), the store and its admission
+(`test/store.test.ts`), the tools and the server end to end (`test/harness.test.ts`), and the copy the agent reads
+(`test/tool-copy.test.ts`). `npm run test:page` runs the pane, the post and the suggestion form in real Chromium
+(`test/ui.test.tsx`).
+
+### How a run works
+
+- `run/run-script.ts` runs a script without a model: it writes the tool call down and lets Durable's own `ToolTask`
+  run it, so permissions and hooks see it like any other call. Never call a tool's `execute` directly.
+- Test a changed run with PCC (`exec`) and without (`codemode`). Their languages and tool names differ, and a script
+  stays with the tool it was saved with.
+- `SWITCHES` is stored. Adding or removing one needs a new kind version, or Roam refuses the plugin's server side.
+- Memory is saved only after the whole run, so a failed one sees the same items again. Keep posts and work under the
+  run's `request` id.
+- A post carries the note for the agent and omits the one before while no answer came in between. Never edit entries
+  older than the agent's last message: that breaks its prompt cache.
+- Agent-facing text lives in `tool-copy.ts`. Check what the agent's voices tools print, not the source.
+
+Scheduling follows the approach of Mario Zechner's
+[pi-roam-automation](https://github.com/badlogic/pi-roam-automation).
