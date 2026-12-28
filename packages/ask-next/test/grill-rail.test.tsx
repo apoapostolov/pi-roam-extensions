@@ -188,7 +188,9 @@ it("moves with J/K and collapses an answered section in the map", async () => {
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='stage']") !== null));
 	// Answer the only visible Setup question, open the map and collapse that answered section.
 	await page.user.click(document.querySelector("[data-grill-choice='Yes']") ?? document.body);
+	await waitFor(() => assert.equal(tab("instances")?.getAttribute("data-state"), "unanswered"));
 	await page.user.click(document.querySelector("[data-grill-map-toggle]") ?? document.body);
+	await waitFor(() => assert.ok(document.querySelector("[data-grill-map]") !== null));
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-collapse='Setup']") !== null));
 	assert.ok(document.querySelector("[data-grill-map-row='stage']") !== null);
 	await page.user.click(document.querySelector("[data-grill-collapse='Setup']") ?? document.body);

@@ -658,7 +658,7 @@ export function GrillForm({
 						</span>
 						<span className={styles.grillBadges}>
 							{current.critical ? (
-								<Chip.Root density="compact" semantic="warning" variant="soft">
+								<Chip.Root density="compact" semantic="negative" variant="soft">
 									<Chip.Label>{t("grillFilterCritical")}</Chip.Label>
 								</Chip.Root>
 							) : null}

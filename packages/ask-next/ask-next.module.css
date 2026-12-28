@@ -2469,6 +2469,12 @@ input.commentField:focus-visible {
 	line-height: 1;
 }
 
+/* Let the padlock sit on the corner and bleed about a third outside the square. */
+.grillQdot[data-state="locked"] .grillQdotSub,
+.grillQdot[data-state="hidden"] .grillQdotSub {
+	inset-inline-end: -0.34em;
+}
+
 .grillProgress {
 	display: flex;
 	gap: 1px;
@@ -2506,9 +2512,23 @@ input.commentField:focus-visible {
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
+	max-inline-size: 100%;
+	overflow-x: hidden;
+	box-sizing: border-box;
 	padding: var(--semantic-dimension-space-padding-small);
 	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.grillMap > * {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	box-sizing: border-box;
+}
+
+.grillMap input {
+	min-inline-size: 0;
+	max-inline-size: 100%;
 }
 
 .grillMapFilters {
@@ -2521,8 +2541,12 @@ input.commentField:focus-visible {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	max-inline-size: 100%;
 	max-block-size: 18rem;
-	overflow: auto;
+	overflow-x: hidden;
+	overflow-y: auto;
+	box-sizing: border-box;
 }
 
 .grillMapRow {
@@ -2530,6 +2554,9 @@ input.commentField:focus-visible {
 	align-items: flex-start;
 	gap: var(--semantic-dimension-space-gap-small);
 	inline-size: 100%;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+	box-sizing: border-box;
 	margin: 0;
 	padding: var(--semantic-dimension-space-padding-x-small);
 	border: var(--semantic-dimension-border-width-small) solid transparent;
@@ -2568,6 +2595,7 @@ input.commentField:focus-visible {
 .grillMapTitle {
 	font: var(--semantic-typography-ui-tertiary);
 	color: var(--semantic-color-text-primary);
+	overflow-wrap: anywhere;
 }
 
 .grillMapMeta {
@@ -2578,7 +2606,7 @@ input.commentField:focus-visible {
 
 .grillBadge {
 	flex: none;
-	color: var(--semantic-color-text-warning);
+	color: var(--semantic-color-text-negative);
 	font: var(--semantic-typography-ui-tertiary);
 }
 
@@ -2735,9 +2763,16 @@ input.commentField:focus-visible {
 
 .grillMapGroupHead {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.grillMapGroupHead > span {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 }
 
 @media (max-width: 40rem), (pointer: coarse) {
