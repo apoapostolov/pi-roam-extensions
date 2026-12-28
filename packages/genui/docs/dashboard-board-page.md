@@ -13,7 +13,7 @@ The tool `apo__genui__tools__board_page` takes the same `{ blocks, title }` as `
 `toShowInput`, so the same refusals and switches apply) and returns `{ html, text }`: the page and a one-line note
 saying how many blocks it holds.
 
-## Kept dashboard (with W4.1, the board store)
+## Kept dashboard (the dashboard tool on the board store)
 
 A dashboard is a **board saved as a Pi thing**:
 - fields: `id`, `title`, `blocks` (canonical JSON), `version`, `live` (feeds refresh), `state` (what the person
