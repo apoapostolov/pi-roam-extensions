@@ -23,7 +23,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { decideConsent, validateConsentAnswer } from "./consent.ts";
-import { grillSummaryText, validateGrillAnswer } from "./grill.ts";
+import { buildGrillResult, validateGrillAnswer } from "./grill.ts";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { preferSummary, validatePreferAnswer } from "./prefer.ts";
@@ -756,51 +756,152 @@ export const GrillCondition = obj({
 });
 export type GrillCondition = Static<typeof GrillCondition>;
 
-/** One interview question: choices (empty for free text), optional recommendation and an earlier-question condition. */
+/** One prerequisite, all prerequisites, or any of them. References only earlier questions. */
+export const GrillShowIf = union([
+	GrillCondition,
+	obj({ all: arr(GrillCondition, { min: 1, max: 10 }) }),
+	obj({ any: arr(GrillCondition, { min: 1, max: 10 }) }),
+]);
+export type GrillShowIf = Static<typeof GrillShowIf>;
+
+export const GrillRecommendation = obj({
+	value: str({ min: 1, max: 300 }),
+	why: str({ max: 600 }),
+});
+export type GrillRecommendation = Static<typeof GrillRecommendation>;
+
+export const GrillQuestionKind = oneOf(
+	"choice",
+	"text",
+	"number",
+	"range",
+	"date",
+	"datetime",
+	"time",
+	"window",
+	"availability",
+	"evidence",
+);
+export type GrillQuestionKind = Static<typeof GrillQuestionKind>;
+
+/** One interview question: choices/free text/typed input, recommendation, condition, section/round and coverage. */
 export const GrillQuestion = obj({
 	id: str({ min: 1, max: 40 }),
 	title: str({ min: 1, max: 300 }),
 	body: str({ max: 2000 }),
 	choices: arr(GrillChoice, { max: 12 }),
-	showIf: opt(GrillCondition),
+	kind: opt(GrillQuestionKind),
+	min: opt(num()),
+	max: opt(num()),
+	step: opt(num()),
+	unit: opt(str({ max: 40 })),
+	from: opt(str({ max: 10 })),
+	to: opt(str({ max: 10 })),
+	days: opt(arr(str({ max: 20 }), { max: 7 })),
+	slots: opt(arr(str({ max: 40 }), { max: 12 })),
+	recommendation: opt(GrillRecommendation),
+	showIf: opt(GrillShowIf),
+	section: opt(str({ max: 120 })),
+	round: opt(int({ min: 1, max: 50 })),
+	coverage: opt(arr(str({ min: 1, max: 40 }), { max: 12 })),
+	critical: opt(bool()),
+	context: opt(str({ max: 1000 })),
+	probe: opt(oneOf("failure", "worst-case", "scale", "security")),
 });
 export type GrillQuestion = Static<typeof GrillQuestion>;
 
-/** What a grill interview holds: title, intro and 2–25 questions. */
+/** What a grill interview holds: title, intro, 2–100 questions and auto/manual frontier rounds. */
 export const GrillInput = obj({
 	title: str({ min: 1, max: 200 }),
 	intro: str({ max: 2000 }),
-	questions: arr(GrillQuestion, { min: 2, max: 25 }),
+	questions: arr(GrillQuestion, { min: 2, max: 100 }),
+	rounds: opt(oneOf("auto", "manual")),
 });
 export type GrillInput = Static<typeof GrillInput>;
 
-/** One answer in the wizard: a choice, free text, Not sure, or skipped (ask later). */
+/** One answer in the wizard: typed answers, Not sure, or Ask later; kept marks a hidden-branch answer kept. */
 export const GrillAnswerItem = obj({
 	id: str({ min: 1, max: 40 }),
-	kind: oneOf("choice", "text", "unsure", "skipped"),
-	values: arr(str({ max: 200 }), { max: 1 }),
+	kind: oneOf(
+		"choice",
+		"text",
+		"number",
+		"range",
+		"date",
+		"datetime",
+		"time",
+		"window",
+		"availability",
+		"evidence",
+		"unsure",
+		"skipped",
+	),
+	values: arr(str({ max: 2048 }), { max: 12 }),
 	text: str({ max: 4000 }),
+	kept: opt(bool()),
 });
 export type GrillAnswerItem = Static<typeof GrillAnswerItem>;
 
-/** What a grill interview answers: the answers to its visible questions. */
+/** What a grill interview answers: its visible answers, kept hidden answers and optional alignment confirmation. */
 export const GrillAnswer = obj({
-	answers: arr(GrillAnswerItem, { min: 1, max: 25 }),
+	answers: arr(GrillAnswerItem, { min: 1, max: 100 }),
+	aligned: opt(bool()),
 });
 export type GrillAnswer = Static<typeof GrillAnswer>;
 
-/** How a grill interview ended: its summary text for the agent. */
-export const GrillResult = obj({ text: str() });
+export const GrillDecisionResult = obj({
+	id: str(),
+	title: str(),
+	section: str(),
+	answer: str(),
+	status: str(),
+	recommended: str(),
+	overridden: bool(),
+});
+export type GrillDecisionResult = Static<typeof GrillDecisionResult>;
+
+export const GrillOpenItem = obj({
+	id: str(),
+	title: str(),
+	status: str(),
+	recommendation: str(),
+});
+export type GrillOpenItem = Static<typeof GrillOpenItem>;
+
+export const GrillCoverageResult = obj({
+	area: str(),
+	status: str(),
+	critical: bool(),
+});
+export type GrillCoverageResult = Static<typeof GrillCoverageResult>;
+
+export const GrillKeptItem = obj({ id: str(), title: str(), answer: str() });
+export type GrillKeptItem = Static<typeof GrillKeptItem>;
+
+/** How a grill interview ended: its summary text and structured synthesis for the agent. */
+export const GrillResult = obj({
+	text: str(),
+	decisions: arr(GrillDecisionResult, { max: 100 }),
+	openItems: arr(GrillOpenItem, { max: 100 }),
+	coverage: arr(GrillCoverageResult, { max: 40 }),
+	hiddenKept: arr(GrillKeptItem, { max: 100 }),
+	roundCount: int({ min: 0 }),
+	aligned: opt(bool()),
+});
 export type GrillResult = Static<typeof GrillResult>;
 
 /**
- * The agents' grill interview (`apo.ask-next.grill`): 2–25 questions asked one at a time with branching conditions,
- * Back/Next, Skip/Ask later, Not sure, Review and a summary returned to the agent.
+ * The agents' grill interview (`apo.ask-next.grill`): 2–100 questions asked one at a time with branching conditions,
+ * frontier rounds, typed answers, recommendations, coverage, Back/Next, Skip/Ask later, Not sure, Review and synthesis.
  */
 export const GrillRequest = askNextPlugin.request("grill", {
-	version: 1,
+	version: 2,
 	input: GrillInput,
 	answer: GrillAnswer,
+	migrate: {
+		input: (old) => old as GrillInput,
+		answer: (old) => old as GrillAnswer,
+	},
 	title: messages.message("grillLabel"),
 	raisedBy: "agents",
 	workerRaise: true,
@@ -817,12 +918,11 @@ export const GrillRequest = askNextPlugin.request("grill", {
 			} catch {
 				return undefined;
 			}
-			return { text: grillSummaryText(input, answer) };
+			return buildGrillResult(input, answer);
 		}, GrillResult),
 	validateAnswer: (input, answer) => validateGrillAnswer(input, answer),
 	describe: ({ title }) => title,
 });
-
 // ── Prefer: pairwise image/taste preference ─────────────────────────────────────────────────────────────────────
 
 export const PreferItem = obj({

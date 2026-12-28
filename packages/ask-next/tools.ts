@@ -38,6 +38,7 @@ import {
 	type ConsentInput,
 	ConsentRequest,
 	GrillRequest,
+	GrillShowIf,
 	NextStepsRequest,
 	PROMPTS_MAX,
 	PreferRequest,
@@ -522,15 +523,19 @@ function grillTool() {
 	return defineTool({
 		name: GRILL_TOOL,
 		description:
-			"Asks a person an adaptive interview in a one-question-at-a-time wizard with a Review step. Provide `title`, " +
-			"optional `intro` and 2–25 `questions` `{ id, title, body?, choices?, showIf? }`. A question with no " +
-			"choices is free text; choices may mark one `recommended: true` (a pill, never auto-selected). `showIf` " +
-			"`{ id, equals }` references only an earlier question. The wizard offers Back, Skip/Ask later, Not sure and " +
-			'Review. Call `grill({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with ' +
-			"the question/answer summary, or the status it ended with.",
+			"Asks a person an adaptive plan interview in a one-question-at-a-time wizard with a question rail, progress, " +
+			"typed answers, frontier rounds and Review. Provide `title`, optional `intro`, `rounds` (auto or manual) and " +
+			"2–100 `questions` `{ id, title, body?, choices?, kind?, min?, max?, step?, unit?, from?, to?, days?, slots?, " +
+			"recommendation?: { value, why }, showIf?, section?, round?, coverage?, critical?, context?, probe? }`. A " +
+			"question with no choices and no kind is free text; kind adds number/range/date/datetime/time/window/availability/" +
+			"evidence; `showIf` (one `{ id, equals }` or `{ all }`/`{ any }`) references only earlier questions. The card " +
+			"has a clickable all-question rail, Back/Next, Ask later, Not sure, Map/search, kept hidden-branch answers, " +
+			"coverage, alignment and synthesis Review. Call `grill({})` for usage. Waits for the person: returns " +
+			'`{ status: "resolved", text }` with the summary and structured decisions/open items, or the status it ended with.',
 		parameters: obj({
 			title: opt(str({ min: 1, max: 200 })),
 			intro: opt(str({ max: 2000 })),
+			rounds: opt(oneOf("auto", "manual")),
 			questions: opt(
 				arr(
 					obj({
@@ -547,9 +552,38 @@ function grillTool() {
 								{ max: 12 },
 							),
 						),
-						showIf: opt(obj({ id: str({ min: 1, max: 40 }), equals: str({ min: 1, max: 200 }) })),
+						kind: opt(
+							oneOf(
+								"choice",
+								"text",
+								"number",
+								"range",
+								"date",
+								"datetime",
+								"time",
+								"window",
+								"availability",
+								"evidence",
+							),
+						),
+						min: opt(num()),
+						max: opt(num()),
+						step: opt(num()),
+						unit: opt(str({ max: 40 })),
+						from: opt(str({ max: 10 })),
+						to: opt(str({ max: 10 })),
+						days: opt(arr(str({ max: 20 }), { max: 7 })),
+						slots: opt(arr(str({ max: 40 }), { max: 12 })),
+						recommendation: opt(obj({ value: str({ min: 1, max: 300 }), why: opt(str({ max: 600 })) })),
+						showIf: opt(GrillShowIf),
+						section: opt(str({ max: 120 })),
+						round: opt(int({ min: 1, max: 50 })),
+						coverage: opt(arr(str({ min: 1, max: 40 }), { max: 12 })),
+						critical: opt(bool()),
+						context: opt(str({ max: 1000 })),
+						probe: opt(oneOf("failure", "worst-case", "scale", "security")),
 					}),
-					{ max: 25 },
+					{ max: 100 },
 				),
 			),
 		}),

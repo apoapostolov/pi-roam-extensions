@@ -108,10 +108,12 @@ export const REDLINE_GUIDANCE =
 
 /** The prompt section's words for `grill`, shown while that tool is callable. */
 export const GRILL_GUIDANCE =
-	`When you need to understand a subject through a branching interview, call \`${GRILL_TOOL}\` (in a ` +
-	"`codemode` script) with 2–25 questions one at a time; use `choices` or free text, mark a recommended choice " +
-	"without auto-selecting it, and use `showIf: { id, equals }` only on earlier questions. The wizard offers Back, " +
-	"Skip/Ask later, Not sure and Review; the call returns the question/answer summary.";
+	`When you need to understand a subject through a branching plan interview, call \`${GRILL_TOOL}\` (in a ` +
+	"`codemode` script) with 2–100 questions; use `choices`, free text or typed `kind`, `recommendation: { value, why }` " +
+	"with every decision question, and `showIf` (one condition or `{ all }`/`{ any }`) only on earlier questions. " +
+	'Use `section`, `round` / `rounds: "auto"`, `coverage` (Goal, Scope, Constraints, Technical, Edge cases, Rollback, ' +
+	"Security), `critical`, `context` for facts you checked, and `probe` for adversarial checks. Resolve facts yourself " +
+	"instead of asking the person; make every question revisitable and never act before Review confirmation.";
 
 /** The prompt section's words for `prefer`, shown while that tool is callable. */
 export const PREFER_GUIDANCE =

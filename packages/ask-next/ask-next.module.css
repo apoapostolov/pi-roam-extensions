@@ -2336,3 +2336,391 @@ input.commentField:focus-visible {
 .targetSection .option {
 	column-gap: var(--semantic-dimension-space-gap-medium);
 }
+
+/* Grill 2.0: question rail, segmented progress, map, recommendation callout, kept/coverage/alignment review. */
+.grillRailWrap {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.grillRailTop {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.grillRailTop > span[data-grill-round] {
+	margin-inline-start: auto;
+}
+
+.grillRail {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	overflow-x: auto;
+	padding-block-end: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.grillRailGroup {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	padding-inline-end: var(--semantic-dimension-space-gap-small);
+	border-inline-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.grillRailGroup:last-child {
+	border-inline-end: 0;
+	padding-inline-end: 0;
+}
+
+.grillRailLabel {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	white-space: nowrap;
+}
+
+.grillRailCells {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.grillQdot {
+	position: relative;
+	min-inline-size: var(--semantic-dimension-size-medium);
+	min-block-size: var(--semantic-dimension-size-large);
+	margin: 0;
+	padding: 0 var(--semantic-dimension-space-padding-xx-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+.grillQdot:hover:not(:disabled) {
+	border-color: var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.grillQdot:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.grillQdot[data-state="current"],
+.grillQdot[data-state="current-answered"],
+.grillQdot[data-state="current-unsure"],
+.grillQdot[data-state="current-skipped"],
+.grillQdot[data-state="current-missing"] {
+	border-color: var(--semantic-color-border-primary);
+	color: var(--semantic-color-text-primary);
+	box-shadow: 0 0 0 2px var(--semantic-color-focus-halo);
+}
+
+.grillQdot[data-state="answered"],
+.grillQdot[data-state="current-answered"] {
+	border-color: var(--semantic-color-border-positive);
+	color: var(--semantic-color-text-positive);
+	background: var(--semantic-color-background-fill-secondary-positive);
+}
+
+.grillQdot[data-state="missing"],
+.grillQdot[data-state="current-missing"] {
+	border-color: var(--semantic-color-border-warning);
+	color: var(--semantic-color-text-warning);
+	background: var(--semantic-color-background-fill-secondary-warning);
+}
+
+.grillQdot[data-state="skipped"],
+.grillQdot[data-state="unsure"],
+.grillQdot[data-state="current-skipped"],
+.grillQdot[data-state="current-unsure"] {
+	border-style: dashed;
+	border-color: var(--semantic-color-border-warning);
+	color: var(--semantic-color-text-warning);
+}
+
+.grillQdot[data-state="locked"],
+.grillQdot[data-state="hidden"],
+.grillQdot[data-state="kept"] {
+	border-style: dashed;
+	color: var(--semantic-color-text-secondary);
+	opacity: 0.55;
+	cursor: default;
+}
+
+.grillQdotSub {
+	position: absolute;
+	inset-block-end: 0;
+	inset-inline-end: 2px;
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: 1;
+}
+
+.grillProgress {
+	display: flex;
+	gap: 1px;
+	min-block-size: var(--semantic-dimension-border-width-small);
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+}
+
+.grillSeg {
+	flex: 1;
+	min-inline-size: 1px;
+	border-radius: var(--semantic-dimension-radius-full);
+}
+
+.grillSegDone {
+	background: var(--semantic-color-icon-positive);
+}
+
+.grillSegMissing {
+	background: var(--semantic-color-icon-warning);
+}
+
+.grillSegOpen {
+	background: var(--semantic-color-icon-warning);
+	opacity: 0.55;
+}
+
+.grillSegHollow {
+	background: var(--semantic-color-border-secondary);
+	opacity: 0.35;
+}
+
+.grillMap {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.grillMapFilters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.grillMapList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-block-size: 18rem;
+	overflow: auto;
+}
+
+.grillMapRow {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid transparent;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.grillMapRow:hover:not(:disabled) {
+	border-color: var(--semantic-color-border-secondary);
+}
+
+.grillMapRow:disabled {
+	cursor: default;
+	opacity: 0.6;
+}
+
+.grillMapNumber {
+	flex: none;
+	min-inline-size: var(--semantic-dimension-size-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.grillMapBody {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+}
+
+.grillMapTitle {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-primary);
+}
+
+.grillMapMeta {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	overflow-wrap: anywhere;
+}
+
+.grillBadge {
+	flex: none;
+	color: var(--semantic-color-text-warning);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.grillMissing {
+	margin: 0;
+	color: var(--semantic-color-text-warning);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.grillKept {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.cleanList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.cleanList li {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.grillCoverage,
+.grillAlignment {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.grillCoverageChips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.grillCoverageChip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.grillCoverageChip[data-status="done"] {
+	border-color: var(--semantic-color-border-positive);
+	color: var(--semantic-color-text-positive);
+}
+
+.grillCoverageChip[data-status="open"],
+.grillCoverageChip[data-critical] {
+	border-color: var(--semantic-color-border-warning);
+	color: var(--semantic-color-text-warning);
+}
+
+.grillStepTop {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.grillKicker {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.grillBadges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.grillContext {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.grillContext summary {
+	cursor: pointer;
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.rec {
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-information);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary-information);
+}
+
+.recHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.recLine {
+	flex: 1;
+	min-inline-size: 0;
+	color: var(--semantic-color-text-information);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.recValue {
+	color: var(--semantic-color-text-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.recUse {
+	flex: 0 0 11rem;
+	text-align: center;
+	white-space: nowrap;
+}
+
+.recWhy {
+	margin: var(--semantic-dimension-space-gap-x-small) 0 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: normal;
+}
+
+@media (max-width: 32rem) {
+	.recHead {
+		flex-wrap: wrap;
+	}
+
+	.recUse {
+		flex: 0 0 auto;
+	}
+}
