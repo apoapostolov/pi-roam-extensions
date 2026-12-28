@@ -8,7 +8,7 @@ import { type KeyboardEvent, useState } from "react";
 import styles from "./ask-next.module.css";
 import type { PrioritizeAnswer, PrioritizeInput, PrioritizeItem } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { prioritizeSummaryText } from "./prioritize.ts";
+import { prioritizeSummaryText, smartAllocation } from "./prioritize.ts";
 import { SettledAnswer } from "./ui.tsx";
 
 type Props = RequestFormProps<PrioritizeInput, PrioritizeAnswer>;
@@ -148,7 +148,23 @@ export function PrioritizeForm({ input, draft, setDraft, status, canAnswer, pend
 		return sum <= 0 ? 0 : Math.round((value / sum) * 1000) / 10;
 	};
 	const setValue = (id: string, raw: string) => {
-		const nextValues = { ...values, [id]: raw };
+		let nextValues: Record<string, string>;
+		if (input.mode === "points" || input.mode === "budget") {
+			const requested = num(raw);
+			if (requested === undefined) {
+				nextValues = { ...values, [id]: raw };
+			} else {
+				const currentNumbers: Record<string, number> = {};
+				for (const item of input.items) {
+					currentNumbers[item.id] = num(values[item.id] ?? "") ?? boundsOf(input, item).min;
+				}
+				const allocated = smartAllocation(input, currentNumbers, id, requested);
+				nextValues = { ...values };
+				for (const item of input.items) nextValues[item.id] = fmt(allocated[item.id] ?? 0);
+			}
+		} else {
+			nextValues = { ...values, [id]: raw };
+		}
 		setValues(nextValues);
 		if (input.mode !== "pairwise" && input.mode !== "rank") {
 			setDraft({

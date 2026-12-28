@@ -11,6 +11,7 @@ import {
 	buildPrioritizeResult,
 	PRIORITIZE_USAGE,
 	prioritizeSummaryText,
+	smartAllocation,
 	toPrioritizeInput,
 	validatePrioritizeAnswer,
 } from "../prioritize.ts";
@@ -150,6 +151,68 @@ it("parses modes, validates answers and builds order, scores and shares", () => 
 	assert.match(pairwiseResult.text, /3\. Beta vs Gamma: Tie/);
 	assert.match(pairwiseResult.text, /Wins: Alpha 2, Beta 0.5, Gamma 0.5/);
 	assert.match(PRIORITIZE_USAGE, /"rank"/);
+});
+
+it("caps allocations and moves other items back proportionally when the limit is hit", () => {
+	const parsed = toPrioritizeInput({
+		mode: "points",
+		total: 100,
+		items: [
+			{ id: "a", label: "A" },
+			{ id: "b", label: "B" },
+			{ id: "c", label: "C" },
+			{ id: "d", label: "D" },
+		],
+	});
+	assert.equal(parsed.kind, "ok");
+	if (parsed.kind !== "ok") return;
+	const input = parsed.input;
+	// Total not yet reached: moving one value leaves the others alone.
+	assert.deepEqual(smartAllocation(input, { a: 40, b: 0, c: 0, d: 0 }, "a", 50), {
+		a: 50,
+		b: 0,
+		c: 0,
+		d: 0,
+	});
+	// Full total: pushing A from 40 to 80 trims B/C/D in proportion to their headroom.
+	const capped = smartAllocation(input, { a: 40, b: 30, c: 20, d: 10 }, "a", 80);
+	assert.equal(
+		Object.values(capped).reduce((sum, value) => sum + value, 0),
+		100,
+	);
+	assert.equal(capped.a, 80);
+	assert.equal(capped.b, 10);
+	assert.equal(capped.c, 6.67);
+	assert.equal(capped.d, 3.33);
+	// Pushing A to its maximum moves every other item to its minimum.
+	assert.deepEqual(smartAllocation(input, { a: 40, b: 30, c: 20, d: 10 }, "a", 150), {
+		a: 100,
+		b: 0,
+		c: 0,
+		d: 0,
+	});
+	// Budget minimums are respected; the changed item itself caps when others reach their minimums.
+	const budget = toPrioritizeInput({
+		mode: "budget",
+		total: 20,
+		items: [
+			{ id: "a", label: "A", min: 1, max: 10 },
+			{ id: "b", label: "B", min: 1, max: 10 },
+			{ id: "c", label: "C", min: 1, max: 10 },
+		],
+	});
+	assert.equal(budget.kind, "ok");
+	if (budget.kind !== "ok") return;
+	assert.deepEqual(smartAllocation(budget.input, { a: 8, b: 6, c: 6 }, "a", 12), {
+		a: 10,
+		b: 5,
+		c: 5,
+	});
+	assert.deepEqual(smartAllocation(budget.input, { a: 5, b: 6, c: 6 }, "a", 99), {
+		a: 10,
+		b: 5,
+		c: 5,
+	});
 });
 
 it("runs the prioritize tool in a real session and returns the allocation", async () => {

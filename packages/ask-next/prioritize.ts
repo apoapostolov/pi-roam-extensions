@@ -189,6 +189,94 @@ export function toPrioritizeInput(args: unknown): PrioritizeParse {
 	};
 }
 
+function clampNumber(value: number, min: number, max: number): number {
+	return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Smart allocation for points and budget: changing one item never lets the total exceed the cap. When a value is
+ * pushed too far, other items above their minimum move back proportionally so the total stays exactly at the cap;
+ * per-item minimums and maximums are always respected.
+ */
+export function smartAllocation(
+	input: PrioritizeInput,
+	values: Readonly<Record<string, number>>,
+	changedId: string,
+	requested: number,
+): Record<string, number> {
+	const toCents = (value: number) => Math.round(value * 100);
+	const out: Record<string, number> = {};
+	if (input.mode !== "points" && input.mode !== "budget") {
+		for (const item of input.items) out[item.id] = Math.round((values[item.id] ?? 0) * 100) / 100;
+		if (input.items.some((item) => item.id === changedId)) {
+			out[changedId] = Math.round(requested * 100) / 100;
+		}
+		return out;
+	}
+	const totalCents = toCents(input.total);
+	const boundsOf = (item: PrioritizeItem) => ({
+		min: toCents(item.min ?? 0),
+		max: toCents(item.max ?? input.total),
+	});
+	const cents: Record<string, number> = {};
+	for (const item of input.items) {
+		const bounds = boundsOf(item);
+		cents[item.id] = Math.round(
+			clampNumber(values[item.id] ?? bounds.min / 100, bounds.min / 100, bounds.max / 100) * 100,
+		);
+	}
+	const changed = input.items.find((item) => item.id === changedId);
+	if (changed === undefined) {
+		for (const item of input.items) out[item.id] = (cents[item.id] ?? 0) / 100;
+		return out;
+	}
+	const changedBounds = boundsOf(changed);
+	cents[changed.id] = Math.round(clampNumber(requested, changedBounds.min / 100, changedBounds.max / 100) * 100);
+	let sum = 0;
+	for (const item of input.items) sum += cents[item.id] ?? 0;
+	let excess = sum - totalCents;
+	if (excess > 0) {
+		// First trim the other items above their minimums, in proportion to their headroom.
+		const others = input.items
+			.filter((item) => item.id !== changed.id)
+			.map((item) => {
+				const bounds = boundsOf(item);
+				const value = cents[item.id] ?? bounds.min;
+				return { id: item.id, min: bounds.min, cap: Math.max(0, value - bounds.min) };
+			})
+			.filter((entry) => entry.cap > 0);
+		const capTotal = others.reduce((acc, entry) => acc + entry.cap, 0);
+		if (capTotal > 0) {
+			const reduce = Math.min(excess, capTotal);
+			const shares = others.map((entry) => {
+				const raw = (entry.cap * reduce) / capTotal;
+				const floor = Math.floor(raw);
+				return { ...entry, cut: Math.min(entry.cap, floor), frac: raw - floor };
+			});
+			let left = reduce - shares.reduce((acc, entry) => acc + entry.cut, 0);
+			shares.sort((a, b) => b.frac - a.frac);
+			for (const entry of shares) {
+				if (left <= 0) break;
+				if (entry.cut < entry.cap) {
+					entry.cut += 1;
+					left -= 1;
+				}
+			}
+			for (const entry of shares) {
+				cents[entry.id] = (cents[entry.id] ?? entry.min) - entry.cut;
+			}
+			excess -= reduce;
+		}
+		// If the others were already at their minimums, the changed item gives back the rest.
+		if (excess > 0) {
+			const canReduce = Math.max(0, (cents[changed.id] ?? changedBounds.min) - changedBounds.min);
+			cents[changed.id] = (cents[changed.id] ?? changedBounds.min) - Math.min(excess, canReduce);
+		}
+	}
+	for (const item of input.items) out[item.id] = (cents[item.id] ?? 0) / 100;
+	return out;
+}
+
 /** Checks a prioritize answer against the input mode and bounds. */
 export function validatePrioritizeAnswer(input: PrioritizeInput, answer: PrioritizeAnswer): void {
 	if (answer.notes.length > 2000) throw new Error("prioritize: notes are too long");

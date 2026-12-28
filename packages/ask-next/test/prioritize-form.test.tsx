@@ -140,11 +140,25 @@ it("allocates points with a live remaining counter and shares", async () => {
 	);
 	assert.equal(document.querySelector("[data-prioritize-share='a']")?.textContent, "60%");
 	assert.equal(document.querySelector("[data-prioritize-share='b']")?.textContent, "40%");
+	// Pushing A to 80 moves B back automatically so the total stays capped at 100.
+	await page.user.clear(first);
+	await page.user.type(first, "80");
+	await waitFor(() =>
+		assert.equal(document.querySelector<HTMLInputElement>("[data-prioritize-value='b']")?.value, "20"),
+	);
+	assert.equal(first.value, "80");
+	assert.match(document.querySelector("[data-prioritize-status]")?.textContent ?? "", /Remaining: 0 of 100/);
+	// Pushing B to 60 moves A back to 40.
+	await page.user.clear(second);
+	await page.user.type(second, "60");
+	await waitFor(() =>
+		assert.equal(document.querySelector<HTMLInputElement>("[data-prioritize-value='a']")?.value, "40"),
+	);
 	await page.user.click(document.querySelector("[data-prioritize-submit]") ?? document.body);
 	await waitFor(() => assert.equal(sent.length, 1));
 	assert.deepEqual(sent[0]!.scores, [
-		{ id: "a", value: 60 },
-		{ id: "b", value: 40 },
+		{ id: "a", value: 40 },
+		{ id: "b", value: 60 },
 		{ id: "c", value: 0 },
 	]);
 });
