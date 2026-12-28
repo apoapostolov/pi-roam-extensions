@@ -71,6 +71,19 @@ it("checks that the compacted messages are covered by the cached prefix, moving 
 	assert.ok(!coversCompaction(cached, [user("other", 1)]));
 });
 
+it("covers a post-compaction prefix whose baseline system message moved to the front", () => {
+	const system = { role: "system", content: "sys", timestamp: 0 } as Message;
+	const summary = user("## Summary", 1);
+	const kept = assistant("kept");
+	const next = user("next", 2);
+	// The request has the baseline system prompt first; the compaction source has it after the kept history.
+	const cached: Message[] = [system, summary, kept, next];
+	const compacted: Message[] = [summary, kept, system, next];
+	assert.ok(coversCompaction(cached, compacted));
+	assert.ok(coversCompaction(cached, [summary, kept]));
+	assert.ok(!coversCompaction(cached, [summary, assistant("different"), system]));
+});
+
 it("accepts only a clean text answer as a summary", () => {
 	assert.equal(summaryFromMessage(assistant("## Goal\nShip")), "## Goal\nShip");
 	assert.equal(summaryFromMessage(assistant("partial", "length")), undefined);

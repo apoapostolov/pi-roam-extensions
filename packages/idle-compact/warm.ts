@@ -92,7 +92,20 @@ export function leadWithSystem(messages: readonly Message[]): readonly Message[]
 /** Whether the compacted messages are covered by the request prefix that wrote the provider's cache. */
 export function coversCompaction(cached: readonly Message[], compacted: readonly Message[]): boolean {
 	if (compacted.length === 0) return false;
-	return isMessagePrefix(leadWithSystem(cached), leadWithSystem(compacted));
+	const prefix = leadWithSystem(cached);
+	const source = leadWithSystem(compacted);
+	if (isMessagePrefix(prefix, source)) return true;
+	// Durable moves a compaction's baseline system message to the front of the next request, while beforeCompact's
+	// `messages` come from the raw contributions and keep it at its transcript position (after the kept history).
+	// Compare with that baseline removed from both sides, or absent from the compacted prefix when the cut is before it.
+	const baseline = prefix[0];
+	if (baseline?.role !== "system") return false;
+	const withoutBaseline = prefix.slice(1);
+	if (isMessagePrefix(withoutBaseline, source)) return true;
+	const index = source.findIndex((message) => isDeepStrictEqual(message, baseline));
+	if (index < 0) return false;
+	const sourceWithoutBaseline = [...source.slice(0, index), ...source.slice(index + 1)];
+	return isMessagePrefix(withoutBaseline, sourceWithoutBaseline);
 }
 
 /** The summary text of a clean assistant answer, or undefined when the response is not a usable summary. */

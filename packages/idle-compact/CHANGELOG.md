@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2]
+
+- Fixes automatic idle compaction in conversations that already have a compaction summary in their history. Durable
+  moves the post-compaction baseline system prompt to the front of the next request, while `beforeCompact`'s messages
+  keep it at its transcript position; the warm-summary coverage check now accounts for that move instead of declining
+  the compaction as having nothing to compact.
+
 ## [1.0.1]
 
 - Fixes automatic idle compaction timing: a conversation whose context reaches the configured auto-compact percentage

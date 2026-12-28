@@ -242,7 +242,9 @@ export class IdleCompactController implements IdleTimerController {
 				const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
 				const view = conversation === undefined ? undefined : await conversation.context(BACKGROUND_CONTEXT);
 				// Over the auto-compact threshold: check now instead of waiting for the prompt cache to near expiry.
-				if (view !== undefined && contextSizeOfView(view) >= gate) deadline = Math.max(capture.responseAt, endedAt);
+				if (view !== undefined && contextSizeOfView(view) >= gate) {
+					deadline = Math.max(capture.responseAt, endedAt);
+				}
 			}
 			const current = await harness.snapshot(IdleCompactDoc, id, BACKGROUND_CONTEXT).catch(() => undefined);
 			const epoch = (current?.epoch ?? 0) + 1;
