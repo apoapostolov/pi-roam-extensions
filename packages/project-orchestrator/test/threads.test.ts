@@ -1,0 +1,221 @@
+// The threads list: which group a thread is in, the line it shows, search.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { EpochMs } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
+import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
+import type { Place } from "../contract.ts";
+import { notHere, placeLine } from "../src/agents/places.ts";
+import { projectPrompt, waitsForThread } from "../src/agents/prompt.ts";
+import { pullNow } from "../src/pull-requests/pulls.ts";
+import { pullsIn } from "../src/pull-requests/pulls-in.ts";
+import { pullGroups, threadGroups, worktreeOf } from "../src/shared/threads.ts";
+
+const row = (key: string, name: string, run: SubagentRow["run"], at: number): SubagentRow => ({
+	conversation: key as ConversationKey,
+	name,
+	run,
+	lastActivityAt: at as EpochMs,
+	model: null,
+	location: null,
+	forked: false,
+});
+
+const source = {
+	open: [
+		row("2", "Render threads", { kind: "busy" }, 10),
+		row("3", "Export comments", { kind: "idle" }, 20),
+		row("4", "Test terminals", { kind: "idle" }, 30),
+		row("5", "Write docs", { kind: "failed", reason: "model" }, 40),
+		row("6", "Just started", { kind: "idle" }, 0),
+	],
+	archived: [row("7", "Data model", { kind: "idle" }, 5)],
+	notes: { 3: { line: "Export works", at: 1 as EpochMs }, 4: { line: "Four layouts pass", at: 1 as EpochMs } },
+	outputs: {},
+	pulls: {},
+	questions: new Map([
+		["3", "Send resolved comments too?"],
+		["7", "An old question"],
+	]),
+};
+const tools = {
+	spawn: "spawn",
+	send: "send",
+	stop: "stop",
+	ask: "ask",
+	note: "note",
+	report: "report",
+	addFiles: "add",
+	showArtifact: "show",
+	remember: "remember",
+	editMemory: "edit",
+	makeWorktree: "make",
+	removeWorktree: "remove",
+};
+
+const names = (group: "needs" | "failed" | "working" | "idle" | "resolved", query?: string) =>
+	threadGroups(source, query)
+		.get(group)!
+		.map(({ name }) => name);
+
+it("groups threads by what they need", () => {
+	assert.deepEqual(names("needs"), ["Export comments"]);
+	assert.deepEqual(names("failed"), ["Write docs"]);
+	assert.deepEqual(names("working"), ["Render threads", "Just started"]);
+	assert.deepEqual(names("idle"), ["Test terminals"]);
+	assert.deepEqual(names("resolved"), ["Data model"]);
+});
+
+it("shows the question over the note, and searches both names and lines", () => {
+	assert.equal(threadGroups(source).get("needs")![0]!.line, "Send resolved comments too?");
+	assert.deepEqual(names("idle", "layouts"), ["Test terminals"]);
+	assert.deepEqual(names("working", "layouts"), []);
+});
+
+it("tells the two roles apart, and adds what a person gave the project only when there is some", () => {
+	const nothing = { instructions: " ", memory: "", places: [], pins: [], files: [] };
+	assert.match(projectPrompt("orchestrator", nothing, tools), /you are its orchestrator/);
+	assert.doesNotMatch(projectPrompt("orchestrator", nothing, tools), /as a person wrote them|Pinned in|Also added/);
+	const context = {
+		instructions: "Ship it",
+		memory: "- Use bun",
+		places: ["hornet"],
+		pins: ["/w/brief.md"],
+		files: ["/w/a.png"],
+	};
+	assert.match(
+		projectPrompt("thread", context, tools),
+		/You are a thread[\s\S]*Ship it[\s\S]*- Use bun[\s\S]*Pinned[\s\S]*- \/w\/brief\.md[\s\S]*- \/w\/a\.png$/,
+	);
+});
+
+it("knows the calls that would hold the orchestrator", () => {
+	assert.equal(waitsForThread("spawn", { once: true }, tools), true);
+	assert.equal(waitsForThread("send", { wait: true }, tools), true);
+	assert.equal(waitsForThread("spawn", { wait: false }, tools), false);
+	assert.equal(waitsForThread("other", { wait: true }, tools), false);
+});
+
+const url = (number: number) => `https://github.com/modem-dev/hunk/pull/${number}`;
+const pull = (number: number, state: "open" | "merged" | "draft") => ({
+	[url(number)]: { is: { state, checks: "passed", title: `Change ${number}` } as const, at: 1 as EpochMs },
+});
+
+it("puts a resting thread where it says, or under review while a pull request of its own is open", () => {
+	const with_ = (outputs: (typeof source)["outputs"], pulls: (typeof source)["pulls"] = {}) =>
+		[...threadGroups({ ...source, outputs, pulls })].flatMap(([group, threads]) =>
+			threads.filter(({ name }) => name === "Test terminals").map(() => group),
+		);
+	assert.deepEqual(with_({ 4: { status: "ready", files: [], pulls: [] } }), ["ready"]);
+	assert.deepEqual(with_({ 4: { status: "waiting", files: [], pulls: [url(1)] } }, pull(1, "open")), ["waiting"]);
+	assert.deepEqual(with_({ 4: { files: [], pulls: [url(1)] } }, pull(1, "open")), ["ready"]);
+	assert.deepEqual(with_({ 4: { files: [], pulls: [url(1)] } }, pull(1, "merged")), ["idle"]);
+});
+
+it("names up to two pull requests of a state and counts more", () => {
+	const all = [1, 2].map((n) => ({ url: url(n), number: `${n}`, is: pull(n, "open")[url(n)]!.is }));
+	const merged = [3, 4, 5].map((n) => ({ url: url(n), number: `${n}`, is: pull(n, "merged")[url(n)]!.is }));
+	assert.deepEqual(
+		pullGroups([...merged, ...all]).map(({ state, pulls }) => [state, pulls.length]),
+		[
+			["open", 1],
+			["open", 1],
+			["merged", 3],
+		],
+	);
+});
+
+it("finds the pull request gh opened, and no other address", () => {
+	const answer = { output: [{ type: "text", text: `Creating…\n${url(12)}\nsee ${url(9)}/files` }] };
+	assert.deepEqual(pullsIn("bash", { command: "git push && gh pr create --fill" }, answer), [url(12), url(9)]);
+	assert.deepEqual(pullsIn("bash", { command: "gh pr list" }, answer), []);
+	assert.deepEqual(pullsIn("read", { command: "gh pr create" }, answer), []);
+});
+
+it("reads GitHub's answer, whatever it holds", () => {
+	const of = (answer: object) => pullNow(JSON.stringify(answer)).is;
+	assert.deepEqual(of({ state: "OPEN", isDraft: false, title: "A", statusCheckRollup: [{ conclusion: "SUCCESS" }] }), {
+		state: "open",
+		checks: "passed",
+		title: "A",
+	});
+	assert.equal(of({ state: "OPEN", isDraft: true }).state, "draft");
+	assert.equal(
+		of({ state: "OPEN", statusCheckRollup: [{ conclusion: "", status: "IN_PROGRESS" }] }).checks,
+		"running",
+	);
+	assert.equal(
+		of({ state: "OPEN", statusCheckRollup: [{ state: "SUCCESS" }, { conclusion: "FAILURE" }] }).checks,
+		"failed",
+	);
+	assert.equal(of({ state: "MERGED" }).state, "merged");
+	assert.equal(pullNow("not json").is.state, "unknown");
+});
+
+it("keeps threads to the machines the person ticked, and says which", () => {
+	const hornet = { machine: "h", name: "hornet", folder: "/home/ben" } as Place;
+	assert.equal(notHere("mac", []), undefined, "none ticked: where the project runs");
+	assert.equal(notHere("h", [hornet]), undefined);
+	assert.match(notHere("mac", [hornet]) ?? "", /hornet: `location: \{ machine: "h", folder: "\/home\/ben" \}`/);
+	assert.match(placeLine(hornet, 2), /\(2 open threads\)/);
+});
+
+it("tells only the orchestrator where to start threads", () => {
+	const context = { instructions: "", memory: "", places: ["hornet: x"], pins: [], files: [] };
+	assert.doesNotMatch(projectPrompt("thread", context, tools), /hornet/);
+	assert.match(projectPrompt("orchestrator", context, tools), /- hornet: x/);
+});
+
+const at = (machine: string, folder: string) => ({ machine, folder }) as Location;
+
+it("takes a thread's own folder as its worktree, never the session's own", () => {
+	const main = at("m", "/w/films");
+	assert.equal(worktreeOf(null, main), undefined, "nowhere");
+	assert.equal(worktreeOf(at("m", "/w/films"), main), undefined, "the session's own folder");
+	assert.equal(worktreeOf(at("m", "/w/films/"), main), undefined, "spelled with a trailing separator");
+	assert.deepEqual(worktreeOf(at("m", "/home/pi/.pi-projects/films/cut-trailers"), main), {
+		name: "cut-trailers",
+		folder: "/home/pi/.pi-projects/films/cut-trailers",
+	});
+	assert.deepEqual(worktreeOf(at("m", "/w/films-worktrees/fix"), main)?.name, "fix", "one a person made");
+	// Another machine's plain folder is a place the person chose, not a worktree; one under the worktrees' root is.
+	assert.equal(worktreeOf(at("h", "/home/ben"), main), undefined);
+	assert.equal(worktreeOf(at("h", "/home/ben/.pi-projects/films/cut"), main)?.name, "cut");
+	assert.equal(worktreeOf(at("m", "/home/pi/.pi-projects/.clones/acme-films"), undefined), undefined, "a clone");
+	assert.equal(
+		worktreeOf(at("m", "/home/pi/.pi-projects/films/cut"), undefined)?.name,
+		"cut",
+		"where the session works isn't known",
+	);
+});
+
+it("gives a listed thread its worktree, and none to one working where the session does", () => {
+	const located = (key: string, name: string, location: Location | null): SubagentRow => ({
+		...row(key, name, { kind: "idle" }, 10),
+		location,
+	});
+	const threads = threadGroups({
+		...source,
+		main: at("m", "/w/films"),
+		open: [
+			located("2", "Fix login", at("m", "/w/films")),
+			located("3", "Cut trailers", at("m", "/home/pi/.pi-projects/films/cut-trailers")),
+			located("4", "Nowhere", null),
+		],
+		archived: [],
+		notes: {},
+		questions: new Map(),
+	}).get("idle")!;
+	assert.deepEqual(
+		threads.map(({ name, worktree }) => [name, worktree?.name]),
+		[
+			["Fix login", undefined],
+			["Cut trailers", "cut-trailers"],
+			["Nowhere", undefined],
+		],
+	);
+	assert.equal(
+		threads.find(({ name }) => name === "Cut trailers")?.worktree?.folder,
+		"/home/pi/.pi-projects/films/cut-trailers",
+	);
+});

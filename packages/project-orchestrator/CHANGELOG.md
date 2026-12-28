@@ -1,0 +1,104 @@
+# Changelog
+
+## [1.0.0]
+
+Project Orchestrator: the plugin formerly called Projects (`benv.projects`, package `@benvinegar/pi-roam-projects`) is
+renamed and moved into the pi-roam-extensions monorepo as `apo.project-orchestrator`
+(`@apoapostolov/pi-roam-project-orchestrator`, folder `packages/project-orchestrator`), with everything the fork's
+`dev` branch added over upstream 0.7.0.
+
+- **Renamed to Project Orchestrator**: the plugin is `apo.project-orchestrator`, its project kind is
+  `apo.project-orchestrator.project`, its selections are `apo.project-orchestrator.sessions`, `…projects` and
+  `…session-items`, and its agent tools are `apo__project_orchestrator__project__*` (they were
+  `benv__projects__project__*`). The sidebar header, the row menu's **Remove from Project Orchestrator** and the
+  README name the product; the panel is still the Project panel, the kind still **Project** and one project still a
+  project. Data stored under the old kind (`benv.projects.project`) is not read by the new kind: a project made before
+  the rename shows as a plain session again.
+- **Boxery VM option removed**: the machines no longer offer "Run builds and tests in Boxery VMs" and threads are no
+  longer told about Boxery; a thread's commands and files are on its machine.
+- **Cheap-worker model routing**: the orchestrator's `spawn` calls without a `model` start their thread on the
+  cheapest offered model that is cheaper than the orchestrator's own, chosen live from the session's provider cost
+  data (`cost.input + cost.output`), at that model's cheapest thinking level, never from a hard-coded model id. An
+  explicit `model` on `spawn`, or `null` (inherit the orchestrator's), always wins, and `update` is never rewritten.
+  The orchestrator's prompt tells it about the default and to compare models with `pi__providers__model_provider__models`.
+- **Two-step Resolve/Reopen on the thread's circle**: the circle before an idle or resolved thread arms on the first
+  press (light green Resolve, light amber Reopen, distinct in the dark and light themes) and confirms on the second,
+  without opening the thread; pressing elsewhere, arming another circle or leaving the row drops the arming.
+- **Shared-folder worktrees**: threads that change code in one repository share its folder, so the orchestration gives
+  each a worktree of its own (`make_worktree` for the branch, then `spawn` with `location.folder`). A thread started
+  where another open thread already works is told so in its task and in its prompt, and makes a worktree before it
+  changes code. A working or resting thread's row names the worktree it works in dimly at the end, the folder's own
+  name with the whole path on hover.
+- **Todo chip per thread row**: with the Todo plugin (`apo.todo`) installed, each thread's row shows the session's
+  tasks done of all (`3/7`) with a glyph, over a hairline progress bar, in one aligned column; nothing shows without a
+  todo list.
+- **Thread reports**: threads report to the orchestrator as they go with `report`: a milestone (`progress`), a stall
+  (`stalled`) or a problem (`problem`). The report reaches the orchestrator as a message it reads at its next step
+  (steered into a turn already running) and the project keeps the last kind and summary. A stall or a problem flags
+  the thread's row until the thread reports progress or has a result; the orchestrator is told what to do about each
+  kind.
+- **Project Orchestrator sidebar header**: the header sits among the rail's header actions beside + New, Search and
+  Routines, in their tertiary style with the project kind's glyph, folds the list closed and open, and keeps the
+  reader's fold per person in the browser. Each project row shows the orchestrator glyph (`SmartToyIcon`) where other
+  sessions show a folder.
+- **Thread row layout**: the todo chip sits in its own aligned column with its glyph, the thread's name runs up to it
+  and is cut with an ellipsis instead of wrapping, and no empty worktree column is reserved.
+- **Thread lines in the conversation**: the conversation shows where work goes to a thread and which thread a reply
+  comes from, as a line with the thread's name that opens it (pointing at it shows the thread's steps and state).
+  Threads started or given more work together share one line whose card lists them all with their state, and only a
+  thread's report line has a curve, down to the reply it led to.
+- **Working threads above the composer**: a line names the threads that work now, on a chip of its own that the
+  conversation scrolls under.
+- **Thread steps**: threads give their steps with their line and tick them off as they finish, with the note they
+  write already.
+
+## [0.7.0]
+
+- The panel beside the conversation is called Project, as it holds more than the threads.
+- The machines threads run on have their own tab, Machines, beside Threads and Context. The gear keeps the other settings.
+- Custom views: **+** after the tabs adds a tab that shows one artifact, whole. Pin one yourself or ask Pi to make it.
+- Context and Machines show everything again: Instructions, Memory, the place to pin and each machine's settings are open,
+  and only a long text is cut, with **Show more**.
+- A tall picture's thumbnail shows its top, not its middle, which on a phone's screenshot was often empty.
+
+## [0.6.0]
+
+- A quieter Context: Instructions and Memory are a line each until opened, and pinned files show once.
+- The project's settings moved behind a gear, with one line per machine.
+
+## [0.5.1]
+
+- The ways to begin a project show in the empty conversation instead of under the composer.
+
+## [0.5.0]
+
+- Choose which machines threads run on. Threads show the machine they run on.
+- Threads make their own worktree, on any machine, from a folder or a GitHub address.
+- Files and pictures made on any machine show in the project.
+
+## [0.4.0]
+
+- Threads follow up on the pull requests they open: failed checks, conflicts and reviews wake them. Switch it off in
+  Context.
+- Projects have a shared memory that agents and people add to.
+- Threads that change code get a git worktree and branch of their own.
+
+## [0.3.0]
+
+- Threads are grouped by what they need: Ready for review, Waiting on you, Working, On hold, Idle. Groups fold.
+- Threads show their pull requests with live state and checks, their files and pictures, and a dot for new activity.
+- Artifacts show as previews.
+- New projects suggest ways to begin, and the empty Threads list says what will show there.
+
+## [0.2.0]
+
+- Context lists the project's files and artifacts, with picture thumbnails, search and sorting. Add files by upload, drop
+  or from the machine, and pin what threads should read first.
+- Agents add files they make to the project.
+- The goal is now called Instructions and saves as you type.
+- The Threads tab counts the threads that need you.
+
+## [0.1.0]
+
+- Projects in the sidebar, the Threads panel, and instructions for a project's orchestrator and threads.
+- An orchestrator never waits for a thread, so your messages reach it while threads run.

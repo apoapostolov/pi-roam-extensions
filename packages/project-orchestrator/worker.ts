@@ -1,0 +1,495 @@
+// A project on a session's worker: while the session holds one, its agents get the prompt of their role (the main
+// conversation orchestrates, every other one is a thread) and the tool that sets a thread's note, and the orchestrator is
+// refused calls that wait for a thread: they would hold the person's messages back.
+
+import {
+	agentTool,
+	arr,
+	bool,
+	type Context,
+	contribute,
+	defineFacet,
+	forbidden,
+	int,
+	invalid,
+	isFullPath,
+	Locate,
+	NOT_ASKED,
+	obj,
+	oneOf,
+	opt,
+	str,
+	ThingId,
+	union,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { FilePath } from "@earendil-works/pi-roam/v1/files";
+import { conversationId, conversationKey, type InputAuthor, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
+import { chord, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	answered,
+	defineTool,
+	getThingWith,
+	SessionSettings,
+	thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+	FILES_AT_ONCE,
+	NOTE_MAX,
+	type Pin,
+	type Place,
+	type ProjectFile,
+	type ProjectId,
+	ProjectKind,
+	PullUrl,
+	REPORT_DETAILS_MAX,
+	REPORT_SUMMARY_MAX,
+	ReportKind,
+	STEPS_MAX,
+	Steps,
+} from "./contract.ts";
+import { projectsPlugin } from "./plugin.ts";
+import { cheaperModel } from "./src/agents/cheap-model.ts";
+import { notHere, placeLine } from "./src/agents/places.ts";
+import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
+import { sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
+import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./src/agents/worktrees.ts";
+import { pullsIn } from "./src/pull-requests/pulls-in.ts";
+import { samePin } from "./src/shared/items.ts";
+import { reportText } from "./src/shared/report.ts";
+
+const NOTE = agentTool(ProjectKind.name, "note");
+const REPORT = agentTool(ProjectKind.name, "report");
+const ADD_FILES = agentTool(ProjectKind.name, "add-files");
+const SHOW_ARTIFACT = agentTool(ProjectKind.name, "show-artifact");
+const REMEMBER = agentTool(ProjectKind.name, "remember");
+const EDIT_MEMORY = agentTool(ProjectKind.name, "edit-memory");
+const MAKE_WORKTREE = agentTool(ProjectKind.name, "make-worktree");
+const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
+
+const NAMES: ToolNames = {
+	spawn: agentTool(SubagentToolsKind.name, "spawn"),
+	send: agentTool(SubagentToolsKind.name, "send"),
+	stop: agentTool(SubagentToolsKind.name, "stop"),
+	ask: agentTool(Workspace.name, "ask"),
+	note: NOTE,
+	report: REPORT,
+	addFiles: ADD_FILES,
+	showArtifact: SHOW_ARTIFACT,
+	remember: REMEMBER,
+	editMemory: EDIT_MEMORY,
+	makeWorktree: MAKE_WORKTREE,
+	removeWorktree: REMOVE_WORKTREE,
+};
+
+export default defineFacet((host) => {
+	contribute(host, projectsPlugin.id("project-part"), (self) => {
+		const settings = self.registry(SessionSettings);
+		/** Whether a conversation is the orchestrator's; `undefined` while the session's settings aren't known. */
+		const orchestrates = (conversation: Parameters<typeof conversationKey>[0]) => {
+			const now = settings.value;
+			return now?.known === true ? conversationKey(conversation) === now.main : undefined;
+		};
+		/** Where a conversation works: its own choice, else the main one's, else the session's. */
+		const locationOf = (conversation: Parameters<typeof conversationKey>[0]) => {
+			const now = settings.value;
+			if (now?.known !== true) return null;
+			const own = now.conversations.get(conversationKey(conversation))?.location;
+			if (own !== undefined) return own;
+			const main = now.conversations.get(now.main)?.location;
+			return main === undefined ? now.location : main;
+		};
+		/** How many threads that aren't resolved work on each machine. */
+		const threadsOn = (machine: string) => {
+			const now = settings.value;
+			if (now?.known !== true) return 0;
+			return [...now.conversations].filter(
+				([key, { name, archived, location }]) =>
+					name !== undefined &&
+					archived !== true &&
+					(location ?? locationOf(conversationId(key)))?.machine === machine,
+			).length;
+		};
+		/** Threads start only on the machines the person ticked. */
+		const onlyPlaces = hook(ToolTask, {
+			beforeTool: async (call, api) => {
+				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
+				const asked = (call.arguments as { readonly location?: { readonly machine?: string } }).location?.machine;
+				const why = notHere(asked ?? locationOf(api.conversationId)?.machine, placesNow());
+				return why === undefined ? undefined : { block: why };
+			},
+		});
+		/** Where the session's agents work, for reading their offered models. */
+		let workspaceNow: () => WorkspaceId | undefined = () => undefined;
+		/** Threads the orchestrator spawns without a model start on a cheaper offered model. */
+		const cheapThreadModel = hook(ToolTask, {
+			beforeTool: async (call, api, context) => {
+				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
+				// A `model` given (or `null`, meaning "yours") is an explicit override.
+				if (call.arguments.model !== undefined) return undefined;
+				const now = settings.value;
+				const workspace = workspaceNow();
+				if (now?.known !== true || workspace === undefined) return undefined;
+				const current = now.conversations.get(now.main)?.model ?? now.model;
+				if (current === undefined || current === null) return undefined;
+				let rows: readonly ProviderRows[] | undefined;
+				try {
+					rows = await chord(async (ctx) => {
+						const models = await ctx.get(SessionModels, { workspace, agents: "own" });
+						return models.list === undefined ? undefined : await models.list({}, ctx);
+					}, context);
+				} catch {
+					return undefined;
+				}
+				if (rows === undefined) return undefined;
+				const model = cheaperModel(rows, current);
+				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
+			},
+		});
+		// One hook for the plugin's life: it applies only while the session holds a project.
+		const neverWait = hook(ToolTask, {
+			beforeTool: async (call, api) =>
+				waitsForThread(call.name, call.arguments, NAMES) && orchestrates(api.conversationId) === true
+					? { block: NO_WAITING }
+					: undefined,
+		});
+		// A thread that would start in a folder where other open threads already work is told, in its task, to make its
+		// own worktree before it changes code there.
+		const sharedFolder = hook(ToolTask, {
+			beforeTool: async (call, api) => {
+				if (call.name !== NAMES.spawn) return undefined;
+				const now = settings.value;
+				if (now?.known !== true) return undefined;
+				const args = call.arguments as {
+					readonly name?: unknown;
+					readonly task?: unknown;
+					readonly location?: unknown;
+				};
+				if (typeof args.task !== "string") return undefined;
+				const caller = conversationKey(api.conversationId);
+				const place = spawnedPlace(now, caller, args.location, namedMachine);
+				const others = sharingWith(now, place, { name: typeof args.name === "string" ? args.name : undefined });
+				if (place === undefined || others.length === 0) return undefined;
+				return {
+					arguments: { ...call.arguments, task: spawnTask(args.task, others, place, NAMES.makeWorktree) },
+				};
+			},
+		});
+		// The project held last: the hook below is made once, as `neverWait`.
+		let held: ProjectId | undefined;
+		/** A pull request a thread opens with the GitHub CLI is its output, whether or not it says so. */
+		const pullsOpened = hook(ToolTask, {
+			afterTool: async (call, result, api, context) => {
+				const pulls = pullsIn(call.name, call.arguments, result);
+				const project = held;
+				if (pulls.length > 0 && project !== undefined && orchestrates(api.conversationId) === false) {
+					const conversation = conversationKey(api.conversationId);
+					await chord(
+						async (ctx) =>
+							(await getThingWith(ProjectKind, project, "write", ctx)).addPulls(
+								{ conversation, pulls, opened: true },
+								ctx,
+							),
+						context,
+					);
+				}
+				return undefined;
+			},
+		});
+		let placesNow: () => readonly Place[] = () => [];
+		/** A machine `given` names, by its id or by the name the person gave it in the project's places. */
+		const namedMachine = (given: string): string | undefined => {
+			const places = placesNow();
+			return (
+				places.find((one) => one.machine === given)?.machine ?? places.find((one) => one.name === given)?.machine
+			);
+		};
+		thingHarness(self, ProjectKind, (things, { agent, here }) => {
+			const project = things.at(-1);
+			held = project?.thing;
+			if (project === undefined) return {};
+			const read = withTicks(project.ref, "read");
+			placesNow = () => read?.places.value ?? [];
+			workspaceNow = () => here.info.value.workspace;
+			return {
+				description:
+					"This session's project: the line each thread shows in the person's list, the project's files and shared memory, and worktrees for threads.",
+				hooks: [neverWait, onlyPlaces, sharedFolder, pullsOpened, cheapThreadModel],
+				tools: [
+					noteTool(project.thing),
+					reportTool(project.thing, () => settings.value),
+					addFilesTool(project.thing, locationOf),
+					showArtifactTool(project.thing, () => here.info.value.workspace),
+					...memoryTools(project.thing),
+					...worktreeTools(async (conversation, folder, context) => {
+						const at = locationOf(conversation);
+						if (at === null || orchestrates(conversation) !== false) return;
+						const configure = withTicks(agent, "configure");
+						await configure?.moveLocation(
+							{ conversation: conversationKey(conversation), location: { machine: at.machine, folder } },
+							context,
+						);
+					}),
+				],
+				prompt: [
+					{
+						key: "project",
+						render: ({ conversationId: asking }) => {
+							const main = orchestrates(asking);
+							if (main === undefined) return undefined;
+							return projectPrompt(
+								main ? "orchestrator" : "thread",
+								{
+									instructions: read?.goal.value ?? "",
+									memory: read?.memory.value ?? "",
+									places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
+									pins: (read?.pins.value ?? []).map(pinWords),
+									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
+								},
+								NAMES,
+							);
+						},
+					},
+					{
+						// Threads that share a folder share their work: the orchestrator hands each a worktree of its own, and a
+						// thread that works where another open one does makes one before it changes code.
+						key: "shared-work",
+						render: ({ conversationId: asking }) => {
+							const main = orchestrates(asking);
+							const now = settings.value;
+							if (main === undefined || now?.known !== true) return undefined;
+							return sharedWorkPrompt(main ? "orchestrator" : "thread", now, {
+								conversation: conversationKey(asking),
+								makeWorktree: NAMES.makeWorktree,
+							});
+						},
+					},
+				],
+			};
+		});
+	});
+});
+
+/** Sets the calling conversation's line in the project's list, and its steps. */
+function noteTool(project: ProjectId) {
+	return defineTool({
+		name: NOTE,
+		description: `Sets the line your thread shows in the person's list of threads: one plain sentence, at most ${NOTE_MAX} characters. \`status\` when your work rests: \`ready\` once there is a result for the person to look at, \`waiting\` while it waits for another thread or something outside; left out, none. \`pull_request\` is the GitHub address of one you opened or work on. The line and status replace those before. \`steps\` is your plan, in order, a few words each; \`done\` how many of them, from the first, are finished. Either stays until given again, so \`{ done: 2 }\` alone is a whole call.`,
+		parameters: obj({
+			line: opt(str({ min: 1, max: NOTE_MAX })),
+			status: opt(oneOf("ready", "waiting")),
+			pull_request: opt(PullUrl),
+			steps: opt(Steps),
+			done: opt(int({ min: 0, max: STEPS_MAX })),
+		}),
+		structuredOutputSchema: obj({}),
+		execute: async ({ line, status, pull_request, steps, done }, api, context) => {
+			if (status !== undefined && line === undefined)
+				throw invalid("args", "projects: give the `line` that goes with the status");
+			const conversation = conversationKey(api.conversationId);
+			await chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, project, "write", ctx);
+				if (steps !== undefined || done !== undefined)
+					await write.setPlan(
+						{
+							conversation,
+							...(steps === undefined ? {} : { steps }),
+							...(done === undefined ? {} : { done }),
+						},
+						ctx,
+					);
+				if (line !== undefined)
+					await write.setNote({ conversation, line, ...(status === undefined ? {} : { status }) }, ctx);
+				if (pull_request !== undefined) await write.addPulls({ conversation, pulls: [pull_request] }, ctx);
+			}, context);
+			return answered({});
+		},
+	});
+}
+
+/** Sends the calling thread's report to the orchestrator's conversation, and keeps its kind and line on the project. */
+function reportTool(project: ProjectId, settings: () => SessionSettings | undefined | null) {
+	return defineTool({
+		name: REPORT,
+		description: `Reports where your thread's work stands to the orchestrator, as a message it reads at its next step. \`progress\` after a major milestone or a finding that changes the plan, \`stalled\` when you have gone a while without getting anywhere and are not sure why, \`problem\` when something blocks the work or would derail it. \`summary\` is one plain line of at most ${REPORT_SUMMARY_MAX} characters; \`details\` (at most ${REPORT_DETAILS_MAX}) is what you tried and what would get you moving. The report does not end your turn, and your final answer still says how the work came out. Your row in the project panel shows a \`stalled\` or \`problem\` report until you send \`progress\`. The orchestrator is told, not the person, unless the orchestrator passes it on.`,
+		parameters: obj({
+			kind: ReportKind,
+			summary: str({ min: 1, max: REPORT_SUMMARY_MAX }),
+			details: opt(str({ min: 1, max: REPORT_DETAILS_MAX })),
+		}),
+		structuredOutputSchema: obj({}),
+		execute: async ({ kind, summary, details }, api, context) => {
+			const now = settings();
+			if (now?.known !== true)
+				throw invalid("args", "projects: this session's settings aren't known yet: report again in a moment");
+			const conversation = conversationKey(api.conversationId);
+			// The orchestrator is who reports come to: it answers the person itself.
+			if (conversation === now.main)
+				throw forbidden("projects: only a thread reports; the orchestrator just answers the person");
+			const main = await api.conversation(conversationId(now.main), context);
+			if (main === undefined) throw invalid("args", "projects: the orchestrator's conversation isn't open");
+			const author: InputAuthor = {
+				kind: "conversation",
+				conversation,
+				name: now.conversations.get(conversation)?.name ?? "thread",
+			};
+			await chord(
+				async (ctx) =>
+					(await getThingWith(ProjectKind, project, "write", ctx)).setReport({ conversation, kind, summary }, ctx),
+				context,
+			);
+			// A steer, so it reaches an orchestrator in the middle of a turn; its request id keeps one call to one message.
+			await main.submit(
+				{
+					...inputDraft(author, reportText(kind, summary, details), []),
+					whenBusy: "steer",
+					requestId: `projects-report:${api.taskId}`,
+				},
+				context,
+			);
+			return answered({});
+		},
+	});
+}
+
+/** A pin as the prompt says it: a path, or a thing by its name and id. */
+function pinWords(pin: Pin): string {
+	return pin.kind === "file" ? pin.file.path : `"${pin.name}" (thing ${pin.thing} in this session)`;
+}
+
+/** The files not pinned too: each is said once. */
+function unpinned(files: readonly ProjectFile[], pins: readonly Pin[]): readonly ProjectFile[] {
+	return files.filter((file) => !pins.some((pin) => samePin(pin, { kind: "file", file })));
+}
+
+/** Adds files on the machine the calling conversation works on to the project. */
+function addFilesTool(
+	project: ProjectId,
+	locationOf: (
+		conversation: Parameters<typeof conversationKey>[0],
+	) => { readonly machine: ProjectFile["machine"] } | null,
+) {
+	return defineTool({
+		name: ADD_FILES,
+		description:
+			"Adds files or folders to the project, where the person sees and opens them (the Project panel's Threads and Context tabs). `paths` are " +
+			"full paths on the machine you work on. The files stay where they are, so keep them: a deleted one shows as missing.",
+		parameters: obj({ paths: arr(str({ min: 1 }), { min: 1, max: FILES_AT_ONCE }) }),
+		structuredOutputSchema: obj({}),
+		execute: async ({ paths }, api, context) => {
+			const machine = locationOf(api.conversationId)?.machine;
+			if (machine === undefined) throw forbidden("projects: you work on no machine, so there is no file to add");
+			const partial = paths.find((path) => !isFullPath(path));
+			if (partial !== undefined) throw forbidden(`projects: "${partial}" is not a full path`);
+			const files = paths.map((path) => ({ machine, path }));
+			const conversation = conversationKey(api.conversationId);
+			await chord(
+				async (ctx) =>
+					(await getThingWith(ProjectKind, project, "write", ctx)).addFiles({ files, conversation }, ctx),
+				context,
+			);
+			return answered({});
+		},
+	});
+}
+
+/** Shows an artifact of the session in a custom view of the panel. */
+function showArtifactTool(project: ProjectId, session: () => WorkspaceId) {
+	return defineTool({
+		name: SHOW_ARTIFACT,
+		description:
+			"Shows an artifact of this session (a document, a widget or a board, by its id) in a tab of its own in the " +
+			"Project panel, a custom view: in the first one still empty, else in a new one. An artifact that has a tab " +
+			"already keeps it. For what the person asked to have there, never for everything you make.",
+		parameters: obj({ artifact: ThingId }),
+		structuredOutputSchema: obj({}),
+		execute: async ({ artifact: thing }, _api, context) => {
+			await chord(async (ctx) => {
+				const { located } = await ctx.get(Locate, { ...NOT_ASKED, workspace: session(), thing });
+				const at = located.value;
+				if (at.kind !== "ready" || (at.placement !== "here" && at.placement !== "above"))
+					throw forbidden(`projects: there is no artifact ${thing} in this session`);
+				const artifact = { thing, name: at.row.name.slice(0, 200) };
+				await (await getThingWith(ProjectKind, project, "write", ctx)).showArtifact({ artifact }, ctx);
+			}, context);
+			return answered({});
+		},
+	});
+}
+
+/** The shared memory's tools: a line more, and a correction. */
+function memoryTools(project: ProjectId) {
+	return [
+		defineTool({
+			name: REMEMBER,
+			description:
+				"Adds one line to the project's shared memory, which the orchestrator and every thread read: a decision, a " +
+				"requirement, a pitfall. Say it so that it stands alone.",
+			parameters: obj({ line: str({ min: 1, max: 1_000 }) }),
+			structuredOutputSchema: obj({}),
+			execute: async ({ line }, _api, context) => {
+				await chord(
+					async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).remember({ line }, ctx),
+					context,
+				);
+				return answered({});
+			},
+		}),
+		defineTool({
+			name: EDIT_MEMORY,
+			description:
+				"Corrects the project's shared memory: replaces `old`, which must occur exactly once in it, by `new` (empty: drops it).",
+			parameters: obj({ old: str({ min: 1 }), new: str() }),
+			structuredOutputSchema: obj({}),
+			execute: async (change, _api, context) => {
+				await chord(
+					async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).editMemory(change, ctx),
+					context,
+				);
+				return answered({});
+			},
+		}),
+	];
+}
+
+/** Worktrees on the machine the calling conversation works on; `move` makes a thread work in another folder there. */
+const worktreeTools = (
+	move: (conversation: Parameters<typeof conversationKey>[0], folder: string, context: Context) => Promise<void>,
+) => [
+	defineTool({
+		name: MAKE_WORKTREE,
+		description:
+			"Makes a git worktree on the machine you work on: a new branch from the remote's default branch, in a folder of its " +
+			"own. A thread works in that folder from its next tool call on. `repo` is a folder in the repository, or its " +
+			"GitHub address, which is cloned there once. `fresh: false`: the remote couldn't be reached, so it starts from " +
+			"what was last fetched.",
+		parameters: obj({
+			repo: union([str({ pattern: REPO_PATTERN }), FilePath]),
+			branch: str({ min: 1, max: 120, pattern: BRANCH_PATTERN }),
+		}),
+		structuredOutputSchema: obj({ folder: str(), base: str(), fresh: bool() }),
+		execute: async ({ repo, branch }, { env, conversationId: caller }, context) => {
+			if (env === undefined) throw forbidden("projects: you work on no machine");
+			const made = await makeWorktree(env, repo, branch, context);
+			await move(caller, made.folder, context);
+			return answered(made);
+		},
+	}),
+	defineTool({
+		name: REMOVE_WORKTREE,
+		description:
+			"Removes a worktree made for a thread, once its work is merged or dropped. Refused while it holds uncommitted " +
+			"changes; its branch stays. You then work in the repository's own folder.",
+		parameters: obj({ folder: str({ min: 1 }) }),
+		structuredOutputSchema: obj({}),
+		execute: async ({ folder }, { env, conversationId: caller }, context) => {
+			if (env === undefined) throw forbidden("projects: you work on no machine");
+			await move(caller, await removeWorktree(env, folder, context), context);
+			return answered({});
+		},
+	}),
+];
