@@ -1,3 +1,12 @@
+## [1.0.4]
+
+### Changed
+
+- **Adding, picking and forcing keys is the owner's alone.** The pool kind is version 7: a new `own` tick
+  (Admin, the Pi's owner) gives `addKey`, `selectKey` and `rotateNow`; `manage` (Participant) keeps removing
+  and renaming keys, renewal days, thresholds, check interval, pill windows, manual-hold days and `checkNow`.
+  A participant can no longer add their own key and make it the owner's. The README notes the roles.
+
 ## [1.0.3]
 
 ### Changed

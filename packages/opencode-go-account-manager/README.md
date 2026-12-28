@@ -18,8 +18,10 @@ the pool's Settings.
 - **The key pool** (kind `apo.opencode-go-account-manager.pool`): one seeded configuration thing in Pi, `OpenCode Go
   Account Manager`, with no limit on keys. Each key's value goes to Pi's vault (Secrets), bound to the pool thing; the
   pool's state keeps only the key's label, its account email, an id and a hint of its last four characters. Read shows
-  keys and their usage; Manage (Participant) adds and removes keys, edits a key's name and account email, sets its
-  renewal day and sets the threshold, and asks for a check or a rotation now.
+  keys and their usage; Manage (Participant) removes keys, edits a key's name and account email, sets its renewal
+  day, the threshold, the check interval, the pill's windows and the manual hold, and asks for a check now. **Only
+  the Pi's owner (Admin) adds keys, picks a manual key or forces a rotation** (the owner-only `own` tick): those
+  change what the owner's Pi signs in with, so a participant cannot add their own key and make it the owner's.
 - **The check and rotation**: on start and then every check interval (10 minutes by default; 2, 5, 10, 30 or 60
   minutes, set in Settings) and right after a key is added or removed, the server reads every key's usage, saves it on the pool's state, and keeps the active key while its least remaining window is
   above the threshold (15% by default). A switch is made only off a key at or below the threshold, missing or unknown,

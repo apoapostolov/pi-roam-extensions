@@ -16,6 +16,7 @@ export const messages = opencodeGoAccountManagerPlugin.messages({
 		kindTitle: "OpenCode Go Account Manager",
 		tickRead: "Read",
 		tickManage: "Manage keys",
+		tickOwn: "Add and switch keys (owner)",
 		// The title bar pill.
 		pillLabel: (quota: string) => `OpenCode Go quota: ${quota}. Opens the pool's settings.`,
 		pillNoKey: "OpenCode Go quota: no key checked yet. Opens the pool's settings.",
@@ -97,6 +98,7 @@ export const messages = opencodeGoAccountManagerPlugin.messages({
 		kindTitle: "OpenCode Go Account Manager",
 		tickRead: "Lesen",
 		tickManage: "Schlüssel verwalten",
+		tickOwn: "Schlüssel hinzufügen und wechseln (Eigentümer)",
 		pillLabel: (quota: string) => `OpenCode-Go-Kontingent: ${quota}. Öffnet die Einstellungen des Pools.`,
 		pillNoKey: "OpenCode-Go-Kontingent: noch kein Schlüssel geprüft. Öffnet die Einstellungen des Pools.",
 		pillRolling: (value: string) => `${value} übrig in 5 Std.`,

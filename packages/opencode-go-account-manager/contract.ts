@@ -3,6 +3,7 @@
 // in state is its label, an id and a hint of its last characters.
 
 import {
+	admin,
 	arr,
 	EpochMs,
 	type IdOf,
@@ -91,14 +92,17 @@ export type PoolData = Static<typeof PoolData>;
 /**
  * The OpenCode Go key pool: one seeded thing in Pi (`apo.opencode-go-account-manager.pool`). Its server checks every key's
  * quota every 10 minutes, keeps the OpenCode Go model provider on the chosen key and rotates away from a key that
- * is close to a limit. Read shows the keys and their usage; Manage (Participant) adds and removes keys, sets the
- * threshold and the pill's windows and asks for a check or a rotation now.
+ * is close to a limit. Read shows the keys and their usage. Manage (Participant) removes keys, edits their labels,
+ * account emails and renewal days, sets the thresholds, the check interval, the pill's windows and the manual hold,
+ * and asks for a check now. Only the Pi's owner (Admin) adds keys, picks a manual key or forces a rotation: those
+ * change what the owner's Pi signs in with.
  *
- * Version 6: the manual key choice (`manualKey`, `manualUntil`, `manualDays`) and its methods. Older pools migrate in
- * the store (`store.ts`: the `pools` table, version 6).
+ * Version 7: the owner-only `own` tick for adding, picking and rotating keys (Manage no longer carries those).
+ * The pool's stored state is unchanged from version 6; older pools still migrate in the store (`store.ts`: the
+ * `pools` table, version 6).
  */
 export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
-	version: 6,
+	version: 7,
 	seed: { name: "OpenCode Go Account Manager", input: {} },
 	state: poolFields,
 	methods: {
@@ -155,7 +159,6 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 			label: messages.message("tickManage"),
 			gives: [
 				"read",
-				"addKey",
 				"removeKey",
 				"renameKey",
 				"setRenewDay",
@@ -163,12 +166,16 @@ export const PoolKind = opencodeGoAccountManagerPlugin.thing("pool", {
 				"setIntervalMin",
 				"setRollingBelow",
 				"setWeeklyBelow",
-				"selectKey",
 				"setManualDays",
 				"checkNow",
-				"rotateNow",
 			],
 			atLeast: participant,
+		},
+		/** Only the Pi's owner (Admin): adding a key, making one the active manual key, or forcing a rotation (which signs the owner's provider in with that key). */
+		own: {
+			label: messages.message("tickOwn"),
+			gives: ["read", "addKey", "selectKey", "rotateNow"],
+			atLeast: admin,
 		},
 	},
 });

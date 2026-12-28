@@ -41,7 +41,7 @@
 
 **Idle Compact 1.0.2** — Automatic idle compaction now runs in conversations that already have a compaction summary in their history: when Durable moves the post-compaction baseline system prompt to the front of the next request, the warm-summary coverage check recognizes it instead of declining the compaction. Context crossing the auto-compact percentage still triggers compaction right after the answering run, while the prompt cache is still warm.
 
-**OpenCode Go Account Manager 1.0.3** — Selecting a manual key moved to the key glyph at the start of the row: a first press on the glyph turns it the warning colour awaiting confirmation, a second forces the key active (the glyph becomes the positive "in use" one) and holds the manual choice for its set time; the name is no longer a button.
+**OpenCode Go Account Manager 1.0.4** — Adding keys, picking a manual key and forcing a rotation are now the Pi owner's alone (an owner-only `own` tick on pool kind version 7, Admin); Manage (Participant) keeps removing and renaming keys, renewal days, thresholds, the check interval, pill windows, the manual-hold length and Check now. A participant can no longer add their own key and make it the owner's. The README states the roles.
 
 Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
 

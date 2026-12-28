@@ -66,6 +66,8 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 		lastError,
 	} = held.data;
 	const edit = readOnly ? undefined : held.can.manage;
+	// The owner only (Admin): adding a key, picking one as the manual choice, or forcing a rotation.
+	const own = readOnly ? undefined : held.can.own;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
 	const [label, setLabel] = useState("");
@@ -100,13 +102,13 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 	}, [measure]);
 
 	const add = async () => {
-		if (edit === undefined || action.pending) return;
+		if (own === undefined || action.pending) return;
 		const name = label.trim();
 		const value = secret.trim();
 		if (value === "") return setProblem(t("keyRequired"));
 		if (name === "") return setProblem(t("labelRequired"));
 		setProblem(undefined);
-		const result = await action.run((ctx) => edit.addKey({ label: name, key: value, account: account.trim() }, ctx));
+		const result = await action.run((ctx) => own.addKey({ label: name, key: value, account: account.trim() }, ctx));
 		if (result.kind === "done") {
 			setLabel((typed) => (typed === label ? "" : typed));
 			setAccount((typed) => (typed === account ? "" : typed));
@@ -143,12 +145,12 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 						<KeyGlyph
 							tone={inUse ? "active" : pending ? "pending" : "idle"}
 							onSelect={
-								edit === undefined || inUse
+								own === undefined || inUse
 									? undefined
 									: () => {
 											if (pendingKey === key.id) {
 												setPendingKey(undefined);
-												void action.run((ctx) => edit.selectKey({ id: key.id }, ctx));
+												void action.run((ctx) => own.selectKey({ id: key.id }, ctx));
 											} else {
 												setPendingKey(key.id);
 											}
@@ -238,7 +240,7 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 						/>
 					);
 				})}
-				{edit === undefined ? null : (
+				{own === undefined ? null : (
 					<>
 						<InputRow
 							data={{ "data-quota-label": "" }}
@@ -384,14 +386,16 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 					>
 						<RefreshIcon /> {t("checkNow")}
 					</Button>
-					<Button
-						hierarchy="tertiary"
-						data-quota-rotate=""
-						pending={action.pending}
-						onClick={() => void action.run((ctx) => edit.rotateNow(ctx))}
-					>
-						{t("rotateNow")}
-					</Button>
+					{own === undefined ? null : (
+						<Button
+							hierarchy="tertiary"
+							data-quota-rotate=""
+							pending={action.pending}
+							onClick={() => void action.run((ctx) => own.rotateNow(ctx))}
+						>
+							{t("rotateNow")}
+						</Button>
+					)}
 				</Stack>
 			)}
 		</Stack>
