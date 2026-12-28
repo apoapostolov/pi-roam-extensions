@@ -70,6 +70,8 @@ pi-roam plugin install ./pi-roam-extensions/packages/routines
 
 After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
 
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
 ## Setup
 
 Install the extension (see [Install](#install)). It needs Code Mode (and works with or without PCC). To keep routines

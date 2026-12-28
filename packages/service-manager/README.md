@@ -61,7 +61,7 @@ The first release of Service:
 Install from npm:
 
 ```sh
-pi-roam plugin install npm:@apoapostolov/pi-roam-service
+pi-roam plugin install npm:@apoapostolov/pi-roam-service-manager
 ```
 
 Or install from a checkout of this repository:
@@ -72,6 +72,8 @@ pi-roam plugin install ./pi-roam-extensions/packages/service-manager
 ```
 
 After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
+
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
 
 ## Setup
 

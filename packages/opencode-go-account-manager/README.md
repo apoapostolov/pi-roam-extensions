@@ -70,6 +70,8 @@ pi-roam plugin install ./pi-roam-extensions/packages/opencode-go-account-manager
 
 After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).
 
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
 ## Setup
 
 1. Install this extension (see [Install](#install)).

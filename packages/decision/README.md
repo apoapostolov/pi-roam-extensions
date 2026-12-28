@@ -51,6 +51,8 @@ pi-roam plugin install npm:@apoapostolov/pi-roam-decision
 Or install from a checkout of this repository (see the root README). After updating the source, run Apply on the
 Plugins page (or call `pi__control__plugins__apply({})`).
 
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
 1. Open **Settings → Things → Decision API** (or Settings → + New → Decision provider).
 2. Press **Add provider** (also under Settings → + New → Decision API provider): pick a preset, paste its **API key**,
    and confirm or change its endpoint (and Cloudflare's account id). The sheet's title is the provider's name and its
