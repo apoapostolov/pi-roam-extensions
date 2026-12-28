@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { BLOCK_KINDS, readBoard, TOOL_SWITCHES } from "../blocks.ts";
 import { specOf } from "../catalog.ts";
@@ -11,6 +12,7 @@ import {
 	PRESET_NAMES,
 	presetCounts,
 	presetIncludes,
+	presetKeptOff,
 	presetOf,
 	SWITCH_ORDER,
 } from "../presets.ts";
@@ -94,4 +96,34 @@ it("specOf adds the advanced-charts note only when they are off", () => {
 	);
 	assert.doesNotMatch(specOf("chart", { advancedCharts: true }) ?? "", /switched off here/);
 	assert.doesNotMatch(specOf("text", { advancedCharts: false }) ?? "", /Advanced chart kinds/);
+});
+
+it("a preset never turns ideas back on when it was turned off by hand", () => {
+	const manual = normalizeDisabled(["ideas", "chart"]);
+	const standard = presetKeptOff(manual, "standard");
+	assert.ok(standard.includes("ideas"));
+	assert.ok(!standard.includes("chart"));
+	assert.deepEqual(
+		standard.filter((name) => name !== "ideas"),
+		maskFor("standard").filter((name) => name !== "ideas"),
+	);
+	assert.ok(presetKeptOff(manual, "full").includes("ideas"));
+	assert.ok(presetKeptOff(manual, "minimal").includes("ideas"));
+	// The off preset's own ideas off is not a manual pick: a preset after it turns ideas on again.
+	assert.ok(!presetKeptOff(maskFor("off"), "standard").includes("ideas"));
+	assert.ok(!presetKeptOff([], "full").includes("ideas"));
+	assert.ok(presetKeptOff([], "off").includes("ideas"));
+});
+
+it("settings and the command page use presetKeptOff (imported by both)", () => {
+	// The pure helper is what setPreset, the make form and the page's makeIn call; the source keeps them wired.
+	assert.match(readFileSync(new URL("../server.ts", import.meta.url), "utf8"), /presetKeptOff\(off, preset\)/);
+	assert.match(
+		readFileSync(new URL("../preset-command.tsx", import.meta.url), "utf8"),
+		/presetKeptOff\(off \?\? \[\], preset\)/,
+	);
+	assert.match(
+		readFileSync(new URL("../settings.tsx", import.meta.url), "utf8"),
+		/presetKeptOff\(fields\.disabled, preset\)/,
+	);
 });

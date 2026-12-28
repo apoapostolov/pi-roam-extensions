@@ -7,14 +7,14 @@ next message.
 
 
 
-## What's new in 1.1.2 — presets and /genui
+## What's new in 1.1.3 — presets and /genui
 
 **Presets** instead of tuning 68 switches by hand: **off**, **minimal**, **standard**, **infographic** and **full**,
 picked at the top of the GenUI settings (the 65 switches fold away under "Show all N switches" unless hand-tuned,
 which reads **Custom**). New things start at standard; existing things stay as they are. A new **advancedCharts**
 switch (on only in full) gates the 14 advanced chart kinds. **GenUI: Choose preset…** in the command menu (⌘K) or typed **/genui** in the composer sets it
 for this session or the project, and Use project setting drops a session's override. The guide the model reads is
-much shorter: it lists what is on and calls `block_guide` for fields and examples.
+much shorter: it lists what is on and calls `block_guide` for fields and examples. A preset never turns ideas back on when it was switched off by hand (only the off preset leaves it off; a preset after off turns it on again).
 
 ## What's new in 1.1.0
 

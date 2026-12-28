@@ -1,3 +1,16 @@
+## [1.1.3]
+
+Fix: a preset no longer turns the ideas chip back on when someone had switched it off by hand.
+
+### Presets keep ideas off by hand
+- `presetKeptOff(current, preset)` in `presets.ts`: applying a preset keeps `ideas` in the switches off when
+  `current` has it off and is not exactly the off preset (every other preset leaves ideas on, so ideas off there was
+  a manual pick or Custom; the off preset's own ideas off is not manual and a preset after it turns ideas on again).
+- Used by the server's `setPreset` (Settings preset picker and the command menu / /genui page's edits), by the
+  command page's `makeIn` when the place only inherits the preset from above, and by the make form's preset rows.
+- No schema or contract change. Covered by unit tests and the live harness test (ideas off survives a preset; the
+  off preset does not count as manual).
+
 ## [1.1.2]
 
 Presets replace tuning 68 switches by hand: pick a named preset, with one command in the command menu to set it for

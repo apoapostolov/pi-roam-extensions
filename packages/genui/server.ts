@@ -33,7 +33,7 @@ import {
 } from "./contract.ts";
 import { servePhotos } from "./photos-server.ts";
 import { genuiPlugin } from "./plugin.ts";
-import { maskFor, type PresetName } from "./presets.ts";
+import { type PresetName, presetKeptOff } from "./presets.ts";
 
 /** The switches named in `names`, in the order Settings lists them (names no longer known are left out). */
 export function inOrder(names: readonly string[]): GenuiSwitch[] {
@@ -98,11 +98,11 @@ function serveTools<C extends Contract, I extends { readonly disabled?: readonly
 					}, ctx);
 					return written;
 				},
-				/** Writes the switches to exactly one preset's mask; answers the switches off. */
+				/** Writes the switches to one preset's mask, keeping ideas off when turned off by hand; answers the switches off. */
 				setPreset: async ({ preset }: { preset: PresetName }, ctx: Ctx<PiRoamPrincipal>) => {
 					let written: GenuiSwitch[] = [];
-					await switches.update(() => {
-						written = maskFor(preset) as GenuiSwitch[];
+					await switches.update((off) => {
+						written = presetKeptOff(off, preset) as GenuiSwitch[];
 						return written;
 					}, ctx);
 					return written;

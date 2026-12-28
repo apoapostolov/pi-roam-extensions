@@ -34,7 +34,7 @@ import {
 } from "./blocks.ts";
 import { type BlockGroupName, type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { maskFor, PRESET_NAMES, type PresetName, presetOf, SWITCH_ORDER } from "./presets.ts";
+import { maskFor, PRESET_NAMES, type PresetName, presetKeptOff, presetOf, SWITCH_ORDER } from "./presets.ts";
 
 /** What the form and the override read: the switches off. */
 export const GENUI_TOOLS_READ = ["disabled"] as const;
@@ -416,7 +416,10 @@ function MakeForm({
 						disabled={blocked}
 						label={t(PRESET_WORDS[preset][0])}
 						onChange={(on) => {
-							if (on) setFields({ disabled: maskFor(preset) as unknown as readonly GenuiSwitch[] });
+							if (on)
+								setFields({
+									disabled: presetKeptOff(fields.disabled, preset) as unknown as readonly GenuiSwitch[],
+								});
 						}}
 					/>
 				))}

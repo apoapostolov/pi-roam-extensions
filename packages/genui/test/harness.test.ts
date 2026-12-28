@@ -132,6 +132,25 @@ it("leaves out blocks switched off here, refuses a board that uses one, and drop
 	const seeded = (await things.placesIn(things.pi, context)).find((row) => row.kind === GenuiToolsKind.name);
 	assert.ok(seeded !== undefined, "the GenUI thing is seeded in Pi");
 	const principal = await owner(t, context);
+	// Ideas turned off by hand stays off through a preset that would turn it on; the off preset's own ideas off is
+	// not a manual pick.
+	const kept = await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(GenuiToolsKind.contract, { workspace: things.pi, thing: seeded.thing });
+			await ref.setPreset!({ preset: "full" }, ctx);
+			await ref.switchTool!({ tool: "ideas", on: false }, ctx);
+			const afterStandard = await ref.setPreset!({ preset: "standard" }, ctx);
+			await ref.setPreset!({ preset: "off" }, ctx);
+			const afterOff = await ref.setPreset!({ preset: "minimal" }, ctx);
+			await ref.switchTool!({ tool: "ideas", on: true }, ctx);
+			return { afterStandard, afterOff };
+		},
+		context,
+		{ principal },
+	);
+	assert.ok(kept.afterStandard.includes("ideas"), "ideas off by hand stays off");
+	assert.ok(!kept.afterOff.includes("ideas"), "the off preset does not make ideas off manual");
+
 	// The owner switches charts off and the interactive group off on Pi's GenUI thing.
 	const off = await t.host.root(
 		async (ctx) => {

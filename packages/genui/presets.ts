@@ -182,3 +182,15 @@ export function presetIncludes(outerPreset: PresetName, innerPreset: PresetName)
 	}
 	return true;
 }
+
+/**
+ * The switches off for `preset` when the current switches are `current`: a preset never turns `ideas` back on when
+ * someone turned it off by hand. Ideas off counts as by hand unless the switches are exactly the off preset (which
+ * turns ideas off as part of its mask); every other preset leaves ideas on, so ideas off there was a manual pick (or
+ * Custom). Applying the off preset, or any preset from a state with ideas on, is just its mask.
+ */
+export function presetKeptOff(current: readonly string[], preset: PresetName): string[] {
+	const mask = maskFor(preset);
+	if (!current.includes("ideas") || presetOf(current) === "off" || mask.includes("ideas")) return mask;
+	return normalizeDisabled([...mask, "ideas"]);
+}

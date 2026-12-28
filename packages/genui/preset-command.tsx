@@ -33,7 +33,7 @@ import { useEffect } from "react";
 import { GenuiToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { genuiPlugin } from "./plugin.ts";
-import { maskFor, PRESET_NAMES, type PresetName, presetCounts, presetOf } from "./presets.ts";
+import { PRESET_NAMES, type PresetName, presetCounts, presetKeptOff, presetOf } from "./presets.ts";
 import { genuiCommandOf } from "./typed-command.ts";
 
 /** GenUI: Choose preset…: the command menu's page of the presets for this session and the project. */
@@ -203,7 +203,12 @@ function PresetScope({
 		if (canWriteOwn) return action.run((ctx) => edit.setPreset({ preset }, ctx));
 		if (canMake) {
 			return making.run((ctx) =>
-				makeIn(place, GenuiToolsKind, { name, input: { disabled: maskFor(preset) as never } }, ctx),
+				makeIn(
+					place,
+					GenuiToolsKind,
+					{ name, input: { disabled: presetKeptOff(off ?? [], preset) as never } },
+					ctx,
+				),
 			);
 		}
 		return undefined;
