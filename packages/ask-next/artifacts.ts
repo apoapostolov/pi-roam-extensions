@@ -78,7 +78,7 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 /** The extension of `path`'s last name, lowercased; empty when there is none. */
-function extensionOf(path: string): string {
+export function extensionOf(path: string): string {
 	const name = baseName(path);
 	const dot = name.lastIndexOf(".");
 	if (dot <= 0 || dot === name.length - 1) return "";
@@ -93,6 +93,74 @@ export function artifactKind(path: string): ArtifactKind {
 	if (TEXT_EXTENSIONS.has(ext)) return "text";
 	if (ext === "pdf") return "pdf";
 	return "file";
+}
+
+/** The finer look of an artifact's preview: prose or code text, PDF, archive, audio, or another file. */
+export type ArtifactFlavor = "image" | "video" | "prose" | "code" | "pdf" | "archive" | "audio" | "other";
+
+const PROSE_EXTENSIONS = new Set(["md", "markdown", "txt", "text", "log"]);
+const ARCHIVE_EXTENSIONS = new Set(["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "flac", "ogg", "aac", "aiff"]);
+
+/** The preview art an artifact path asks for. */
+export function artifactFlavor(path: string): ArtifactFlavor {
+	const kind = artifactKind(path);
+	if (kind === "image" || kind === "video" || kind === "pdf") return kind;
+	if (kind === "text") return PROSE_EXTENSIONS.has(extensionOf(path)) ? "prose" : "code";
+	const ext = extensionOf(path);
+	if (ARCHIVE_EXTENSIONS.has(ext)) return "archive";
+	if (AUDIO_EXTENSIONS.has(ext)) return "audio";
+	return "other";
+}
+
+/** A text document's excerpt for its thumbnail: markdown marks and runs of blank lines taken out, cut to `maxChars`. */
+export function previewExcerpt(text: string, maxChars = 360): string {
+	return text
+		.replace(/^#{1,6}\s+/gm, "")
+		.replace(/[*_`>]/g, "")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim()
+		.slice(0, maxChars);
+}
+
+/** One entry of a ZIP archive's table: its name and uncompressed size in bytes. */
+export type ZipEntry = { readonly name: string; readonly size: number };
+
+/** The files of `bytes` read as a ZIP archive from its central directory: names and sizes; none when unreadable. */
+export function zipEntries(bytes: Uint8Array): ZipEntry[] {
+	if (bytes.byteLength < 22) return [];
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	let eocd = -1;
+	for (let at = bytes.byteLength - 22; at >= Math.max(0, bytes.byteLength - 22 - 65535); at -= 1) {
+		if (view.getUint32(at, true) === 0x06054b50) {
+			eocd = at;
+			break;
+		}
+	}
+	if (eocd < 0) return [];
+	const total = view.getUint16(eocd + 10, true);
+	let offset = view.getUint32(eocd + 16, true);
+	const decoder = new TextDecoder();
+	const entries: ZipEntry[] = [];
+	for (let index = 0; index < total && offset + 46 <= bytes.byteLength; index += 1) {
+		if (view.getUint32(offset, true) !== 0x02014b50) break;
+		const size = view.getUint32(offset + 24, true);
+		const nameLength = view.getUint16(offset + 28, true);
+		const extraLength = view.getUint16(offset + 30, true);
+		const commentLength = view.getUint16(offset + 32, true);
+		const nameEnd = Math.min(offset + 46 + nameLength, bytes.byteLength);
+		const name = decoder.decode(bytes.subarray(offset + 46, nameEnd));
+		if (name !== "" && !name.endsWith("/")) entries.push({ name, size });
+		offset += 46 + nameLength + extraLength + commentLength;
+	}
+	return entries;
+}
+
+/** A byte count as a short label: B, KB or MB. */
+export function formatBytes(bytes: number): string {
+	if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+	return `${bytes} B`;
 }
 
 /** The artifact at `index` from user text: a trimmed path, a trimmed title and a trimmed description. */

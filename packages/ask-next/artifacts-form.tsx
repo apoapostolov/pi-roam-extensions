@@ -1,7 +1,8 @@
-// The artifact choice card: 2 to 6 artifacts shown at the end of a reply (images as thumbnails, videos with Play,
-// text documents with a preview, PDFs and other files opened in the File pane). Every tile has Download at the bottom
-// right of its preview and, for images and text documents, Copy beside it. The person picks one primary (the rest stay
-// as backups) or ranks up to `max` artifacts, rank 1 highest.
+// The artifact choice card: 2 to 6 artifacts shown at the end of a reply (images as thumbnails, videos with a first
+// frame and Play, text documents as a readable paper preview, PDFs as a document cover, ZIP archives with their files
+// listed, audio with a waveform, other files with an extension card; PDFs, audio and other files open in the File
+// pane). Every tile has Download at the bottom right of its preview and, for images and text documents, Copy beside it.
+// The person picks one primary (the rest stay as backups) or ranks up to `max` artifacts, rank 1 highest.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import { type Context, idOf, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -9,6 +10,7 @@ import { Machine, type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/
 import { Files } from "@earendil-works/pi-roam/v1/files";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import {
+	ArchiveIcon,
 	CheckIcon,
 	CloseIcon,
 	DescriptionIcon,
@@ -23,8 +25,22 @@ import {
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { artifactKind, artifactTitle, baseName, composeAnswerText, pickArtifact, picksFromText } from "./artifacts.ts";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ArtifactFlavor,
+	artifactFlavor,
+	artifactKind,
+	artifactTitle,
+	baseName,
+	composeAnswerText,
+	extensionOf,
+	formatBytes,
+	pickArtifact,
+	picksFromText,
+	previewExcerpt,
+	type ZipEntry,
+	zipEntries,
+} from "./artifacts.ts";
 import styles from "./ask-next.module.css";
 import type { Artifact, ArtifactsAnswer, ArtifactsInput } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -45,6 +61,12 @@ type FilesCalls = {
 		ctx: Context,
 	): Promise<{ readonly kind: "text"; readonly text: string } | { readonly kind: "download"; readonly size: number }>;
 };
+
+/** Something loaded for a preview: while loading, once ready, or failed. */
+type Loadable<T> =
+	| { readonly kind: "loading" }
+	| { readonly kind: "ready"; readonly value: T }
+	| { readonly kind: "failed" };
 
 type ArtifactProps = RequestFormProps<ArtifactsInput, ArtifactsAnswer>;
 
@@ -96,20 +118,317 @@ function PlayGlyph() {
 	);
 }
 
-/** A size in bytes as a short label. */
-function sizeLabel(bytes: number): string {
-	if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-	if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${bytes} B`;
+/** Pause glyph. */
+function PauseGlyph() {
+	return (
+		<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+			<rect x="6.5" y="5" width="4" height="14" rx="1" />
+			<rect x="13.5" y="5" width="4" height="14" rx="1" />
+		</svg>
+	);
 }
 
-type Viewer = {
-	readonly index: number;
-	readonly text?:
-		| { readonly kind: "loading" }
-		| { readonly kind: "ready"; readonly text: string }
-		| { readonly kind: "failed" };
-};
+/** Film glyph, while a video's first frame loads or when it can't be shown. */
+function FilmGlyph() {
+	return (
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" focusable="false">
+			<rect x="3" y="5" width="18" height="14" rx="2.5" />
+			<path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4" />
+		</svg>
+	);
+}
+
+/** A video's first frame, captured from a hidden video element; the film glyph until it arrives. */
+function VideoFrame({ src, onDuration }: { readonly src: string; readonly onDuration: (seconds: number) => void }) {
+	const [frame, setFrame] = useState<string>();
+	const [failed, setFailed] = useState(false);
+	const reportDuration = useRef(onDuration);
+	reportDuration.current = onDuration;
+	useEffect(() => {
+		let cancelled = false;
+		const video = document.createElement("video");
+		video.muted = true;
+		video.playsInline = true;
+		video.preload = "auto";
+		const capture = () => {
+			if (cancelled) return;
+			try {
+				const width = video.videoWidth;
+				const height = video.videoHeight;
+				if (width === 0 || height === 0) {
+					setFailed(true);
+					return;
+				}
+				const canvas = document.createElement("canvas");
+				const scaled = Math.min(width, 480);
+				canvas.width = scaled;
+				canvas.height = Math.round((scaled * height) / width);
+				const context = canvas.getContext("2d");
+				if (context === null) {
+					setFailed(true);
+					return;
+				}
+				context.drawImage(video, 0, 0, canvas.width, canvas.height);
+				setFrame(canvas.toDataURL("image/jpeg", 0.76));
+			} catch {
+				setFailed(true);
+			}
+		};
+		const onLoaded = () => {
+			if (cancelled) return;
+			if (Number.isFinite(video.duration)) reportDuration.current(video.duration);
+			try {
+				if (video.duration > 0.3) video.currentTime = Math.min(0.25, video.duration / 5);
+				else capture();
+			} catch {
+				capture();
+			}
+		};
+		video.addEventListener("loadeddata", onLoaded);
+		video.addEventListener("seeked", capture);
+		video.addEventListener("error", () => {
+			if (!cancelled) setFailed(true);
+		});
+		video.src = src;
+		video.load();
+		return () => {
+			cancelled = true;
+			video.removeAttribute("src");
+			video.load();
+		};
+	}, [src]);
+	if (frame !== undefined) return <img className={styles.artifactShot} src={frame} alt="" data-artifact-frame="" />;
+	return (
+		<span className={styles.artifactFilmArt} data-failed={failed ? "" : undefined} aria-hidden="true">
+			<FilmGlyph />
+		</span>
+	);
+}
+
+/** Seconds as `m:ss`. */
+function durationLabel(seconds: number | undefined): string | undefined {
+	if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+	const total = Math.round(seconds);
+	const minutes = Math.floor(total / 60);
+	const rest = total % 60;
+	return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+/** A text document's paper preview (the design test's sheet), with the top of the text written on it. */
+function TextArt({
+	title,
+	flavor,
+	ext,
+	state,
+	emptyLabel,
+}: {
+	readonly title: string;
+	readonly flavor: ArtifactFlavor;
+	readonly ext: string;
+	readonly state: Loadable<string> | undefined;
+	readonly emptyLabel: string;
+}) {
+	const badge = ext === "" ? "TXT" : ext.toUpperCase();
+	const loading = state === undefined || state.kind === "loading";
+	const failed = state?.kind === "failed";
+	const text = state?.kind === "ready" ? state.value : "";
+	const body = flavor === "prose" ? previewExcerpt(text) : text.trim().slice(0, 420);
+	return (
+		<div
+			className={styles.artifactPaper}
+			data-flavor={flavor}
+			data-loading={loading ? "" : undefined}
+			aria-hidden="true"
+		>
+			<span className={styles.artifactPaperKicker}>{badge}</span>
+			<span className={styles.artifactPaperTitle}>{title}</span>
+			{loading ? (
+				<span className={styles.artifactPaperLines}>
+					<span />
+					<span />
+					<span />
+				</span>
+			) : failed ? (
+				<span className={styles.artifactPaperFail}>
+					<DescriptionIcon />
+				</span>
+			) : (
+				<span className={styles.artifactPaperText} data-prose={flavor === "prose" ? "" : undefined}>
+					{body === "" ? emptyLabel : body}
+				</span>
+			)}
+		</div>
+	);
+}
+
+/** A PDF's cover preview (the design test's sheet): its badge, title and ruled lines. */
+function PdfArt({ title }: { readonly title: string }) {
+	return (
+		<div className={styles.artifactPaper} data-flavor="pdf" aria-hidden="true">
+			<span className={styles.artifactPaperKicker}>PDF</span>
+			<span className={styles.artifactPaperTitle}>{title}</span>
+			<span className={styles.artifactPaperLines} data-lines="4">
+				<span />
+				<span />
+				<span />
+				<span />
+			</span>
+		</div>
+	);
+}
+
+/** A ZIP archive's preview (the design test's archive glyph) with the top of its file list beside it. */
+function ArchiveArt({
+	ext,
+	state,
+	countLabel,
+	moreLabel,
+	archiveLabel,
+}: {
+	readonly ext: string;
+	readonly state: Loadable<readonly ZipEntry[]> | undefined;
+	readonly countLabel: (count: number) => string;
+	readonly moreLabel: (count: number) => string;
+	readonly archiveLabel: (ext: string) => string;
+}) {
+	const badge = ext === "" ? "ZIP" : ext.toUpperCase();
+	if (state?.kind === "ready" && state.value.length > 0) {
+		const entries = state.value;
+		const shown = entries.slice(0, 3);
+		return (
+			<div className={styles.artifactArchiveArt} aria-hidden="true">
+				<div className={styles.artifactArchiveEmblem}>
+					<ArchiveIcon />
+					<span className={styles.artifactArchiveExt}>{badge}</span>
+				</div>
+				<div className={styles.artifactArchiveSide}>
+					<span className={styles.artifactArchiveCount}>{countLabel(entries.length)}</span>
+					<ul className={styles.artifactArchiveList}>
+						{shown.map((entry) => (
+							<li key={entry.name}>
+								<span className={styles.artifactArchiveName}>{baseName(entry.name)}</span>
+								<span className={styles.artifactArchiveSize}>{formatBytes(entry.size)}</span>
+							</li>
+						))}
+					</ul>
+					{entries.length > shown.length ? (
+						<span className={styles.artifactArchiveMore}>{moreLabel(entries.length - shown.length)}</span>
+					) : null}
+				</div>
+			</div>
+		);
+	}
+	if (state?.kind === "ready" || state?.kind === "failed") {
+		return (
+			<div className={styles.artifactArchiveEmpty} aria-hidden="true">
+				<ArchiveIcon />
+				<span>{archiveLabel(ext)}</span>
+			</div>
+		);
+	}
+	return (
+		<div className={styles.artifactArchiveArt} data-loading="" aria-hidden="true">
+			<div className={styles.artifactArchiveEmblem}>
+				<ArchiveIcon />
+				<span className={styles.artifactArchiveExt}>{badge}</span>
+			</div>
+			<div className={styles.artifactArchiveSide}>
+				<span className={styles.artifactSkeleton}>
+					<span />
+					<span />
+					<span />
+				</span>
+			</div>
+		</div>
+	);
+}
+
+/** An audio file's preview: the waveform centered with a Play button that plays it in place. */
+function AudioArt({
+	src,
+	playLabel,
+	pauseLabel,
+}: {
+	readonly src: string | undefined;
+	readonly playLabel: string;
+	readonly pauseLabel: string;
+}) {
+	const audioRef = useRef<HTMLAudioElement>(null);
+	const [playing, setPlaying] = useState(false);
+	const [failed, setFailed] = useState(false);
+	useEffect(() => {
+		const audio = audioRef.current;
+		setPlaying(false);
+		setFailed(false);
+		if (audio === null) return;
+		const onPlay = () => setPlaying(true);
+		const onStop = () => setPlaying(false);
+		const onError = () => {
+			setPlaying(false);
+			setFailed(true);
+		};
+		audio.addEventListener("play", onPlay);
+		audio.addEventListener("pause", onStop);
+		audio.addEventListener("ended", onStop);
+		audio.addEventListener("error", onError);
+		return () => {
+			audio.removeEventListener("play", onPlay);
+			audio.removeEventListener("pause", onStop);
+			audio.removeEventListener("ended", onStop);
+			audio.removeEventListener("error", onError);
+		};
+	}, []);
+	const toggle = () => {
+		const audio = audioRef.current;
+		if (audio === null || src === undefined) return;
+		if (audio.paused) {
+			void audio.play().catch(() => setFailed(true));
+		} else {
+			audio.pause();
+		}
+	};
+	return (
+		<div className={styles.artifactAudioArt}>
+			{/* biome-ignore lint/a11y/useMediaCaption: an audio file played as it is */}
+			<audio className={styles.artifactAudioHidden} ref={audioRef} preload="metadata" src={src} />
+			<span className={styles.artifactWave} data-playing={playing ? "" : undefined} aria-hidden="true">
+				{Array.from({ length: 30 }, (_, index) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: decorative fixed bars
+					<i key={index} />
+				))}
+			</span>
+			<button
+				type="button"
+				aria-label={playing ? pauseLabel : playLabel}
+				className={styles.artifactWavePlay}
+				data-artifact-audio-play=""
+				disabled={src === undefined || failed}
+				aria-pressed={playing}
+				onClick={(event) => {
+					event.stopPropagation();
+					toggle();
+				}}
+				title={playing ? pauseLabel : playLabel}
+			>
+				{playing ? <PauseGlyph /> : <PlayGlyph />}
+			</button>
+		</div>
+	);
+}
+
+/** Any other file's art: a file card with its extension. */
+function OtherArt({ ext, label }: { readonly ext: string; readonly label: string }) {
+	return (
+		<div className={styles.artifactOtherArt} aria-hidden="true">
+			<span className={styles.artifactOtherSheet}>
+				<DescriptionIcon />
+				<span className={styles.artifactExt}>{ext === "" ? label.toUpperCase() : ext.toUpperCase()}</span>
+			</span>
+		</div>
+	);
+}
+
+type Viewer = { readonly index: number };
 
 function ArtifactsCard({
 	input,
@@ -125,30 +444,90 @@ function ArtifactsCard({
 	const [picked, setPicked] = useState<number[]>(() => picksFromText(input, props.draft?.text ?? ""));
 	const [urls, setUrls] = useState<Readonly<Record<string, string>>>({});
 	const [sizes, setSizes] = useState<Readonly<Record<string, number>>>({});
+	const [texts, setTexts] = useState<Readonly<Record<string, Loadable<string>>>>({});
+	const [archives, setArchives] = useState<Readonly<Record<string, Loadable<readonly ZipEntry[]>>>>({});
+	const [durations, setDurations] = useState<Readonly<Record<string, number>>>({});
 	const [viewer, setViewer] = useState<Viewer | undefined>(undefined);
 	const [copied, setCopied] = useState<string | undefined>(undefined);
 	const [failedPath, setFailedPath] = useState<string | undefined>(undefined);
 	const [actionError, setActionError] = useState<string | undefined>(undefined);
-	const requested = useRef(new Set<string>());
-	const askedSizes = useRef(new Set<string>());
+	const requestedUrls = useRef(new Set<string>());
+	const requestedSizes = useRef(new Set<string>());
+	const requestedTexts = useRef(new Set<string>());
+	const requestedArchives = useRef(new Set<string>());
 
-	// Signed addresses for the images and videos' previews, and each artifact's size, once Files is held.
+	const requestUrl = (path: string) => {
+		if (files === undefined || requestedUrls.current.has(path)) return;
+		requestedUrls.current.add(path);
+		void action
+			.overlap(async (ctx) => (await files.download({ path, lasts: "hour" }, ctx)).url)
+			.then((result) => {
+				if (result.kind === "done") setUrls((before) => ({ ...before, [path]: result.value }));
+			});
+	};
+	const requestText = (path: string) => {
+		if (files === undefined || requestedTexts.current.has(path)) return;
+		requestedTexts.current.add(path);
+		setTexts((before) => ({ ...before, [path]: { kind: "loading" } }));
+		void action
+			.overlap(async (ctx) => files.read({ path }, ctx))
+			.then((result) => {
+				if (result.kind === "done" && result.value.kind === "text") {
+					const text = result.value.text;
+					setTexts((before) => ({ ...before, [path]: { kind: "ready", value: text } }));
+				} else {
+					setTexts((before) => ({ ...before, [path]: { kind: "failed" } }));
+				}
+			});
+	};
+	const requestArchive = (path: string) => {
+		if (files === undefined || requestedArchives.current.has(path)) return;
+		requestedArchives.current.add(path);
+		setArchives((before) => ({ ...before, [path]: { kind: "loading" } }));
+		void action
+			.overlap(async (ctx) => {
+				const { url } = await files.download({ path, lasts: "hour" }, ctx);
+				const response = await fetch(url);
+				return zipEntries(new Uint8Array(await response.arrayBuffer()));
+			})
+			.then((result) => {
+				if (result.kind === "done") {
+					const entries = result.value;
+					setArchives((before) => ({ ...before, [path]: { kind: "ready", value: entries } }));
+				} else {
+					setArchives((before) => ({ ...before, [path]: { kind: "failed" } }));
+				}
+			});
+	};
+
+	// Preview addresses, file sizes, text excerpts and ZIP listings, once Files is held.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the request helpers guard each path with refs and follow Files' hold
 	useEffect(() => {
 		if (files === undefined) return;
 		for (const artifact of input.artifacts) {
-			const kind = artifactKind(artifact.path);
-			if (kind === "image" && !requested.current.has(artifact.path) && urls[artifact.path] === undefined) {
-				requested.current.add(artifact.path);
-				const path = artifact.path;
-				void action
-					.overlap(async (ctx) => (await files.download({ path, lasts: "hour" }, ctx)).url)
-					.then((result) => {
-						if (result.kind === "done") setUrls((before) => ({ ...before, [path]: result.value }));
-					});
+			const path = artifact.path;
+			const kind = artifactKind(path);
+			const flavor = artifactFlavor(path);
+			if (
+				(kind === "image" || kind === "video" || flavor === "audio") &&
+				urls[path] === undefined &&
+				!requestedUrls.current.has(path)
+			) {
+				requestUrl(path);
 			}
-			if (!askedSizes.current.has(artifact.path) && sizes[artifact.path] === undefined) {
-				askedSizes.current.add(artifact.path);
-				const path = artifact.path;
+			if (kind === "text" && texts[path] === undefined && !requestedTexts.current.has(path)) {
+				requestText(path);
+			}
+			if (
+				flavor === "archive" &&
+				extensionOf(path) === "zip" &&
+				archives[path] === undefined &&
+				!requestedArchives.current.has(path)
+			) {
+				requestArchive(path);
+			}
+			if (sizes[path] === undefined && !requestedSizes.current.has(path)) {
+				requestedSizes.current.add(path);
 				void action
 					.overlap(async (ctx) => (await files.info({ path }, ctx)).size)
 					.then((result) => {
@@ -156,7 +535,7 @@ function ArtifactsCard({
 					});
 			}
 		}
-	}, [files, action, input.artifacts, urls, sizes]);
+	}, [files, action, input.artifacts, urls, sizes, texts, archives]);
 
 	// Settled: the person's own answer stays as the record of what was sent.
 	if (props.status !== "open") {
@@ -203,9 +582,14 @@ function ArtifactsCard({
 		void action
 			.overlap(async (ctx) => {
 				if (kind === "text") {
-					const content = await files.read({ path }, ctx);
-					if (content.kind !== "text") return false;
-					await navigator.clipboard.writeText(content.text);
+					const cached = texts[path];
+					let content: string | undefined = cached?.kind === "ready" ? cached.value : undefined;
+					if (content === undefined) {
+						const read = await files.read({ path }, ctx);
+						if (read.kind === "text") content = read.text;
+					}
+					if (content === undefined) return false;
+					await navigator.clipboard.writeText(content);
 					return true;
 				}
 				let url = urls[path];
@@ -228,14 +612,6 @@ function ArtifactsCard({
 				}
 			});
 	};
-	const loadPreviewUrl = (path: string) => {
-		if (files === undefined || urls[path] !== undefined) return;
-		void action
-			.overlap(async (ctx) => (await files.download({ path, lasts: "hour" }, ctx)).url)
-			.then((result) => {
-				if (result.kind === "done") setUrls((before) => ({ ...before, [path]: result.value }));
-			});
-	};
 	const openInFiles = (artifact: Artifact) => {
 		if (machine === undefined) return;
 		if (side !== undefined) {
@@ -254,30 +630,15 @@ function ArtifactsCard({
 	const open = (index: number) => {
 		const artifact = input.artifacts[index];
 		if (artifact === undefined) return;
-		const kind = artifactKind(artifact.path);
-		if (kind === "pdf" || kind === "file") {
+		const path = artifact.path;
+		const flavor = artifactFlavor(path);
+		if (flavor === "pdf" || flavor === "other") {
 			openInFiles(artifact);
 			return;
 		}
-		if (kind === "image" || kind === "video") loadPreviewUrl(artifact.path);
-		if (kind === "text") {
-			setViewer({ index, text: { kind: "loading" } });
-			if (files === undefined) {
-				setViewer({ index, text: { kind: "failed" } });
-				return;
-			}
-			const path = artifact.path;
-			void action
-				.overlap(async (ctx) => files.read({ path }, ctx))
-				.then((result) => {
-					if (result.kind === "done" && result.value.kind === "text") {
-						setViewer({ index, text: { kind: "ready", text: result.value.text } });
-					} else {
-						setViewer({ index, text: { kind: "failed" } });
-					}
-				});
-			return;
-		}
+		if (flavor === "image" || flavor === "video" || flavor === "audio") requestUrl(path);
+		if (flavor === "prose" || flavor === "code") requestText(path);
+		if (flavor === "archive") requestArchive(path);
 		setViewer({ index });
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -299,7 +660,7 @@ function ArtifactsCard({
 		}
 	};
 	const opened = viewer === undefined ? undefined : input.artifacts[viewer.index];
-	const openKind = opened === undefined ? undefined : artifactKind(opened.path);
+	const openedFlavor = opened === undefined ? undefined : artifactFlavor(opened.path);
 	const usedLabel = ranked ? t("artifactsUseCount", picked.length) : t("artifactsUse");
 	const chosen = picked[0];
 	const summary =
@@ -322,24 +683,32 @@ function ArtifactsCard({
 			<p className={styles.hint}>{ranked ? t("artifactsHintRanked", input.max) : t("artifactsHintOne")}</p>
 			<div className={styles.artifactsGrid} data-artifacts-grid="">
 				{input.artifacts.map((artifact, index) => {
-					const kind = artifactKind(artifact.path);
+					const path = artifact.path;
+					const kind = artifactKind(path);
+					const flavor = artifactFlavor(path);
+					const ext = extensionOf(path);
 					const rank = picked.indexOf(index);
 					const selected = rank >= 0;
 					const copyable = kind === "image" || kind === "text";
-					const size = sizes[artifact.path];
-					const meta = size === undefined ? undefined : sizeLabel(size);
+					const size = sizes[path];
+					const meta = size === undefined ? undefined : formatBytes(size);
 					const title = artifactTitle(artifact);
 					const kindLabel =
-						kind === "image"
+						flavor === "image"
 							? t("artifactsKindImage")
-							: kind === "video"
+							: flavor === "video"
 								? t("artifactsKindVideo")
-								: kind === "text"
+								: flavor === "prose" || flavor === "code"
 									? t("artifactsKindText")
-									: kind === "pdf"
+									: flavor === "pdf"
 										? t("artifactsKindPdf")
-										: t("artifactsKindFile");
-					const previewUrl = urls[artifact.path];
+										: flavor === "archive"
+											? t("artifactsKindArchive")
+											: flavor === "audio"
+												? t("artifactsKindAudio")
+												: t("artifactsKindFile");
+					const previewUrl = urls[path];
+					const duration = durationLabel(durations[path]);
 					const status = ranked
 						? rank >= 0
 							? t("artifactsRank", rank + 1)
@@ -351,11 +720,86 @@ function ArtifactsCard({
 							: picked.length > 0
 								? t("artifactsBackup")
 								: undefined;
+					let preview: ReactNode;
+					if (kind === "image") {
+						preview =
+							previewUrl === undefined ? (
+								<span className={styles.artifactPlaceholder}>
+									<ImageIcon />
+								</span>
+							) : (
+								<img className={styles.artifactShot} src={previewUrl} alt="" />
+							);
+					} else if (kind === "video") {
+						preview = (
+							<>
+								{previewUrl === undefined ? (
+									<span className={styles.artifactFilmArt} aria-hidden="true">
+										<FilmGlyph />
+									</span>
+								) : (
+									<VideoFrame
+										src={previewUrl}
+										onDuration={(seconds) =>
+											setDurations((before) =>
+												before[path] === seconds ? before : { ...before, [path]: seconds },
+											)
+										}
+									/>
+								)}
+								<button
+									type="button"
+									className={styles.artifactPlay}
+									aria-label={`${t("artifactsPlay")} ${title}`}
+									data-artifact-play=""
+									onClick={(event) => {
+										event.stopPropagation();
+										open(index);
+									}}
+								>
+									<PlayGlyph />
+									<span>{`${t("artifactsPlay")}${duration === undefined ? "" : ` · ${duration}`}`}</span>
+								</button>
+							</>
+						);
+					} else if (flavor === "prose" || flavor === "code") {
+						preview = (
+							<TextArt
+								emptyLabel={t("artifactsTextEmpty")}
+								ext={ext}
+								flavor={flavor}
+								state={texts[path]}
+								title={title}
+							/>
+						);
+					} else if (flavor === "pdf") {
+						preview = <PdfArt title={title} />;
+					} else if (flavor === "archive") {
+						preview = (
+							<ArchiveArt
+								archiveLabel={(value) => t("artifactsArchiveLabel", value)}
+								countLabel={(count) => t("artifactsFilesCount", count)}
+								ext={ext}
+								moreLabel={(count) => t("artifactsMoreFiles", count)}
+								state={archives[path]}
+							/>
+						);
+					} else if (flavor === "audio") {
+						preview = (
+							<AudioArt
+								pauseLabel={`${t("artifactsPause")} ${title}`}
+								playLabel={`${t("artifactsPlay")} ${title}`}
+								src={previewUrl}
+							/>
+						);
+					} else {
+						preview = <OtherArt ext={ext} label={kindLabel} />;
+					}
 					return (
 						// biome-ignore lint/a11y/noStaticElementInteractions: the tile is a radio or checkbox with keyboard handling, holding its preview action buttons beside it
 						// biome-ignore lint/a11y/useAriaPropsSupportedByRole: the tile is a radio or checkbox; role and aria-checked are set together
 						<div
-							key={artifact.path}
+							key={path}
 							className={styles.artifactTile}
 							role={ranked ? "checkbox" : "radio"}
 							aria-checked={selected}
@@ -363,6 +807,7 @@ function ArtifactsCard({
 							data-artifacts-option={index}
 							data-selected={selected ? "" : undefined}
 							data-kind={kind}
+							data-flavor={flavor}
 							tabIndex={canPick ? 0 : -1}
 							onClick={() => choose(index)}
 							onKeyDown={(event) => {
@@ -373,49 +818,7 @@ function ArtifactsCard({
 							}}
 						>
 							<div className={styles.artifactPreview}>
-								{kind === "image" ? (
-									previewUrl === undefined ? (
-										<span className={styles.artifactPlaceholder}>
-											<ImageIcon />
-										</span>
-									) : (
-										<img className={styles.artifactShot} src={previewUrl} alt="" />
-									)
-								) : kind === "video" ? (
-									<>
-										{previewUrl === undefined ? (
-											<span className={styles.artifactPlaceholder}>
-												<PlayGlyph />
-											</span>
-										) : (
-											<>
-												<video
-													className={styles.artifactShot}
-													muted
-													playsInline
-													preload="metadata"
-													src={previewUrl}
-												/>
-											</>
-										)}
-										<button
-											type="button"
-											className={styles.artifactPlay}
-											aria-label={`${t("artifactsPlay")} ${title}`}
-											data-artifact-play=""
-											onClick={(event) => {
-												event.stopPropagation();
-												open(index);
-											}}
-										>
-											<PlayGlyph />
-										</button>
-									</>
-								) : (
-									<span className={styles.artifactPlaceholder}>
-										{kind === "text" || kind === "pdf" ? <DescriptionIcon /> : <DescriptionIcon />}
-									</span>
-								)}
+								{preview}
 								<span className={styles.artifactKind}>{kindLabel}</span>
 								<span
 									className={styles.artifactMark}
@@ -433,7 +836,7 @@ function ArtifactsCard({
 									{copyable ? (
 										<IconButton
 											aria-label={
-												copied === artifact.path
+												copied === path
 													? t("artifactsCopied")
 													: kind === "image"
 														? t("artifactsCopyImage")
@@ -451,7 +854,7 @@ function ArtifactsCard({
 											title={kind === "image" ? t("artifactsCopyImage") : t("artifactsCopyText")}
 											type="button"
 										>
-											{copied === artifact.path ? <CheckIcon /> : <CopyGlyph />}
+											{copied === path ? <CheckIcon /> : <CopyGlyph />}
 										</IconButton>
 									) : null}
 									<IconButton
@@ -478,7 +881,7 @@ function ArtifactsCard({
 									<Button
 										density="compact"
 										hierarchy="tertiary"
-										aria-label={`${kind === "video" ? t("artifactsPlay") : t("artifactsOpen")} ${title}`}
+										aria-label={`${kind === "video" || flavor === "audio" ? t("artifactsPlay") : t("artifactsOpen")} ${title}`}
 										data-artifact-open=""
 										onClick={(event) => {
 											event.stopPropagation();
@@ -486,7 +889,7 @@ function ArtifactsCard({
 										}}
 										type="button"
 									>
-										{kind === "video" ? t("artifactsPlay") : t("artifactsOpen")}
+										{kind === "video" || flavor === "audio" ? t("artifactsPlay") : t("artifactsOpen")}
 									</Button>
 								</div>
 								<span className={styles.artifactMeta}>
@@ -495,7 +898,7 @@ function ArtifactsCard({
 								{artifact.description === "" ? null : (
 									<span className={styles.artifactDesc}>{artifact.description}</span>
 								)}
-								{failedPath === artifact.path ? <ErrorLine text={t("artifactsCopyFailed")} /> : null}
+								{failedPath === path ? <ErrorLine text={t("artifactsCopyFailed")} /> : null}
 							</div>
 						</div>
 					);
@@ -509,22 +912,18 @@ function ArtifactsCard({
 							<Button density="compact" hierarchy="tertiary" onClick={() => openInFiles(opened)} type="button">
 								{t("artifactsOpenInFiles")}
 							</Button>
-							<IconButton
-								aria-label={t("artifactsOpenInFiles")}
-								onClick={() => setViewer(undefined)}
-								type="button"
-							>
+							<IconButton aria-label={t("artifactsClose")} onClick={() => setViewer(undefined)} type="button">
 								<CloseIcon />
 							</IconButton>
 						</div>
 					</header>
-					{openKind === "image" ? (
+					{openedFlavor === "image" ? (
 						urls[opened.path] === undefined ? (
 							<p className={styles.hint}>{t("artifactsLoading")}</p>
 						) : (
 							<img className={styles.artifactFullImage} src={urls[opened.path]} alt={artifactTitle(opened)} />
 						)
-					) : openKind === "video" ? (
+					) : openedFlavor === "video" ? (
 						urls[opened.path] === undefined ? (
 							<p className={styles.hint}>{t("artifactsLoading")}</p>
 						) : (
@@ -533,15 +932,55 @@ function ArtifactsCard({
 								<video className={styles.artifactVideo} controls autoPlay playsInline src={urls[opened.path]} />
 							</>
 						)
-					) : viewer?.text?.kind === "ready" ? (
-						<pre className={styles.artifactText}>
-							{viewer.text.text === "" ? t("artifactsTextEmpty") : viewer.text.text}
-						</pre>
-					) : (
-						<p className={styles.hint}>
-							{viewer?.text?.kind === "failed" ? t("artifactsUnavailable") : t("artifactsLoading")}
-						</p>
-					)}
+					) : openedFlavor === "audio" ? (
+						urls[opened.path] === undefined ? (
+							<p className={styles.hint}>{t("artifactsLoading")}</p>
+						) : (
+							<>
+								{/* biome-ignore lint/a11y/useMediaCaption: an audio file played as it is */}
+								<audio className={styles.artifactAudioViewer} controls autoPlay src={urls[opened.path]} />
+							</>
+						)
+					) : openedFlavor === "prose" || openedFlavor === "code" ? (
+						(() => {
+							const state = texts[opened.path];
+							if (state?.kind === "ready") {
+								return (
+									<pre className={styles.artifactText} data-flavor={openedFlavor}>
+										{state.value === "" ? t("artifactsTextEmpty") : state.value}
+									</pre>
+								);
+							}
+							return (
+								<p className={styles.hint}>
+									{state?.kind === "failed" ? t("artifactsUnavailable") : t("artifactsLoading")}
+								</p>
+							);
+						})()
+					) : openedFlavor === "archive" ? (
+						(() => {
+							const state = archives[opened.path];
+							if (state?.kind === "ready" && state.value.length > 0) {
+								return (
+									<ul className={styles.artifactViewerArchive}>
+										{state.value.map((entry) => (
+											<li key={entry.name}>
+												<span className={styles.artifactArchiveName}>{entry.name}</span>
+												<span className={styles.artifactArchiveSize}>{formatBytes(entry.size)}</span>
+											</li>
+										))}
+									</ul>
+								);
+							}
+							return (
+								<p className={styles.hint}>
+									{state?.kind === "failed" || state?.kind === "ready"
+										? t("artifactsUnavailable")
+										: t("artifactsLoading")}
+								</p>
+							);
+						})()
+					) : null}
 				</section>
 			)}
 			{props.failed ? <ErrorLine text={t("stepsFailed")} /> : null}

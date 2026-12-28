@@ -4,12 +4,16 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
+	artifactFlavor,
 	artifactKind,
 	artifactTitle,
 	composeAnswerText,
+	formatBytes,
 	pickArtifact,
 	picksFromText,
+	previewExcerpt,
 	toArtifactsInput,
+	zipEntries,
 } from "../artifacts.ts";
 import type { ArtifactsInput } from "../contract.ts";
 
@@ -98,4 +102,50 @@ it("restores the picks from a draft's text in the order it names them", () => {
 	const ranked = inputOf({ mode: "ranked", max: 3 });
 	assert.deepEqual(picksFromText(ranked, composeAnswerText(ranked, [2, 0, 3])), [2, 0, 3]);
 	assert.deepEqual(picksFromText(one, ""), []);
+});
+
+it("gives every file type a richer preview flavor", () => {
+	assert.equal(artifactFlavor("/a/hero.png"), "image");
+	assert.equal(artifactFlavor("/a/clip.mp4"), "video");
+	assert.equal(artifactFlavor("/a/brief.md"), "prose");
+	assert.equal(artifactFlavor("/a/data.json"), "code");
+	assert.equal(artifactFlavor("/a/notes.pdf"), "pdf");
+	assert.equal(artifactFlavor("/a/assets.zip"), "archive");
+	assert.equal(artifactFlavor("/a/chime.wav"), "audio");
+	assert.equal(artifactFlavor("/a/model.bin"), "other");
+});
+
+it("makes a clean excerpt of a text document and short byte labels", () => {
+	assert.equal(
+		previewExcerpt("# Launch brief\n\n**Positioning** — one choice.\n\n\n## Checklist\n- Hero"),
+		"Launch brief\n\nPositioning — one choice.\n\nChecklist\n- Hero",
+	);
+	assert.equal(previewExcerpt("abcdef", 3), "abc");
+	assert.equal(formatBytes(512), "512 B");
+	assert.equal(formatBytes(2048), "2 KB");
+	assert.equal(formatBytes(1024 * 1024 * 2), "2.0 MB");
+});
+
+/** A ZIP holding one central-directory entry: `name` of `size` bytes. */
+function zipOf(name: string, size: number): Uint8Array {
+	const encoded = new TextEncoder().encode(name);
+	const bytes = new Uint8Array(46 + encoded.length + 22);
+	const view = new DataView(bytes.buffer);
+	view.setUint32(0, 0x02014b50, true);
+	view.setUint32(24, size, true);
+	view.setUint16(28, encoded.length, true);
+	bytes.set(encoded, 46);
+	const eocd = 46 + encoded.length;
+	view.setUint32(eocd, 0x06054b50, true);
+	view.setUint16(eocd + 8, 1, true);
+	view.setUint16(eocd + 10, 1, true);
+	view.setUint32(eocd + 12, 46 + encoded.length, true);
+	view.setUint32(eocd + 16, 0, true);
+	return bytes;
+}
+
+it("reads the files of a ZIP archive from its central directory", () => {
+	assert.deepEqual(zipEntries(zipOf("logo.svg", 1234)), [{ name: "logo.svg", size: 1234 }]);
+	assert.deepEqual(zipEntries(new Uint8Array([1, 2, 3])), []);
+	assert.deepEqual(zipEntries(new TextEncoder().encode("not a zip at all, just some bytes")), []);
 });

@@ -463,7 +463,7 @@ input.commentField:focus-visible {
 }
 
 /* The cards sit flush in their transcript entry: drop the built-in request card's outer border around our forms. */
-[data-reveal-border]:has([data-ask-form], [data-next-steps-form]) {
+[data-reveal-border]:has([data-ask-form], [data-next-steps-form], [data-artifacts-form]) {
 	border: 0;
 }
 
@@ -787,4 +787,690 @@ input.commentField:focus-visible {
 		block-size: var(--semantic-dimension-size-x-large);
 		inline-size: var(--semantic-dimension-size-x-large);
 	}
+}
+
+/* Rich art for the non-image previews: text papers, PDF covers, ZIP file lists, audio waveforms and file cards. */
+.artifactPaper {
+	position: absolute;
+	inset: var(--semantic-dimension-space-gap-small);
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	padding-block-start: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-small));
+	padding-block-end: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-x-small));
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-sticky);
+}
+
+.artifactPaperHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.artifactExt {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	padding: 0 var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.04em;
+	line-height: var(--semantic-typography-ui-tertiary-line-height);
+}
+
+.artifactPaperTitle {
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactPaperText {
+	display: -webkit-box;
+	flex: 1;
+	min-block-size: 0;
+	margin: 0;
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: var(--semantic-typography-ui-tertiary-line-height);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+}
+
+.artifactPaper[data-flavor="prose"] .artifactPaperText {
+	font-family: var(--semantic-font-family-prose);
+}
+
+.artifactPaper[data-flavor="code"] .artifactPaperText {
+	font-family: var(--semantic-font-family-code);
+}
+
+.artifactPaperFail {
+	display: grid;
+	flex: 1;
+	place-items: center;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.artifactPaperFail > svg {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+}
+
+.artifactSkeleton {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.artifactSkeleton > span {
+	block-size: var(--semantic-dimension-space-gap-xx-small);
+	inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+}
+
+.artifactSkeleton > span:nth-child(2n) {
+	inline-size: 78%;
+}
+
+.artifactSkeleton > span:nth-child(3n) {
+	inline-size: 58%;
+}
+
+.artifactDocArt {
+	position: absolute;
+	inset: var(--semantic-dimension-space-gap-small);
+	display: grid;
+	place-items: center;
+}
+
+.artifactDocArt::before,
+.artifactDocArt::after {
+	position: absolute;
+	inset-block: 12%;
+	inset-inline: 19%;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	content: "";
+}
+
+.artifactDocArt::before {
+	transform: rotate(-4deg);
+}
+
+.artifactDocArt::after {
+	opacity: 0.7;
+	transform: rotate(3deg);
+}
+
+.artifactDocSheet {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 64%;
+	block-size: 82%;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-sticky);
+}
+
+.artifactDocSheet > .artifactExt {
+	align-self: flex-start;
+}
+
+.artifactDocTitle {
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-secondary-font-size);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	line-height: var(--semantic-typography-ui-secondary-line-height);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactDocRule {
+	block-size: var(--semantic-dimension-border-width-default);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-primary);
+	opacity: 0.5;
+}
+
+.artifactDocLine {
+	block-size: var(--semantic-dimension-space-gap-xx-small);
+	inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+}
+
+.artifactDocLine[data-short] {
+	inline-size: 58%;
+}
+
+.artifactArchiveArt {
+	position: absolute;
+	inset: var(--semantic-dimension-space-gap-small);
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	padding-block-start: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-small));
+	padding-block-end: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-x-small));
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-sticky);
+}
+
+.artifactArchiveHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.artifactArchiveCount {
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactArchiveList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-block-size: 0;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	list-style: none;
+}
+
+.artifactArchiveList > li {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.artifactArchiveName {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactArchiveSize {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.artifactArchiveMore {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.artifactAudioArt {
+	position: absolute;
+	inset: var(--semantic-dimension-space-gap-small);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	padding-block-start: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-small));
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-sticky);
+}
+
+.artifactWave {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	block-size: 46%;
+	inline-size: 86%;
+}
+
+.artifactWave > i {
+	flex: 1;
+	min-inline-size: 1px;
+	block-size: 40%;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-icon-information);
+	opacity: 0.85;
+}
+
+.artifactWave > i:nth-child(3n) {
+	block-size: 86%;
+}
+
+.artifactWave > i:nth-child(3n + 1) {
+	block-size: 48%;
+}
+
+.artifactWave > i:nth-child(3n + 2) {
+	block-size: 68%;
+}
+
+.artifactWave > i:nth-child(4n) {
+	block-size: 100%;
+}
+
+.artifactWave > i:nth-child(5n + 2) {
+	block-size: 26%;
+}
+
+.artifactOtherArt {
+	position: absolute;
+	inset: var(--semantic-dimension-space-gap-small);
+	display: grid;
+	place-items: center;
+}
+
+.artifactOtherSheet {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 58%;
+	block-size: 82%;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-sticky);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.artifactOtherSheet > svg {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+}
+
+.artifactOtherSheet > .artifactExt {
+	padding: 0 var(--semantic-dimension-space-padding-small);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.05em;
+	line-height: var(--semantic-typography-ui-secondary-line-height);
+}
+
+.artifactFilmArt {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	background: linear-gradient(
+		135deg,
+		var(--semantic-color-background-fill-secondary),
+		var(--semantic-color-background-fill-ghost-neutral-hover)
+	);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.artifactFilmArt > svg {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	opacity: 0.9;
+}
+
+.artifactText[data-flavor="prose"] {
+	font-family: var(--semantic-font-family-prose);
+}
+
+.artifactViewerArchive {
+	display: flex;
+	flex-direction: column;
+	max-block-size: 24rem;
+	margin: 0;
+	padding: 0;
+	overflow: auto;
+	list-style: none;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.artifactViewerArchive > li {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-bottom: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.artifactViewerArchive > li:last-child {
+	border-bottom: 0;
+}
+
+/* The design test's sheet look for PDF and text documents, its archive look with the file list, and the centered
+ * waveform with a Play button for audio. */
+.artifactTile[data-flavor="pdf"] .artifactPreview,
+.artifactTile[data-flavor="prose"] .artifactPreview,
+.artifactTile[data-flavor="code"] .artifactPreview {
+	background: radial-gradient(
+		120% 130% at 18% 0%,
+		var(--semantic-color-background-fill-secondary),
+		var(--semantic-color-background-canvas)
+	);
+}
+
+.artifactTile[data-flavor="archive"] .artifactPreview,
+.artifactTile[data-flavor="other"] .artifactPreview,
+.artifactTile[data-flavor="audio"] .artifactPreview {
+	background: linear-gradient(
+		160deg,
+		var(--semantic-color-background-fill-secondary),
+		var(--semantic-color-background-canvas)
+	);
+}
+
+.artifactPaper {
+	inset: auto;
+	inset-block-start: 50%;
+	inset-inline-start: 50%;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 56%;
+	block-size: 76%;
+	max-inline-size: 8rem;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-inverse);
+	color: var(--semantic-color-text-on-inverse-fill);
+	box-shadow: var(--semantic-shadow-popup);
+	transform: translate(-50%, -50%) rotate(-1.6deg);
+	transition: transform var(--semantic-transition-feedback);
+}
+
+.artifactTile:hover .artifactPaper {
+	transform: translate(-50%, -50%) rotate(-0.6deg) translateY(-1px);
+}
+
+.artifactPaperKicker {
+	color: inherit;
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.09em;
+	line-height: 1;
+	opacity: 0.65;
+	text-transform: uppercase;
+}
+
+.artifactPaperTitle {
+	overflow: hidden;
+	color: inherit;
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-secondary-font-size);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	line-height: var(--semantic-typography-ui-secondary-line-height);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactPaperLines {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-block-size: 0;
+	overflow: hidden;
+	padding-block-start: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.artifactPaperLines > span {
+	block-size: var(--semantic-dimension-space-gap-xx-small);
+	inline-size: 100%;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: currentColor;
+	opacity: 0.2;
+}
+
+.artifactPaperLines > span:nth-child(2n) {
+	inline-size: 82%;
+}
+
+.artifactPaperLines > span:last-child {
+	inline-size: 58%;
+}
+
+.artifactPaperText {
+	display: -webkit-box;
+	flex: 1;
+	min-block-size: 0;
+	overflow: hidden;
+	color: inherit;
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: var(--semantic-typography-ui-secondary-line-height);
+	opacity: 0.8;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+}
+
+.artifactPaperText[data-prose] {
+	font-family: var(--semantic-font-family-prose);
+}
+
+.artifactPaper[data-flavor="code"] .artifactPaperText {
+	font-family: var(--semantic-font-family-code);
+}
+
+.artifactPaperFail {
+	display: grid;
+	flex: 1;
+	place-items: center;
+	color: inherit;
+	opacity: 0.5;
+}
+
+.artifactPaperFail > svg {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+}
+
+.artifactArchiveArt {
+	inset-block: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-small));
+	inset-inline: var(--semantic-dimension-space-gap-x-small);
+	flex-direction: row;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: 0;
+	overflow: hidden;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.artifactArchiveEmblem {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.artifactArchiveEmblem > svg {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	opacity: 0.9;
+}
+
+.artifactArchiveExt {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.07em;
+	line-height: 1;
+	text-transform: uppercase;
+}
+
+.artifactArchiveSide {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-sticky);
+}
+
+.artifactArchiveEmpty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.artifactArchiveEmpty > svg {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	opacity: 0.9;
+}
+
+.artifactArchiveEmpty > span {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+}
+
+.artifactAudioArt {
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+.artifactAudioHidden {
+	display: none;
+}
+
+.artifactWave {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	inline-size: 86%;
+	block-size: 34%;
+}
+
+.artifactWave > i {
+	flex: 1;
+	min-inline-size: 1px;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-icon-information);
+	opacity: 0.7;
+}
+
+.artifactWave[data-playing] > i {
+	animation: artifact-wave 0.9s ease-in-out infinite alternate;
+	opacity: 1;
+}
+
+.artifactWave[data-playing] > i:nth-child(2n) {
+	animation-delay: -0.45s;
+}
+
+.artifactWave[data-playing] > i:nth-child(3n) {
+	animation-delay: -0.25s;
+}
+
+@keyframes artifact-wave {
+	from {
+		scale: 1 0.72;
+	}
+	to {
+		scale: 1 1;
+	}
+}
+
+.artifactWavePlay {
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline-start: 50%;
+	display: grid;
+	place-items: center;
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	box-shadow: var(--semantic-shadow-sticky);
+	cursor: pointer;
+	transform: translate(-50%, -50%);
+	transition: var(--semantic-transition-feedback);
+}
+
+.artifactWavePlay:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.artifactWavePlay:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.artifactWavePlay:disabled {
+	cursor: default;
+	opacity: var(--semantic-number-opacity-disabled);
+}
+
+.artifactWavePlay > svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+.artifactAudioViewer {
+	display: block;
+	inline-size: 100%;
 }
