@@ -17,6 +17,7 @@ import {
 	method,
 	nul,
 	obj,
+	oneOf,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -47,7 +48,6 @@ import {
 	TodoNext,
 	TodoRemoved,
 	TodoReordered,
-	TodoStatus,
 	TodoUpdated,
 	type UpdateArgs,
 	UpdateFields,
@@ -67,13 +67,16 @@ import {
 	updateTask,
 } from "./todo.ts";
 
+/** The statuses versions 1 and 2 stored: frozen without `cancelled` so their fingerprints stay as shipped. */
+const LegacyStatus = oneOf("pending", "in_progress", "completed", "deleted");
+
 /** A task as version 1 of the lists table stored it: without the important mark. */
 export const TodoItemV1 = obj({
 	id: TodoId,
 	subject: str({ min: 1, max: 400 }),
 	description: str({ max: 4000 }),
 	activeForm: str({ max: 400 }),
-	status: TodoStatus,
+	status: LegacyStatus,
 	blockedBy: arr(TodoId, { max: BATCH_MAX }),
 	owner: str({ max: 120 }),
 });
@@ -85,7 +88,7 @@ export const TodoItemV2 = obj({
 	subject: str({ min: 1, max: 400 }),
 	description: str({ max: 4000 }),
 	activeForm: str({ max: 400 }),
-	status: TodoStatus,
+	status: LegacyStatus,
 	blockedBy: arr(TodoId, { max: BATCH_MAX }),
 	owner: str({ max: 120 }),
 	important: bool(),

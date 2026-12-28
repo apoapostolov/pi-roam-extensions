@@ -1,3 +1,11 @@
+## [1.0.3]
+
+### Fixed
+
+- The `lists` table's versions 1 and 2 keep their shipped task schema (the status union without `cancelled`): adding
+  cancellation had changed the history fingerprint, making an existing Pi store refuse to open. Version 3 migrates
+  those stores as intended.
+
 ## [1.0.2]
 
 ### Added
