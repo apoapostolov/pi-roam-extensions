@@ -1,3 +1,13 @@
+## [1.1.1]
+
+### Fixed
+
+- **Todo chip stays with the session**: the composer pill hides while its session screen is hidden, detached, `inert` or covered by a modal screen such as Routines, and comes back when the session shows again. Placement re-checks on page changes, resizes and `inert` changes, closes an open panel when the session leaves, and no longer falls back to a different composer when its own marker is detached.
+
+### Tests
+
+- Browser tests hide the composer with `display: none`, `visibility: hidden` and an `inert` ancestor (like a modal screen over a kept session) and verify the pill hides and returns.
+
 ## [1.1.0]
 
 ### Added

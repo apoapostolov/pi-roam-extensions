@@ -420,6 +420,43 @@ it("shows the heading and the empty message when there is nothing to list", asyn
 	assert.equal(document.querySelector("[data-todo-item]"), null);
 });
 
+it("hides the pill when its composer is hidden or inert and restores it when the session shows again", async () => {
+	const page = await componentPage({ as: "editor" });
+	page.render(
+		<>
+			<Frame>
+				<TodoPillView tasks={tasks} />
+			</Frame>
+			<Outside />
+		</>,
+	);
+	await waitFor(() => assert.ok(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed")));
+	const composer = document.querySelector<HTMLElement>("[data-composer]");
+	assert.ok(composer !== null);
+	composer.style.display = "none";
+	await waitFor(() =>
+		assert.equal(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed"), false),
+	);
+	composer.style.display = "";
+	await waitFor(() => assert.ok(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed")));
+	composer.style.visibility = "hidden";
+	window.dispatchEvent(new Event("resize"));
+	await waitFor(() =>
+		assert.equal(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed"), false),
+	);
+	composer.style.visibility = "";
+	window.dispatchEvent(new Event("resize"));
+	await waitFor(() => assert.ok(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed")));
+	const under = composer.parentElement;
+	assert.ok(under !== null);
+	under.inert = true;
+	await waitFor(() =>
+		assert.equal(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed"), false),
+	);
+	under.inert = false;
+	await waitFor(() => assert.ok(document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed")));
+});
+
 it("hangs the pill centered over the composer and expands the panel above it at the composer's width", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(

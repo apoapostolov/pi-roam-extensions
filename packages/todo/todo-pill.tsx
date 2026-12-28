@@ -8,7 +8,14 @@ import { Chip } from "@earendil-works/elanor-react";
 import { type SessionId, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
-import { createPortal, TaskAltIcon, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	createPortal,
+	TaskAltIcon,
+	useAction,
+	useHeld,
+	useMessages,
+	usePageView,
+} from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -36,8 +43,12 @@ const EDGE = 8;
 
 /** The composer panel the pill hangs over: the one around `marker`, else the page's composer. */
 function composerOf(marker?: RefObject<HTMLElement | null>): HTMLElement | undefined {
-	const own = marker?.current?.closest<HTMLElement>("[data-composer]") ?? null;
-	return own ?? document.querySelector<HTMLElement>("[data-composer]") ?? undefined;
+	if (marker?.current != null && !marker.current.isConnected) return undefined;
+	return (
+		marker?.current?.closest<HTMLElement>("[data-composer]") ??
+		document.querySelector<HTMLElement>("[data-composer]") ??
+		undefined
+	);
 }
 
 /**
@@ -71,6 +82,9 @@ export function TodoPillView({
 	readonly projectManagement?: boolean;
 }) {
 	const { t } = useMessages(messages);
+	// Re-evaluate placement on page changes: the last session's composer may stay mounted but hidden while another
+	// page shows, and the portal must not stay stuck above it.
+	usePageView();
 	const panelId = useId();
 	const headingId = `${panelId}-heading`;
 	const layer = useRef<HTMLDivElement>(null);
@@ -147,11 +161,28 @@ export function TodoPillView({
 	const place = useCallback(() => {
 		const composer = composerOf(marker);
 		const root = layer.current;
+		if (root === null) return;
+		const hide = () => {
+			if (root.hasAttribute("data-todo-placed")) root.removeAttribute("data-todo-placed");
+			close();
+		};
 		const a = anchor.current;
 		const p = panel.current;
-		if (composer === undefined || root === null || a === null || p === null) return;
+		if (composer === undefined || a === null || p === null) {
+			hide();
+			return;
+		}
 		const rect = composer.getBoundingClientRect();
-		if (rect.width <= 0) return;
+		const style = getComputedStyle(composer);
+		if (
+			rect.width <= 0 ||
+			style.display === "none" ||
+			style.visibility === "hidden" ||
+			composer.closest("[inert]") !== null
+		) {
+			hide();
+			return;
+		}
 		const width = Math.max(1, Math.min(rect.width, window.innerWidth - EDGE * 2));
 		const left = Math.round(Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE)));
 		const center = Math.round(rect.left + rect.width / 2);
@@ -174,7 +205,7 @@ export function TodoPillView({
 		root.style.setProperty("--todo-sx", `${Math.max(0.05, pillWidth / width)}`);
 		root.style.setProperty("--todo-sy", `${Math.max(0.05, pillHeight / height)}`);
 		root.dataset.todoPlaced = "";
-	}, [marker]);
+	}, [marker, close]);
 	useLayoutEffect(() => {
 		place();
 	});
@@ -183,10 +214,19 @@ export function TodoPillView({
 		if (composer === undefined) return;
 		const observer = new ResizeObserver(() => place());
 		observer.observe(composer);
+		// A modal screen over the coding app (Routines) marks the page under it inert without unmounting or hiding it;
+		// watch that attribute so the portal above the page hides and comes back with the session screen.
+		const inert = new MutationObserver(() => place());
+		inert.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["inert"],
+			subtree: true,
+		});
 		window.addEventListener("resize", place);
 		window.visualViewport?.addEventListener("resize", place);
 		return () => {
 			observer.disconnect();
+			inert.disconnect();
 			window.removeEventListener("resize", place);
 			window.visualViewport?.removeEventListener("resize", place);
 		};
