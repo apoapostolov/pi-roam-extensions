@@ -85,6 +85,45 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
 - The GitHub repo keeps the topic `pi-roam-plugin` and every package the keyword `pi-roam-plugin`, so Pi Roam's and npm's searches find them. Do not rename a published package; publish under a new name instead.
 - Removing an extension: `git rm -r packages/<extension>`, drop its row from the root README, drop a `shared/` package only it used, and if it was published run `npm deprecate`. Tags and published versions stay. Its folder name and plugin name are not reused for a different extension.
 
+### Release workflow — lessons from cutting GenUI 1.1.x
+
+1. **Green first.** `npm run format`, `npm run check`, `npm test` and `npm run test:page` must pass on the release commit.
+2. **Bump every stored-shape version in the same change.** Adding a switch to `GENUI_SWITCHES`, or changing a thing's state,
+   methods or input, changes a stored schema: bump the value's/thing's declared `version` (and let `migrate` accept every older
+   `from`, with a test). Pi's live reload refuses a changed schema with *"the schema changed without a version bump (version N)"*
+   even when `plugin check` and all tests pass. After any server-side change run `pi__control__plugins__apply` and confirm the
+   plugin is `state: "loaded"` with `failed: []` before calling it done. (GenUI history: switches v3→v4→v5→v6→v7, tools kind
+   v1→v2→v3→v4, photos kind v2, photos store v2, after each was refused live at least once.)
+3. **Never move or delete a pushed tag.** `git tag -f` on an already-pushed release tag (we did it repeatedly on `genui-v1.1.0`)
+   makes "what is in that release" unknowable — npm had 1.1.0 cut from an earlier commit than the tag then pointed at. Once a
+   release commit is tagged and pushed, any later change is a **new patch version** (1.1.1) with its own commit and tag; the
+   changelog of the patch says what the missed commit adds.
+4. **One release commit:** same version in `package.json` and `plugin.json`, `## [<version>]` at the top of the extension's
+   `CHANGELOG.md`, its README "What's new", and the root `README.md` "What's new" entry **replaced** for that extension (never
+   two entries) — run `python3 scripts/check_whats_new.py`. Title `release(<extension>): <version>`, annotated tag
+   `<extension>-v<version>`, push branch and tag.
+5. **npm publish only after the tag, only when asked, from `packages/<extension>`.** On this Mac Pi's runtime `node/bin`
+   contains only `node` (no `npm` symlink), so a plain `npm publish` fails with *"command not found: npm"* even after adding it
+   to PATH. Use:
+   ```zsh
+   R="$HOME/Library/Application Support/Pi/runtime/<runtime-id>/node"
+   export PATH="$R/bin:$PATH"
+   npm() { node "$R/lib/node_modules/npm/bin/npm-cli.js" "$@"; }
+   ```
+   `npm pack --dry-run` first and note the file count and shasum to compare after.
+6. **npm auth friction:** an expired token surfaces as **E404 Not Found on PUT** (not "unauthorised"); `npm whoami` shows 401.
+   Fix with `npm login --auth-type=web` in an interactive terminal, approve the link, then `npm publish`. A non-interactive
+   shell only gets EOTP ("This operation requires a one-time password") with the auth URL masked, so the publish has to be run
+   in the person's terminal (or with `--otp=<6 digits>`). Interactive `npm publish` prints "Authenticate your account at
+   https://www.npmjs.com/auth/cli/… Press ENTER" and completes by itself after approval.
+7. **The registry lags.** After "+ package@version" the registry may keep serving the old `latest` for 1–2 minutes
+   ("being processed"). Poll `https://registry.npmjs.org/@apoapostolov%2fpi-roam-<ext>` with `Cache-Control: no-cache` until
+   the version and `dist-tags.latest` show, then verify `dist.shasum` and `dist.fileCount` match the pack dry run.
+8. **Live Pi runs the repo folder directly.** After server/web edits run the plugins `apply` (worker/server/web reload; confirm
+   loaded); a browser reload picks up web changes. Web tuning (the ideas chip position/portal/z-order) needed several quick
+   live iterations — keep those edits small and verify geometry in `componentPage` tests (real Chromium layout) rather than
+   guessing CSS.
+
 ## What's new
 
 `README.md` carries one "What's new" section: a rolling 7-day record of newly added extensions and extension releases tagged in this repo, with one paragraph per new product or update version and one entry per extension.
