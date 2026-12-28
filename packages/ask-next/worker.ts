@@ -14,6 +14,7 @@ import {
 	CONSENT_TOOL,
 	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
+	PREFER_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
@@ -111,6 +112,12 @@ export const GRILL_GUIDANCE =
 	"without auto-selecting it, and use `showIf: { id, equals }` only on earlier questions. The wizard offers Back, " +
 	"Skip/Ask later, Not sure and Review; the call returns the question/answer summary.";
 
+/** The prompt section's words for `prefer`, shown while that tool is callable. */
+export const PREFER_GUIDANCE =
+	`When the person should choose between images or styles pairwise, call \`${PREFER_TOOL}\` (in a ` +
+	"`codemode` script) with 1–12 `pairs` of `{ path?, label, description? }`; the card shows each pair one at a time " +
+	"with A/B/Tie/Neither and an optional comment, and returns a preference profile with the tally.";
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(
 	hasAsk: boolean,
@@ -122,6 +129,7 @@ export function guidanceFor(
 	hasTarget = false,
 	hasRedline = false,
 	hasGrill = false,
+	hasPrefer = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
@@ -133,6 +141,7 @@ export function guidanceFor(
 		hasTarget ? TARGET_GUIDANCE : "",
 		hasRedline ? REDLINE_GUIDANCE : "",
 		hasGrill ? GRILL_GUIDANCE : "",
+		hasPrefer ? PREFER_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -154,6 +163,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === TARGET_TOOL),
 							agent.callable.some(({ name }) => name === REDLINE_TOOL),
 							agent.callable.some(({ name }) => name === GRILL_TOOL),
+							agent.callable.some(({ name }) => name === PREFER_TOOL),
 						),
 					),
 				],

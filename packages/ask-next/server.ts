@@ -39,6 +39,7 @@ import {
 	ConsentRequest,
 	GrillRequest,
 	NextStepsRequest,
+	PreferRequest,
 	RedlineRequest,
 	SECRET_STORE_PATH,
 	SecretHolderKind,
@@ -635,6 +636,7 @@ export default defineFacet((host, self) => {
 		TargetRequest,
 		RedlineRequest,
 		GrillRequest,
+		PreferRequest,
 	]);
 	serveTools(host);
 	serveSecrets(host);

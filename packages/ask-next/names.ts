@@ -36,3 +36,6 @@ export const REDLINE_TOOL = agentTool(AskNextToolsKind.name, "redline");
 
 /** `grill`: adaptive branching interview with 2–25 questions. */
 export const GRILL_TOOL = agentTool(AskNextToolsKind.name, "grill");
+
+/** `prefer`: pairwise image or style preference comparisons. */
+export const PREFER_TOOL = agentTool(AskNextToolsKind.name, "prefer");

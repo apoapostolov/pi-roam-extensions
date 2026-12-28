@@ -26,6 +26,7 @@ import { decideConsent, validateConsentAnswer } from "./consent.ts";
 import { grillSummaryText, validateGrillAnswer } from "./grill.ts";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { preferSummary, validatePreferAnswer } from "./prefer.ts";
 import { buildRedlineResult, validateRedlineAnswer } from "./redline.ts";
 import { decideVote, validateVoteAnswer } from "./vote.ts";
 
@@ -808,5 +809,69 @@ export const GrillRequest = askNextPlugin.request("grill", {
 			return { text: grillSummaryText(input, answer) };
 		}, GrillResult),
 	validateAnswer: (input, answer) => validateGrillAnswer(input, answer),
+	describe: ({ title }) => title,
+});
+
+// ── Prefer: pairwise image/taste preference ─────────────────────────────────────────────────────────────────────
+
+export const PreferItem = obj({
+	path: str({ max: 2048 }),
+	label: str({ min: 1, max: 200 }),
+	description: str({ max: 600 }),
+});
+export type PreferItem = Static<typeof PreferItem>;
+
+export const PreferPair = obj({ a: PreferItem, b: PreferItem });
+export type PreferPair = Static<typeof PreferPair>;
+
+/** What a preference request holds: title, intro and 1–12 pairs. */
+export const PreferInput = obj({
+	title: str({ min: 1, max: 200 }),
+	intro: str({ max: 2000 }),
+	pairs: arr(PreferPair, { min: 1, max: 12 }),
+});
+export type PreferInput = Static<typeof PreferInput>;
+
+/** One pair's choice: A, B, Tie or Neither, with an optional comment. */
+export const PreferPick = obj({
+	index: int({ min: 0 }),
+	choice: oneOf("a", "b", "tie", "neither"),
+	comment: str({ max: 1000 }),
+});
+export type PreferPick = Static<typeof PreferPick>;
+
+export const PreferAnswer = obj({ picks: arr(PreferPick, { min: 1, max: 12 }) });
+export type PreferAnswer = Static<typeof PreferAnswer>;
+
+export const PreferResult = obj({ text: str() });
+export type PreferResult = Static<typeof PreferResult>;
+
+/**
+ * The agents' pairwise preference request (`apo.ask-next.prefer`): pairs of images or taste cards compared one at a
+ * time; returns the picks, comments and tally as a preference profile.
+ */
+export const PreferRequest = askNextPlugin.request("prefer", {
+	version: 1,
+	input: PreferInput,
+	answer: PreferAnswer,
+	title: messages.message("preferLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			if (response?.kind !== "answer") return undefined;
+			const answer = response.answer as PreferAnswer;
+			try {
+				validatePreferAnswer(input, answer);
+			} catch {
+				return undefined;
+			}
+			return { text: preferSummary(input, answer) };
+		}, PreferResult),
+	validateAnswer: (input, answer) => validatePreferAnswer(input, answer),
 	describe: ({ title }) => title,
 });

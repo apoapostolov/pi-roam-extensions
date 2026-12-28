@@ -22,6 +22,7 @@ import {
 	type NextStepsAnswer,
 	type NextStepsInput,
 	NextStepsRequest,
+	PreferRequest,
 	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
@@ -35,11 +36,13 @@ import {
 	CONSENT_TOOL,
 	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
+	PREFER_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
 } from "./names.ts";
+import { PreferForm } from "./prefer-form.tsx";
 import { RedlineForm } from "./redline-form.tsx";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
@@ -149,6 +152,11 @@ export default defineFacet((_host, self) => {
 		title: messages.message("grillLabel"),
 		icon: ForumIcon,
 	});
+	// The agents' pairwise preference: images or taste cards compared one pair at a time.
+	requestForm(self, PreferRequest, PreferForm, {
+		title: messages.message("preferLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -208,6 +216,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, GRILL_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("grillOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("grillOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, PREFER_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("preferOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("preferOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

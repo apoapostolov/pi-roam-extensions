@@ -40,6 +40,7 @@ import {
 	GrillRequest,
 	NextStepsRequest,
 	PROMPTS_MAX,
+	PreferRequest,
 	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
@@ -52,12 +53,14 @@ import {
 	CONSENT_TOOL,
 	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
+	PREFER_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
 } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { PREFER_USAGE, toPreferInput } from "./prefer.ts";
 import { REDLINE_USAGE, toRedlineInput } from "./redline.ts";
 import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
@@ -97,6 +100,7 @@ const CONSENT_ASKED = askNextPlugin.id("consent-asked");
 const TARGET_ASKED = askNextPlugin.id("target-asked");
 const REDLINE_ASKED = askNextPlugin.id("redline-asked");
 const GRILL_ASKED = askNextPlugin.id("grill-asked");
+const PREFER_ASKED = askNextPlugin.id("prefer-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -131,6 +135,7 @@ export function askNextTools() {
 		targetTool(),
 		redlineTool(),
 		grillTool(),
+		preferTool(),
 	];
 }
 
@@ -567,6 +572,61 @@ function grillTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(GRILL_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function preferTool() {
+	return defineTool({
+		name: PREFER_TOOL,
+		description:
+			"Asks a person to compare pairs of images or taste cards one at a time and returns a preference profile. " +
+			"Provide `title`, optional `intro` and 1–12 `pairs` `{ a, b }`; each item is `{ path?, label, description? }` " +
+			"(a full image path on the session's machine, or a labelled style card). For each pair the person picks A, " +
+			"B, Tie or Neither and may leave a comment. Call `prefer({})` for usage. Waits for the person: returns " +
+			'`{ status: "resolved", text }` with the picks, comments and tally, or the status it ended with.',
+		parameters: obj({
+			title: opt(str({ min: 1, max: 200 })),
+			intro: opt(str({ max: 2000 })),
+			pairs: opt(
+				arr(
+					obj({
+						a: obj({
+							path: opt(str({ max: 2048 })),
+							label: str({ min: 1, max: 200 }),
+							description: opt(str({ max: 600 })),
+						}),
+						b: obj({
+							path: opt(str({ max: 2048 })),
+							label: str({ min: 1, max: 200 }),
+							description: opt(str({ max: 600 })),
+						}),
+					}),
+					{ max: 12 },
+				),
+			),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(PREFER_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toPreferInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `prefer: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: PREFER_USAGE });
+			const receipt = await raiseAsAgents(
+				PreferRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(PREFER_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});
