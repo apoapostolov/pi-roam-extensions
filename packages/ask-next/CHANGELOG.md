@@ -1,3 +1,18 @@
+## [1.2.1]
+
+Corrected the tool guidance and usage so the AI knows what every Ask & Next tool does and when to use it.
+
+### Fixed
+
+- Rewrote the on-demand `api("apo__ask_next__tools")` catalog so all 13 tools (`ask`, `next_steps`, `artifacts`, `vote`, `secret`, `consent`, `target`, `redline`, `grill`, `prefer`, `prioritize`, `point`, `proceed`) appear with their signatures, return shape and when-to-use rules. Fixed a stray statement that dropped the prioritize/point sentence and added the missing tools.
+- Corrected stale tool descriptions and usage texts: `vote` keeps options in original order with live counts and bars (no reordering); `next_steps` is for 2+ genuine next-step choices, `proceed` for exactly one natural next action with no decision, and `ask` for decisions or missing information. Added routing between `artifacts`/`prefer`/`point`, `prioritize`/`next_steps`/`prefer`, `grill`/`ask`, `redline`/`ask`/`proceed`, `consent`/`proceed`, and `target` versus prose questions.
+- Fixed stale usage texts: `ask` and `artifacts` now describe the waiting result instead of an immediate receipt; `grill` usage matches its text result; clarify that `{}` returns usage where offered and `next_steps` requires `options`.
+- Added guidance tests covering all 13 tool names and descriptions, usage in instructions, routing rules between overlapping tools, and callable-only prompt paragraphs.
+
+### Tests
+
+- 70 server/pure and 50 page/component tests pass.
+
 ## [1.2.0]
 
 Grill 2.0, Prioritize allocations, image pointing and a minimal tool-driven Proceed row, plus polish across the asking cards.
