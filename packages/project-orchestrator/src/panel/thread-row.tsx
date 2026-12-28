@@ -2,7 +2,7 @@
 // worktree it works in beside them (a thread at work or at rest), and, joined to it by a line, what it made: its pull
 // requests by their state on GitHub, its files, small pictures.
 
-import type { Context } from "@earendil-works/pi-roam/v1";
+import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	CheckIcon,
@@ -22,9 +22,8 @@ import { PullMark, StandMark } from "../shared/marks.tsx";
 import styles from "../shared/projects.module.css";
 import { flagsRow } from "../shared/report.ts";
 import { type PullGroup, pullGroups, type Thread, type ThreadPull } from "../shared/threads.ts";
-import type { TodoTally } from "../shared/todos.ts";
 import { isPicture, Thumbnail } from "./thumbnail.tsx";
-import { TodoChip } from "./todo-chip.tsx";
+import { TodoChip, useTodoTally } from "./todo-chip.tsx";
 
 /** How many of a thread's pictures and other files its row shows: all of them are in Context. */
 const PICTURES = 3;
@@ -32,9 +31,9 @@ const OTHERS = 2;
 
 export function ThreadRow({
 	thread,
+	session,
 	isNew,
 	machine,
-	todos,
 	onOpen,
 	onFile,
 	url,
@@ -43,11 +42,11 @@ export function ThreadRow({
 	onLeave,
 }: {
 	readonly thread: Thread;
+	/** The session the thread is in: its conversation's own todo list is read by it. */
+	readonly session: SessionId;
 	readonly isNew: boolean;
 	/** The machine it runs on, when that isn't the project's own. */
 	readonly machine: string | undefined;
-	/** The session's tasks counted, when the todo plugin has a list; none: no chip. */
-	readonly todos: TodoTally | undefined;
 	readonly onOpen: (conversation: ConversationKey) => void;
 	/** Opens a file it made; left out where the session shows without an area. */
 	readonly onFile: ((file: ProjectFile) => void) | undefined;
@@ -61,6 +60,8 @@ export function ThreadRow({
 	readonly onLeave: () => void;
 }) {
 	const { t } = useMessages(messages);
+	// This thread's own todo list; none while it has none, or the todo plugin isn't installed.
+	const todos = useTodoTally(session, thread.conversation);
 	const failure = useFailureWords(thread.reason === undefined ? undefined : { reason: thread.reason });
 	const line = thread.group === "failed" ? (failure ?? thread.line) : thread.line;
 	// A resolved or ready thread is dealt with: what it last reported no longer flags its row.

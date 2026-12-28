@@ -51,7 +51,6 @@ import { type PanelSpot, PanelTabs } from "./panel-tabs.tsx";
 import { useIsNew, useSee } from "./seen.ts";
 import { SettingsView } from "./settings-view.tsx";
 import { ThreadRow } from "./thread-row.tsx";
-import { useTodoTally } from "./todo-chip.tsx";
 
 /** The panel's piece of the address: none, `context`, `machines`, `settings`, `view/<id>` or `thread/<conversation>`, checked. */
 export const threadsRoute: RouteShape<ThreadsSpot> = {
@@ -295,7 +294,6 @@ function ThreadList({
 	const location = useConversationLocation(session, undefined);
 	// Where the session itself works: a thread in that folder works in no worktree of its own.
 	const main = location.kind === "ready" ? location.chosen : null;
-	const todos = useTodoTally(session);
 	const groups = useMemo(
 		() =>
 			threadGroups(
@@ -362,8 +360,8 @@ function ThreadList({
 											}
 											onLeave={() => setArmed(undefined)}
 											onOpen={onOpen}
+											session={session}
 											thread={thread}
-											todos={todos}
 											machine={nameOf(thread.machine)}
 											url={(file, ctx) => pictureUrl(byMachine, file, ctx)}
 										/>

@@ -1,9 +1,10 @@
-// The session's todo list as the panel shows it: the tasks counted from the todo plugin's board (`apo.todo`, its
-// `TodoBoard` contract) and drawn as a small borderless chip with a thin bar under the numbers. Nothing shows when the
-// plugin isn't installed, denies the hold, or the list holds no task.
+// A thread's own todo list as the panel shows it: the tasks counted from the todo plugin's board for that conversation
+// (`apo.todo`, its `TodoThreadBoard` contract) and drawn as a small borderless chip with a thin bar under the numbers.
+// Nothing shows when the plugin isn't installed, denies the hold, or the list holds no task.
 
-import { TodoBoard } from "@apoapostolov/pi-roam-todo/contract";
+import { TodoThreadBoard } from "@apoapostolov/pi-roam-todo/contract";
 import { PluginInfo, type PluginName, type SessionId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { TaskAltIcon, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "../../messages.ts";
 import styles from "../shared/projects.module.css";
@@ -19,16 +20,17 @@ const ITEMS = ["items"] as const;
 const INFO = ["info"] as const;
 
 /**
- * Session `session`'s todo list as counted, held live; none while the todo plugin isn't installed, the board isn't
- * there or the list holds no task.
+ * Thread `conversation`'s own todo list in session `session`, as counted and held live; none while the todo plugin
+ * isn't installed, the board isn't there or the list holds no task. The session's own list (the orchestrator's) is
+ * another board (`TodoBoard`) and is not read here.
  *
  * The board is held only once `PluginInfo` names the plugin: a hold on a contract no installed plugin serves waits
  * `not_served` and is reported after a while, which an optional plugin must not cause.
  */
-export function useTodoTally(session: SessionId): TodoTally | undefined {
+export function useTodoTally(session: SessionId, conversation: ConversationKey): TodoTally | undefined {
 	const plugin = useHeld(PluginInfo, { name: TODO_PLUGIN }, INFO);
 	const installed = plugin.kind === "ready" && plugin.held.data.info !== null;
-	const hold = useHeld(TodoBoard, installed ? { session } : undefined, ITEMS);
+	const hold = useHeld(TodoThreadBoard, installed ? { session, conversation } : undefined, ITEMS);
 	return hold.kind === "ready" ? todoTally(hold.held.data.items) : undefined;
 }
 

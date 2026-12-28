@@ -1,5 +1,6 @@
-// The plugin in the real app with the todo plugin's board stood in for (`test/todo-fixture`) and a scripted model: a
-// thread's row counts the session's tasks done of all, quiet and without a border, and a thread's report of a problem
+// The plugin in the real app with the todo plugin's boards stood in for (`test/todo-fixture`) and a scripted model: a
+// thread's row counts that thread's own todo list (three of seven, while the session's own board holds five of nine),
+// quiet and without a border, and a thread's report of a problem
 // reaches the orchestrator as a message and flags the thread's row. A full page for each: the app's own frames,
 // session panel and conversation, as a person uses them.
 import assert from "node:assert/strict";
@@ -81,7 +82,7 @@ async function go(): Promise<void> {
 	await page.browser.enter();
 }
 
-it("shows the session's tasks done of all in each thread's row, quiet and without a border", async () => {
+it("shows each thread's own tasks done of all in its row, quiet and without a border", async () => {
 	await testModelProvider(
 		page.server,
 		{

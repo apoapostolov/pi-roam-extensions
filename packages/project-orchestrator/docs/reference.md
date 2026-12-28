@@ -48,8 +48,9 @@ A thread that reports a problem, or that it is stalled, says so under its own li
 what it said. It goes once the thread reports progress again, has a result for you, or is resolved.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
-also counts the session's tasks done of all, `3/7`, over a thin bar. It is the progress of the todo list the whole
-session shares, and it is left out when there is no list.
+also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
+conversation's list (`apo.todo.thread-board`): the orchestrator's list is not shown on a thread's row, and a thread
+with no list shows no chip.
 
 The conversation names the threads where work goes to them, and where a report leads to a reply. A curve before a line
 means that the reply under it came from that thread's report. Threads that one script starts or writes to share a line,
@@ -157,10 +158,11 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 - A thread's card shows only what the thread said: its steps once it gave some, else its line.
 - The threads' lines take the place of Pi's own cards of the subagent tools and of scripts, in projects only. Pi has no
   way to be told that this is meant, so it logs three "contributed twice" lines in the browser's console per page.
-- The todo chip reads the todo plugin's board for the whole session: the todo plugin keeps one list per session, not per
-  thread, so every row in a session shows the same count. The board is only read when a plugin named `apo.todo` is
-  installed; this plugin depends on that plugin's contract (`@apoapostolov/pi-roam-todo`), which `npm install` at the
-  monorepo's root links from `packages/todo`.
+- The todo chip reads each thread's own list from the todo plugin's `TodoThreadBoard` (todo plugin 1.1.0 or newer): a
+  thread conversation's list is separate from the orchestrator's and from every other thread's. The board is only read
+  when a plugin named `apo.todo` is installed; an older todo plugin that serves no thread board leaves the rows
+  without a chip. This plugin depends on that plugin's contract (`@apoapostolov/pi-roam-todo`), which `npm install` at
+  the monorepo's root links from `packages/todo`.
 - A start's own row is hidden with a style rule on Pi's marker of a row. If that changes, an empty gap shows for each
   start.
 - The sidebar has no way for a plugin to leave a row out of its tree, so a listed project's second row is hidden with a
