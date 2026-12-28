@@ -40,8 +40,9 @@ the pool's Settings.
   renamed in place — a dim pencil turns name and email into borderless fields; Enter or the check mark saves, Escape
   cancels. Its usage line keeps the percentages bright and the labels dim. A menu sets the day of the month (1st–31st)
   its quota renews, and the key in use carries a green key glyph with a small caps `IN USE` line under it.
-- **The manual choice**: press a key that is not in use once and its name and glyph turn the warning colour, awaiting
-  confirmation; press it again and the pool forces that key active and remembers the choice for a set time —
+- **The manual choice**: press the key glyph at the start of a row that is not in use once and it turns the warning
+  colour, awaiting confirmation; press it again and the pool forces that key active (the glyph becomes the positive
+  "in use" one) and remembers the choice for a set time —
   "Manual choice for": 1, 3 (default), 7, 14 or 30 days. While the hold lasts the key stays active whatever the
   threshold and the candidate order say; when it runs out the pool goes back to the rules and switches to the best key
   by the candidate order. Removing the chosen key or "Rotate to best" ends the hold too.

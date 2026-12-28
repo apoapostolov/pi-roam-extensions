@@ -35,7 +35,7 @@
 
 **Idle Compact 1.0.2** — Automatic idle compaction now runs in conversations that already have a compaction summary in their history: when Durable moves the post-compaction baseline system prompt to the front of the next request, the warm-summary coverage check recognizes it instead of declining the compaction. Context crossing the auto-compact percentage still triggers compaction right after the answering run, while the prompt cache is still warm.
 
-**OpenCode Go Account Manager 1.0.2** — A manual key choice: press a key that is not in use once and its name and glyph turn the warning colour awaiting confirmation, then press again to force that key active and keep it as the manual choice — the pool stops auto-rotating away from it for a set time (1, 3, 7, 14 or 30 days via the new "Manual choice for" setting, 3 by default). When the hold runs out the pool goes back to its rules and switches to the best key by the candidate order; removing the key or pressing Rotate to best ends the hold too.
+**OpenCode Go Account Manager 1.0.3** — Selecting a manual key moved to the key glyph at the start of the row: a first press on the glyph turns it the warning colour awaiting confirmation, a second forces the key active (the glyph becomes the positive "in use" one) and holds the manual choice for its set time; the name is no longer a button.
 
 Install the repo as a source (below), then run Apply so the Plugins page picks up the new extensions.
 

@@ -66,8 +66,9 @@ and retries on the next check or rotation.
 
 ## The manual choice
 
-Pressing a key that is not in use once marks it (its name and glyph turn the warning colour) and waits; pressing it
-again forces that key as the active key and remembers the choice as manual (`selectKey`), held for the time set in
+Pressing the key glyph at the start of a row that is not in use once turns it the warning colour and waits; pressing
+it again forces that key as the active key (the glyph becomes the positive "in use" one) and remembers the choice as
+manual (`selectKey`), held for the time set in
 Settings ("Manual choice for": 1, 3, 7, 14 or 30 days; 3 by default). While the hold lasts the key stays active
 whatever the threshold and the candidate order say (`manualKeyOf`); a rotation Pi refuses is tried again on the next
 check. When the hold runs out, or the chosen key is removed, the pool goes back to its rules and switches to the best

@@ -1,3 +1,11 @@
+## [1.0.3]
+
+### Changed
+
+- Selecting a key by hand moved from the key's name to the key glyph at the start of its row: a first press on the
+  glyph turns it the warning colour awaiting confirmation, a second forces the key active (the glyph becomes the
+  positive "in use" one) and remembers the manual choice. The name is no longer a button.
+
 ## [1.0.2]
 
 ### Added

@@ -33,41 +33,36 @@
 	white-space: nowrap;
 }
 
-/* A key's name pressed to select it: a plain button, no box of its own; it reads as the name. */
-.namePick {
+/* A key not in use: the key glyph at the start of its row is the button that selects it, no box of its own. */
+.iconPick {
 	display: inline-flex;
 	align-items: center;
-	justify-content: flex-start;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	min-inline-size: 0;
-	margin: 0;
+	justify-content: center;
+	inline-size: 100%;
+	block-size: 100%;
 	padding: 0;
 	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
 	background: none;
 	color: inherit;
-	font: inherit;
-	letter-spacing: inherit;
-	line-height: inherit;
 	cursor: pointer;
 }
 
-.namePick:hover .nameText {
-	text-decoration: underline;
-	text-decoration-color: color-mix(in oklab, currentcolor 45%, transparent);
-	text-underline-offset: 3px;
+.iconPick > svg {
+	inline-size: 100%;
+	block-size: 100%;
 }
 
-.namePick:focus-visible {
+.iconPick:hover {
+	color: var(--semantic-color-icon-primary);
+}
+
+.iconPick:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
 	outline-offset: var(--semantic-dimension-space-gap-xx-small);
-	border-radius: var(--semantic-dimension-radius-small);
 }
 
-/* Pressed once, waiting for the confirming press: the name and the key glyph turn the warning colour. */
-[data-quota-pending] .nameText {
-	color: var(--semantic-color-text-warning);
-}
-
+/* Pressed once, waiting for the confirming press: the key glyph turns the warning colour. */
 .pendingGlyph {
 	display: inline-flex;
 	align-items: center;

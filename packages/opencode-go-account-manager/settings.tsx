@@ -139,6 +139,23 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 				{keys.map((key) => {
 					const inUse = key.id === active;
 					const pending = pendingKey === key.id;
+					const Glyph = () => (
+						<KeyGlyph
+							tone={inUse ? "active" : pending ? "pending" : "idle"}
+							onSelect={
+								edit === undefined || inUse
+									? undefined
+									: () => {
+											if (pendingKey === key.id) {
+												setPendingKey(undefined);
+												void action.run((ctx) => edit.selectKey({ id: key.id }, ctx));
+											} else {
+												setPendingKey(key.id);
+											}
+										}
+							}
+						/>
+					);
 					return (
 						<ValueRow
 							key={key.id}
@@ -149,25 +166,12 @@ export function PoolSettings({ held, readOnly }: ThingSettingsProps<typeof PoolK
 										? { "data-quota-key": key.id, "data-quota-pending": "" }
 										: { "data-quota-key": key.id }
 							}
-							Icon={inUse ? ActiveKeyGlyph : pending ? PendingKeyGlyph : KeyIcon}
+							Icon={Glyph}
 							label={
 								<KeyName
 									label={key.label}
 									account={key.account}
 									canEdit={edit !== undefined}
-									pending={pending}
-									onSelect={
-										edit === undefined || inUse
-											? undefined
-											: () => {
-													if (pendingKey === key.id) {
-														setPendingKey(undefined);
-														void action.run((ctx) => edit.selectKey({ id: key.id }, ctx));
-													} else {
-														setPendingKey(key.id);
-													}
-												}
-									}
 									onSave={async (next, nextAccount) => {
 										if (edit === undefined) return false;
 										const result = await action.run((ctx) =>
@@ -420,23 +424,42 @@ function UsageLine({ usage }: { readonly usage: NonNullable<KeyInfo["usage"]> })
 	);
 }
 
-/** The key glyph of the key in use: the icon in the positive colour, "in use" in small capitals under it. */
-function ActiveKeyGlyph() {
-	const { t } = useMessages(messages);
-	return (
-		<span className={styles.activeGlyph}>
-			<KeyIcon />
-			<span className={styles.inUse}>{t("keyActive")}</span>
-		</span>
-	);
-}
+/** What a key's glyph at the start of its row shows: idle, pressed once awaiting the second press, or the key in use. */
+type GlyphTone = "idle" | "pending" | "active";
 
-/** The key glyph of a key pressed once, waiting for the second press: the icon in the warning colour. */
-function PendingKeyGlyph() {
-	return (
-		<span className={styles.pendingGlyph}>
+/**
+ * A key's glyph at the start of its row. The glyph of a key that is not in use is the button that selects it: a first
+ * press turns it the warning colour awaiting confirmation, a second forces it active (then it is the positive "in use"
+ * glyph with its small capitals line).
+ */
+function KeyGlyph({ tone, onSelect }: { readonly tone: GlyphTone; readonly onSelect: (() => void) | undefined }) {
+	const { t } = useMessages(messages);
+	const glyph =
+		tone === "active" ? (
+			<span className={styles.activeGlyph}>
+				<KeyIcon />
+				<span className={styles.inUse}>{t("keyActive")}</span>
+			</span>
+		) : tone === "pending" ? (
+			<span className={styles.pendingGlyph}>
+				<KeyIcon />
+			</span>
+		) : (
 			<KeyIcon />
-		</span>
+		);
+	if (onSelect === undefined) return glyph;
+	const hint = tone === "pending" ? t("confirmKey") : t("pickKey");
+	return (
+		<button
+			type="button"
+			aria-label={hint}
+			className={styles.iconPick}
+			data-quota-select={tone === "pending" ? "confirm" : "pick"}
+			onClick={onSelect}
+			title={hint}
+		>
+			{glyph}
+		</button>
 	);
 }
 
@@ -449,17 +472,11 @@ function KeyName({
 	label,
 	account,
 	canEdit,
-	pending,
-	onSelect,
 	onSave,
 }: {
 	readonly label: string;
 	readonly account: string;
 	readonly canEdit: boolean;
-	/** Pressed once, waiting for the press that confirms the manual choice. */
-	readonly pending: boolean;
-	/** Pressing the name selects the key (a first press marks it, a second confirms it); read only without one. */
-	readonly onSelect: (() => void) | undefined;
 	readonly onSave: (next: string, nextAccount: string) => Promise<boolean>;
 }) {
 	const { t } = useMessages(messages);
@@ -492,31 +509,13 @@ function KeyName({
 		if (done) setEditing(false);
 	};
 	if (!editing) {
-		const naming = (
-			<>
+		return (
+			<span className={styles.name} data-quota-key-name="">
 				<span className={styles.nameText}>{label}</span>
 				{account === "" ? null : (
 					<span className={styles.account} data-quota-key-account="">
 						{account}
 					</span>
-				)}
-			</>
-		);
-		return (
-			<span className={styles.name} data-quota-key-name="">
-				{onSelect === undefined ? (
-					naming
-				) : (
-					<button
-						type="button"
-						aria-label={pending ? t("confirmKey") : t("pickKey")}
-						className={styles.namePick}
-						data-quota-select={pending ? "confirm" : "pick"}
-						onClick={onSelect}
-						title={pending ? t("confirmKey") : t("pickKey")}
-					>
-						{naming}
-					</button>
 				)}
 				{canEdit ? (
 					<IconButton
