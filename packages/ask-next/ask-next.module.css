@@ -1887,3 +1887,16 @@ input.commentField:focus-visible {
 	background: var(--semantic-color-background-fill-primary-information);
 	opacity: 0.75;
 }
+
+/* The secret card: one masked field, never a draft. */
+.secretField {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.secretFieldLabel {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}

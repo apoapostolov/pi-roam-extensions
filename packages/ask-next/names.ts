@@ -21,3 +21,6 @@ export const ARTIFACTS_TOOL = agentTool(AskNextToolsKind.name, "artifacts");
 
 /** `vote`: asks a group (or one person) to vote on a question with live ordering. */
 export const VOTE_TOOL = agentTool(AskNextToolsKind.name, "vote");
+
+/** `secret`: asks a person for a secret into Pi's vault; the agent gets only a reference. */
+export const SECRET_TOOL = agentTool(AskNextToolsKind.name, "secret");

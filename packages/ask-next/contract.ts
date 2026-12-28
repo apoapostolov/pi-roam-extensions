@@ -5,16 +5,20 @@
 import {
 	arr,
 	bool,
+	bytes,
 	custom,
 	type IdOf,
 	int,
 	method,
+	nul,
+	num,
 	obj,
 	oneOf,
 	participant,
 	type Static,
 	str,
 	union,
+	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -371,4 +375,100 @@ export const VoteRequest = askNextPlugin.request("vote", {
 		),
 	validateAnswer: (input, answer) => validateVoteAnswer(input, answer),
 	describe: ({ title }) => title,
+});
+
+// ── Secret: asking a person for a secret into Pi's vault ────────────────────────────────────────────────────────
+
+/** The page route the secret card posts to: stores the value in Pi's vault, answers only a reference. */
+export const SECRET_STORE_PATH = askNextPlugin.route("secret");
+
+/**
+ * A holder of one secret (`apo.ask-next.secret`): metadata only — the request it answers, the name and description
+ * the agent gave, and when it was set. The value stays in Pi's vault; the server keeps its opaque token in its own
+ * table, never in the thing's state or any answer.
+ */
+export const SecretHolderKind = askNextPlugin.thing("secret", {
+	version: 1,
+	state: { requestId: str({ max: 200 }), label: str({ max: 200 }), description: str({ max: 1000 }), setAt: num() },
+	methods: {},
+	ticks: {
+		read: {
+			label: messages.message("secretHolderRead"),
+			gives: ["requestId", "label", "description", "setAt"],
+			atLeast: viewer,
+		},
+	},
+	input: obj({
+		request: str({ min: 1, max: 200 }),
+		name: str({ min: 1, max: 200 }),
+		description: str({ max: 1000 }),
+	}),
+});
+export type SecretHolderId = IdOf<typeof SecretHolderKind>;
+
+/** What a secret request asks for: a name and description, and whether an existing secret may be replaced. */
+export const SecretInput = obj({
+	name: str({ min: 1, max: 200 }),
+	description: str({ max: 1000 }),
+	replace: bool(),
+});
+export type SecretInput = Static<typeof SecretInput>;
+
+/**
+ * What a secret request answers: only the reference message, never the secret. `{ text }` alone so Pi Roam's
+ * settlement row draws it as the person's message.
+ */
+export const SecretAnswer = obj({ text: str({ min: 1, max: 2000 }) });
+export type SecretAnswer = Static<typeof SecretAnswer>;
+
+/**
+ * The agents' secret request (`apo.ask-next.secret`): a masked entry stored straight into Pi's vault by the card's
+ * server route; the agent only ever receives a reference (`secret_…`), never the value.
+ */
+export const SecretRequest = askNextPlugin.request("secret", {
+	version: 1,
+	input: SecretInput,
+	answer: SecretAnswer,
+	title: messages.message("secretLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	describe: ({ name }) => name,
+});
+
+/**
+ * The server-only secret API (`AskNextSecrets`): looks up a secret's metadata and reads its bytes for trusted server
+ * code (which clears them after use). Never held by workers or pages.
+ */
+export const AskNextSecrets = askNextPlugin.local("secrets", {
+	version: 1,
+	params: {},
+	members: {
+		lookup: method(
+			obj({ ref: str({ min: 1, max: 200 }) }),
+			obj({ found: bool(), name: str(), description: str(), hint: str(), request: str() }),
+		),
+		/** The stored row's vault binding for the server route: absent when no secret is stored for `ref`. */
+		row: method(
+			obj({ ref: str({ min: 1, max: 200 }) }),
+			obj({ found: bool(), holder: str(), token: str(), hint: str(), replaced: int() }),
+		),
+		/** Writes one secret's row after its value is in the vault. */
+		save: method(
+			obj({
+				ref: str(),
+				request: str(),
+				name: str(),
+				description: str(),
+				hint: str(),
+				token: str(),
+				holder: str(),
+				at: num(),
+				replaced: int(),
+			}),
+			nul(),
+		),
+		read: method(obj({ ref: str({ min: 1, max: 200 }) }), bytes({ max: 64 * 1024 })),
+	},
 });

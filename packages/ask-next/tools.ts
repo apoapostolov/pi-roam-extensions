@@ -35,10 +35,12 @@ import {
 	CHOICES_MAX,
 	NextStepsRequest,
 	PROMPTS_MAX,
+	SecretRequest,
 	VoteRequest,
 } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, VOTE_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
 import { toVoteInput, VOTE_USAGE } from "./vote.ts";
 
@@ -70,6 +72,7 @@ const ASK_ASKED = askNextPlugin.id("ask-asked");
 const STEPS_ASKED = askNextPlugin.id("steps-asked");
 const ARTIFACTS_ASKED = askNextPlugin.id("artifacts-asked");
 const VOTE_ASKED = askNextPlugin.id("vote-asked");
+const SECRET_ASKED = askNextPlugin.id("secret-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -85,7 +88,7 @@ const ToolPrompt = obj({
 
 /** The plugin's tools, offered through its tools kind. */
 export function askNextTools() {
-	return [askTool(), nextStepsTool(), artifactsTool(), voteTool()];
+	return [askTool(), nextStepsTool(), artifactsTool(), voteTool(), secretTool()];
 }
 
 /** The outcome of a settled request as the tools answer it: the answer's text, or the status it ended with. */
@@ -290,6 +293,47 @@ function voteTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(VOTE_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function secretTool() {
+	return defineTool({
+		name: SECRET_TOOL,
+		description:
+			"Asks a person for a secret (a token, key or password) in a masked card under the reply. The card stores " +
+			"the value directly in Pi's vault on the server; the secret never enters the request, answer, draft, " +
+			"transcript, logs or model. Call `secret({ name, description?, replace? })` with a short name and why it " +
+			"is needed; `replace: true` allows overwriting a secret already stored for this request. Call " +
+			'`secret({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with a reference ' +
+			'(`secret_…`) and the last characters, or `{ status: "declined" | "closed" | "expired" }` when ' +
+			"nobody answered.",
+		parameters: obj({
+			name: opt(str({ min: 1, max: 200 })),
+			description: opt(str({ max: 1000 })),
+			replace: opt(bool()),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(SECRET_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toSecretInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `secret: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: SECRET_USAGE });
+			const receipt = await raiseAsAgents(
+				SecretRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(SECRET_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});

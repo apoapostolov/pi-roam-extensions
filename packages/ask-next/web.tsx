@@ -19,10 +19,12 @@ import {
 	type NextStepsAnswer,
 	type NextStepsInput,
 	NextStepsRequest,
+	SecretRequest,
 	VoteRequest,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, VOTE_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
 import { useAskNextSettings } from "./use-settings.ts";
@@ -104,6 +106,11 @@ export default defineFacet((_host, self) => {
 		title: messages.message("voteLabel"),
 		icon: ForumIcon,
 	});
+	// The agents' secret request: a masked field stored straight in Pi's vault.
+	requestForm(self, SecretRequest, SecretForm, {
+		title: messages.message("secretLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -128,6 +135,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, VOTE_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("voteOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("voteOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, SECRET_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("secretOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("secretOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

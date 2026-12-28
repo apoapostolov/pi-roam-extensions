@@ -8,7 +8,7 @@ import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ASK_NEXT_SWITCHES, AskNextToolsKind } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, VOTE_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { askNextTools } from "./tools.ts";
 
@@ -26,7 +26,7 @@ export const ASK_NEXT_INSTRUCTIONS =
 	'mode?, max? })`: artifacts are 2–6 `{ path, title?, description? }` full paths on the session\'s machine; mode "one" ' +
 	'(default) picks a primary and keeps the rest as backups, "ranked" ranks up to max (2–6, default 3). All wait for ' +
 	'the person and return `{ status: "resolved", text }` — the message they sent — or `{ status: "declined" | "closed" ' +
-	'| "expired" }` when nobody answered.';
+	'| "expired" }` when nobody answered. `secret({ name, description?, replace? })` asks a person for a secret into Pi\'s vault and answers only a reference (`secret_…`).';
 
 /** The prompt section's words for `ask`, shown while that tool is callable. */
 export const ASK_GUIDANCE =
@@ -65,18 +65,27 @@ export const VOTE_GUIDANCE =
 	"to close early after that many ballots, or `voters` to fix the electorate; `showVoters` reveals names " +
 	'(counts are anonymous by default). The call waits for the tally (`{ status: "resolved", text }`).';
 
+/** The prompt section's words for `secret`, shown while that tool is callable. */
+export const SECRET_GUIDANCE =
+	`When you need a secret (a token, key or password) from the person, call \`${SECRET_TOOL}\` (in a \`codemode\` ` +
+	"script) with a short `name` and `description` instead of asking for it in prose. The value goes straight " +
+	"into Pi's vault and never reaches you: the call returns only a reference (`secret_…`) and the last characters. " +
+	"Set `replace: true` only when an existing secret for this request may be overwritten.";
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(
 	hasAsk: boolean,
 	hasSteps: boolean,
 	hasArtifacts = false,
 	hasVote = false,
+	hasSecret = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
 		hasSteps ? NEXT_STEPS_GUIDANCE : "",
 		hasArtifacts ? ARTIFACTS_GUIDANCE : "",
 		hasVote ? VOTE_GUIDANCE : "",
+		hasSecret ? SECRET_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -93,6 +102,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === NEXT_STEPS_TOOL),
 							agent.callable.some(({ name }) => name === ARTIFACTS_TOOL),
 							agent.callable.some(({ name }) => name === VOTE_TOOL),
+							agent.callable.some(({ name }) => name === SECRET_TOOL),
 						),
 					),
 				],
