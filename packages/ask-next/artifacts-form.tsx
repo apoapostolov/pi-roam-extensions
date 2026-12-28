@@ -277,7 +277,7 @@ function PdfArt({ title }: { readonly title: string }) {
 	);
 }
 
-/** A ZIP archive's preview (the design test's archive glyph) with the top of its file list beside it. */
+/** A ZIP archive's preview: the centered archive glyph above the top of its file list. */
 function ArchiveArt({
 	ext,
 	state,
@@ -291,18 +291,18 @@ function ArchiveArt({
 	readonly moreLabel: (count: number) => string;
 	readonly archiveLabel: (ext: string) => string;
 }) {
-	const badge = ext === "" ? "ZIP" : ext.toUpperCase();
 	if (state?.kind === "ready" && state.value.length > 0) {
 		const entries = state.value;
-		const shown = entries.slice(0, 3);
+		const shown = entries.slice(0, 2);
 		return (
 			<div className={styles.artifactArchiveArt} aria-hidden="true">
 				<div className={styles.artifactArchiveEmblem}>
 					<ArchiveIcon />
-					<span className={styles.artifactArchiveExt}>{badge}</span>
 				</div>
 				<div className={styles.artifactArchiveSide}>
-					<span className={styles.artifactArchiveCount}>{countLabel(entries.length)}</span>
+					<span className={styles.artifactArchiveCount}>
+						{`${archiveLabel(ext)} · ${countLabel(entries.length)}`}
+					</span>
 					<ul className={styles.artifactArchiveList}>
 						{shown.map((entry) => (
 							<li key={entry.name}>
@@ -321,7 +321,9 @@ function ArchiveArt({
 	if (state?.kind === "ready" || state?.kind === "failed") {
 		return (
 			<div className={styles.artifactArchiveEmpty} aria-hidden="true">
-				<ArchiveIcon />
+				<div className={styles.artifactArchiveEmblem}>
+					<ArchiveIcon />
+				</div>
 				<span>{archiveLabel(ext)}</span>
 			</div>
 		);
@@ -330,9 +332,9 @@ function ArchiveArt({
 		<div className={styles.artifactArchiveArt} data-loading="" aria-hidden="true">
 			<div className={styles.artifactArchiveEmblem}>
 				<ArchiveIcon />
-				<span className={styles.artifactArchiveExt}>{badge}</span>
 			</div>
 			<div className={styles.artifactArchiveSide}>
+				<span className={styles.artifactArchiveCount}>{archiveLabel(ext)}</span>
 				<span className={styles.artifactSkeleton}>
 					<span />
 					<span />
@@ -846,7 +848,7 @@ function ArtifactsCard({
 											data-artifact-copy=""
 											density="compact"
 											disabled={files === undefined}
-											hierarchy="secondary"
+											hierarchy="tertiary"
 											onClick={(event) => {
 												event.stopPropagation();
 												copy(artifact, kind);
@@ -863,7 +865,7 @@ function ArtifactsCard({
 										data-artifact-download=""
 										density="compact"
 										disabled={files === undefined}
-										hierarchy="secondary"
+										hierarchy="tertiary"
 										onClick={(event) => {
 											event.stopPropagation();
 											download(artifact);

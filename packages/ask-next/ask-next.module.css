@@ -1464,3 +1464,305 @@ input.commentField:focus-visible {
 	display: block;
 	inline-size: 100%;
 }
+
+/* Finer paper and archive polish: smooth type, a letterhead rule, a faded text bottom, cleaner archive cards. */
+.artifactTile,
+.artifactPaper,
+.artifactArchiveSide,
+.artifactArchiveEmblem {
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	font-kerning: normal;
+	text-rendering: optimizeLegibility;
+}
+
+.artifactPaper {
+	inline-size: 58%;
+	max-inline-size: 8.5rem;
+	block-size: 78%;
+	padding: var(--semantic-dimension-space-padding-small);
+	gap: var(--semantic-dimension-space-gap-x-small);
+	background-color: var(--semantic-color-background-fill-inverse);
+	background-image: linear-gradient(
+		155deg,
+		color-mix(in srgb, var(--semantic-color-text-on-inverse-fill) 5%, transparent),
+		transparent 48%
+	);
+	box-shadow: var(--semantic-shadow-popup);
+	transform: translate(-50%, -50%) rotate(-1.7deg);
+}
+
+.artifactTile:hover .artifactPaper {
+	transform: translate(-50%, -50%) rotate(-0.5deg) translateY(-1px);
+}
+
+.artifactPaperKicker {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.12em;
+	opacity: 0.62;
+}
+
+.artifactPaperKicker::after {
+	flex: 1;
+	block-size: var(--semantic-dimension-border-width-default);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: currentColor;
+	content: "";
+	opacity: 0.24;
+}
+
+.artifactPaperTitle {
+	letter-spacing: -0.01em;
+}
+
+.artifactPaperLines {
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block-start: var(--semantic-dimension-space-gap-x-small);
+}
+
+.artifactPaperLines > span {
+	block-size: var(--semantic-dimension-border-width-small);
+	opacity: 0.17;
+}
+
+.artifactPaperLines[data-lines="4"] > span:nth-child(1) {
+	inline-size: 100%;
+}
+
+.artifactPaperLines[data-lines="4"] > span:nth-child(2) {
+	inline-size: 84%;
+}
+
+.artifactPaperLines[data-lines="4"] > span:nth-child(3) {
+	inline-size: 92%;
+}
+
+.artifactPaperLines[data-lines="4"] > span:nth-child(4) {
+	inline-size: 56%;
+}
+
+.artifactPaperText {
+	line-height: var(--semantic-typography-ui-secondary-line-height);
+	letter-spacing: 0.002em;
+	opacity: 0.84;
+	-webkit-line-clamp: 5;
+}
+
+.artifactPaper[data-flavor="prose"]::after {
+	position: absolute;
+	inset-block-end: 0;
+	inset-inline: 0;
+	block-size: 1.6rem;
+	background: linear-gradient(to bottom, transparent, var(--semantic-color-background-fill-inverse));
+	content: "";
+	pointer-events: none;
+}
+
+.artifactPaper[data-loading] {
+	background-image: linear-gradient(
+		155deg,
+		color-mix(in srgb, var(--semantic-color-text-on-inverse-fill) 8%, transparent),
+		transparent 55%
+	);
+}
+
+.artifactPaper[data-loading] .artifactPaperLines > span {
+	opacity: 0.15;
+}
+
+.artifactArchiveArt {
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.artifactArchiveEmblem {
+	gap: 0;
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: linear-gradient(
+		160deg,
+		var(--semantic-color-background-fill-secondary),
+		var(--semantic-color-background-canvas)
+	);
+	box-shadow: var(--semantic-shadow-sticky);
+}
+
+.artifactArchiveEmblem > svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+	opacity: 0.82;
+}
+
+.artifactArchiveExt {
+	letter-spacing: 0.1em;
+	opacity: 0.85;
+}
+
+.artifactArchiveSide {
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	background: linear-gradient(
+		160deg,
+		var(--semantic-color-background-fill-secondary),
+		var(--semantic-color-background-canvas)
+	);
+}
+
+.artifactArchiveCount {
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.artifactArchiveList {
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.artifactArchiveList > li {
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.artifactArchiveList > li::before {
+	flex: none;
+	inline-size: var(--semantic-dimension-space-gap-x-small);
+	block-size: var(--semantic-dimension-space-gap-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: currentColor;
+	content: "";
+	opacity: 0.35;
+}
+
+.artifactArchiveName {
+	flex: 1;
+}
+
+.artifactArchiveMore {
+	opacity: 0.85;
+	padding-inline-start: calc(var(--semantic-dimension-space-gap-x-small) * 2);
+}
+
+/* Paper type a touch smoother and subtler than the filename; archive glyph centered above its file list; preview
+ * action glyphs sit bare on the media (no square fill or outline). */
+.artifactTile,
+.artifactPaper,
+.artifactArchiveSide,
+.artifactArchiveEmblem {
+	text-rendering: auto;
+}
+
+.artifactPaper {
+	--artifact-paper: color-mix(
+		in srgb,
+		var(--semantic-color-background-fill-inverse) 93%,
+		var(--semantic-color-background-canvas)
+	);
+	background-color: var(--artifact-paper);
+}
+
+.artifactPaperTitle {
+	opacity: 0.92;
+}
+
+.artifactPaperKicker {
+	font-size: calc(var(--semantic-typography-ui-tertiary-font-size) * 0.8);
+	letter-spacing: 0.14em;
+	opacity: 0.56;
+}
+
+.artifactPaperText {
+	font-size: calc(var(--semantic-typography-ui-tertiary-font-size) * 0.84);
+	line-height: 1.55;
+	letter-spacing: 0.006em;
+	opacity: 0.8;
+	-webkit-line-clamp: 4;
+}
+
+.artifactPaper[data-flavor="prose"]::after {
+	background: linear-gradient(to bottom, transparent, var(--artifact-paper));
+}
+
+.artifactPaperLines > span {
+	block-size: var(--semantic-dimension-border-width-default);
+	opacity: 0.13;
+}
+
+.artifactPaper[data-loading] .artifactPaperLines > span {
+	opacity: 0.12;
+}
+
+.artifactArchiveArt {
+	inset-block: calc(var(--semantic-dimension-size-small) + var(--semantic-dimension-space-gap-xx-small));
+	inset-inline: var(--semantic-dimension-space-padding-small);
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: 0;
+}
+
+.artifactArchiveEmblem {
+	inline-size: var(--semantic-dimension-size-medium);
+	block-size: var(--semantic-dimension-size-medium);
+	padding: 0;
+}
+
+.artifactArchiveEmblem > svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.artifactArchiveSide {
+	inline-size: 100%;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+}
+
+.artifactArchiveCount {
+	overflow: hidden;
+	opacity: 0.75;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactArchiveList {
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.artifactArchiveMore {
+	font-size: calc(var(--semantic-typography-ui-tertiary-font-size) * 0.92);
+	padding-inline-start: calc(var(--semantic-dimension-space-gap-x-small) * 2);
+}
+
+.artifactArchiveEmpty > .artifactArchiveEmblem {
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	margin-block-end: var(--semantic-dimension-space-gap-x-small);
+}
+
+.artifactArchiveEmpty > .artifactArchiveEmblem > svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+.artifactTools .artifactTool {
+	--icon-button-fill: transparent;
+	--icon-button-fill-hover: var(--semantic-color-background-fill-ghost-neutral-hover);
+	--icon-button-fill-active: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+.artifactTools .artifactTool::before {
+	background: transparent;
+	box-shadow: none;
+}
+
+.artifactTools .artifactTool:hover:not([data-disabled])::before {
+	background: var(--icon-button-fill-hover);
+}
+
+.artifactTools .artifactTool:active:not([data-disabled])::before {
+	background: var(--icon-button-fill-active);
+}
