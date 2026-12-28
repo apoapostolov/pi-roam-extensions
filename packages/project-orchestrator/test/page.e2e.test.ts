@@ -106,6 +106,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.settled("[data-projects-new]");
 	const head = await browser.evaluate<{
 		glyph: boolean;
+		label: string;
 		inActions: boolean;
 		fontSize: string;
 		fontWeight: string;
@@ -121,6 +122,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 		const freshStyle = fresh === null ? null : getComputedStyle(fresh);
 		return {
 			glyph: button.querySelector('svg') !== null,
+			label: button.textContent.trim(),
 			inActions: document.querySelector('[data-coding-rail-actions] [data-projects-head]') !== null,
 			fontSize: style.fontSize,
 			fontWeight: style.fontWeight,
@@ -137,6 +139,11 @@ it("runs a project from its first message to a resolved thread", async () => {
 		};
 	})()`);
 	assert.equal(head.glyph, true, "the header shows a glyph beside its name");
+	assert.equal(
+		head.label,
+		"Projects",
+		"the sidebar header says just Projects, though the plugin is Project Orchestrator",
+	);
 	assert.equal(head.inActions, true, "the header is one of the rail's header actions, beside + New");
 	assert.deepEqual(
 		{

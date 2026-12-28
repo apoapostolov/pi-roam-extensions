@@ -8,7 +8,7 @@ export const messages = projectsPlugin.messages({
 		tickRead: "Read",
 		tickNote: "Update notes and add files",
 		tickEdit: "Change instructions, files and pins",
-		projects: "Project Orchestrator",
+		projects: "Projects",
 		newProject: "New project",
 		projectName: "Project name",
 		folder: "Folder",
