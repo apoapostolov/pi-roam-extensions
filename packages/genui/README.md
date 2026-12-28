@@ -7,7 +7,7 @@ next message.
 
 
 
-## What's new in 1.1.1 — presets and /genui
+## What's new in 1.1.2 — presets and /genui
 
 **Presets** instead of tuning 68 switches by hand: **off**, **minimal**, **standard**, **infographic** and **full**,
 picked at the top of the GenUI settings (the 65 switches fold away under "Show all N switches" unless hand-tuned,

@@ -1,4 +1,4 @@
-## [1.1.1]
+## [1.1.2]
 
 Presets replace tuning 68 switches by hand: pick a named preset, with one command in the command menu to set it for
 this session or the project. Plus an `advancedCharts` switch and a much shorter guide for the model.
@@ -41,7 +41,7 @@ this session or the project. Plus an `advancedCharts` switch and a much shorter 
   kinds on here (with the advanced-charts note when off), and points to `block_guide({})` for the menu and
   `block_guide({ kind })` for a kind's fields and JSON example (both now offered while block_guide is on).
 
-### Earlier in 1.1.1
+## [1.1.1]
 
 Follow-up release after 1.1.0: the prompt ideas chip and the Today page, plus the setting to turn the chip off.
 
