@@ -1,3 +1,19 @@
+## [1.0.6]
+
+### Added
+
+- **Progress bar in the composer pill**: a hairline weighted progress bar along the chip's bottom edge shows completion of active work (pending, in_progress and completed; cancelled and deleted excluded). With Project Management off every active task counts as 1; with it on, a task's story weight is its highest tag weight. The bar keeps clear air below it to the chip edge and above it to the text, inside the pill's bottom padding.
+- **Row actions setting**: a switch before Markdown on the general Todo Settings page, on by default, gates the steer (important) and status (start, complete, cancel, reopen) icon columns on every task row. Switching it off hides both icon columns while keeping the status circle, the status label and the heading cleanup action; the panel's subline fitting gives the space back to the task text.
+- **Project Management setting**: off by default, gates AI tags and story points; the first general switch is renamed **Markdown**, and the general Settings page also holds **Row actions** (on) before them. When Project Management is off, tags are hidden in the panel, refused by the tools, and progress is unweighted.
+- **AI tags with story-point weights**: when Project Management is on, tasks carry up to 8 freeform tags, each with a name and an AI-judged story-point multiplier (integer 1–13; 2×, 3×, 5× etc., where 1 is normal; examples `epic` 5, `feature` 2, `test` 1, `approval` 1). A task's weight is its highest tag weight; the weight is a property of the tag, never a separate pill. `create` and `update` accept `tags: [{ name, weight? }]`.
+- **Tag pills in the panel**: small monochrome pills lead each task row before the subject; trailing pills collapse into a neutral `+N` pill when the row narrows, and one long pill ellipsizes inside its own border so nothing spills or wraps.
+- **Migrations**: the `lists` table is version 4 (version 3 cells gain `tags: []`); the general settings kind and values are version 3 (older values keep Markdown and Project Management and gain Row actions on); `TodoBoard` is version 4.
+
+### Tests
+
+- Pure tag validation, story weights and weighted/unweighted progress; lists version 4 and settings version 3 migrations.
+- Project Management gate and tag tools through the seeded settings thing; panel tag pills, collapse/truncation, weighted progress bar with air around it, and general Settings switches with Row actions before Markdown before Project Management.
+
 ## [1.0.5]
 
 ### Added

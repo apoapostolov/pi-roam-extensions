@@ -28,11 +28,14 @@ import { todoPlugin } from "../plugin.ts";
 import {
 	ListsV1,
 	ListsV2,
+	ListsV3,
 	migrateTodoItems,
 	migrateTodoItemsV3,
+	migrateTodoItemsV4,
 	serveStore,
 	TodoItemV1,
 	TodoItemV2,
+	TodoItemV3,
 	TodoStore,
 } from "../store.ts";
 
@@ -70,6 +73,28 @@ const OldStoreV2 = todoPlugin.local("store", {
 const oldFacetV2 = defineFacet((host) => {
 	host.serve(OldStoreV2, (_params, self) => {
 		const rows = self.table(ListsV2);
+		return {
+			put: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(rows, row);
+					return null;
+				}, ctx),
+		};
+	});
+});
+
+/** The store object at version 3: it writes a row of the version 3 table and nothing else. */
+const OldStoreV3 = todoPlugin.local("store", {
+	version: 3,
+	params: {},
+	members: {
+		put: method(obj({ session: SessionId, items: arr(TodoItemV3), nextId: int() })),
+	},
+});
+
+const oldFacetV3 = defineFacet((host) => {
+	host.serve(OldStoreV3, (_params, self) => {
+		const rows = self.table(ListsV3);
 		return {
 			put: (row, ctx) =>
 				self.tx(async (tx) => {
@@ -122,11 +147,13 @@ const MIGRATED_TASK = {
 	...OLD_TASK_V2,
 	order: 0,
 	cancelReason: "",
-	createdAt: 0,
-	updatedAt: 0,
+	createdAt: 0 as TodoItemV3["createdAt"],
+	updatedAt: 0 as TodoItemV3["createdAt"],
 	completedAt: null,
 	cancelledAt: null,
 };
+
+const TAGGED_TASK = { ...MIGRATED_TASK, tags: [] };
 
 it("migrates a version 1 task list: every task gains important: false and nothing else changes", () => {
 	const old = [OLD_TASK];
@@ -169,7 +196,7 @@ it("opens a version 1 store and reads its tasks migrated through versions 2 and 
 	await on(path, newFacet, async (host) => {
 		const store = await host.get(TodoStore, {}, context);
 		const listed = await store.list({ session }, context);
-		assert.deepEqual(listed, { tasks: [MIGRATED_TASK] });
+		assert.deepEqual(listed, { tasks: [TAGGED_TASK] });
 	});
 });
 
@@ -211,5 +238,28 @@ it("opens a version 2 store and reads its tasks with v3 fields, then keeps ids a
 				[3, 1],
 			],
 		);
+	});
+});
+
+it("migrates a version 3 task list: every task gains an empty tags list and nothing else", () => {
+	const old: TodoItemV3 = MIGRATED_TASK;
+	const now = migrateTodoItemsV4([old]);
+	assert.deepEqual(now, [{ ...old, tags: [] }]);
+	assert.equal("tags" in old, false);
+	assert.deepEqual(migrateTodoItemsV4([old]), now);
+	assert.deepEqual(migrateTodoItemsV4([]), []);
+});
+
+it("opens a version 3 store and reads its tasks with tags: []", async () => {
+	const path = join(await mkdtemp(join(tmpdir(), "todo-")), "store.db");
+	const session = "01a2b90e-d3d6-72a0-88e0-f8f04b3221dc" as SessionId;
+	await on(path, oldFacetV3, async (host) => {
+		const old = await host.get(OldStoreV3, {}, context);
+		await old.put({ session, items: [MIGRATED_TASK], nextId: 2 }, context);
+	});
+	await on(path, newFacet, async (host) => {
+		const store = await host.get(TodoStore, {}, context);
+		const listed = await store.list({ session }, context);
+		assert.deepEqual(listed, { tasks: [TAGGED_TASK] });
 	});
 });

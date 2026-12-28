@@ -2,8 +2,9 @@
 
 The agent's ordered task list for a session: tasks with pending, in-progress, completed, cancelled and deleted statuses,
 `blockedBy` dependencies, an `important` mark, cancellation reasons and timestamps, in a pill centered above the composer
-that expands into a panel above it on hover. An optional checkbox `TODO.md` handoff document keeps step with the list
-when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi Roam.
+with a weighted progress bar that expands into a panel above it on hover. An optional checkbox `TODO.md` handoff document
+keeps step with the list when Markdown is on, and an optional Project Management mode lets the AI tag tasks with freeform
+labels whose story-point weights drive the progress bar. A port of the Pi **rpiv-todo** extension to Pi Roam.
 
 ## Screenshots
 
@@ -15,18 +16,21 @@ when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi R
 
 - **Ten tools** (`apo__todo__tools__create`, `__update`, `__reorder`, `__list`, `__next`, `__get`, `__bulk`, `__cleanup`,
   `__delete`, `__clear`, behind code mode):
-  - `create({ subject, description?, activeForm?, owner?, blockedBy?, insertAfterId?, insertBeforeId? })` or
+  - `create({ subject, description?, activeForm?, owner?, blockedBy?, tags?, insertAfterId?, insertBeforeId? })` or
     `create({ tasks: [...], insertAfterId?, insertBeforeId? })` adds one task or a batch of independent tasks, all
     pending. Without a position they append; `insertAfterId` / `insertBeforeId` inserts the task or batch right between
     existing steps (for example inserting three new steps after step 15 of a plan), shifting the rest. `blockedBy`
-    names existing task ids.
-  - `update({ id, status?, subject?, description?, activeForm?, owner?, important?, cancelReason?, addBlockedBy?, removeBlockedBy? })`
+    names existing task ids. `tags` is an optional list of `{ name, weight? }` freeform labels with an AI-judged
+    story-point multiplier (1–13; default 1; e.g. `epic` 5, `feature` 2, `test` 1, `approval` 1); it requires
+    Project Management on in Todo Settings.
+  - `update({ id, status?, subject?, description?, activeForm?, owner?, important?, tags?, cancelReason?, addBlockedBy?, removeBlockedBy? })`
     changes only the fields given. Statuses are `pending`, `in_progress`, `completed`, `cancelled` and `deleted`:
     `pending`/`in_progress` move among pending, in_progress, completed, cancelled and deleted; `completed` and
     `cancelled` can reopen to `pending` and can be deleted; `deleted` is terminal. `cancelReason` (only while
     `cancelled`) says why a point was dropped; cancelled and deleted tasks are skipped by `next` and must never be
-    started or completed. `important` marks a task to finish before the rest of the list; dependencies are validated
-    (no unknown or deleted ids, no self-block, no cycle).
+    started or completed. `tags` sets or clears the task's freeform labels and story-point weights (requires Project
+    Management on); `important` marks a task to finish before the rest of the list; dependencies are validated (no
+    unknown or deleted ids, no self-block, no cycle).
   - `reorder({ ids })` sets every non-deleted task's order atomically; `ids` must list each once in the desired order.
   - `list({ status?, includeDeleted? })` reads tasks in list order; `next()` returns the first ready task (pending or
     in_progress, all blockers completed/cancelled/deleted, important first then list order); `get({ id })` reads one
@@ -38,12 +42,14 @@ when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi R
     `cancelled` / `deleted` too. It strips removed ids from remaining `blockedBy` arrays and keeps ids rising.
   - `delete({ id })` keeps a hidden tombstone so historic `blockedBy` references resolve; `clear()` empties the list
     and starts ids again at 1.
-  - Every task carries `order`, `cancelReason`, `createdAt`, `updatedAt`, `completedAt` and `cancelledAt`; a refused
-    call leaves the list untouched and comes back to the script as an error.
+  - Every task carries `order`, `cancelReason`, `tags`, `createdAt`, `updatedAt`, `completedAt` and `cancelledAt`; a
+    refused call leaves the list untouched and comes back to the script as an error.
 - **The todo pill above the composer**: an Elanor soft chip centered just above the composer field while a session
   shows, with `done/total` and the present-continuous label (`activeForm`) of the task in progress, live; nothing
-  without tasks. Upright UI sans throughout — no italics, smaller and firmer type. On touch screens it keeps a 44 px
-  target around its small size.
+  without tasks. A hairline progress bar sits along its bottom edge: completed active weight over total active weight
+  (pending, in_progress and completed; cancelled and deleted excluded). With Project Management off every task weighs
+  1, so it is ordinary completion; with it on, each task's weight is its highest tag weight. Upright UI sans
+  throughout — no italics, smaller and firmer type. On touch screens it keeps a 44 px target around its small size.
 - **The panel the pill expands into on hover** (focus or a click pins it; Escape or a press outside closes it, and
   focus stays on the pill): `Todos (done/total)` as its heading, a **Clear completed** action when there is something
   to clear, and every task on one line — the circle status glyph (empty pending, ring in
@@ -52,10 +58,13 @@ when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi R
   heading, statuses and ids, the important bolt button, compact status actions and the status word. Icon controls
   take only the width of the icons a row actually shows (one to three) and sit close together; closed rows reserve no
   steer column. Colour lives on the circle glyph alone (neutral, link hue, positive), never the whole row; completed
-  and cancelled text is dim, not struck through. Ellipsis keeps each piece on one line: the sublines follow the
-  subject after a middle dot whenever their measured text fits beside that row's icons, and move under the subject
-  only when it does not. Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so the
-  dependency names a row. Tombstones are hidden; an empty list says so.
+  and cancelled text is dim, not struck through. With Project Management on, small neutral tag pills lead each row
+  before the subject (no semantic colour): trailing pills collapse into a neutral `+N` pill when the row narrows, a
+  long single pill ellipsizes inside its own border, and the subject ellipsizes to fit; the hidden weight is a
+  property of the tag, not a separate pill. Ellipsis keeps each piece on one line: the sublines follow the subject
+  after a middle dot whenever their measured text fits beside that row's icons and leading pills, and move under the
+  subject only when it does not. Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so
+  the dependency names a row. Tombstones are hidden; an empty list says so.
 - **Inline actions in the panel**: people at Participant or above can start a pending task, complete an in-progress
   task, cancel a task, reopen a completed or cancelled task, and clean completed tasks, saving through the session's
   board. Every icon button carries a native `title` hover matching its accessible label, so the steer, start,
@@ -63,12 +72,18 @@ when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi R
   only; the panel draws no drag handle and no manual reordering. The important bolt toggles the mark and, when
   marking, sends the session's agent a priority message steering it to finish that task as quickly as possible before
   the order it chose. Viewers still read the list only.
-- **General Settings page**: a seeded configuration thing (`Todo`) opens its own Settings page with **Markdown
-  management**, off by default. When on, every todo change — through the agent tools or the panel — rewrites `TODO.md`
-  in the session's working folder as a checkbox handoff document: `# Todos (done/total)`, `- [x]` completed tasks,
-  `- [ ]` open and cancelled tasks in list order, and indented sublines for `In progress`, `Important`, `For`,
-  `Blocked by`, `Cancelled` and `Description`; task ids appear when any task is blocked by another. The file is meant
-  to be passed to another session or harness; turning the switch off stops writing and leaves the existing file as it is.
+- **General Settings page**: a seeded configuration thing (`Todo`) opens its own Settings page with **Row actions**
+  on by default, then **Markdown** and **Project Management**, both off by default. **Row actions** gates the steer
+  (important) and status (start, complete, cancel, reopen) icon columns on each task row; turned off, both columns
+  disappear while the status circle, status label and heading cleanup action stay. **Markdown** keeps `TODO.md` in the session's working folder as a
+  checkbox handoff document on every todo change through the agent tools or the panel: `# Todos (done/total)`,
+  `- [x]` completed tasks, `- [ ]` open and cancelled tasks in list order, and indented sublines for `In progress`,
+  `Tags` (when Project Management is on), `Important`, `For`, `Blocked by`, `Cancelled` and `Description`; task ids
+  appear when any task is blocked by another. Turning Markdown off stops writing and leaves the existing file as it is.
+  **Project Management** gates AI tags and story points: when off, tags are hidden in the panel, refused by the tools,
+  and the progress bar is unweighted; when on, the AI may attach freeform tags with story-point multipliers (1–13,
+  highest tag weight counts for the task; examples `epic` 5, `feature` 2, `test` 1, `approval` 1, but the AI chooses
+  the labels and weights).
 - **The tools kind, Todo tools Settings page and prompt section**: one switch per tool on a seeded agent-tools thing
   (`Todo`), switched per place or hidden like Pi Roam's own tools. Its **Todo tools** Settings page draws one row per
   switch with what the tool does, then Agents pick their own tools and Manage. A short prompt section asks for a todo
@@ -77,11 +92,13 @@ when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi R
   task with `next`, and clean up finished tasks with `cleanup`.
 - **The transcript's tool lines**: each call says what it did to what — a created task's subject or a batch's count,
   an updated/read/deleted task's `#id`, a reorder/bulk count, and a list's status filter.
-- **Storage per session**: one row per session (`lists`, version 3: tasks carry order, cancellation and timestamps;
-  version 2 added `important`; a version 1 or 2 cell migrates on read), written in one transaction per call so two
-  calls at once both hold; the list survives worker restarts and goes when the session is removed for good. The tools
-  kind and its switches value are version 2, keeping stored switches while the four new tools start on. The general
-  settings kind and its values are version 1, seeded in Pi with Markdown management off.
+- **Storage per session**: one row per session (`lists`, version 4: tasks carry AI tags with story-point weights;
+  version 3 added order, cancellation and timestamps; version 2 added `important`; older cells migrate on read),
+  written in one transaction per call so two calls at once both hold; the list survives worker restarts and goes when
+  the session is removed for good. The tools kind and its switches value are version 2, keeping stored switches while
+  the four new tools start on. The general settings kind and its values are version 3, keeping Markdown and Project
+  Management from version 2 and adding Row actions on; Row actions starts on, while Markdown and Project Management
+  start off.
 
 ## Install
 
@@ -103,10 +120,12 @@ After updating the source, run Apply on the Plugins page (or call `pi__control__
 ## Setup
 
 Install the extension (see [Install](#install)). Nothing else is needed: the tools kind is seeded in Pi with every
-switch on, and the general settings kind is seeded with Markdown management off. To turn a tool off at a place, open
-the seeded `Todo` tools thing's **Todo tools** Settings page (Settings → Things → Todo tools), or hide or override it
-in that place's Settings. To write `TODO.md` beside a session's list, open the general **Todo** Settings page and turn
-**Markdown management** on.
+switch on, and the general settings kind is seeded with **Row actions** on and **Markdown** and **Project Management**
+off. To turn a tool off at a place, open the seeded `Todo` tools thing's **Todo tools** Settings page (Settings → Things
+→ Todo tools), or hide or override it in that place's Settings. To hide the steer and status icon columns on task
+rows, open the general **Todo** Settings page and turn **Row actions** off. To write `TODO.md` beside a session's
+list, turn **Markdown** on; to let the AI tag tasks and weight the progress bar by story points, turn **Project
+Management** on there too.
 
 ## What it runs, downloads and connects to
 
@@ -117,6 +136,9 @@ Nothing. It has no network access and runs no programs.
 - A session's list holds at most 500 tasks (tombstones and completed included until `cleanup` removes them) and a
   batch adds at most 50. `cleanup` removes completed tasks by default (or cancelled/deleted when named), strips them
   from remaining `blockedBy` arrays and never reuses their ids.
+- A task holds at most 8 tags; each name is 1–32 characters and each weight is an integer 1–13 (`1` normal, higher
+  multiples heavy). Duplicate tag names (case-insensitively) are refused; a task's story weight is its highest tag
+  weight. With Project Management off, tags are hidden and progress counts every active task as 1.
 - The agent's `metadata` field from the Pi extension is not kept; `owner` is.
 - The list is edited by the agent's tools and by people at Participant or above through `TodoBoard`'s methods and the
   panel's inline actions; viewers read it only.
@@ -132,12 +154,14 @@ npm run test:page
 ```
 
 `npm test` covers the pure rules (`test/todo.test.ts`), the board's admission (`test/server.test.ts`), the tools with
-an agent on a faux model, including a worker restart (`test/harness.test.ts`), the lists table's version 2 and 3
-migrations (`test/store.test.ts`), the switches migration (`test/switches.test.ts`), the important button's full-page
-priority send (`test/priority.test.ts`), the inline panel actions and cleanup (`test/actions.test.ts`), the checkbox
-markdown renderer (`test/markdown.test.ts`), the `TODO.md` handoff sync through tools and the board
-(`test/markdown-sync.test.ts`), and the popover layering (`test/layering.test.ts`).
+an agent on a faux model, including a worker restart (`test/harness.test.ts`), the lists table's version 2, 3 and 4
+migrations (`test/store.test.ts`), the switches and settings migrations (`test/switches.test.ts`,
+`test/settings-migration.test.ts`), the Project Management gate and tag tools (`test/project-management.test.ts`),
+the important button's full-page priority send (`test/priority.test.ts`), the inline panel actions and cleanup
+(`test/actions.test.ts`), the checkbox markdown renderer (`test/markdown.test.ts`), the `TODO.md` handoff sync through
+tools and the board (`test/markdown-sync.test.ts`), and the popover layering (`test/layering.test.ts`).
 `npm run test:page` runs the panel and pill (centered above the composer, hover expand to the composer's width, pin,
 keyboard focus, Escape, press outside, phone, inline status/cancel/reopen actions, cleanup action, no manual reorder
-handle, icon-count-aware subline fitting and tight icon columns) and the Todo and Todo tools Settings page component
-tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).
+handle, icon-count-aware subline fitting and tight icon columns, Row actions hiding the steer and status icon columns,
+leading tag pills with collapse and truncation, and the weighted and unweighted progress bar with air around it) and the Todo and Todo tools Settings page component tests in Chrome or
+Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).

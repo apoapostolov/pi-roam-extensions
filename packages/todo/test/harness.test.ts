@@ -114,6 +114,7 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 			blockedBy: [],
 			owner: "",
 			important: false,
+			tags: [],
 			order: 0,
 			cancelReason: "",
 			createdAt: 0,

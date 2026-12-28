@@ -86,7 +86,7 @@ function cardLabel({ tool, running, done }: CardWord, isRunning: boolean, call: 
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
-	// The plugin's general Settings page: Markdown management, off by default, seeded as a configuration thing in Pi.
+	// The plugin's general Settings page: Markdown and Project Management, both off by default, seeded as a configuration thing in Pi.
 	thingPage(self, TodoSettingsKind, {
 		title: messages.message("kindTitle"),
 		icon: TaskAltIcon,

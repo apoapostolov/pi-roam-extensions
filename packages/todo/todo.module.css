@@ -21,6 +21,12 @@
 	inset-block-end: var(--todo-pill-bottom, 0px);
 	max-inline-size: min(22rem, calc(100vw - 2rem));
 	min-inline-size: 0;
+	/* Room for the 2px progress bar, air above it, and clear air plus the 1px edge below it. */
+	padding-block-end: calc(
+		var(--semantic-dimension-space-padding-x-small) +
+		var(--semantic-dimension-border-width-medium) +
+		1px
+	);
 	pointer-events: auto;
 	transform: translateX(-50%);
 }
@@ -59,6 +65,25 @@
 	margin-inline-start: var(--semantic-dimension-space-gap-x-small);
 	color: var(--semantic-color-text-secondary);
 	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+/* The weighted progress bar inside the pill: a neutral hairline lifted off the bottom edge by a small air gap. */
+.layer .pill .pillProgress {
+	position: absolute;
+	inset-inline: var(--semantic-dimension-space-padding-medium);
+	inset-block-end: var(--semantic-dimension-space-padding-x-small);
+	block-size: var(--semantic-dimension-border-width-medium);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.pillProgress > i {
+	display: block;
+	block-size: 100%;
+	border-radius: inherit;
+	background: var(--semantic-color-text-primary);
 }
 
 /* The panel above the pill, as wide as the composer: scaled from the pill's rectangle at its bottom centre so it
@@ -254,6 +279,47 @@
 	font-weight: var(--semantic-font-weight-ui-selected);
 	color: var(--semantic-color-text-secondary);
 	font-variant-numeric: tabular-nums;
+}
+
+/* Leading freeform tag pills: neutral, small, no spill; hidden until the label is clipped to keep by JS. */
+.tags {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-inline-size: 44%;
+	min-inline-size: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.tag {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	block-size: var(--semantic-dimension-size-x-small);
+	max-inline-size: calc(var(--semantic-dimension-size-large) * 3);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: 1;
+	letter-spacing: 0.01em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.tag[hidden],
+.tagMore[hidden] {
+	display: none;
+}
+
+.tagMore {
+	border-style: dashed;
+	background: transparent;
 }
 
 .subject {

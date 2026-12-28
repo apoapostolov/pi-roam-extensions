@@ -60,18 +60,14 @@ export const TodoToolsKind = TodoToolsKindV1.evolve(
 export type TodoToolsId = IdOf<typeof TodoToolsKind>;
 export const TodoToolsId = str<TodoToolsId>();
 
-/** The checkbox markdown file the tool keeps beside the list when Markdown management is on. */
+/** The checkbox markdown file the tool keeps beside the list when Markdown is on. */
 export const TODO_MARKDOWN_FILE = "TODO.md";
 
-/**
- * The plugin's general settings (`apo.todo.settings`), one seeded configuration thing in Pi ("Todo"): whether
- * Markdown management is on. Off by default; people with Edit change it, readers see it.
- */
-export const TodoSettingsKind = todoPlugin.thing("settings", {
+/** The settings thing at version 1: Markdown only. Frozen for the version 2 migration. */
+export const TodoSettingsKindV1 = todoPlugin.thing("settings", {
 	version: 1,
 	state: { markdown: bool() },
 	methods: {
-		/** Turns Markdown todo-file management on or off; answers the value now. */
 		setMarkdown: method(obj({ enabled: bool() }), bool()),
 	},
 	ticks: {
@@ -91,6 +87,35 @@ export const TodoSettingsKind = todoPlugin.thing("settings", {
 	seed: { name: "Todo", input: {} },
 });
 
+/**
+ * The settings kind at version 3: Row actions, Markdown and Project Management; the previous version stays below.
+ */
+/** The settings thing at version 2: Markdown and Project Management. Frozen for the version 3 migration. */
+export const TodoSettingsKindV2 = TodoSettingsKindV1.evolve(
+	(e) =>
+		e
+			.addState("projectManagement", bool())
+			.addMethod("setProjectManagement", obj({ enabled: bool() }), bool())
+			.changeTick("read", { gives: ["markdown", "projectManagement"] })
+			.changeTick("edit", { gives: ["read", "setMarkdown", "setProjectManagement"] }),
+	{ input: obj({ markdown: opt(bool()), projectManagement: opt(bool()) }) },
+);
+
+/**
+ * The plugin's general settings (apo.todo.settings), one seeded configuration thing in Pi ("Todo"): Row actions
+ * on the task rows (on by default), Markdown off by default, and Project Management (AI tags and story-point
+ * weights) off by default. People with Edit change them, readers see them.
+ */
+export const TodoSettingsKind = TodoSettingsKindV2.evolve(
+	(e) =>
+		e
+			.addState("rowActions", bool())
+			.addMethod("setRowActions", obj({ enabled: bool() }), bool())
+			.changeTick("read", { gives: ["rowActions", "markdown", "projectManagement"] })
+			.changeTick("edit", { gives: ["read", "setRowActions", "setMarkdown", "setProjectManagement"] }),
+	{ input: obj({ rowActions: opt(bool()), markdown: opt(bool()), projectManagement: opt(bool()) }) },
+);
+
 /** A general settings thing's id. */
 export type TodoSettingsId = IdOf<typeof TodoSettingsKind>;
 
@@ -106,9 +131,23 @@ export type TodoId = Static<typeof TodoId>;
 export const TASKS_MAX = 500;
 export const BATCH_MAX = 50;
 
+/** The most tags one task carries, and the allowed story-point multiplier range for a tag (1 is normal). */
+export const TAGS_MAX = 8;
+export const TAG_NAME_MAX = 32;
+export const TAG_WEIGHT_MIN = 1;
+export const TAG_WEIGHT_MAX = 13;
+
+/** One AI-judged tag: a freeform label and its story-point weight (a multiplier over a normal task, 1–13). */
+export const TodoTag = obj({
+	name: str({ min: 1, max: TAG_NAME_MAX }),
+	weight: int({ min: TAG_WEIGHT_MIN, max: TAG_WEIGHT_MAX }),
+});
+export type TodoTag = Static<typeof TodoTag>;
+
 /** One task: its subject, optional detail, present-continuous label, status, the ids it waits on, its owner,
- * whether a person marked it important (to be done before the rest of the list), its dense list order, why it was
- * cancelled, and when it was created, last updated, completed or cancelled. */
+ * whether a person marked it important (to be done before the rest of the list), the AI-judged tags with their
+ * story-point weights, its dense list order, why it was cancelled, and when it was created, last updated, completed
+ * or cancelled. */
 export const TodoItem = obj({
 	id: TodoId,
 	subject: str({ min: 1, max: 400 }),
@@ -118,6 +157,7 @@ export const TodoItem = obj({
 	blockedBy: arr(TodoId, { max: BATCH_MAX }),
 	owner: str({ max: 120 }),
 	important: bool(),
+	tags: arr(TodoTag, { max: TAGS_MAX }),
 	order: int({ min: 0, max: TASKS_MAX }),
 	cancelReason: str({ max: 400 }),
 	createdAt: EpochMs,
@@ -141,6 +181,7 @@ export const NewTaskFields = {
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
 	blockedBy: opt(arr(TodoId, { max: BATCH_MAX })),
+	tags: opt(arr(TodoTag, { max: TAGS_MAX })),
 };
 export const NewTask = obj(NewTaskFields);
 export type NewTask = Static<typeof NewTask>;
@@ -152,6 +193,7 @@ export const CreateFields = {
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
 	blockedBy: opt(arr(TodoId, { max: BATCH_MAX })),
+	tags: opt(arr(TodoTag, { max: TAGS_MAX })),
 	tasks: opt(arr(NewTask, { max: BATCH_MAX })),
 	insertAfterId: opt(TodoId),
 	insertBeforeId: opt(TodoId),
@@ -168,6 +210,7 @@ export const UpdateFields = {
 	owner: opt(str({ max: 120 })),
 	status: opt(TodoStatus),
 	important: opt(bool()),
+	tags: opt(arr(TodoTag, { max: TAGS_MAX })),
 	cancelReason: opt(str({ max: 400 })),
 	addBlockedBy: opt(arr(TodoId, { max: BATCH_MAX })),
 	removeBlockedBy: opt(arr(TodoId, { max: BATCH_MAX })),
@@ -259,7 +302,7 @@ export type TodoNext = Static<typeof TodoNext>;
  * the agents' tools call. Its worker and server edit it; people at Participant or above may edit it, others read it.
  */
 export const TodoBoard = todoPlugin.remote("board", {
-	version: 3,
+	version: 4,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),

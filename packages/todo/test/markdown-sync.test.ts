@@ -66,7 +66,7 @@ function answer(code: string): void {
 	]);
 }
 
-/** Turns Markdown management on or off through the seeded settings thing, as its owner. */
+/** Turns Markdown on or off through the seeded settings thing, as its owner. */
 async function setMarkdown(enabled: boolean): Promise<void> {
 	const own = await owner(t, context);
 	await t.host.root(
@@ -85,7 +85,7 @@ async function setMarkdown(enabled: boolean): Promise<void> {
 
 const markdown = () => readFile(join(dir, TODO_MARKDOWN_FILE), "utf8");
 
-it("creates and keeps TODO.md in step with tool and panel changes only when Markdown management is on", async () => {
+it("creates and keeps TODO.md in step with tool and panel changes only when Markdown is on", async () => {
 	answer(`return await tools.${TODO_CREATE}({ subject: "First task" });`);
 	assert.equal((await h.ask("Add the first task.", context)).status, "done");
 	await assert.rejects(access(join(dir, TODO_MARKDOWN_FILE)), /ENOENT/, "off by default writes no file");

@@ -15,9 +15,10 @@ import type {
 	TodoListData,
 	TodoNext,
 	TodoStatus,
+	TodoTag,
 	UpdateArgs,
 } from "./contract.ts";
-import { BATCH_MAX, TASKS_MAX } from "./contract.ts";
+import { BATCH_MAX, TAG_NAME_MAX, TAG_WEIGHT_MAX, TAG_WEIGHT_MIN, TAGS_MAX, TASKS_MAX } from "./contract.ts";
 
 /** A rule's answer: what it made or changed, or the message a refusal carries. */
 export type TodoResult<T> = ({ readonly ok: true } & T) | { readonly ok: false; readonly message: string };
@@ -76,6 +77,28 @@ function blockedByProblem(
 	return undefined;
 }
 
+/** Clean freeform tags: trimmed names, weights 1–13, no duplicate names (case-insensitively). */
+function cleanTags(raw: readonly TodoTag[] | undefined): TodoResult<{ tags: TodoTag[] }> {
+	if (raw === undefined) return { ok: true, tags: [] };
+	if (raw.length > TAGS_MAX) return failed(`a task holds at most ${TAGS_MAX} tags`);
+	const seen = new Set<string>();
+	const tags: TodoTag[] = [];
+	for (const [index, tag] of raw.entries()) {
+		const name = (tag.name ?? "").trim();
+		if (name === "") return failed(`tags[${index}]: name required`);
+		if (name.length > TAG_NAME_MAX) return failed(`tags[${index}]: name is longer than ${TAG_NAME_MAX} characters`);
+		const weight = tag.weight;
+		if (!Number.isInteger(weight) || weight < TAG_WEIGHT_MIN || weight > TAG_WEIGHT_MAX) {
+			return failed(`tag "${name}": weight must be an integer from ${TAG_WEIGHT_MIN} to ${TAG_WEIGHT_MAX}`);
+		}
+		const key = name.toLowerCase();
+		if (seen.has(key)) return failed(`duplicate tag "${name}"`);
+		seen.add(key);
+		tags.push({ name, weight });
+	}
+	return { ok: true, tags };
+}
+
 /** The task a new item makes, trimmed and pending, with its creation timestamps. */
 function newItem(id: number, raw: NewTask, now: EpochMs): TodoItem {
 	return {
@@ -87,6 +110,7 @@ function newItem(id: number, raw: NewTask, now: EpochMs): TodoItem {
 		blockedBy: cleanList(raw.blockedBy ?? []),
 		owner: (raw.owner ?? "").trim().slice(0, 120),
 		important: false,
+		tags: raw.tags === undefined ? [] : cleanTags(raw.tags).ok ? (raw.tags as TodoTag[]) : [],
 		order: 0,
 		cancelReason: "",
 		createdAt: now,
@@ -137,22 +161,27 @@ export function createTasks(
 			args.description !== undefined ||
 			args.activeForm !== undefined ||
 			args.owner !== undefined ||
-			args.blockedBy !== undefined
+			args.blockedBy !== undefined ||
+			args.tags !== undefined
 		) {
 			return failed(
-				"create with tasks[] takes description, activeForm, blockedBy and owner on each item, not at the top level",
+				"create with tasks[] takes description, activeForm, blockedBy, owner and tags on each item, not at the top level",
 			);
 		}
 		if (list.items.length + tasks.length > TASKS_MAX) return failed(`a list holds at most ${TASKS_MAX} tasks`);
 		const siblings = new Set(tasks.map((_, index) => list.nextId + index));
+		const prepared: NewTask[] = [];
 		for (const [index, task] of tasks.entries()) {
 			const subject = task.subject.trim();
 			if (subject === "") return failed(`tasks[${index}]: subject required for create`);
 			const problem = blockedByProblem(list, task.blockedBy ?? [], siblings, "blockedBy: ");
 			if (problem !== undefined) return failed(problem);
+			const tags = cleanTags(task.tags);
+			if (!tags.ok) return failed(`tasks[${index}]: ${tags.message}`);
+			prepared.push({ ...task, tags: tags.tags });
 		}
 		rawCreated = [];
-		for (const task of tasks) {
+		for (const task of prepared) {
 			const id = list.nextId + rawCreated.length;
 			rawCreated.push(newItem(id, task, now));
 		}
@@ -161,6 +190,8 @@ export function createTasks(
 		if (subject === "") return failed("subject required for create");
 		const problem = blockedByProblem(list, args.blockedBy ?? [], new Set(), "blockedBy: ");
 		if (problem !== undefined) return failed(problem);
+		const tags = cleanTags(args.tags);
+		if (!tags.ok) return failed(tags.message);
 		rawCreated = [
 			newItem(
 				list.nextId,
@@ -170,6 +201,7 @@ export function createTasks(
 					...(args.activeForm === undefined ? {} : { activeForm: args.activeForm }),
 					...(args.owner === undefined ? {} : { owner: args.owner }),
 					...(args.blockedBy === undefined ? {} : { blockedBy: args.blockedBy }),
+					tags: tags.tags,
 				},
 				now,
 			),
@@ -223,12 +255,13 @@ function patched(
 		args.owner !== undefined ||
 		args.status !== undefined ||
 		args.important !== undefined ||
+		args.tags !== undefined ||
 		args.cancelReason !== undefined ||
 		args.addBlockedBy !== undefined ||
 		args.removeBlockedBy !== undefined;
 	if (!mutable) {
 		return failed(
-			"update requires at least one mutable field: subject, description, activeForm, owner, status, important, cancelReason, addBlockedBy, or removeBlockedBy",
+			"update requires at least one mutable field: subject, description, activeForm, owner, status, important, tags, cancelReason, addBlockedBy, or removeBlockedBy",
 		);
 	}
 	let next: TodoItem = { ...task };
@@ -241,6 +274,11 @@ function patched(
 	if (args.activeForm !== undefined) next = { ...next, activeForm: args.activeForm.trim().slice(0, 400) };
 	if (args.owner !== undefined) next = { ...next, owner: args.owner.trim().slice(0, 120) };
 	if (args.important !== undefined) next = { ...next, important: args.important };
+	if (args.tags !== undefined) {
+		const tags = cleanTags(args.tags);
+		if (!tags.ok) return failed(tags.message);
+		next = { ...next, tags: tags.tags };
+	}
 	if (args.status !== undefined) {
 		const from = task.status;
 		const to = args.status;
@@ -530,4 +568,29 @@ export function cleanupTasks(
 /** Empties the list (ids start again at 1) and answers how many tasks it held, tombstones left out. */
 export function clearTasks(list: TodoListData): { data: TodoListData; cleared: number } {
 	return { data: { items: [], nextId: 1 }, cleared: list.items.filter((item) => item.status !== "deleted").length };
+}
+
+/** A task's story-point weight from its tags: the highest tag weight, or 1 without tags. */
+export function storyWeight(tags: readonly TodoTag[]): number {
+	let weight = 1;
+	for (const tag of tags) {
+		if (tag.weight > weight) weight = tag.weight;
+	}
+	return weight;
+}
+
+/** Completion of active work (pending, in_progress, completed): weighted by tags when `weighted`, else normal. */
+export function todoProgress(
+	tasks: readonly TodoItem[],
+	weighted: boolean,
+): { done: number; total: number; percent: number } {
+	let done = 0;
+	let total = 0;
+	for (const task of tasks) {
+		if (task.status === "cancelled" || task.status === "deleted") continue;
+		const weight = weighted ? storyWeight(task.tags) : 1;
+		total += weight;
+		if (task.status === "completed") done += weight;
+	}
+	return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) };
 }

@@ -1,5 +1,5 @@
 // The checkbox markdown todo file: a portable handoff document mirroring the session's non-deleted tasks in order.
-// Pure: the server renders it after every successful board change when Markdown management is on.
+// Pure: the server renders it after every successful board change when Markdown is on.
 
 import type { TodoItem } from "./contract.ts";
 
@@ -14,7 +14,7 @@ function oneLine(text: string): string {
  * sublines for the present-continuous label, important mark, owner, blockedBy, cancellation reason and description.
  * Task ids appear when any visible task is blocked by another, matching the panel.
  */
-export function renderTodoMarkdown(tasks: readonly TodoItem[]): string {
+export function renderTodoMarkdown(tasks: readonly TodoItem[], showTags = false): string {
 	const visible = tasks
 		.filter((task) => task.status !== "deleted")
 		.slice()
@@ -32,6 +32,9 @@ export function renderTodoMarkdown(tasks: readonly TodoItem[]): string {
 		lines.push(`- [${checkbox}] ${id}${oneLine(task.subject)}`);
 		if (task.status === "in_progress" && oneLine(task.activeForm) !== "") {
 			lines.push(`  - In progress: ${oneLine(task.activeForm)}`);
+		}
+		if (showTags && task.tags.length > 0) {
+			lines.push(`  - Tags: ${task.tags.map((tag) => `${tag.name} (×${tag.weight})`).join(", ")}`);
 		}
 		if (task.important) lines.push("  - Important");
 		if (oneLine(task.owner) !== "") lines.push(`  - For ${oneLine(task.owner)}`);

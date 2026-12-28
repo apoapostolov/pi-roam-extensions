@@ -6,7 +6,7 @@ import {
 	arr,
 	bool,
 	type Ctx,
-	type EpochMs,
+	EpochMs,
 	epochNow,
 	eq,
 	evolveTable,
@@ -25,6 +25,7 @@ import {
 	type Static,
 	str,
 	type Tx,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import {
 	BATCH_MAX,
@@ -37,6 +38,7 @@ import {
 	type ListArgs,
 	ListFields,
 	ReorderFields,
+	TASKS_MAX,
 	TodoBulkEdited,
 	TodoCleared,
 	TodoCreated,
@@ -48,6 +50,7 @@ import {
 	TodoNext,
 	TodoRemoved,
 	TodoReordered,
+	TodoStatus,
 	TodoUpdated,
 	type UpdateArgs,
 	UpdateFields,
@@ -95,6 +98,25 @@ export const TodoItemV2 = obj({
 });
 export type TodoItemV2 = Static<typeof TodoItemV2>;
 
+/** A task as version 3 of the lists table stored it: with order, cancellation and timestamps, before tags. */
+export const TodoItemV3 = obj({
+	id: TodoId,
+	subject: str({ min: 1, max: 400 }),
+	description: str({ max: 4000 }),
+	activeForm: str({ max: 400 }),
+	status: TodoStatus,
+	blockedBy: arr(TodoId, { max: BATCH_MAX }),
+	owner: str({ max: 120 }),
+	important: bool(),
+	order: int({ min: 0, max: TASKS_MAX }),
+	cancelReason: str({ max: 400 }),
+	createdAt: EpochMs,
+	updatedAt: EpochMs,
+	completedAt: union([EpochMs, nul()]),
+	cancelledAt: union([EpochMs, nul()]),
+});
+export type TodoItemV3 = Static<typeof TodoItemV3>;
+
 /** The lists table at version 1, kept for the migrations and their tests. */
 export const ListsV1 = todoPlugin.table("lists", {
 	version: 1,
@@ -122,7 +144,7 @@ export const ListsV2 = evolveTable(ListsV1, (t) =>
  * Adds the dense list order, empty cancellation reason, creation/update times and null completion/cancellation times
  * to every task a version 2 cell stored. Existing tasks keep their stored order (array index 0, 1, ...).
  */
-export function migrateTodoItemsV3(old: readonly TodoItemV2[]): TodoItem[] {
+export function migrateTodoItemsV3(old: readonly TodoItemV2[]): TodoItemV3[] {
 	return old.map((item, order) => ({
 		...item,
 		order,
@@ -134,14 +156,18 @@ export function migrateTodoItemsV3(old: readonly TodoItemV2[]): TodoItem[] {
 	}));
 }
 
+/** Adds an empty tags array to every task a version 3 cell stored. */
+export function migrateTodoItemsV4(old: readonly TodoItemV3[]): TodoItem[] {
+	return old.map((item) => ({ ...item, tags: [] }));
+}
+
 /**
- * One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session.
- * Version 3 adds order, cancellation and timestamps; older cells migrate when read.
+ * The lists table at version 3: order, cancellation and timestamps, before tags. Kept for the version 4 migration.
  */
-export const Lists = evolveTable(ListsV2, (t) =>
+export const ListsV3 = evolveTable(ListsV2, (t) =>
 	t.json(
 		"items",
-		json(arr(TodoItem), {
+		json(arr(TodoItemV3), {
 			version: 3,
 			migrate: (old, from) => {
 				let items = old as unknown as readonly TodoItemV2[];
@@ -152,9 +178,30 @@ export const Lists = evolveTable(ListsV2, (t) =>
 	),
 );
 
+/**
+ * One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session.
+ * Version 4 adds AI-judged tags with story-point weights; older cells migrate when read.
+ */
+export const Lists = evolveTable(ListsV3, (t) =>
+	t.json(
+		"items",
+		json(arr(TodoItem), {
+			version: 4,
+			migrate: (old, from) => {
+				const v2 =
+					from < 2
+						? migrateTodoItems(old as unknown as readonly TodoItemV1[])
+						: (old as unknown as readonly TodoItemV2[]);
+				const v3 = from < 3 ? migrateTodoItemsV3(v2) : (old as unknown as readonly TodoItemV3[]);
+				return migrateTodoItemsV4(v3);
+			},
+		}),
+	),
+);
+
 /** The store's local contract: the live query a session's list is read through, and every write by the session id. */
 export const TodoStore = todoPlugin.local("store", {
-	version: 3,
+	version: 4,
 	params: {},
 	members: {
 		/** The list rows by session (`ofSession`: the key, one row or none). */

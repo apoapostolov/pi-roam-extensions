@@ -34,6 +34,8 @@ export function TodoTasks({
 	onImportant,
 	onStatus,
 	onCleanup,
+	rowActions = true,
+	projectManagement = false,
 }: {
 	readonly tasks: readonly TodoItem[];
 	/** The id the panel labels itself by; the heading carries it when given. */
@@ -46,6 +48,10 @@ export function TodoTasks({
 	readonly onStatus?: (task: TodoItem, status: TodoStatus) => void;
 	/** Clears completed tasks; given and there are completed tasks, the heading shows the cleanup action. */
 	readonly onCleanup?: () => void;
+	/** Whether the steer and status icon columns are drawn; on by default, off hides both columns. */
+	readonly rowActions?: boolean;
+	/** Whether Project Management is on: leading tag pills are drawn; off hides them. */
+	readonly projectManagement?: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const list = useRef<HTMLOListElement>(null);
@@ -66,6 +72,8 @@ export function TodoTasks({
 		}
 	};
 	const done = shown.filter((item) => item.status === "completed").length;
+	const important = rowActions ? onImportant : undefined;
+	const statusAction = rowActions ? onStatus : undefined;
 
 	// Subline placement uses the natural text widths beside the icons this row actually shows, so fewer icons leave
 	// more room for the same subject and subline to stay on one line. Measured before paint and on resize.
@@ -77,6 +85,36 @@ export function TodoTasks({
 			const subject = line.querySelector<HTMLElement>("[data-todo-subject]");
 			const sublines = line.querySelector<HTMLElement>("[data-todo-sublines]");
 			if (row === null || subject === null) continue;
+			// Leading tag pills keep their natural size until the group would overflow; then collapse from the end
+			// into a +N counter so the line stays one line and the subject gets the remaining width.
+			const tags = line.querySelector<HTMLElement>("[data-todo-tags]");
+			if (tags !== null) {
+				const pills = [...tags.querySelectorAll<HTMLElement>("[data-todo-tag]")];
+				const more = tags.querySelector<HTMLElement>("[data-todo-tag-more]");
+				for (const pill of pills) {
+					pill.hidden = false;
+					pill.style.maxInlineSize = "";
+				}
+				if (more !== null) more.hidden = true;
+				let visible = pills.length;
+				let hiddenCount = 0;
+				while (tags.scrollWidth > tags.clientWidth + 0.5 && visible > 1) {
+					visible -= 1;
+					pills[visible]!.hidden = true;
+					hiddenCount = pills.length - visible;
+					if (more !== null) {
+						more.hidden = false;
+						more.textContent = `+${hiddenCount}`;
+					}
+				}
+				if (hiddenCount === 0 && more !== null) more.hidden = true;
+				if (tags.scrollWidth > tags.clientWidth + 0.5) {
+					const gap = Number.parseFloat(getComputedStyle(tags).columnGap) || 0;
+					const extra = hiddenCount > 0 && more !== null ? more.getBoundingClientRect().width + gap : 0;
+					const cap = `${Math.max(0, tags.clientWidth - extra)}px`;
+					for (const pill of pills) if (!pill.hidden) pill.style.maxInlineSize = cap;
+				}
+			}
 			const stacked = row.hasAttribute("data-todo-stack");
 			if (sublines === null) {
 				if (stacked) delete row.dataset.todoStack;
@@ -86,7 +124,9 @@ export function TodoTasks({
 			const id = line.querySelector<HTMLElement>("[data-todo-task-id]");
 			const separator = line.querySelector<HTMLElement>("[data-todo-separator]");
 			const gap = Number.parseFloat(getComputedStyle(line).columnGap) || 0;
+			const tagsWidth = tags === null ? 0 : tags.getBoundingClientRect().width;
 			const parts = [
+				...(tagsWidth > 0 ? [tagsWidth] : []),
 				...(id === null ? [] : [textWidth(id)]),
 				textWidth(subject),
 				textWidth(separator),
@@ -113,8 +153,8 @@ export function TodoTasks({
 		<div
 			className={styles.tasks}
 			data-todo-tasks=""
-			data-todo-actions={onImportant === undefined ? undefined : ""}
-			data-todo-status-actions={onStatus === undefined ? undefined : ""}
+			data-todo-actions={important === undefined ? undefined : ""}
+			data-todo-status-actions={statusAction === undefined ? undefined : ""}
 			data-todo-busy={busy ? "" : undefined}
 			aria-busy={busy || undefined}
 		>
@@ -156,7 +196,7 @@ export function TodoTasks({
 						const hasSubline = now !== "" || meta !== "";
 						const closed = task.status === "completed" || task.status === "cancelled";
 						const icons =
-							(onImportant !== undefined && !closed ? 1 : 0) + (onStatus === undefined ? 0 : closed ? 1 : 2);
+							(important !== undefined && !closed ? 1 : 0) + (statusAction === undefined ? 0 : closed ? 1 : 2);
 						return (
 							<li
 								key={task.id}
@@ -170,6 +210,24 @@ export function TodoTasks({
 									{task.status === "completed" ? <CheckIcon /> : null}
 								</span>
 								<span className={styles.taskLine} data-todo-line="">
+									{projectManagement && task.tags.length > 0 ? (
+										<span className={styles.tags} data-todo-tags="">
+											{task.tags.map((tag, index) => (
+												<span
+													key={`${tag.name}-${index}`}
+													className={styles.tag}
+													data-todo-tag={tag.name}
+													data-todo-tag-weight={tag.weight}
+													title={`${tag.name} · ×${tag.weight}`}
+												>
+													{tag.name}
+												</span>
+											))}
+											<span className={`${styles.tag} ${styles.tagMore}`} data-todo-tag-more="" hidden>
+												+0
+											</span>
+										</span>
+									) : null}
 									{showIds ? (
 										<span className={styles.taskId} data-todo-task-id={task.id}>
 											#{task.id}
@@ -195,7 +253,7 @@ export function TodoTasks({
 										</span>
 									) : null}
 								</span>
-								{onImportant === undefined || closed ? null : (
+								{important === undefined || closed ? null : (
 									<span className={styles.steerCell}>
 										<IconButton
 											aria-label={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
@@ -206,13 +264,13 @@ export function TodoTasks({
 											density="compact"
 											disabled={busy}
 											hierarchy="tertiary"
-											onClick={() => onImportant(task)}
+											onClick={() => important(task)}
 										>
 											<BoltIcon />
 										</IconButton>
 									</span>
 								)}
-								{onStatus === undefined ? null : (
+								{statusAction === undefined ? null : (
 									<span className={styles.actionsCell}>
 										{task.status === "pending" ? (
 											<IconButton
@@ -223,7 +281,7 @@ export function TodoTasks({
 												density="compact"
 												disabled={busy}
 												hierarchy="tertiary"
-												onClick={() => onStatus(task, "in_progress")}
+												onClick={() => statusAction(task, "in_progress")}
 											>
 												<ChevronRightIcon />
 											</IconButton>
@@ -237,7 +295,7 @@ export function TodoTasks({
 												density="compact"
 												disabled={busy}
 												hierarchy="tertiary"
-												onClick={() => onStatus(task, "completed")}
+												onClick={() => statusAction(task, "completed")}
 											>
 												<CheckIcon />
 											</IconButton>
@@ -251,7 +309,7 @@ export function TodoTasks({
 												density="compact"
 												disabled={busy}
 												hierarchy="tertiary"
-												onClick={() => onStatus(task, "pending")}
+												onClick={() => statusAction(task, "pending")}
 											>
 												<RestartAltIcon />
 											</IconButton>
@@ -265,7 +323,7 @@ export function TodoTasks({
 												density="compact"
 												disabled={busy}
 												hierarchy="tertiary"
-												onClick={() => onStatus(task, "cancelled")}
+												onClick={() => statusAction(task, "cancelled")}
 											>
 												<CloseIcon />
 											</IconButton>

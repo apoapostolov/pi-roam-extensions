@@ -14,6 +14,7 @@ const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoI
 	blockedBy: [],
 	owner: "",
 	important: false,
+	tags: [],
 	order: id - 1,
 	cancelReason: "",
 	createdAt: 0 as TodoItem["createdAt"],
@@ -63,4 +64,12 @@ it("leaves ids out when nothing is blocked and writes a clear empty document", (
 		["# Todos (1/2)", "", "- [ ] Plain subject", "- [x] Checked", ""].join("\n"),
 	);
 	assert.equal(renderTodoMarkdown([]), "# Todos (0/0)\n\nNo todos.\n");
+});
+
+it("shows tag names with their weights in the handoff when Project Management is on", () => {
+	const tagged = [TASK(1, "Epic task", { tags: [{ name: "epic", weight: 5 }] })];
+	const shown = ["# Todos (0/1)", "", "- [ ] Epic task", "  - Tags: epic (×5)", ""].join("\n");
+	const plain = ["# Todos (0/1)", "", "- [ ] Epic task", ""].join("\n");
+	assert.equal(renderTodoMarkdown(tagged, true), shown);
+	assert.equal(renderTodoMarkdown(tagged, false), plain);
 });
