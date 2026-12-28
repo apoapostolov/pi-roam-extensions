@@ -1,0 +1,181 @@
+# Reference
+
+A project is one long-running Pi Roam session. The agent you talk to is its orchestrator, and its threads are the
+session's subagents. This is separate from Pi's own projects, which are folders that sessions start in.
+
+- [The sidebar](#the-sidebar)
+- [Threads](#threads)
+- [Pull requests](#pull-requests)
+- [Context](#context)
+- [Machines](#machines)
+- [Custom views](#custom-views)
+- [What agents are told](#what-agents-are-told)
+- [Tools for agents](#tools-for-agents)
+- [Known limits](#known-limits)
+- [Develop](#develop)
+
+## The sidebar
+
+Project Orchestrator has a section above your sessions, the newest activity first. An amber dot means a question is waiting for you.
+**+** makes a project with a name and a folder. A new project's empty chat offers a few ways to begin, each a first
+message for you to change.
+
+**Remove from Project Orchestrator**, in a row's ⋯, only takes the project off this list. To turn a session you already have into a
+project, open **Project** from its **+** menu and choose **Make it a project**.
+
+## Threads
+
+The Project panel opens by itself the first time you see a project on a device. Later it is in the **+** menu after the
+tabs. Its first tab lists the project's artifacts (documents, widgets and boards) and its threads, grouped by what they
+need:
+
+| Group | Meaning |
+| --- | --- |
+| Waiting on you | It asked a question |
+| Ready for review | It says so, or it rests with an open pull request |
+| Failed | Its run ended in an error |
+| Working | At work now |
+| On hold | Waiting for another thread or something outside |
+| Idle | Done or stopped, with nothing for you |
+| Resolved | Put away with **Resolve**; **Reopen** brings it back |
+
+A blue dot means something new since you last opened the thread. Under a thread is what it made: pull requests with
+their state and checks, files, and small pictures. Press a thread to read it and reply in it. A thread at work or at
+rest shows the worktree it works in, named dimly at the right of its row: the folder's own name, with the whole path on
+hover.
+
+A thread that reports a problem, or that it is stalled, says so under its own line: a warning mark with the kind and
+what it said. It goes once the thread reports progress again, has a result for you, or is resolved.
+
+With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
+also counts the session's tasks done of all, `3/7`, over a thin bar. It is the progress of the todo list the whole
+session shares, and it is left out when there is no list.
+
+The conversation names the threads where work goes to them, and where a report leads to a reply. A curve before a line
+means that the reply under it came from that thread's report. Threads that one script starts or writes to share a line,
+such as "4 threads", with the name of the first (of two, both names). It comes as that script ends. Two scripts make two
+lines, as do calls outside a script.
+
+Point at a line, or reach it with the keyboard, for its card. One thread's card has its steps, what it waits for and its
+state. The card of several lists them all with how each stands now, and a press on one opens it. On a touch screen a tap
+shows the card. A line above the composer names the threads that work now.
+
+A thread that changes code makes a branch and a worktree under `~/.pi-projects` on its machine. If the repository isn't
+there yet, it is cloned first. The worktree is removed when the work is merged or dropped, and never while it holds
+uncommitted changes.
+
+Threads that change code in one repository share its folder, so each gets a worktree of its own. The orchestrator hands
+one to each thread whose work changes code at the same time: it makes the worktree with `make_worktree` and starts the
+thread at that folder. A thread started where another open thread already works is told so in its task, and in its
+instructions, and makes a worktree of its own before it changes any code. A thread that only reads code needs none. A
+location a person chose for a thread stays as they set it.
+
+## Pull requests
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/checks-dark.png">
+  <img src="images/checks-light.png" alt="A thread in the panel. The plugin tells it that checks failed on its pull request, and the thread answers that it fixed the cause and pushed.">
+</picture></p>
+
+Pi asks GitHub every two minutes about the open pull requests that threads opened with `gh pr create`. The thread that
+opened one is told when
+
+- its checks fail,
+- its branch conflicts, or
+- someone who can write to the repository reviews it or comments.
+
+Failed checks and conflicts of one pull request wake its thread at most five times. Comments by the pull request's
+author, by bots and by people who can't write to the repository never do: anyone may write on a public repository, and a
+thread has your machine's tools. The message a thread gets never carries the comment's own words.
+
+Turn this off with **Follow up on pull requests**, behind the gear.
+
+Pull requests are read with the `gh` signed in on the machine Pi runs on. Without it, only the number shows. In the
+panel their state is at most a minute old. They are followed only while Pi is running.
+
+## Context
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/context-dark.png">
+  <img src="images/context-light.png" alt="The Context tab: instructions, shared memory, two pinned files and the project's files.">
+</picture></p>
+
+**Instructions** are yours, and every agent of the project gets them. **Memory** is what the agents tell each other:
+decisions, requirements, pitfalls. You can edit both.
+
+Agents are told to read **pinned** files and artifacts first. Press a row's pin, or drag a row or a file from your
+computer. **Files** lists the project's folder, artifacts, what agents added, and what you add with **+** or by dropping
+it. A folder Pi made for the project lists its files; any other folder, such as a repository, is one row.
+
+Adding a file doesn't copy it, and removing it from the project leaves the file where it is.
+
+## Machines
+
+Threads start only on the machines ticked here, in the folder you choose. Starting one anywhere else is refused. With
+none ticked, threads run where the project does. The orchestrator is told how many open threads each machine has, and to
+start with the least busy one.
+
+A thread's commands and files are on its machine. The agent itself is part of Pi and stays where Pi runs, so Pi has to
+keep running.
+
+## Custom views
+
+**+** after the panel's tabs adds one. It shows a single artifact, whole and live. **Pin artifact** picks one of the
+project's, **Ask Pi** starts a request for a new one in the composer. The view's ⋯ renames it, changes its artifact or
+removes the view, which never deletes the artifact. Everyone in the project sees the same views, twelve at most.
+
+## What agents are told
+
+The orchestrator is told to give work to threads and stay free to talk. Calls that would make it wait for a thread are
+refused. Threads are told to keep their line in the list current, to ask you when only you can decide, and to report to
+the orchestrator as they work: after a milestone, when they stall, and when they face a problem that may block them.
+The orchestrator is told how to answer each kind of report: send the thread what unblocks it, scope its work again or
+start another thread for the part that can go on, or ask you when the decision is yours.
+
+The exact words are in [`src/agents/prompt.ts`](../src/agents/prompt.ts) and, for shared work, in
+[`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
+
+## Tools for agents
+
+They exist only in a project's session, in the namespace `apo__project_orchestrator__project`.
+
+| Tool | What it does |
+| --- | --- |
+| `note({ line?, status?, pull_request?, steps?, done? })` | Sets the calling thread's line, its steps and how many are done. `{ done: 2 }` alone ticks one off |
+| `report({ kind, summary, details? })` | Reports to the orchestrator as a message it reads at its next step: `progress`, `stalled` or `problem`. A stall or a problem flags the thread's row until a `progress` report or a result |
+| `add_files({ paths })` | Puts files into Context |
+| `show_artifact({ artifact })` | Shows an artifact in a custom view |
+| `remember({ line })` | Adds a line to the shared memory |
+| `edit_memory({ old, new })` | Corrects the shared memory |
+| `make_worktree({ repo, branch })` | Gives a thread a branch and folder of its own |
+| `remove_worktree({ folder })` | Removes that folder; the branch stays |
+
+## Known limits
+
+- Threads share their session's worker and budget.
+- An artifact shows when it was created: Pi doesn't say when one was last edited.
+- A thread's card shows only what the thread said: its steps once it gave some, else its line.
+- The threads' lines take the place of Pi's own cards of the subagent tools and of scripts, in projects only. Pi has no
+  way to be told that this is meant, so it logs three "contributed twice" lines in the browser's console per page.
+- The todo chip reads the todo plugin's board for the whole session: the todo plugin keeps one list per session, not per
+  thread, so every row in a session shows the same count. The board is only read when a plugin named `apo.todo` is
+  installed; this plugin depends on that plugin's contract (`@apoapostolov/pi-roam-todo`), which `npm install` at the
+  monorepo's root links from `packages/todo`.
+- A start's own row is hidden with a style rule on Pi's marker of a row. If that changes, an empty gap shows for each
+  start.
+- The sidebar has no way for a plugin to leave a row out of its tree, so a listed project's second row is hidden with a
+  style rule on Pi Roam's own markers. If a later version changes them, projects show twice until this is updated.
+
+## Develop
+
+You need Node 26.15.1 or newer, and Chrome or Chromium for the end-to-end tests. Run `npm install --ignore-scripts` once
+at the monorepo's root, then from this folder (`packages/project-orchestrator`):
+
+```sh
+npm run format
+npm run check
+npm test
+```
+
+`PROJECTS_SHOTS=<folder> npm test` keeps a screenshot of each step of the end-to-end tests. To try changes in your own
+Pi, add the monorepo (or this folder) as a plugin source and press **Apply** after each edit.
