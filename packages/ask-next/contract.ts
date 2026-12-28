@@ -14,6 +14,7 @@ import {
 	num,
 	obj,
 	oneOf,
+	opt,
 	participant,
 	type Static,
 	str,
@@ -22,6 +23,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { decideConsent, validateConsentAnswer } from "./consent.ts";
+import { grillSummaryText, validateGrillAnswer } from "./grill.ts";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { buildRedlineResult, validateRedlineAnswer } from "./redline.ts";
@@ -708,5 +710,87 @@ export const RedlineRequest = askNextPlugin.request("redline", {
 			return buildRedlineResult(input, answer);
 		}, RedlineResult),
 	validateAnswer: (input, answer) => validateRedlineAnswer(input, answer),
+	describe: ({ title }) => title,
+});
+
+// ── Grill: adaptive branching interview ─────────────────────────────────────────────────────────────────────────
+
+export const GrillChoice = obj({
+	label: str({ min: 1, max: 200 }),
+	description: str({ max: 600 }),
+	recommended: bool(),
+});
+export type GrillChoice = Static<typeof GrillChoice>;
+
+export const GrillCondition = obj({
+	id: str({ min: 1, max: 40 }),
+	equals: str({ min: 1, max: 200 }),
+});
+export type GrillCondition = Static<typeof GrillCondition>;
+
+/** One interview question: choices (empty for free text), optional recommendation and an earlier-question condition. */
+export const GrillQuestion = obj({
+	id: str({ min: 1, max: 40 }),
+	title: str({ min: 1, max: 300 }),
+	body: str({ max: 2000 }),
+	choices: arr(GrillChoice, { max: 12 }),
+	showIf: opt(GrillCondition),
+});
+export type GrillQuestion = Static<typeof GrillQuestion>;
+
+/** What a grill interview holds: title, intro and 2–25 questions. */
+export const GrillInput = obj({
+	title: str({ min: 1, max: 200 }),
+	intro: str({ max: 2000 }),
+	questions: arr(GrillQuestion, { min: 2, max: 25 }),
+});
+export type GrillInput = Static<typeof GrillInput>;
+
+/** One answer in the wizard: a choice, free text, Not sure, or skipped (ask later). */
+export const GrillAnswerItem = obj({
+	id: str({ min: 1, max: 40 }),
+	kind: oneOf("choice", "text", "unsure", "skipped"),
+	values: arr(str({ max: 200 }), { max: 1 }),
+	text: str({ max: 4000 }),
+});
+export type GrillAnswerItem = Static<typeof GrillAnswerItem>;
+
+/** What a grill interview answers: the answers to its visible questions. */
+export const GrillAnswer = obj({
+	answers: arr(GrillAnswerItem, { min: 1, max: 25 }),
+});
+export type GrillAnswer = Static<typeof GrillAnswer>;
+
+/** How a grill interview ended: its summary text for the agent. */
+export const GrillResult = obj({ text: str() });
+export type GrillResult = Static<typeof GrillResult>;
+
+/**
+ * The agents' grill interview (`apo.ask-next.grill`): 2–25 questions asked one at a time with branching conditions,
+ * Back/Next, Skip/Ask later, Not sure, Review and a summary returned to the agent.
+ */
+export const GrillRequest = askNextPlugin.request("grill", {
+	version: 1,
+	input: GrillInput,
+	answer: GrillAnswer,
+	title: messages.message("grillLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			if (response?.kind !== "answer") return undefined;
+			const answer = response.answer as GrillAnswer;
+			try {
+				validateGrillAnswer(input, answer);
+			} catch {
+				return undefined;
+			}
+			return { text: grillSummaryText(input, answer) };
+		}, GrillResult),
+	validateAnswer: (input, answer) => validateGrillAnswer(input, answer),
 	describe: ({ title }) => title,
 });

@@ -18,6 +18,7 @@ import {
 	AskNextToolsKind,
 	AskRequest,
 	ConsentRequest,
+	GrillRequest,
 	type NextStepsAnswer,
 	type NextStepsInput,
 	NextStepsRequest,
@@ -26,11 +27,13 @@ import {
 	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
+import { GrillForm } from "./grill-form.tsx";
 import { messages } from "./messages.ts";
 import {
 	ARTIFACTS_TOOL,
 	ASK_TOOL,
 	CONSENT_TOOL,
+	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
@@ -141,6 +144,11 @@ export default defineFacet((_host, self) => {
 		title: messages.message("redlineLabel"),
 		icon: ForumIcon,
 	});
+	// The agents' grill interview: one question at a time with branching and review.
+	requestForm(self, GrillRequest, GrillForm, {
+		title: messages.message("grillLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -193,6 +201,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, REDLINE_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("redlineOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("redlineOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, GRILL_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("grillOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("grillOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

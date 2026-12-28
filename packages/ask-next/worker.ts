@@ -12,6 +12,7 @@ import {
 	ARTIFACTS_TOOL,
 	ASK_TOOL,
 	CONSENT_TOOL,
+	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
@@ -103,6 +104,13 @@ export const REDLINE_GUIDANCE =
 	'("sections" or "diff") and 1–30 `blocks` `{ title?, body }`. The call waits and returns the verdict, decisions, ' +
 	"comments and reconstructed content.";
 
+/** The prompt section's words for `grill`, shown while that tool is callable. */
+export const GRILL_GUIDANCE =
+	`When you need to understand a subject through a branching interview, call \`${GRILL_TOOL}\` (in a ` +
+	"`codemode` script) with 2–25 questions one at a time; use `choices` or free text, mark a recommended choice " +
+	"without auto-selecting it, and use `showIf: { id, equals }` only on earlier questions. The wizard offers Back, " +
+	"Skip/Ask later, Not sure and Review; the call returns the question/answer summary.";
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(
 	hasAsk: boolean,
@@ -113,6 +121,7 @@ export function guidanceFor(
 	hasConsent = false,
 	hasTarget = false,
 	hasRedline = false,
+	hasGrill = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
@@ -123,6 +132,7 @@ export function guidanceFor(
 		hasConsent ? CONSENT_GUIDANCE : "",
 		hasTarget ? TARGET_GUIDANCE : "",
 		hasRedline ? REDLINE_GUIDANCE : "",
+		hasGrill ? GRILL_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -143,6 +153,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === CONSENT_TOOL),
 							agent.callable.some(({ name }) => name === TARGET_TOOL),
 							agent.callable.some(({ name }) => name === REDLINE_TOOL),
+							agent.callable.some(({ name }) => name === GRILL_TOOL),
 						),
 					),
 				],

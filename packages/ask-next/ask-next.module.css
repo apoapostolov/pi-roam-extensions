@@ -2011,3 +2011,58 @@ input.commentField:focus-visible {
 	flex-wrap: wrap;
 	gap: var(--semantic-dimension-space-gap-x-small);
 }
+
+/* The grill interview card: one question at a time and a review list. */
+.grillStep,
+.grillReview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.grillTitle {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.grillQuestionActions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.grillReviewList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+}
+
+.grillReviewList li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	align-items: center;
+}
+
+.grillReviewTitle {
+	grid-column: 1;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.grillReviewAnswer {
+	grid-column: 1;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.grillReviewList li > button {
+	grid-column: 2;
+	grid-row: 1 / span 2;
+}

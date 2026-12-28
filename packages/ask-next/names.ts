@@ -33,3 +33,6 @@ export const TARGET_TOOL = agentTool(AskNextToolsKind.name, "target");
 
 /** `redline`: block-by-block review of markdown sections or unified diff hunks. */
 export const REDLINE_TOOL = agentTool(AskNextToolsKind.name, "redline");
+
+/** `grill`: adaptive branching interview with 2–25 questions. */
+export const GRILL_TOOL = agentTool(AskNextToolsKind.name, "grill");

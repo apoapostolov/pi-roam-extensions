@@ -36,6 +36,7 @@ import {
 	CHOICES_MAX,
 	type ConsentInput,
 	ConsentRequest,
+	GrillRequest,
 	NextStepsRequest,
 	PROMPTS_MAX,
 	RedlineRequest,
@@ -43,10 +44,12 @@ import {
 	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
+import { GRILL_USAGE, toGrillInput } from "./grill.ts";
 import {
 	ARTIFACTS_TOOL,
 	ASK_TOOL,
 	CONSENT_TOOL,
+	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
@@ -92,6 +95,7 @@ const SECRET_ASKED = askNextPlugin.id("secret-asked");
 const CONSENT_ASKED = askNextPlugin.id("consent-asked");
 const TARGET_ASKED = askNextPlugin.id("target-asked");
 const REDLINE_ASKED = askNextPlugin.id("redline-asked");
+const GRILL_ASKED = askNextPlugin.id("grill-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -116,6 +120,7 @@ export function askNextTools() {
 		consentTool(),
 		targetTool(),
 		redlineTool(),
+		grillTool(),
 	];
 }
 
@@ -492,6 +497,66 @@ function redlineTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(REDLINE_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function grillTool() {
+	return defineTool({
+		name: GRILL_TOOL,
+		description:
+			"Asks a person an adaptive interview in a one-question-at-a-time wizard with a Review step. Provide `title`, " +
+			"optional `intro` and 2–25 `questions` `{ id, title, body?, choices?, showIf? }`. A question with no " +
+			"choices is free text; choices may mark one `recommended: true` (a pill, never auto-selected). `showIf` " +
+			"`{ id, equals }` references only an earlier question. The wizard offers Back, Skip/Ask later, Not sure and " +
+			'Review. Call `grill({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with ' +
+			"the question/answer summary, or the status it ended with.",
+		parameters: obj({
+			title: opt(str({ min: 1, max: 200 })),
+			intro: opt(str({ max: 2000 })),
+			questions: opt(
+				arr(
+					obj({
+						id: str({ min: 1, max: 40 }),
+						title: str({ min: 1, max: 300 }),
+						body: opt(str({ max: 2000 })),
+						choices: opt(
+							arr(
+								obj({
+									label: str({ min: 1, max: 200 }),
+									description: opt(str({ max: 600 })),
+									recommended: opt(bool()),
+								}),
+								{ max: 12 },
+							),
+						),
+						showIf: opt(obj({ id: str({ min: 1, max: 40 }), equals: str({ min: 1, max: 200 }) })),
+					}),
+					{ max: 25 },
+				),
+			),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(GRILL_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toGrillInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `grill: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: GRILL_USAGE });
+			const receipt = await raiseAsAgents(
+				GrillRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(GRILL_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});
