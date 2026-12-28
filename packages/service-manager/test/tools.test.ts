@@ -23,9 +23,9 @@ import { SERVICE_GUIDANCE } from "../worker.ts";
 import { jsonValue } from "./json-value.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const REGISTER = "tools.apo__service__tools__register";
-const MODIFY = "tools.apo__service__tools__modify";
-const LIST = "tools.apo__service__tools__list";
+const REGISTER = "tools.apo__service_manager__tools__register";
+const MODIFY = "tools.apo__service_manager__tools__modify";
+const LIST = "tools.apo__service_manager__tools__list";
 
 let t: TestServer;
 let h: TestHarness;

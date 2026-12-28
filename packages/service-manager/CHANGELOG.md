@@ -3,11 +3,13 @@
 ## [1.0.0]
 
 The first release: a project's web services as Service artifacts that start and render inside a session, with a
-preview proxy, service detection and agent tools.
+preview proxy, service detection and agent tools. Service Manager is the renamed Service extension: the npm package
+is `@apoapostolov/pi-roam-service-manager` (the `@apoapostolov/pi-roam-service` package is deprecated) and the plugin
+is `apo.service-manager`.
 
 ### Added
 
-- **Service artifacts** (`apo.service.service`): one thing per service of the project, living in the session and
+- **Service artifacts** (`apo.service-manager.service`): one thing per service of the project, living in the session and
   listed in its "+" dropdown; opening one starts the service on the conversation's machine in a kept terminal and
   renders it in a browser frame (directly on the machine, through the proxy elsewhere), its header row carrying the
   status, name, version count and the service dropdown beside reload, start/restart, stop and open in a new tab. The
@@ -17,7 +19,7 @@ preview proxy, service detection and agent tools.
 - **Detection for web service projects**: Vite, Next, Nuxt, Astro, SvelteKit, React, Vue, Angular, Remix, Gatsby,
   webpack-dev-server and plain Node servers, workspace monorepos and Django, with a `ServiceDetectors` registry for
   other plugins.
-- **Agent tools** `apo__service__tools__register`, `__modify` and `__list` over the conversation's environment,
+- **Agent tools** `apo__service_manager__tools__register`, `__modify` and `__list` over the conversation's environment,
   the Service tools switches and Settings page, and a prompt section.
 - **The preview proxy** (`GET /x/apo.service/preview/<grant>/…`): capability URLs, URL rewriting in HTML, CSS, JS and
   JSON, redirects rewritten, the frame's CSP.

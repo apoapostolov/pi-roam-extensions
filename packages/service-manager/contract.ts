@@ -103,7 +103,7 @@ export const ServiceRun = obj({
 /** One service's live state (see `ServiceRun`). */
 export type ServiceRun = Static<typeof ServiceRun>;
 
-/** What the Service panel holds: the service file's state and every service's run state, in file order. */
+/** What the Service Manager panel holds: the service file's state and every service's run state, in file order. */
 export const ServiceView = obj({ file: ServiceFileState, runs: arr(ServiceRun) });
 /** What the Service panel holds (see `ServiceView`). */
 export type ServiceView = Static<typeof ServiceView>;
@@ -225,7 +225,7 @@ export const ServiceDetectors = servicePlugin.registry<readonly ServiceDetector[
 export const SERVICE_SWITCHES = ["register", "modify", "list"] as const;
 
 /** The service tools: one switch per tool; Use gives the agents those switched on. Seeded in Pi. */
-export const ServiceToolsKind = servicePlugin.thing("tools", toolSwitches(SERVICE_SWITCHES, "Service tools"));
+export const ServiceToolsKind = servicePlugin.thing("tools", toolSwitches(SERVICE_SWITCHES, "Service Manager tools"));
 
 /** A service tools thing's id. */
 export type ServiceToolsId = IdOf<typeof ServiceToolsKind>;

@@ -81,7 +81,12 @@ it("highlights the header controls on hover", async () => {
 		<ServicePanel
 			{...makeProps({
 				file,
-				runs: [RUN("web", "running", { direct: "http://127.0.0.1:5173/", proxy: "/x/apo.service/preview/grant/" })],
+				runs: [
+					RUN("web", "running", {
+						direct: "http://127.0.0.1:5173/",
+						proxy: "/x/apo.service-manager/preview/grant/",
+					}),
+				],
 			})}
 		/>,
 	);
@@ -133,7 +138,7 @@ it("shows a running service directly on the machine and through the proxy elsewh
 	const page = await componentPage({ as: "editor" });
 	const file: ServiceFileState = { kind: "ready", version: 1, services: [WEB] };
 	const direct = "http://127.0.0.1:5173/";
-	const proxy = "/x/apo.service/preview/grant/";
+	const proxy = "/x/apo.service-manager/preview/grant/";
 	page.render(<ServicePanel {...makeProps({ file, runs: [RUN("web", "running", { direct, proxy })] })} />);
 	await page.loaded();
 	const frame = el<HTMLIFrameElement>('[data-service-frame="web"]');
@@ -149,7 +154,7 @@ it("falls back to the preview proxy when the page's CSP blocks the direct frame"
 	const page = await componentPage({ as: "editor" });
 	const file: ServiceFileState = { kind: "ready", version: 1, services: [WEB] };
 	const direct = "http://127.0.0.1:5173/";
-	const proxy = "/x/apo.service/preview/grant/";
+	const proxy = "/x/apo.service-manager/preview/grant/";
 	page.render(<ServicePanel {...makeProps({ file, runs: [RUN("web", "running", { direct, proxy })] })} />);
 	await page.loaded();
 	const frame = () => el<HTMLIFrameElement>('[data-service-frame="web"]');

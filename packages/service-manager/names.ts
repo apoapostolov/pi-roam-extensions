@@ -6,7 +6,7 @@ import { ServiceToolsKind } from "./contract.ts";
 /** The tools' namespace: the service tools kind's. */
 export const SERVICE_TOOLS = agentKind(ServiceToolsKind.name);
 
-/** The prefix every service tool's name starts with (`apo__service__tools__`). */
+/** The prefix every service tool's name starts with (`apo__service_manager__tools__`). */
 export const SERVICE_TOOL_PREFIX = `${SERVICE_TOOLS}__`;
 
 /** `register`: detects the project's web services and writes or extends its .pi-service.json. */

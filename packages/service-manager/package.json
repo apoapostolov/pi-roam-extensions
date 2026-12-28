@@ -1,7 +1,7 @@
 {
-	"name": "@apoapostolov/pi-roam-service",
+	"name": "@apoapostolov/pi-roam-service-manager",
 	"version": "1.0.0",
-	"description": "Runs a project's web services and previews them in a Service artifact inside a session: a service file the project declares, a service artifact per service in the session's \"+\" dropdown that starts the service in a browser view, and a dropdown for multiple endpoints.",
+	"description": "Service Manager runs a project's web services and previews them in a Service artifact inside a session: a service file the project declares, a service artifact per service in the session's \"+\" dropdown that starts the service in a browser view, and a dropdown for multiple endpoints.",
 	"keywords": [
 		"pi-roam-plugin",
 		"service",
@@ -13,7 +13,7 @@
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/apoapostolov/pi-roam-extensions.git",
-		"directory": "packages/service"
+		"directory": "packages/service-manager"
 	},
 	"exports": {
 		"./contract": "./contract.ts"

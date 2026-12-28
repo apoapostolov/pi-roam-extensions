@@ -1,4 +1,4 @@
-// The agents' service tools (`apo__service__tools__*`): each reads and writes the project's .pi-service.json through
+// The agents' service tools (`apo__service_manager__tools__*`): each reads and writes the project's .pi-service.json through
 // the conversation's environment (`api.env`), so the project at the folder the conversation works in is the one it
 // acts on. Registration and detection are shared with the server (`detect.ts`, `service-file.ts`).
 

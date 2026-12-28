@@ -9,6 +9,7 @@ import { composerPart, toolCard } from "@earendil-works/pi-roam/v1/web/transcrip
 import { SERVICE_ARTIFACT_READ, SERVICE_SWITCHES, ServiceKind, ServiceToolsKind, ServiceViewId } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { SERVICE_LIST, SERVICE_MODIFY, SERVICE_REGISTER } from "./names.ts";
+import { servicePlugin } from "./plugin.ts";
 import { ServiceArtifactView, ServiceSync } from "./service-pane.tsx";
 
 /** The words each service tool's call shows: while it runs and once it ended. */
@@ -37,7 +38,7 @@ export default defineFacet((_host, self) => {
 		],
 	});
 	// The composer's invisible part registers the project's services as artifacts of the session.
-	composerPart(self, { slot: "below", part: "apo.service.sync", component: ServiceSync });
+	composerPart(self, { slot: "below", part: servicePlugin.id("sync"), component: ServiceSync });
 	switchesPage(self, ServiceToolsKind, {
 		title: messages.message("kindTitle"),
 		icon: PublicIcon,

@@ -1,5 +1,5 @@
 // The service manager on the server: one per server facet, it remembers each project's service file and every kept
-// terminal running a service on its machine, and tells the Service panel's objects what changed. A service runs in a
+// terminal running a service on its machine, and tells the Service Manager panel's objects what changed. A service runs in a
 // kept terminal of the machine's pi-env daemon (the terminals plugin's mechanism: it outlives Pi's connection and a
 // restart). The terminal's tag carries the project folder, the service id and the preview grant token, so a restarted
 // server adopts what still runs and keeps the same preview address. Commands run through a login shell with the
@@ -33,7 +33,10 @@ import { BUILTIN_DETECTOR } from "./detect.ts";
 import { previewUrl } from "./paths.ts";
 import { joinPath, mergeServices, normalizeOpen, readServiceFile, writeServiceFile } from "./service-file.ts";
 
-/** The pi-env terminal scope every service terminal is kept in. */
+/**
+ * The pi-env terminal scope every service terminal is kept in. The plugin's first name, kept across the rename to
+ * Service Manager so a service already running in a kept terminal is adopted by the renamed plugin.
+ */
 const SCOPE = "apo.service";
 /** How long a service may take from its command to answering on its port. */
 const START_TIMEOUT_MS = 90_000;

@@ -199,7 +199,7 @@ it("reads the file, starts the service, proxies its page rewritten and stops it"
 	assert.ok(run !== undefined);
 	assert.equal(run.phase, "running", JSON.stringify(run));
 	assert.equal(run.direct, `http://127.0.0.1:${port}/`);
-	assert.ok(run.proxy.startsWith("/x/apo.service/preview/"));
+	assert.ok(run.proxy.startsWith("/x/apo.service-manager/preview/"));
 	assert.ok(run.proxy.endsWith("/"));
 	const prefix = run.proxy.slice(0, -1);
 
@@ -222,7 +222,7 @@ it("reads the file, starts the service, proxies its page rewritten and stops it"
 	const api = await fetch(`${base}${run.proxy}api/items`);
 	assert.deepEqual(await api.json(), { items: [1] });
 
-	const wrong = await fetch(`${base}/x/apo.service/preview/nope/`);
+	const wrong = await fetch(`${base}/x/apo.service-manager/preview/nope/`);
 	assert.equal(wrong.status, 404);
 
 	await withServices(async (services, ctx) => {

@@ -17,16 +17,16 @@ The first release of Service:
   webpack-dev-server, Express/Fastify/Koa/Hono/http-server/serve, workspace monorepos and Django, with a
   `ServiceDetectors` registry for other plugins.
 - **Three agent tools** to register, modify/list or inspect the services in the conversation's project.
-- **The preview proxy** at `/x/apo.service/preview/<grant>/…` with root-absolute URL rewriting and a CSP, used by
+- **The preview proxy** at `/x/apo.service-manager/preview/<grant>/…` with root-absolute URL rewriting and a CSP, used by
   remote browsers and as the fallback when a page's CSP blocks framing the direct local address.
 
 ## What it adds
 
-- **Service artifacts** (kind `apo.service.service`, one thing per service of the project, living in the session):
+- **Service artifacts** (kind `apo.service-manager.service`, one thing per service of the project, living in the session):
   they appear in the session area's **+** dropdown with the session's things, named after their service. Selecting one
   opens its view: it reads `.pi-service.json`, starts the service if it is stopped and renders it in a browser frame. A
   browser on the machine itself opens the service directly (`http://127.0.0.1:<port>`); another browser (a phone, a
-  remote host) loads it through the preview proxy at `/x/apo.service/preview/<grant>/…`, rewriting the service's
+  remote host) loads it through the preview proxy at `/x/apo.service-manager/preview/<grant>/…`, rewriting the service's
   root-absolute URLs under that prefix. The view's header row carries the status dot, the service's name and the
   service file's **version count** (`Version 1`) on the left, and on the right the **service dropdown** (it opens the
   sibling service's artifact), reload, start/restart, stop and open in a new tab.
@@ -44,8 +44,8 @@ The first release of Service:
   (`manage.py`). Each found service gets a stable id, its folder, a `npm run <script>` command with host and port
   pinned where the framework takes them (Vite/SvelteKit/Astro/Nuxt/Remix/Vue/Gatsby/Angular flags, Next `-H`/`-p`,
   React's `PORT`/`HOST`/`BROWSER=none` environment), and a free port from the framework's default upward. Another
-  plugin may contribute its own detector to the `ServiceDetectors` registry (`@apoapostolov/pi-roam-service/contract`).
-- **Three agent tools** (`apo__service__tools__register`, `__modify`, `__list`, behind code mode and the Service tools
+  plugin may contribute its own detector to the `ServiceDetectors` registry (`@apoapostolov/pi-roam-service-manager/contract`).
+- **Three agent tools** (`apo__service_manager__tools__register`, `__modify`, `__list`, behind code mode and the Service tools
   switches): a project that is a web service can register the services detected in it, modify or remove one service
   (`id`, `command`, `port`, `name`, `folder`, `open`, `env`, `remove`), or list the file and what detection
   finds. The tools act on the conversation's folder (its environment), so the project the agent works in is the one
@@ -68,7 +68,7 @@ Or install from a checkout of this repository:
 
 ```sh
 git clone https://github.com/apoapostolov/pi-roam-extensions.git
-pi-roam plugin install ./pi-roam-extensions/packages/service
+pi-roam plugin install ./pi-roam-extensions/packages/service-manager
 ```
 
 After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`).

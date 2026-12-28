@@ -11,9 +11,9 @@ import { serviceTools } from "./tools.ts";
 
 /** The namespace's one line in every request's code-mode section. */
 export const SERVICE_DESCRIPTION =
-	"Service: the project's .pi-service.json — registering the web services detected in the project and adding, changing or removing one.";
+	"Service Manager: the project's .pi-service.json — registering the web services detected in the project and adding, changing or removing one.";
 
-/** What the model reads on demand (`api("apo__service__tools")`). */
+/** What the model reads on demand (`api("apo__service_manager__tools")`). */
 export const SERVICE_INSTRUCTIONS =
 	"`register({ replace? })` detects the project's web services (Vite, Next, Nuxt, Astro, SvelteKit, React, Vue, Angular, " +
 	"Remix, Gatsby, plain servers, workspace monorepos, Django) and writes or extends .pi-service.json; " +
@@ -24,7 +24,7 @@ export const SERVICE_INSTRUCTIONS =
 export const SERVICE_GUIDANCE =
 	"A project that is a web service declares how to launch it in `.pi-service.json` at its root. When you add or change " +
 	"a web service in this project, or when a Service panel asks for its service file, use " +
-	"`apo__service__tools__register` or `apo__service__tools__modify` instead of hand-writing the JSON: the Service " +
+	"`apo__service_manager__tools__register` or `apo__service_manager__tools__modify` instead of hand-writing the JSON: the Service Manager " +
 	"panel reads it, runs each service on the project's machine and previews it in a browser pane.";
 
 export default defineFacet((host, self) => {
