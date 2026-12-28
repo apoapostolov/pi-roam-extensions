@@ -1,6 +1,6 @@
-# Service
+# Service Manager
 
-Runs a project's web services from a session and previews them in a **Service artifact**: the project declares its
+Service Manager runs a project's web services from a session and previews them in a **Service artifact**: the project declares its
 services in a `.pi-service.json` at its root, the plugin registers each service as an artifact in the session's "+"
 dropdown (the session's things), and opening one starts that service on the conversation's machine inside Pi and
 renders it in a browser view. When a project has more than one service (a frontend and a backend, or a monorepo's

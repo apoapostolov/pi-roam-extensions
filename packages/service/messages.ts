@@ -1,16 +1,17 @@
-// The texts people read: the Service panel, its tools kind's Settings page, the tools' lines and the tool descriptions.
+// The texts people read: the Service Manager panel, its tools kind's Settings page, the tools' lines and the tool
+// descriptions.
 
 import { servicePlugin } from "./plugin.ts";
 
 export const messages = servicePlugin.messages({
 	en: {
-		title: "Service",
-		kindTitle: "Service tools",
+		title: "Service Manager",
+		kindTitle: "Service Manager tools",
 		toolsNote:
-			"Service gives the agents tools for a project's .pi-service.json: registering the services detected in the " +
+			"Service Manager gives the agents tools for a project's .pi-service.json: registering the services detected in the " +
 			"project (Vite, Next, Astro, SvelteKit, Nuxt, React, Vue, Angular, Remix, Gatsby, plain servers, Django and " +
 			"workspace monorepos) and adding, changing or removing a service. A place may override these switches below it.",
-		toolsHidden: "Service is off here: agents here and below get no service tools.",
+		toolsHidden: "Service Manager is off here: agents here and below get no service tools.",
 		settingsHeadTools: "Tools",
 		registerSwitch: "Register services",
 		registerSwitchLine: "Detect the project's web services and write or extend its .pi-service.json.",
@@ -62,14 +63,14 @@ export const messages = servicePlugin.messages({
 		port: (port: number) => `Port ${port}`,
 	},
 	de: {
-		title: "Dienst",
-		kindTitle: "Dienst-Werkzeuge",
+		title: "Service Manager",
+		kindTitle: "Service-Manager-Werkzeuge",
 		toolsNote:
-			"Service gibt den Agenten Werkzeuge für die .pi-service.json eines Projekts: die im Projekt gefundenen Dienste " +
+			"Service Manager gibt den Agenten Werkzeuge für die .pi-service.json eines Projekts: die im Projekt gefundenen Dienste " +
 			"eintragen (Vite, Next, Astro, SvelteKit, Nuxt, React, Vue, Angular, Remix, Gatsby, einfache Server, Django und " +
 			"Workspace-Monorepos) und einen Dienst hinzufügen, ändern oder entfernen. Ein Ort kann diese Schalter darunter " +
 			"überschreiben.",
-		toolsHidden: "Service ist hier aus: Agenten hier und darunter bekommen keine Dienst-Werkzeuge.",
+		toolsHidden: "Service Manager ist hier aus: Agenten hier und darunter bekommen keine Dienst-Werkzeuge.",
 		settingsHeadTools: "Werkzeuge",
 		registerSwitch: "Dienste eintragen",
 		registerSwitchLine: "Die Web-Dienste des Projekts finden und seine .pi-service.json schreiben oder erweitern.",
