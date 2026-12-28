@@ -4059,8 +4059,12 @@ button.taskRow:focus-visible {
 }
 .promptIdeasList {
 	display: flex;
+	flex: 0 1 auto;
 	flex-direction: column;
 	gap: 2px;
+	min-block-size: 0;
+	max-block-size: 160px;
+	overflow-y: auto;
 }
 .promptIdeaRow {
 	display: flex;

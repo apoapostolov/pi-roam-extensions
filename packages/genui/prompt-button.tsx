@@ -5,6 +5,7 @@
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import styles from "./genui.module.css";
 import { messages } from "./messages.ts";
 import { addMine, fillPrompt, loadMine, SHIPPED_PROMPTS } from "./prompts.ts";
@@ -69,7 +70,7 @@ export function spotFor(pill: HTMLElement, element: HTMLElement | null = null): 
 	if (box !== null) {
 		const width = Math.min(340, Math.max(220, Math.round(box.width - 16)));
 		const top = Math.round(box.top + 8);
-		const right = Math.round(viewW - box.right + 2);
+		const right = Math.round(viewW - box.right + 5);
 		return { top, right, maxPanel: Math.max(48, Math.min(360, top - 10)), width };
 	}
 	const rect = pill.getBoundingClientRect();
@@ -90,6 +91,7 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 	const [saved, setSaved] = useState<string[]>(() => loadMine());
 	const [typing, setTyping] = useState("");
 	const [spot, setSpot] = useState<Spot | null>(null);
+	const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
 	const pillRef = useRef<HTMLSpanElement | null>(null);
 	const boxRef = useRef<HTMLElement | null>(null);
 	const place = useCallback(() => {
@@ -111,6 +113,17 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 	useLayoutEffect(() => {
 		place();
 	}, [place]);
+	useLayoutEffect(() => {
+		if (!open || pillRef.current === null) {
+			setAnchor(null);
+			return;
+		}
+		const rect = pillRef.current.getBoundingClientRect();
+		setAnchor({
+			right: Math.round(window.innerWidth - rect.right),
+			bottom: Math.round(window.innerHeight - rect.top + 6),
+		});
+	}, [open]);
 	useEffect(() => {
 		const onMove = () => place();
 		window.addEventListener("resize", onMove);
@@ -124,7 +137,12 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 		if (!open) return;
 		const onDown = (event: MouseEvent | TouchEvent) => {
 			const pill = pillRef.current;
-			if (pill !== null && event.target instanceof Node && !pill.contains(event.target)) setOpen(false);
+			const target = event.target;
+			if (pill === null || !(target instanceof Node)) return;
+			if (pill.contains(target)) return;
+			// The panel is drawn in the page body (a portal), so it is not inside the pill: a press in it keeps it open.
+			if (target instanceof Element && target.closest("[data-genui-prompt-panel]") !== null) return;
+			setOpen(false);
 		};
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key === "Escape") setOpen(false);
@@ -168,71 +186,75 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 			>
 				✦ {t("ideasButton")}
 			</button>
-			{open ? (
-				<div
-					className={styles.promptIdeasPanel}
-					data-genui-prompt-panel=""
-					style={{
-						position: "absolute",
-						top: "auto",
-						bottom: "calc(100% + 6px)",
-						left: "auto",
-						right: 0,
-						width: spot?.width ?? 340,
-						maxHeight: spot?.maxPanel ?? 320,
-					}}
-				>
-					<div className={styles.promptIdeasHead}>{t("ideasTitle")}</div>
-					<div className={styles.promptIdeasList}>
-						{SHIPPED_PROMPTS.map((template) => (
-							<button
-								key={template.id}
-								className={styles.promptIdeaRow}
-								onClick={() => pick(template.text)}
-								title={template.text}
-								type="button"
-							>
-								<span className={styles.promptIdeaGlyph}>{template.glyph}</span>
-								<span className={styles.promptIdeaTitle}>{template.title}</span>
-							</button>
-						))}
-					</div>
-					<div className={styles.promptIdeasHead}>{t("ideasSaved")}</div>
-					<div className={styles.promptIdeasList}>
-						{saved.length === 0 ? (
-							<span className={styles.promptIdeasNone}>{t("ideasNone")}</span>
-						) : (
-							saved.map((prompt) => (
+			{open && anchor !== null && typeof document !== "undefined"
+				? createPortal(
+						<div
+							className={styles.promptIdeasPanel}
+							data-genui-prompt-panel=""
+							style={{
+								position: "fixed",
+								top: "auto",
+								left: "auto",
+								right: anchor?.right ?? 0,
+								bottom: anchor?.bottom ?? 0,
+								width: spot?.width ?? 340,
+								maxHeight: spot?.maxPanel ?? 320,
+								zIndex: 2147483000,
+							}}
+						>
+							<div className={styles.promptIdeasHead}>{t("ideasTitle")}</div>
+							<div className={styles.promptIdeasList}>
+								{SHIPPED_PROMPTS.map((template) => (
+									<button
+										key={template.id}
+										className={styles.promptIdeaRow}
+										onClick={() => pick(template.text)}
+										title={template.text}
+										type="button"
+									>
+										<span className={styles.promptIdeaGlyph}>{template.glyph}</span>
+										<span className={styles.promptIdeaTitle}>{template.title}</span>
+									</button>
+								))}
+							</div>
+							<div className={styles.promptIdeasHead}>{t("ideasSaved")}</div>
+							<div className={styles.promptIdeasList}>
+								{saved.length === 0 ? (
+									<span className={styles.promptIdeasNone}>{t("ideasNone")}</span>
+								) : (
+									saved.map((prompt) => (
+										<button
+											key={prompt}
+											className={styles.promptIdeaRow}
+											onClick={() => pick(prompt)}
+											title={prompt}
+											type="button"
+										>
+											<span className={styles.promptIdeaTitle}>{prompt.slice(0, 48)}</span>
+										</button>
+									))
+								)}
+							</div>
+							<div className={styles.promptIdeasForm}>
+								<input
+									className={styles.promptIdeasInput}
+									onChange={(event) => setTyping(event.currentTarget.value)}
+									placeholder={t("ideasPlaceholder")}
+									value={typing}
+								/>
 								<button
-									key={prompt}
-									className={styles.promptIdeaRow}
-									onClick={() => pick(prompt)}
-									title={prompt}
+									className={styles.promptIdeasButton}
+									disabled={typing.trim() === ""}
+									onClick={save}
 									type="button"
 								>
-									<span className={styles.promptIdeaTitle}>{prompt.slice(0, 48)}</span>
+									{t("ideasSave")}
 								</button>
-							))
-						)}
-					</div>
-					<div className={styles.promptIdeasForm}>
-						<input
-							className={styles.promptIdeasInput}
-							onChange={(event) => setTyping(event.currentTarget.value)}
-							placeholder={t("ideasPlaceholder")}
-							value={typing}
-						/>
-						<button
-							className={styles.promptIdeasButton}
-							disabled={typing.trim() === ""}
-							onClick={save}
-							type="button"
-						>
-							{t("ideasSave")}
-						</button>
-					</div>
-				</div>
-			) : null}
+							</div>
+						</div>,
+						document.body,
+					)
+				: null}
 		</span>
 	);
 }

@@ -89,7 +89,7 @@ it("floats the pill inside the composer's upper right corner and opens its panel
 	const w = wrapper.getBoundingClientRect();
 	// The pill floats over the composer box, 8px in from its top and right edges (not in the row below it).
 	assert.ok(Math.abs(w.top - (c.top + 8)) <= 2, `pill top ${w.top} vs ${c.top + 8}`);
-	assert.ok(Math.abs(c.right - w.right - 2) <= 1, `pill right gap ${c.right - w.right}`);
+	assert.ok(Math.abs(c.right - w.right - 5) <= 1, `pill right gap ${c.right - w.right}`);
 	assert.ok(w.bottom <= c.bottom, "pill inside the composer box");
 	const rowTop = (document.querySelector("[data-test-below]") as HTMLElement).getBoundingClientRect().top;
 	assert.ok(w.bottom < rowTop, "pill not left in the row below");
@@ -102,4 +102,8 @@ it("floats the pill inside the composer's upper right corner and opens its panel
 	assert.ok(p.bottom <= w.top + 0.5, `panel above the pill (${p.bottom} vs ${w.top})`);
 	assert.ok(p.bottom >= w.top - 10, "panel close to the pill");
 	assert.ok(p.top >= 0, "panel on screen");
+	assert.equal(panel.parentElement, document.body, "panel is portaled to the body, above chips");
+	const z = Number(getComputedStyle(panel).zIndex);
+	assert.ok(z >= 1000000, `panel z-order high: ${z}`);
+	assert.equal(getComputedStyle(panel).position, "fixed");
 });
