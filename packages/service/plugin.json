@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "apo.service",
+	"version": "1.0.0",
+	"title": "Service",
+	"description": "Runs a project's web services and previews them in a Service artifact inside a session: a service file the project declares, a service artifact per service in the session's \"+\" dropdown that starts the service in a browser view, and a dropdown for multiple endpoints.",
+	"icon": "public"
+}

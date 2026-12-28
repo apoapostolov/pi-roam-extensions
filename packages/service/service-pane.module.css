@@ -1,0 +1,257 @@
+/* The Service panel: a header row (status, name, version count, the service dropdown and the controls) over the
+   preview frame or the file's empty state. Tokens only. */
+
+/* A session pane (the coding app's `[data-coding-view]` area view) drops its inset around a Service view, so the
+   header row runs to the pane's edges and the frame takes all the room below it. Attribute selectors only: CSS
+   Modules leaves them global. */
+[data-coding-view]:has([data-service-pane]) {
+	padding: 0;
+}
+
+.pane {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-bottom: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	min-height: 0;
+}
+
+.identity {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+.name {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.version {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.dot {
+	width: var(--semantic-dimension-size-icon-small);
+	height: var(--semantic-dimension-size-icon-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	flex: 0 0 auto;
+	background: var(--semantic-color-icon-secondary);
+}
+
+.dot[data-phase="running"] {
+	background: var(--semantic-color-icon-positive, var(--semantic-color-text-positive));
+}
+
+.dot[data-phase="starting"] {
+	background: var(--semantic-color-icon-warning);
+}
+
+.dot[data-phase="failed"] {
+	background: var(--semantic-color-icon-negative);
+}
+
+.tools {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin-inline-start: auto;
+	flex: 0 0 auto;
+}
+
+.choice {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	height: var(--semantic-dimension-size-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+
+.choice:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.choice:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(var(--semantic-dimension-border-width-focus-halo) * -1);
+}
+
+.choiceName {
+	max-width: 12rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.chevron {
+	width: var(--semantic-dimension-size-icon-small);
+	height: var(--semantic-dimension-size-icon-small);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.menu {
+	min-width: 14rem;
+}
+
+.itemText {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0;
+	min-width: 0;
+}
+
+.itemLabel {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-primary);
+}
+
+.itemSub {
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.tool {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	color: var(--semantic-color-icon-secondary);
+	text-decoration: none;
+	cursor: pointer;
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	transition:
+		background-color var(--semantic-transition-feedback),
+		color var(--semantic-transition-feedback);
+}
+
+/* The header's own hover fill replaces Elanor's ghost pseudo-element so icon buttons and the link match. */
+.tools > .tool[data-icon-button]::before,
+.tools > .tool[data-icon-button]:hover::before,
+.tools > .tool[data-icon-button]:active::before {
+	background: transparent;
+}
+
+.tool:hover:not(:disabled) {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-icon-primary);
+}
+
+.tool:active:not(:disabled) {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-icon-primary);
+}
+
+.tool:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(var(--semantic-dimension-border-width-focus-halo) * -1);
+}
+
+.body {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.frame {
+	display: block;
+	flex: 1;
+	inline-size: 100%;
+	block-size: 100%;
+	min-block-size: 0;
+	min-inline-size: 0;
+	border: 0;
+	background: var(--semantic-color-background-canvas);
+}
+
+.note {
+	padding: var(--semantic-dimension-space-padding-small);
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium);
+	max-width: 34rem;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.emptyTitle {
+	font: var(--semantic-typography-ui-primary);
+	color: var(--semantic-color-text-primary);
+}
+
+.emptyBody {
+	font: var(--semantic-typography-ui-secondary);
+	color: var(--semantic-color-text-secondary);
+}
+
+.status {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding: var(--semantic-dimension-space-padding-medium);
+	min-height: 0;
+	overflow: auto;
+}
+
+.log {
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	width: 100%;
+	max-height: 20rem;
+	overflow: auto;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-code, monospace);
+	font-size: var(--semantic-typography-ui-tertiary-font-size);
+	line-height: 1.4;
+	white-space: pre-wrap;
+	word-break: break-word;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.error {
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-small) 0;
+}
