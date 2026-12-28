@@ -89,7 +89,7 @@ it("draws the show switch, four group switches with counts, and every block with
 	assert.match(find("[data-genui-group-switch='explain']").closest("label")?.textContent ?? "", /All 11 on/);
 	assert.match(find("[data-genui-group-switch='interactive']").closest("label")?.textContent ?? "", /All 6 on/);
 	assert.match(find("[data-genui-group-switch='lookup']").closest("label")?.textContent ?? "", /All 7 on/);
-	assert.match(find("[data-genui-group-switch='work']").closest("label")?.textContent ?? "", /All 5 on/);
+	assert.match(find("[data-genui-group-switch='work']").closest("label")?.textContent ?? "", /All 6 on/);
 	assert.match(find("[data-genui-tool='boards']").closest("label")?.textContent ?? "", /Saved boards/);
 });
 

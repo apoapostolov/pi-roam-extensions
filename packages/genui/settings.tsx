@@ -120,6 +120,7 @@ const TOOL_WORDS: Record<GenuiTool, readonly [Key, Key]> = {
 	prompt_ideas: ["toolPromptIdeasLabel", "toolPromptIdeasLine"],
 	assistant: ["toolAssistantLabel", "toolAssistantLine"],
 	standin_photos: ["toolStandinLabel", "toolStandinLine"],
+	dashboard: ["toolDashboardLabel", "toolDashboardLine"],
 };
 
 /** Each agent tool group's title and line, by its id. */

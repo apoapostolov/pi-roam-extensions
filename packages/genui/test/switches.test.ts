@@ -119,7 +119,7 @@ it("groups cover the agent tools too: flipGroup flips a tool group in Settings o
 	]);
 	assert.deepEqual(flipGroup(off, "lookup", true), []);
 	const work = flipGroup([], "work", false);
-	assert.deepEqual(work, ["save_recipe", "boards", "board_page", "assistant", "standin_photos"]);
+	assert.deepEqual(work, ["save_recipe", "boards", "board_page", "assistant", "standin_photos", "dashboard"]);
 	assert.deepEqual(inOrder(["boards", "show"]), ["show", "boards"]);
 	assert.deepEqual(flipSwitch([], "boards", false), ["boards"]);
 });

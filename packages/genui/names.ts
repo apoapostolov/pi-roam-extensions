@@ -42,5 +42,8 @@ export const GENUI_PROMPT_IDEAS = agentTool(GenuiToolsKind.name, "prompt_ideas")
 /** assistant: the personal-assistant loop — waiting items, their states, and ideas recorded for them. */
 export const GENUI_ASSISTANT = agentTool(GenuiToolsKind.name, "assistant");
 
+/** dashboard: saves a board as a kept (live) dashboard and opens it from the store. */
+export const GENUI_DASHBOARD = agentTool(GenuiToolsKind.name, "dashboard");
+
 /** boards: saved boards — list, get, save (updates in place), live, remove. */
 export const GENUI_BOARDS = agentTool(GenuiToolsKind.name, "boards");

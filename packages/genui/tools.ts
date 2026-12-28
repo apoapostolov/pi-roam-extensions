@@ -41,6 +41,7 @@ import {
 	GENUI_BOARD_PAGE,
 	GENUI_BOARDS,
 	GENUI_CHECK_RENDER,
+	GENUI_DASHBOARD,
 	GENUI_FIND_PHOTOS,
 	GENUI_MARKET_HISTORY,
 	GENUI_PROMPT_IDEAS,
@@ -400,6 +401,57 @@ export function boardsTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 				if (parsed.kind !== "usage") blocks = parsed.input.blocks as unknown as Block[];
 			}
 			return answered(boardsAnswer(sharedBoards, { ...args, blocks }));
+		},
+	});
+}
+
+/** The dashboard tool: saves a board as a kept (live) dashboard and answers its id and a standalone page. */
+export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+	return defineTool({
+		name: GENUI_DASHBOARD,
+		description:
+			"Saves a board as a kept dashboard: the blocks are stored as a live saved board (a live flag, a version, " +
+			"its state), an existing id updates it in place, and the answer carries its id, the saved board line and a " +
+			"self-contained HTML page. Use it for something the person keeps coming back to; use show for a board in the " +
+			"reply, and boards({ action: 'live' }) to flip a saved board's live flag alone.",
+		parameters: obj({
+			blocks: opt(arr(unknown(), { max: MAX_BLOCKS })),
+			title: opt(str({ max: 120 })),
+			id: opt(str({ max: 8 })),
+			live: opt(bool()),
+		}),
+		structuredOutputSchema: obj({ ok: bool(), id: str(), text: str(), html: str() }),
+		replay: "safe",
+		execute: async (args) => {
+			const called = args as ShowArgs & { id?: string; live?: boolean };
+			const saved = called.id === undefined || called.id === "" ? null : getBoard(sharedBoards, called.id);
+			if (called.id !== undefined && called.id !== "" && saved === null)
+				throw invalid("args", "genui: no saved board with that id");
+			const asked =
+				saved !== null && (called.blocks === undefined || (called.blocks as unknown[]).length === 0)
+					? { ...called, blocks: saved.blocks, title: called.title ?? saved.title }
+					: called;
+			const parsed = toShowInput(asked as ShowArgs, { enabled });
+			if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ ok: false, id: "", text: SHOW_USAGE, html: "" });
+			const page: PageBoard = {
+				title: parsed.input.title,
+				blocks: parsed.input.blocks as unknown as readonly Block[],
+				follow_ups: parsed.input.follow_ups,
+			};
+			const board = saveBoard(sharedBoards, {
+				id: saved?.id,
+				title: parsed.input.title,
+				blocks: parsed.input.blocks as unknown as Block[],
+				live: called.live ?? true,
+				state: (called as { state?: unknown }).state,
+			});
+			return answered({
+				ok: true,
+				id: board.id,
+				text: `Dashboard saved: ${boardLine(summarize(board))}`,
+				html: boardHtml(page),
+			});
 		},
 	});
 }

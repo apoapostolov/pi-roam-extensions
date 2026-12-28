@@ -4002,3 +4002,110 @@ button.taskRow:focus-visible {
 		transition: none;
 	}
 }
+
+/* The ✦ prompt ideas button in the composer and its panel */
+.promptIdeas {
+	position: relative;
+	display: inline-flex;
+}
+.promptIdeasButton {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	min-block-size: 28px;
+	padding: 2px 10px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+.promptIdeasButton:hover {
+	background: var(--semantic-color-background-fill-secondary-hover);
+	color: var(--semantic-color-text-primary);
+}
+.promptIdeasButton:focus-visible,
+.promptIdeaRow:focus-visible,
+.promptIdeasInput:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: 1px;
+}
+.promptIdeasButton:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.promptIdeasPanel {
+	position: absolute;
+	inset-block-end: calc(100% + 6px);
+	inset-inline-start: 0;
+	z-index: 40;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	inline-size: min(340px, 86vw);
+	max-block-size: 320px;
+	overflow: auto;
+	padding: 10px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
+	box-shadow: var(--semantic-shadow-popup);
+}
+.promptIdeasHead {
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+}
+.promptIdeasList {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.promptIdeaRow {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 8px;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	cursor: pointer;
+}
+.promptIdeaRow:hover {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+.promptIdeaGlyph {
+	flex: none;
+	inline-size: 18px;
+	text-align: center;
+	color: var(--semantic-color-text-secondary);
+}
+.promptIdeaTitle {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.promptIdeasNone {
+	padding: 4px 8px;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+}
+.promptIdeasForm {
+	display: flex;
+	gap: 6px;
+	padding-block-start: 6px;
+	border-block-start: 1px solid var(--semantic-color-border-secondary);
+}
+.promptIdeasInput {
+	flex: 1;
+	min-inline-size: 0;
+	padding: 4px 8px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}

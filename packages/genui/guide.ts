@@ -9,6 +9,7 @@ import {
 	GENUI_BOARD_PAGE,
 	GENUI_BOARDS,
 	GENUI_CHECK_RENDER,
+	GENUI_DASHBOARD,
 	GENUI_FIND_PHOTOS,
 	GENUI_MARKET_HISTORY,
 	GENUI_PROMPT_IDEAS,
@@ -51,6 +52,7 @@ export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS): 
 		`- ${GENUI_PROMPT_IDEAS}({}) — the ✦ prompt ideas: 15 templates with their [blanks] and blocks`,
 		`- ${GENUI_ASSISTANT}({ action, ... }) — waiting items (orders, bills, renewals, events, replies, alerts, personal): list, add, set, reopen, ideas`,
 		`- ${GENUI_STANDIN_PHOTOS}({ case }) — testing only: a stand-in image answer (https, local, broken, failed)`,
+		`- ${GENUI_DASHBOARD}({ blocks, title?, id?, live? }) — saves a board as a kept dashboard (live; an id updates in place) and answers its id and page`,
 	].join("\n");
 	const all = enabled.length === BLOCK_KINDS.length;
 	const guide = all ? catalogText() : catalogText(enabled);

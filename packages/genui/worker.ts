@@ -15,6 +15,7 @@ import {
 	GENUI_BOARD_PAGE,
 	GENUI_BOARDS,
 	GENUI_CHECK_RENDER,
+	GENUI_DASHBOARD,
 	GENUI_FIND_PHOTOS,
 	GENUI_MARKET_HISTORY,
 	GENUI_PROMPT_IDEAS,
@@ -30,6 +31,7 @@ import {
 	boardPageTool,
 	boardsTool,
 	capabilityTool,
+	dashboardTool,
 	marketTool,
 	photosTool,
 	promptIdeasTool,
@@ -97,6 +99,9 @@ export default defineFacet((_host, self) => {
 						: []),
 					...(has("assistant")
 						? [guarded(assistantTool(), nearest, inEffect, GENUI_ASSISTANT, on("assistant"))]
+						: []),
+					...(has("dashboard")
+						? [guarded(dashboardTool(enabled), nearest, inEffect, GENUI_DASHBOARD, on("dashboard"))]
 						: []),
 					...(has("boards") ? [guarded(boardsTool(enabled), nearest, inEffect, GENUI_BOARDS, on("boards"))] : []),
 					...(photosOn && has("find_photos")

@@ -42,3 +42,14 @@ it("every agent tool has its own switch and a group, and the settings expose eac
 	}
 	assert.ok(GENUI_SWITCHES.includes("find_photos") && GENUI_SWITCHES.includes("boards"));
 });
+
+import { GENUI_DASHBOARD } from "../names.ts";
+import { dashboardTool } from "../tools.ts";
+
+it("the dashboard tool is named and sits in the work tool group", async () => {
+	assert.equal(GENUI_DASHBOARD, "apo__genui__tools__dashboard");
+	assert.equal(dashboardTool().name, GENUI_DASHBOARD);
+	const { TOOL_GROUPS, TOOL_SWITCHES } = await import("../blocks.ts");
+	assert.ok(TOOL_SWITCHES.includes("dashboard"));
+	assert.ok(TOOL_GROUPS.some((group) => group.id === "work" && group.tools.includes("dashboard")));
+});

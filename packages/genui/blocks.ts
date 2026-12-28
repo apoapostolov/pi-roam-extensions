@@ -4166,6 +4166,7 @@ export const TOOL_SWITCHES = [
 	"prompt_ideas",
 	"assistant",
 	"standin_photos",
+	"dashboard",
 ] as const;
 /** One of the agent tools a switch covers. */
 export type GenuiTool = (typeof TOOL_SWITCHES)[number];
@@ -4184,7 +4185,7 @@ export const TOOL_GROUPS: readonly { readonly id: "lookup" | "work"; readonly to
 			"prompt_ideas",
 		],
 	},
-	{ id: "work", tools: ["boards", "board_page", "save_recipe", "assistant", "standin_photos"] },
+	{ id: "work", tools: ["boards", "board_page", "save_recipe", "assistant", "standin_photos", "dashboard"] },
 ];
 export type ToolGroupId = (typeof TOOL_GROUPS)[number]["id"];
 export const TOOL_GROUP_IDS: readonly ToolGroupId[] = TOOL_GROUPS.map((group) => group.id);
