@@ -160,12 +160,13 @@
 	list-style: none;
 }
 
-/* One line per task: the glyph, the line (id, subject, sublines), the steer button's column, the status actions'
- * column and the state; fixed columns keep the controls and the states aligned down the list. */
+/* One line per task: the glyph, the line (id, subject, sublines), the steer button, the status actions and the
+ * state. The icon columns take only the width of the icons a row actually shows; fixed margins keep the state column
+ * and the right edge of the actions aligned down the list. */
 .task {
 	display: flex;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: 0;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-small);
 }
@@ -186,15 +187,14 @@
 	display: flex;
 	flex: none;
 	align-items: center;
-	justify-content: flex-end;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	inline-size: calc(var(--semantic-dimension-size-small) * 2 + var(--semantic-dimension-space-gap-xx-small));
+	gap: 0;
 	block-size: var(--semantic-dimension-size-small);
 }
 
 .glyph {
 	display: grid;
 	flex: none;
+	margin-inline-end: var(--semantic-dimension-space-gap-small);
 	place-items: center;
 	box-sizing: border-box;
 	inline-size: var(--semantic-dimension-size-icon-small);
@@ -234,11 +234,13 @@
 /* The task's line: the id, the subject and the sublines after it on one line; a subject long enough for half the
  * line wraps only its sublines under it (`data-todo-stack`, measured in `todo-tasks.tsx`). */
 .taskLine {
+	position: relative;
 	display: flex;
 	flex: 1;
 	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
 	white-space: nowrap;
 }
 
@@ -289,11 +291,18 @@
 	flex-basis: 100%;
 }
 
-/* After the subject on one line, a middle dot sets the sublines apart; stacked under it they need none. */
-.task:not([data-todo-stack]) .sublines::before {
-	content: "·" / "";
-	padding-inline-end: var(--semantic-dimension-space-padding-xx-small);
+/* After the subject on one line, a middle dot sets the sublines apart; stacked under it they need none. The
+ * hidden separator keeps its text width so measurement can still count the inline dot. */
+.inlineSeparator {
+	flex: none;
 	color: var(--semantic-color-text-secondary);
+}
+
+.task[data-todo-stack] .inlineSeparator {
+	position: absolute;
+	visibility: hidden;
+	inset-block-start: 0;
+	inset-inline-start: 0;
 }
 
 .separator {
@@ -302,6 +311,7 @@
 
 .status {
 	flex: none;
+	margin-inline-start: var(--semantic-dimension-space-gap-small);
 	inline-size: calc(var(--semantic-dimension-size-large) * 2 + var(--semantic-dimension-size-x-small));
 	font: var(--semantic-typography-ui-tertiary);
 	font-weight: var(--semantic-font-weight-ui-selected);

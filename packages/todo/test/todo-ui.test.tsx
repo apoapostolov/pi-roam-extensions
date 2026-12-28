@@ -199,6 +199,64 @@ it("puts sublines after a short subject and under a long one, never wrapping the
 	assert.ok(longSub.top >= longSubject.bottom - 1, "a long subject puts its sublines under it");
 });
 
+it("fits sublines by the icons a row shows and keeps the icon columns tight", async () => {
+	const page = await componentPage({ as: "editor" });
+	const subject = "Review the current pill and panel";
+	const shown = [
+		TASK(1, subject, { owner: "ann" }),
+		TASK(2, subject, { status: "completed", owner: "ann" }),
+		TASK(3, "Pending with three icons", { owner: "ann" }),
+	];
+	page.render(
+		<div style={{ inlineSize: "420px" }}>
+			<TodoTasks tasks={shown} onImportant={() => {}} onStatus={() => {}} onCleanup={() => {}} />
+		</div>,
+	);
+	await page.loaded();
+	const row = (id: number) => document.querySelector<HTMLElement>(`[data-todo-item="${id}"]`);
+	const line = (id: number) => row(id)?.querySelector<HTMLElement>("[data-todo-line]");
+	const sublines = (id: number) => row(id)?.querySelector<HTMLElement>("[data-todo-sublines]");
+	const subjectOf = (id: number) => row(id)?.querySelector<HTMLElement>("[data-todo-subject]");
+	await waitFor(() => {
+		assert.equal(row(1)?.hasAttribute("data-todo-stack"), true);
+		assert.equal(row(2)?.hasAttribute("data-todo-stack"), false);
+		assert.equal(row(3)?.hasAttribute("data-todo-stack"), false);
+	});
+	assert.equal(row(1)?.dataset.todoIcons, "3");
+	assert.equal(row(2)?.dataset.todoIcons, "1");
+	assert.equal(row(3)?.dataset.todoIcons, "3");
+	assert.ok(subjectOf(2) !== undefined && line(2) !== undefined);
+	assert.ok(line(2)!.clientWidth - line(1)!.clientWidth > 40, "fewer icons give the text a longer line");
+	assert.equal(row(3)?.hasAttribute("data-todo-stack"), false);
+	assert.ok(subjectOf(3)!.scrollWidth > line(3)!.clientWidth / 2, "the subject passes half the line");
+	assert.ok(
+		Math.abs(subjectOf(3)!.getBoundingClientRect().top - sublines(3)!.getBoundingClientRect().top) < 6,
+		"but its subline stays beside it because the two fit",
+	);
+	assert.ok(
+		Math.abs(subjectOf(2)!.getBoundingClientRect().top - sublines(2)!.getBoundingClientRect().top) < 6,
+		"one icon leaves room for the same text on one line",
+	);
+	assert.ok(
+		sublines(1)!.getBoundingClientRect().top >= subjectOf(1)!.getBoundingClientRect().bottom - 1,
+		"three icons leave too little room, so the subline moves under",
+	);
+	const steer = row(1)?.querySelector<HTMLElement>("[data-todo-important]");
+	const actions = [...(row(1)?.querySelectorAll<HTMLElement>("[data-todo-status-action]") ?? [])];
+	assert.equal(actions.length, 2);
+	assert.ok(steer !== null && steer !== undefined && actions[0] !== undefined && actions[1] !== undefined);
+	assert.ok(
+		actions[0].getBoundingClientRect().left - steer.getBoundingClientRect().right <= 1,
+		"steer and go sit together",
+	);
+	assert.ok(
+		actions[1].getBoundingClientRect().left - actions[0].getBoundingClientRect().right <= 1,
+		"status actions sit together without a gap",
+	);
+	assert.equal(row(2)?.querySelectorAll<HTMLElement>("[data-todo-status-action]").length, 1);
+	assert.equal(row(2)?.querySelector("[data-todo-important]"), null, "closed rows reserve no steer column");
+});
+
 it("leaves task ids out when nothing waits on anything", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(<TodoTasks tasks={[TASK(1, "Design"), TASK(2, "Ship it", { status: "completed" })]} />);

@@ -48,11 +48,13 @@ that expands into a panel above it on hover. A port of the Pi **rpiv-todo** exte
   to clear, and every task on one line — the circle status glyph (empty pending, ring in
   progress, checked completed, muted dash cancelled), the subject and its sublines (active label, cancellation
   reason, `Blocked by`, `For`) in the smaller, firmer UI sans (no serif, no italics), small letter-spaced caps for the
-  heading, statuses and ids, the important bolt button, compact status actions and the status word. Colour lives on
-  the circle glyph alone (neutral, link hue, positive), never the whole row; completed and cancelled text is dim, not
-  struck through. Ellipsis keeps each piece on one line: the sublines follow the subject after a middle dot, and only
-  a subject long enough for half the line puts them under it. Task ids (`#2`) appear beside the subjects whenever any
-  task carries a `blockedBy`, so the dependency names a row. Tombstones are hidden; an empty list says so.
+  heading, statuses and ids, the important bolt button, compact status actions and the status word. Icon controls
+  take only the width of the icons a row actually shows (one to three) and sit close together; closed rows reserve no
+  steer column. Colour lives on the circle glyph alone (neutral, link hue, positive), never the whole row; completed
+  and cancelled text is dim, not struck through. Ellipsis keeps each piece on one line: the sublines follow the
+  subject after a middle dot whenever their measured text fits beside that row's icons, and move under the subject
+  only when it does not. Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so the
+  dependency names a row. Tombstones are hidden; an empty list says so.
 - **Inline actions in the panel**: people at Participant or above can start a pending task, complete an in-progress
   task, cancel a task, reopen a completed or cancelled task, and clean completed tasks, saving through the session's
   board. Every icon button carries a native `title` hover matching its accessible label, so the steer, start,
@@ -126,5 +128,6 @@ priority send (`test/priority.test.ts`), the inline panel actions and cleanup (`
 layering (`test/layering.test.ts`).
 `npm run test:page` runs the panel and pill (centered above the composer, hover expand to the composer's width, pin,
 keyboard focus, Escape, press outside, phone, inline status/cancel/reopen actions, cleanup action, no manual reorder
-handle) and the Todo Settings page component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not
+handle, icon-count-aware subline fitting and tight icon columns) and the Todo Settings page component tests in
+Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not
 find by itself).

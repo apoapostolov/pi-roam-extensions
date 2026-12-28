@@ -1,7 +1,8 @@
 // The todo list's content: the heading, the cleanup action, every task with its status glyph, present-continuous
 // label of what is in progress, what it waits on, who owns it, the important mark and status actions. Drawn in the
-// pill's expanding panel; one line per task (the subject and its sublines share it, unless the subject is long enough
-// for half a line), ellipsis instead of wrapping, Elanor's tokens only.
+// pill's expanding panel; one line per task (the subject and its sublines stay on it whenever their measured text
+// fits beside the icons shown, moving the sublines under only when it does not), ellipsis instead of wrapping,
+// Elanor's tokens only.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import {
@@ -16,6 +17,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { TodoItem, TodoStatus } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
+
+/** The natural rendered width of an element's text, even while its flex box is squeezed or positioned out of flow. */
+function textWidth(el: Element | null): number {
+	if (el === null) return 0;
+	const range = document.createRange();
+	range.selectNodeContents(el);
+	return range.getBoundingClientRect().width;
+}
 
 /** The heading, cleanup action and the tasks in their stored order, tombstones left out. */
 export function TodoTasks({
@@ -58,19 +67,35 @@ export function TodoTasks({
 	};
 	const done = shown.filter((item) => item.status === "completed").length;
 
-	// A subject long enough for half the task's line pushes its sublines under it; shorter ones keep them after it.
-	// Measured against the natural text width (`scrollWidth`), once before paint and again as the panel resizes.
+	// Subline placement uses the natural text widths beside the icons this row actually shows, so fewer icons leave
+	// more room for the same subject and subline to stay on one line. Measured before paint and on resize.
 	const sync = useCallback(() => {
 		const root = list.current;
 		if (root === null) return;
 		for (const line of root.querySelectorAll<HTMLElement>("[data-todo-line]")) {
-			const subject = line.querySelector<HTMLElement>("[data-todo-subject]");
 			const row = line.closest<HTMLElement>("[data-todo-item]");
-			if (subject === null || row === null) continue;
-			const long = line.clientWidth > 0 && subject.scrollWidth >= line.clientWidth / 2;
+			const subject = line.querySelector<HTMLElement>("[data-todo-subject]");
+			const sublines = line.querySelector<HTMLElement>("[data-todo-sublines]");
+			if (row === null || subject === null) continue;
 			const stacked = row.hasAttribute("data-todo-stack");
-			if (long && !stacked) row.dataset.todoStack = "";
-			else if (!long && stacked) delete row.dataset.todoStack;
+			if (sublines === null) {
+				if (stacked) delete row.dataset.todoStack;
+				continue;
+			}
+			if (line.clientWidth <= 0) continue;
+			const id = line.querySelector<HTMLElement>("[data-todo-task-id]");
+			const separator = line.querySelector<HTMLElement>("[data-todo-separator]");
+			const gap = Number.parseFloat(getComputedStyle(line).columnGap) || 0;
+			const parts = [
+				...(id === null ? [] : [textWidth(id)]),
+				textWidth(subject),
+				textWidth(separator),
+				textWidth(sublines),
+			];
+			const needed = parts.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1);
+			const stack = needed > line.clientWidth + 0.5;
+			if (stack && !stacked) row.dataset.todoStack = "";
+			else if (!stack && stacked) delete row.dataset.todoStack;
 		}
 	}, []);
 	useLayoutEffect(() => {
@@ -130,6 +155,8 @@ export function TodoTasks({
 						].join(" · ");
 						const hasSubline = now !== "" || meta !== "";
 						const closed = task.status === "completed" || task.status === "cancelled";
+						const icons =
+							(onImportant !== undefined && !closed ? 1 : 0) + (onStatus === undefined ? 0 : closed ? 1 : 2);
 						return (
 							<li
 								key={task.id}
@@ -137,6 +164,7 @@ export function TodoTasks({
 								data-todo-item={task.id}
 								data-status={task.status}
 								data-important={task.important ? "" : undefined}
+								data-todo-icons={icons}
 							>
 								<span className={styles.glyph} data-status={task.status} aria-hidden="true">
 									{task.status === "completed" ? <CheckIcon /> : null}
@@ -151,6 +179,11 @@ export function TodoTasks({
 										{task.subject}
 									</span>
 									{hasSubline ? (
+										<span className={styles.inlineSeparator} data-todo-separator="" aria-hidden="true">
+											·
+										</span>
+									) : null}
+									{hasSubline ? (
 										<span className={styles.sublines} data-todo-sublines="">
 											{now === "" ? null : <span data-todo-active="">{now}</span>}
 											{now !== "" && meta !== "" ? (
@@ -162,23 +195,21 @@ export function TodoTasks({
 										</span>
 									) : null}
 								</span>
-								{onImportant === undefined ? null : (
+								{onImportant === undefined || closed ? null : (
 									<span className={styles.steerCell}>
-										{closed ? null : (
-											<IconButton
-												aria-label={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
-												title={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
-												aria-pressed={task.important}
-												className={styles.steer}
-												data-todo-important={task.important ? "true" : "false"}
-												density="compact"
-												disabled={busy}
-												hierarchy="tertiary"
-												onClick={() => onImportant(task)}
-											>
-												<BoltIcon />
-											</IconButton>
-										)}
+										<IconButton
+											aria-label={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
+											title={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
+											aria-pressed={task.important}
+											className={styles.steer}
+											data-todo-important={task.important ? "true" : "false"}
+											density="compact"
+											disabled={busy}
+											hierarchy="tertiary"
+											onClick={() => onImportant(task)}
+										>
+											<BoltIcon />
+										</IconButton>
 									</span>
 								)}
 								{onStatus === undefined ? null : (

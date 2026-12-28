@@ -1,3 +1,12 @@
+## [1.0.5]
+
+### Changed
+
+- The task row's icon controls take only the width of the icons actually shown (one to three) and sit closer together:
+  closed rows reserve no steer column and single-icon rows give the text more room.
+- Subline placement measures the subject and sublines against the space left beside that row's icons, keeping the
+  sublines on the same line whenever they fit instead of stacking at a fixed half-line threshold.
+
 ## [1.0.4]
 
 ### Changed
