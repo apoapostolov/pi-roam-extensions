@@ -162,7 +162,9 @@ function QuestionsPanel({
 								data-ask-tab={index}
 								value={String(index)}
 							>
-								<span className={styles.tabNumber}>{index + 1}</span>
+								<span className={styles.tabNumber} data-missing={showUnanswered && !answered ? "" : undefined}>
+									{index + 1}
+								</span>
 								<span className={styles.tabMark} aria-hidden="true" data-answered={answered ? "" : undefined} />
 							</Tabs.Tab>
 						);
@@ -299,6 +301,17 @@ function QuestionsPanel({
 						/>
 					) : null}
 					<div className={styles.actionButtons}>
+						{!review && tab < prompts.length - 1 ? (
+							<Button
+								data-ask-next=""
+								disabled={!interactive}
+								hierarchy="tertiary"
+								onClick={() => setTab(Math.min(prompts.length - 1, tab + 1))}
+								type="button"
+							>
+								{t("askNext")}
+							</Button>
+						) : null}
 						<Button
 							data-ask-dismiss=""
 							disabled={pending}

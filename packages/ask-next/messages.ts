@@ -67,6 +67,7 @@ export const messages = askNextPlugin.messages({
 		askUnansweredHint: "Answer or leave a comment for every question first.",
 		askSubmit: "Send answers",
 		askNotNow: "Not now",
+		askNext: "Next",
 		askFailed: "The answers weren't sent. Try again.",
 		// The handoff card.
 		askHandoffTitle: "Human action needed",
@@ -369,6 +370,7 @@ export const messages = askNextPlugin.messages({
 		askUnansweredHint: "Beantworte zuerst jede Frage oder hinterlasse einen Kommentar.",
 		askSubmit: "Antworten senden",
 		askNotNow: "Nicht jetzt",
+		askNext: "Weiter",
 		askFailed: "Die Antworten wurden nicht gesendet. Versuch es noch einmal.",
 		askHandoffTitle: "Menschliche Handlung nötig",
 		askHandoffBody: "Der Agent wartet darauf, dass du das selbst erledigst.",

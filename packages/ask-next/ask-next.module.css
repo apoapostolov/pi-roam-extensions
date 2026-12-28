@@ -305,6 +305,11 @@ input.commentField:focus-visible {
 	font-variant-numeric: tabular-nums;
 }
 
+.tabNumber[data-missing] {
+	color: var(--semantic-color-text-warning);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
 .tabMark {
 	inline-size: var(--semantic-dimension-size-xxx-small);
 	block-size: var(--semantic-dimension-size-xxx-small);
