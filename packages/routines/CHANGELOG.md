@@ -1,3 +1,19 @@
+## [1.2.0]
+
+### Added
+
+- **Posted runs open their post**: a run that posted records the message it wrote (the chat's conversation key and the
+  entry id), and its item in the runs line under the routine is a link with a chevron that opens that message in the
+  chat (the coding app's `~c/<conversation>/~entry/<n>`), closing the routines page. Failed, quiet and wake runs stay
+  plain text.
+
+### Changed
+
+- The runs line's items are links only when they opened a post: underlined on hover (the chevron takes the primary
+  icon colour then) with a focus ring; other items read the same quiet way as before.
+- The plugin's contracts moved to version 2 (`own`, `page`, `runner` remotes and the local store), as runs gained the
+  optional `conversation` and `entry` fields; stored rows keep their version 1 table, older runs show as before.
+
 ## [1.1.0]
 
 ### Added

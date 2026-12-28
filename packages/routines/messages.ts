@@ -38,6 +38,7 @@ export const messages = routinesPlugin.messages({
 		failed: "Failed",
 		next: (time: string) => `Next ${time}`,
 		noRuns: (hours: number) => `No runs in the last ${hours} h`,
+		openPost: "Open the post in the chat",
 		tickRead: "Read",
 		tickEdit: "Edit",
 		settingsNote:

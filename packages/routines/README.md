@@ -41,8 +41,10 @@ agent**, so a check that finds nothing costs nothing.
   (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume and run-now icon buttons.
 - **A line of its last runs under each row**: the runs a routine made in the last hours (48 by default, set in the
   plugin's settings), newest first, each with its word (Posted, Woke the agent, Nothing new, Failed), time and text,
-  or "No runs in the last N h" when there are none (a suggestion shows why it was offered). A press on a routine opens
-  it in place for its prompt, its script, what it remembers and Delete.
+  or "No runs in the last N h" when there are none (a suggestion shows why it was offered). A **posted run is a link**
+  (a chevron follows it, underlined on hover): it opens the post the run wrote in the chat (that message in the
+  session's conversation); failed and quiet runs stay plain text. A press on a routine opens it in place for its
+  prompt, its script, what it remembers and Delete.
 - **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
   everywhere (name and actions, schedule and next run together, the runs line under the row), under its group heading
   (Active, Paused, Needs a fix, Suggested, Done) with the count, with the same opened details and actions.

@@ -20,10 +20,11 @@ const NEXT = Date.now() + 3_600_000;
 const HOUR = 3_600_000;
 
 /** A run that ended `hoursAgo` hours before now. */
-const run = (ending: Run["ending"], text: string, hoursAgo = 1): Run => ({
+const run = (ending: Run["ending"], text: string, hoursAgo = 1, extra: Partial<Run> = {}): Run => ({
 	at: (Date.now() - hoursAgo * HOUR) as Run["at"],
 	ending,
 	text,
+	...extra,
 });
 
 const routine = (over: Partial<Routine> = {}): Routine => ({
@@ -82,7 +83,11 @@ it("lists routines by group, draws the runs of the last hours under each row, an
 			prompt: "Sum up my day",
 			script: "return { post: 'x' }",
 			memory: '{"seen":1}',
-			recent: [run("post", "Run 3", 1), run("post", "Run 2", 30), run("post", "Run 0", 60)],
+			recent: [
+				run("post", "Run 3", 1, { conversation: "12", entry: 34 }),
+				run("post", "Run 2", 30, { conversation: "12", entry: 30 }),
+				run("post", "Run 0", 60),
+			],
 		}),
 		routine({ id: "e", name: "Quiet", recent: [run("quiet", "", 2)] }),
 		routine({ id: "c", name: "Later", paused: true, recent: [] }),
@@ -137,6 +142,19 @@ it("lists routines by group, draws the runs of the last hours under each row, an
 		],
 	);
 	assert.equal(runsOf("Digest").length, 2, "only the two runs inside the 48 hours");
+	// A post run is a link that opens its message in the chat (the coding app's `~c/<conversation>/~entry/<n>`);
+	// failed and quiet runs are plain words.
+	const postLink = row("Digest")?.querySelector<HTMLAnchorElement>("a[data-routines-run]");
+	const href = postLink?.getAttribute("href") ?? "";
+	assert.ok(
+		href.includes("12") && href.includes("~entry") && href.includes("34"),
+		`the post links to its message: ${href}`,
+	);
+	assert.ok(href.includes(SESSION), "the link goes to the routine's chat");
+	assert.equal(postLink?.getAttribute("title"), "Open the post in the chat");
+	assert.equal(row("Digest")?.querySelectorAll("a[data-routines-run]").length, 2);
+	assert.equal(row("Broken")?.querySelector("a[data-routines-run]"), null, "a failed run is not a link");
+	assert.equal(row("Quiet")?.querySelector("a[data-routines-run]"), null, "a quiet run is not a link");
 	assert.ok(!(row("Digest")?.textContent ?? "").includes("Run 0"), "the 60-hour-old run is outside the window");
 	assert.ok(
 		textOf('[data-routines-row="Quiet"] [data-routines-runs]').startsWith("Nothing new"),

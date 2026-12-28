@@ -1,8 +1,9 @@
 import { Button, IconButton, Stack } from "@earendil-works/elanor-react";
-import type { Context } from "@earendil-works/pi-roam/v1";
+import type { Context, ViewId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	CalendarMonthIcon,
 	CheckIcon,
+	ChevronRightIcon,
 	ConfirmPopover,
 	ErrorLine,
 	ExpandLessIcon,
@@ -12,6 +13,7 @@ import {
 	RestartAltIcon,
 	StopCircleIcon,
 	useAction,
+	useLinks,
 	useMessages,
 	WarningIcon,
 } from "@earendil-works/pi-roam/v1/web";
@@ -31,6 +33,9 @@ const time = (at: number) =>
 		minute: "2-digit",
 		...(new Date(at).toDateString() === today() ? {} : { month: "short", day: "numeric" }),
 	});
+
+/** Pi Roam's coding app (`pi.coding.app`): it draws a session and its messages, so a link to a message names it. */
+const CODING_APP = "pi.coding.app" as ViewId;
 
 /** The group a routine is listed under, in the order the list draws them. */
 export const GROUPS = ["attention", "suggested", "active", "paused", "done"] as const;
@@ -74,6 +79,7 @@ export function RoutineRow({
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction();
+	const links = useLinks();
 	const [open, setOpen] = useState(false);
 	const panel = useId();
 	const { memory, name, nextAt, paused, recent, script, session } = routine;
@@ -150,15 +156,52 @@ export function RoutineRow({
 					</span>
 				) : (
 					<div className={styles.runsLine} data-routines-runs="">
-						{shown.map((run) => (
-							<span className={styles.runItem} data-ending={run.ending} data-routines-run="" key={run.at}>
-								<span className={styles.word} data-ending={run.ending}>
-									{t(endingWord(run.ending))}
-								</span>
-								<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
-								{endingText(run) && <span className={styles.runText}>{endingText(run)}</span>}
-							</span>
-						))}
+						{shown.map((run) => {
+							const conversation = run.conversation;
+							const entry = run.entry;
+							const inside = (
+								<>
+									<span className={styles.word} data-ending={run.ending}>
+										{t(endingWord(run.ending))}
+									</span>
+									<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
+									{endingText(run) && <span className={styles.runText}>{endingText(run)}</span>}
+								</>
+							);
+							if (run.ending !== "post" || conversation === undefined || entry === undefined)
+								return (
+									<span className={styles.runItem} data-ending={run.ending} data-routines-run="" key={run.at}>
+										{inside}
+									</span>
+								);
+							// A post opens in the chat at the message it was written as.
+							const target = { kind: "workspace", workspace: session as unknown as WorkspaceId } as const;
+							const to = {
+								kind: "app",
+								app: CODING_APP,
+								piece: ["~c", conversation, "~entry", String(entry)],
+							} as const;
+							return (
+								<a
+									className={styles.runItem}
+									data-ending={run.ending}
+									data-routines-run=""
+									href={links.href(target, to)}
+									key={run.at}
+									onClick={(event) => {
+										if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+										event.preventDefault();
+										links.open(target, to);
+									}}
+									title={t("openPost")}
+								>
+									{inside}
+									<span className={styles.go} aria-hidden="true">
+										<ChevronRightIcon />
+									</span>
+								</a>
+							);
+						})}
 					</div>
 				)}
 			</div>

@@ -11,12 +11,15 @@ import { POSTED } from "../tool-copy.ts";
 const MAX_NOTED = 5;
 const MAX_NOTE = 240;
 
+/** The chat's conversation key and the entry the post was written as (undefined when it was not placed). */
+export type Written = { readonly conversation: string; readonly entry?: number };
+
 export async function post(
 	open: OpenHarness,
 	main: ConversationKey,
 	{ name, text, request }: { name: string; text: string; request: string },
 	context: Context,
-) {
+): Promise<Written> {
 	const conversation = await open.durable.conversation(conversationId(main), context);
 	if (!conversation) throw new Error("The conversation is gone");
 	const before = await lastNote(conversation, context);
@@ -28,7 +31,7 @@ export async function post(
 		earlier: (before?.earlier ?? 0) + Math.max(0, all.length - MAX_NOTED),
 	};
 	const { content } = inputDraft(author(name), note(unread), []);
-	await conversation.submit(
+	const submission = await conversation.submit(
 		{
 			type: "write",
 			requestId: request,
@@ -42,6 +45,11 @@ export async function post(
 		},
 		context,
 	);
+	const settled = await submission.wait(context);
+	return {
+		conversation: String(main),
+		...(settled.status === "done" && settled.entry !== undefined ? { entry: Number(settled.entry) } : {}),
+	};
 }
 
 /** The newest note, unless the agent has spoken since. */

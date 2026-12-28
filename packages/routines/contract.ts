@@ -74,6 +74,9 @@ const Run = obj({
 	text: str(),
 	/** What the agent's work cost, in dollars. */
 	cost: opt(num()),
+	/** The chat's conversation key and the entry a post was written as, so the row can open that post. */
+	conversation: opt(str()),
+	entry: opt(int()),
 });
 export type Run = Static<typeof Run>;
 
@@ -126,7 +129,7 @@ const Chosen = obj({ session: SessionId, name: str() });
 
 /** A session's routines, for its own worker: the agent's tools. */
 export const OwnRoutines = routinesPlugin.remote("own", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
@@ -144,7 +147,7 @@ export const OwnRoutines = routinesPlugin.remote("own", {
 
 /** Every routine of the Pi on the page, for its owners. */
 export const RoutinesPage = routinesPlugin.remote("page", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -195,12 +198,15 @@ export const Outcome = obj({
 	cost: opt(num()),
 	/** It never runs again. */
 	done: opt(bool()),
+	/** The conversation key and entry a post was written as. */
+	conversation: opt(str()),
+	entry: opt(int()),
 });
 export type Outcome = Static<typeof Outcome>;
 
 /** Runs routines on the session's worker, for the server. */
 export const Runner = routinesPlugin.remote("runner", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

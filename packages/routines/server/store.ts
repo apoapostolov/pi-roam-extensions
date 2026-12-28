@@ -32,7 +32,7 @@ const MAX_AT_ONCE = 8;
 const RETRY_MS = 5 * 60_000;
 
 export const RoutineStore = routinesPlugin.local("store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		all: arr(Routine),
@@ -111,7 +111,7 @@ export function serveStore(host: RoamFacetHost) {
 				}
 				const rest = restOf(row.rest);
 				const at = epochNow();
-				const { ending, text, memory, cost, done } = outcome;
+				const { ending, text, memory, cost, done, conversation, entry } = outcome;
 				const failed = ending === "failed";
 				const failures = failed ? row.failures + 1 : 0;
 				// Run by hand after it was done: it stays done.
@@ -142,6 +142,8 @@ export function serveStore(host: RoamFacetHost) {
 								ending,
 								text,
 								...(cost ? { cost } : {}),
+								...(conversation === undefined ? {} : { conversation }),
+								...(entry === undefined ? {} : { entry }),
 							}),
 						} satisfies Rest),
 					},

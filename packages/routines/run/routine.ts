@@ -17,7 +17,8 @@ export async function runRoutine(
 ): Promise<Outcome> {
 	const { name, prompt, request } = job;
 	const checked: Outcome = job.script ? await check(open, main, job, context) : { ending: "wake", text: "" };
-	if (checked.ending === "post") await post(open, main, { name, text: checked.text, request }, context);
+	if (checked.ending === "post")
+		return { ...checked, ...(await post(open, main, { name, text: checked.text, request }, context)) };
 	if (checked.ending !== "wake") return checked;
 
 	const task = [prompt, checked.text && found(checked.text)].filter(Boolean).join("\n\n");
@@ -31,8 +32,8 @@ export async function runRoutine(
 		return { ending: "wake", text: checked.text || prompt, ...kept };
 	}
 	const { text, cost } = await workAside(open, main, { name, task, reports: job.reports, request }, context);
-	if (text) await post(open, main, { name, text, request }, context);
-	return { ending: text ? "post" : "quiet", text, cost, ...kept };
+	const written = text ? await post(open, main, { name, text, request }, context) : undefined;
+	return { ending: text ? "post" : "quiet", text, cost, ...kept, ...written };
 }
 
 async function check(
