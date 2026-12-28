@@ -301,6 +301,15 @@ function QuestionsPanel({
 						/>
 					) : null}
 					<div className={styles.actionButtons}>
+						<Button
+							data-ask-dismiss=""
+							disabled={pending}
+							hierarchy="tertiary"
+							onClick={() => void decline()}
+							type="button"
+						>
+							{t("askNotNow")}
+						</Button>
 						{!review && tab < prompts.length - 1 ? (
 							<Button
 								data-ask-next=""
@@ -312,15 +321,6 @@ function QuestionsPanel({
 								{t("askNext")}
 							</Button>
 						) : null}
-						<Button
-							data-ask-dismiss=""
-							disabled={pending}
-							hierarchy="tertiary"
-							onClick={() => void decline()}
-							type="button"
-						>
-							{t("askNotNow")}
-						</Button>
 						<Button
 							data-ask-submit=""
 							disabled={!interactive || uploading}
