@@ -175,3 +175,23 @@ it("opens the map, filters and searches questions, and jumps to one", async () =
 	await page.user.click(document.querySelector("[data-grill-map-row='notes']") ?? document.body);
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='notes']") !== null));
 });
+
+it("moves with J/K and collapses an answered section in the map", async () => {
+	const page = await componentPage({ as: "editor" });
+	page.render(<GrillForm {...makeProps()} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='stage']") !== null));
+	// J moves to the next visible question, skipping the locked branch; K moves back.
+	await page.user.keyboard("j");
+	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='notes']") !== null));
+	await page.user.keyboard("k");
+	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='stage']") !== null));
+	// Answer the only visible Setup question, open the map and collapse that answered section.
+	await page.user.click(document.querySelector("[data-grill-choice='Yes']") ?? document.body);
+	await page.user.click(document.querySelector("[data-grill-map-toggle]") ?? document.body);
+	await waitFor(() => assert.ok(document.querySelector("[data-grill-collapse='Setup']") !== null));
+	assert.ok(document.querySelector("[data-grill-map-row='stage']") !== null);
+	await page.user.click(document.querySelector("[data-grill-collapse='Setup']") ?? document.body);
+	await waitFor(() => assert.equal(document.querySelector("[data-grill-map-row='stage']"), null));
+	await page.user.click(document.querySelector("[data-grill-collapse='Setup']") ?? document.body);
+	await waitFor(() => assert.ok(document.querySelector("[data-grill-map-row='stage']") !== null));
+});

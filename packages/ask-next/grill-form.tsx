@@ -5,7 +5,7 @@
 import { Button, Chip, Input, TextArea } from "@earendil-works/elanor-react";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type EvidenceItem, EvidencePicker } from "./ask-evidence.tsx";
 import styles from "./ask-next.module.css";
 import { AskTypedControl } from "./ask-typed.tsx";
@@ -78,6 +78,7 @@ export function GrillForm({
 	const [attempted, setAttempted] = useState(false);
 	const [aligned, setAligned] = useState(draft?.aligned ?? true);
 	const [mapOpen, setMapOpen] = useState(false);
+	const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 	const [search, setSearch] = useState("");
 	const [filter, setFilter] = useState<RailFilter>("all");
 	const [evidenceItems, setEvidenceItems] = useState<Record<string, readonly EvidenceItem[]>>({});
@@ -106,6 +107,45 @@ export function GrillForm({
 	const missingVisible = visible.filter((question) => !settled(question));
 	const uploading = Object.values(evidenceItems).some((items) => items.some((item) => item.status === "uploading"));
 	const disabled = !canAnswer || pending;
+
+	// J/K move between the currently visible questions (and into/out of Review), skipping text fields.
+	useEffect(() => {
+		if (status !== "open") return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			const target = event.target as HTMLElement | null;
+			if (
+				target !== null &&
+				(target.tagName === "INPUT" ||
+					target.tagName === "TEXTAREA" ||
+					target.tagName === "SELECT" ||
+					target.isContentEditable)
+			) {
+				return;
+			}
+			const key = event.key.toLowerCase();
+			if (key !== "j" && key !== "k") return;
+			event.preventDefault();
+			if (reviewing) {
+				if (key === "k") {
+					setReviewing(false);
+					const last = visible.at(-1);
+					if (last !== undefined) setCurrentId(last.id);
+				}
+				return;
+			}
+			const at = current === undefined ? -1 : visible.findIndex((question) => question.id === current.id);
+			const nextAt = key === "j" ? at + 1 : at - 1;
+			if (nextAt >= 0 && nextAt < visible.length) {
+				const next = visible[nextAt];
+				if (next !== undefined) setCurrentId(next.id);
+			} else if (key === "j" && at === visible.length - 1) {
+				setReviewing(true);
+			}
+		};
+		document.addEventListener("keydown", onKey);
+		return () => document.removeEventListener("keydown", onKey);
+	}, [status, reviewing, current, visible]);
 
 	const groups = useMemo(() => {
 		const out: { name: string; rows: { question: GrillQuestion; index: number }[] }[] = [];
@@ -288,6 +328,21 @@ export function GrillForm({
 		});
 
 	const coverage = grillCoverage(input, Object.values(answers));
+	const mapGroups: { name: string; rows: typeof filteredMap }[] = [];
+	for (const row of filteredMap) {
+		const name = row.question.section ?? "";
+		let group = mapGroups.find((one) => one.name === name);
+		if (group === undefined) {
+			group = { name, rows: [] };
+			mapGroups.push(group);
+		}
+		group.rows.push(row);
+	}
+	const sectionResolved = (name: string): boolean => {
+		const questions = input.questions.filter((question) => (question.section ?? "") === name);
+		const shown = questions.filter((question) => availabilityOf(question, byId) === "visible");
+		return shown.length > 0 && shown.every((question) => answers[question.id] !== undefined);
+	};
 
 	return (
 		<fieldset className={styles.root} data-grill-form="" aria-label={input.title}>
@@ -307,6 +362,7 @@ export function GrillForm({
 							? t("grillRound", roundCount, roundCount)
 							: t("grillRound", questionRound(input, current), roundCount)}
 					</span>
+					<span data-grill-keys="">{t("grillKeys")}</span>
 					<Button
 						data-grill-map-toggle=""
 						disabled={!canAnswer || pending}
@@ -402,37 +458,69 @@ export function GrillForm({
 						))}
 					</div>
 					<div className={styles.grillMapList}>
-						{filteredMap.map(({ question, index, availability, item }) => {
-							const state = stateOf(question);
-							const disabledRail = ["hidden", "locked", "kept"].includes(state);
-							const label =
-								item !== undefined
-									? answerDisplay(question, item)
-									: availability === "hidden"
-										? t("grillKeptStatus")
-										: availability === "locked"
-											? t("grillLockedStatus")
-											: t("grillUnanswered");
+						{mapGroups.map((group) => {
+							const canCollapse = sectionResolved(group.name);
+							const isCollapsed = canCollapse && collapsed[group.name] === true;
 							return (
-								<button
-									key={question.id}
-									type="button"
-									className={styles.grillMapRow}
-									data-grill-map-row={question.id}
-									data-state={state}
-									disabled={disabledRail}
-									onClick={() => goTo(question.id)}
-									style={{ marginInlineStart: conditionsOf(question.showIf).length > 0 ? "14px" : "0" }}
-								>
-									<span className={styles.grillMapNumber}>{index + 1}</span>
-									<span className={styles.grillMapBody}>
-										<span className={styles.grillMapTitle}>{question.title}</span>
-										<span className={styles.grillMapMeta}>{label}</span>
-									</span>
-									{question.critical ? (
-										<span className={styles.grillBadge}>{t("grillFilterCritical")}</span>
-									) : null}
-								</button>
+								<div key={group.name} className={styles.grillMapGroup} data-grill-map-group={group.name}>
+									{group.name === "" && !canCollapse ? null : (
+										<div className={styles.grillMapGroupHead}>
+											<span className={styles.sectionLabel}>
+												{group.name === "" ? t("grillLabel") : group.name}
+											</span>
+											{canCollapse ? (
+												<Button
+													data-grill-collapse={group.name}
+													disabled={!canAnswer || pending}
+													hierarchy="tertiary"
+													onClick={() =>
+														setCollapsed((before) => ({ ...before, [group.name]: !isCollapsed }))
+													}
+													type="button"
+												>
+													{isCollapsed ? t("grillExpand") : t("grillCollapse")}
+												</Button>
+											) : null}
+										</div>
+									)}
+									{isCollapsed
+										? null
+										: group.rows.map(({ question, index, availability, item }) => {
+												const state = stateOf(question);
+												const disabledRail = ["hidden", "locked", "kept"].includes(state);
+												const label =
+													item !== undefined
+														? answerDisplay(question, item)
+														: availability === "hidden"
+															? t("grillKeptStatus")
+															: availability === "locked"
+																? t("grillLockedStatus")
+																: t("grillUnanswered");
+												return (
+													<button
+														key={question.id}
+														type="button"
+														className={styles.grillMapRow}
+														data-grill-map-row={question.id}
+														data-state={state}
+														disabled={disabledRail}
+														onClick={() => goTo(question.id)}
+														style={{
+															marginInlineStart: conditionsOf(question.showIf).length > 0 ? "14px" : "0",
+														}}
+													>
+														<span className={styles.grillMapNumber}>{index + 1}</span>
+														<span className={styles.grillMapBody}>
+															<span className={styles.grillMapTitle}>{question.title}</span>
+															<span className={styles.grillMapMeta}>{label}</span>
+														</span>
+														{question.critical ? (
+															<span className={styles.grillBadge}>{t("grillFilterCritical")}</span>
+														) : null}
+													</button>
+												);
+											})}
+								</div>
 							);
 						})}
 					</div>
@@ -679,7 +767,7 @@ export function GrillForm({
 			) : null}
 
 			{failed || error !== "" ? <ErrorLine text={error !== "" ? error : t("grillFailed")} /> : null}
-			<div className={styles.actions}>
+			<div className={`${styles.actions} ${styles.grillActions}`}>
 				<p className={styles.artifactSummary}>
 					{attempted && missingVisible.length > 0 ? t("grillMissingHint", missingNumbers) : ""}
 				</p>
