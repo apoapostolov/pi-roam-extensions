@@ -8,7 +8,7 @@ import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ASK_NEXT_SWITCHES, AskNextToolsKind } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, CONSENT_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { askNextTools } from "./tools.ts";
 
@@ -72,6 +72,14 @@ export const SECRET_GUIDANCE =
 	"into Pi's vault and never reaches you: the call returns only a reference (`secret_…`) and the last characters. " +
 	"Set `replace: true` only when an existing secret for this request may be overwritten.";
 
+/** The prompt section's words for `consent`, shown while that tool is callable. */
+export const CONSENT_GUIDANCE =
+	`Before a consequential action — one that could change files, run a command, spend money or reach an external ` +
+	`service — call \`${CONSENT_TOOL}\` (in a \`codemode\` script) with the exact \`action\` preview, 1–8 ` +
+	"`impacts`, `risk` (low/medium/high) and the offered `scopes`. Include `place` only when the person explicitly " +
+	"wants a 24-hour grant for this place; high-risk actions need a typed confirmation `phrase`. Never act on broad " +
+	"prose approval: the card's answer names the decision and scope.";
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(
 	hasAsk: boolean,
@@ -79,6 +87,7 @@ export function guidanceFor(
 	hasArtifacts = false,
 	hasVote = false,
 	hasSecret = false,
+	hasConsent = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
@@ -86,6 +95,7 @@ export function guidanceFor(
 		hasArtifacts ? ARTIFACTS_GUIDANCE : "",
 		hasVote ? VOTE_GUIDANCE : "",
 		hasSecret ? SECRET_GUIDANCE : "",
+		hasConsent ? CONSENT_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -103,6 +113,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === ARTIFACTS_TOOL),
 							agent.callable.some(({ name }) => name === VOTE_TOOL),
 							agent.callable.some(({ name }) => name === SECRET_TOOL),
+							agent.callable.some(({ name }) => name === CONSENT_TOOL),
 						),
 					),
 				],

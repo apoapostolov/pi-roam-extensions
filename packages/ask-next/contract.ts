@@ -21,6 +21,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { decideConsent, validateConsentAnswer } from "./consent.ts";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { decideVote, validateVoteAnswer } from "./vote.ts";
@@ -470,5 +471,122 @@ export const AskNextSecrets = askNextPlugin.local("secrets", {
 			nul(),
 		),
 		read: method(obj({ ref: str({ min: 1, max: 200 }) }), bytes({ max: 64 * 1024 })),
+	},
+});
+
+// ── Consent: approving or denying one exact consequential action ────────────────────────────────────────────────
+
+/** Where the consent card sends its decision: the server validates it, records scoped grants and answers the request. */
+export const CONSENT_STORE_PATH = askNextPlugin.route("consent");
+
+/** The shape of the action being approved, for the preview. */
+export const ConsentAction = obj({
+	kind: oneOf("command", "edit", "http", "other"),
+	summary: str({ min: 1, max: 300 }),
+	details: str({ max: 4000 }),
+});
+export type ConsentAction = Static<typeof ConsentAction>;
+
+export const ConsentRisk = oneOf("low", "medium", "high");
+export type ConsentRisk = Static<typeof ConsentRisk>;
+export const ConsentScope = oneOf("once", "session", "place");
+export type ConsentScope = Static<typeof ConsentScope>;
+
+/** What a consent request asks: action preview, impact bullets, risk, offered scopes and high-risk confirmation phrase. */
+export const ConsentInput = obj({
+	action: ConsentAction,
+	impacts: arr(str({ min: 1, max: 500 }), { min: 1, max: 8 }),
+	risk: ConsentRisk,
+	scopes: arr(ConsentScope, { min: 1, max: 3 }),
+	phrase: str({ max: 120 }),
+});
+export type ConsentInput = Static<typeof ConsentInput>;
+
+/** The person's decision: allow once/session/place with the typed phrase (high risk), or deny with an optional reason. */
+export const ConsentAnswer = obj({
+	decision: oneOf("allow", "deny"),
+	scope: ConsentScope,
+	typed: str({ max: 120 }),
+	reason: str({ max: 1000 }),
+});
+export type ConsentAnswer = Static<typeof ConsentAnswer>;
+
+/** How a consent request ended: the decision, chosen scope, canonical action key and text for the agent. */
+export const ConsentResult = obj({
+	text: str(),
+	decision: oneOf("allow", "deny"),
+	scope: ConsentScope,
+	actionKey: str(),
+});
+export type ConsentResult = Static<typeof ConsentResult>;
+
+/**
+ * The agents' consent request (`apo.ask-next.consent`): lets a person approve or deny one exact action, with
+ * once/session/place scopes and a typed phrase for high-risk actions.
+ */
+export const ConsentRequest = askNextPlugin.request("consent", {
+	version: 1,
+	input: ConsentInput,
+	answer: ConsentAnswer,
+	title: messages.message("consentLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 15 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			return decideConsent(input, response?.kind === "answer" ? (response.answer as ConsentAnswer) : undefined);
+		}, ConsentResult),
+	validateAnswer: (input, answer) => validateConsentAnswer(input, answer),
+	describe: ({ action }) => action.summary,
+});
+
+/**
+ * The server-only consent grants API (`AskNextConsent`): records session/place grants, checks or consumes them for an
+ * action, lists grants where a person can revoke them, and revokes one. Never held by workers or pages.
+ */
+export const AskNextConsent = askNextPlugin.local("consent", {
+	version: 1,
+	params: {},
+	members: {
+		grant: method(
+			obj({
+				actionKey: str(),
+				kind: str(),
+				summary: str(),
+				scope: oneOf("session", "place"),
+				session: str(),
+				place: str(),
+				expiresAt: num(),
+			}),
+			obj({ id: str() }),
+		),
+		check: method(
+			obj({ actionKey: str(), session: str(), place: str() }),
+			obj({ allowed: bool(), scope: str(), reason: str() }),
+		),
+		consume: method(
+			obj({ actionKey: str(), session: str(), place: str() }),
+			obj({ allowed: bool(), scope: str(), reason: str() }),
+		),
+		list: method(
+			obj({ session: str(), place: str() }),
+			arr(
+				obj({
+					id: str(),
+					actionKey: str(),
+					kind: str(),
+					summary: str(),
+					scope: str(),
+					session: str(),
+					place: str(),
+					createdAt: num(),
+					expiresAt: num(),
+				}),
+			),
+		),
+		revoke: method(obj({ id: str() }), bool()),
 	},
 });

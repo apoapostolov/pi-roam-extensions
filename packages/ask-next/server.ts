@@ -12,6 +12,7 @@ import {
 	num,
 	obj,
 	type PiRoamPrincipal,
+	query,
 	Request as RequestContract,
 	type RequestId,
 	str,
@@ -20,16 +21,22 @@ import {
 import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { Http, type HttpResponse, serveRequestTypes, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
+import { consentActionKey, grantAllows, grantId, PLACE_GRANT_MS, validateConsentAnswer } from "./consent.ts";
 import {
 	ArtifactsRequest,
 	ASK_NEXT_SETTINGS_DEFAULTS,
 	ASK_NEXT_SWITCHES,
+	AskNextConsent,
 	AskNextSecrets,
 	type AskNextSettingName,
 	AskNextSettings,
 	type AskNextToolsId,
 	AskNextToolsKind,
 	AskRequest,
+	CONSENT_STORE_PATH,
+	type ConsentAnswer,
+	type ConsentInput,
+	ConsentRequest,
 	NextStepsRequest,
 	SECRET_STORE_PATH,
 	SecretHolderKind,
@@ -402,8 +409,228 @@ function contributeSecretRoute(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
+/** The server's table of consent grants: session- and place-scoped approvals keyed by their deterministic id. */
+const ConsentGrants = askNextPlugin.table("consent-grants", {
+	version: 1,
+	columns: {
+		id: str(),
+		actionKey: str(),
+		kind: str(),
+		summary: str(),
+		scope: str(),
+		session: str(),
+		place: str(),
+		createdAt: num(),
+		expiresAt: num(),
+	},
+	key: ["id"],
+});
+
+/** One stored consent grant row. */
+type ConsentGrant = {
+	readonly id: string;
+	readonly actionKey: string;
+	readonly kind: string;
+	readonly summary: string;
+	readonly scope: "session" | "place";
+	readonly session: string;
+	readonly place: string;
+	readonly createdAt: number;
+	readonly expiresAt: number;
+};
+
+/** Serves the server-only consent grants API and the card's decision route. */
+function serveConsent(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(AskNextConsent, (_params, self) => {
+		const rows = self.table(ConsentGrants);
+		const getRow = async (id: string, ctx: Ctx<PiRoamPrincipal>) =>
+			(await rows.get({ id }, ctx)) as ConsentGrant | undefined;
+		const decide = async (
+			actionKey: string,
+			session: string,
+			place: string,
+			ctx: Ctx<PiRoamPrincipal>,
+			remove: boolean,
+		) => {
+			const sessionId = grantId("session", actionKey, session, place);
+			const placeId = grantId("place", actionKey, session, place);
+			const sessionRow = await getRow(sessionId, ctx);
+			const placeRow = await getRow(placeId, ctx);
+			const matched = grantAllows(
+				[sessionRow, placeRow].filter((row): row is ConsentGrant => row !== undefined),
+				actionKey,
+				session,
+				place,
+				Date.now(),
+			);
+			if (matched === undefined) {
+				const expired =
+					(placeRow !== undefined && placeRow.expiresAt > 0 && placeRow.expiresAt <= Date.now()) ||
+					(sessionRow === undefined && placeRow === undefined && false);
+				return {
+					allowed: false,
+					scope: "",
+					reason: expired ? "grant expired" : "no live grant for this action",
+				};
+			}
+			if (remove && matched.scope === "session") {
+				await self.tx(async (tx) => {
+					tx.delete(rows, { id: matched.id });
+				}, ctx);
+			}
+			return { allowed: true, scope: matched.scope, reason: "" };
+		};
+		return {
+			grant: async (value, ctx) => {
+				const id = grantId(value.scope, value.actionKey, value.session, value.place);
+				const row = {
+					id,
+					actionKey: value.actionKey,
+					kind: value.kind,
+					summary: value.summary,
+					scope: value.scope,
+					session: value.session,
+					place: value.place,
+					createdAt: Date.now(),
+					expiresAt: value.expiresAt,
+				};
+				await self.tx(async (tx) => {
+					tx.put(rows, row);
+				}, ctx);
+				return { id };
+			},
+			check: async ({ actionKey, session, place }, ctx) => await decide(actionKey, session, place, ctx, false),
+			consume: async ({ actionKey, session, place }, ctx) => await decide(actionKey, session, place, ctx, true),
+			list: async ({ session, place }, ctx) => {
+				const found: ConsentGrant[] = [];
+				for await (const row of rows.rows(
+					query(ConsentGrants).orderBy((entry) => entry.id, "asc"),
+					ctx,
+				)) {
+					const grant = row as ConsentGrant;
+					if (grant.session === session || grant.place === place) found.push(grant);
+				}
+				return found.map((row) => ({
+					id: row.id,
+					actionKey: row.actionKey,
+					kind: row.kind,
+					summary: row.summary,
+					scope: row.scope,
+					session: row.session,
+					place: row.place,
+					createdAt: row.createdAt,
+					expiresAt: row.expiresAt,
+				}));
+			},
+			revoke: async ({ id }, ctx) => {
+				const row = await getRow(id, ctx);
+				if (row === undefined) return false;
+				await self.tx(async (tx) => {
+					tx.delete(rows, { id });
+				}, ctx);
+				return true;
+			},
+		};
+	});
+	contribute(host, askNextPlugin.id("consent-decision"), (self) => {
+		self.contribute(Http, {
+			routes: {
+				[`POST ${CONSENT_STORE_PATH}`]: {
+					handler: async (request, ctx): Promise<HttpResponse> => {
+						const principal = ctx.principal as PiRoamPrincipal | undefined;
+						if (principal?.kind !== "person") {
+							return { kind: "error", status: 403, message: "ask-next: only a person can decide consent" };
+						}
+						let body: unknown;
+						try {
+							body = await request.json(16 * 1024);
+						} catch {
+							return { kind: "error", status: 400, message: "ask-next: malformed consent decision" };
+						}
+						const raw =
+							typeof body === "object" && body !== null && !Array.isArray(body)
+								? (body as Record<string, unknown>)
+								: {};
+						const requestId = typeof raw.request === "string" ? raw.request : "";
+						const decision = raw.decision === "allow" ? "allow" : raw.decision === "deny" ? "deny" : "";
+						const scope =
+							raw.scope === "once" || raw.scope === "session" || raw.scope === "place" ? raw.scope : "";
+						const typed = typeof raw.typed === "string" ? raw.typed : "";
+						const reason = typeof raw.reason === "string" ? raw.reason : "";
+						if (
+							requestId === "" ||
+							requestId.length > 200 ||
+							decision === "" ||
+							scope === "" ||
+							reason.length > 1000
+						) {
+							return { kind: "error", status: 400, message: "ask-next: invalid consent decision fields" };
+						}
+						try {
+							const handle = await ctx.get(RequestContract, { request: requestId as RequestId });
+							if (handle.read === undefined || handle.answer === undefined) {
+								return { kind: "error", status: 404, message: "ask-next: no such consent request" };
+							}
+							const view = await handle.read({}, ctx);
+							if (view.type !== "apo.ask-next.consent") {
+								return { kind: "error", status: 400, message: "ask-next: not a consent request" };
+							}
+							if (view.outcome !== null) {
+								return { kind: "error", status: 409, message: "ask-next: the request has ended" };
+							}
+							if (!view.canAnswer) {
+								return {
+									kind: "error",
+									status: 403,
+									message: "ask-next: this person cannot answer the request",
+								};
+							}
+							const input = view.input as ConsentInput;
+							const answer: ConsentAnswer = { decision, scope, typed, reason };
+							try {
+								validateConsentAnswer(input, answer);
+							} catch (error) {
+								const message = error instanceof Error ? error.message : "invalid consent answer";
+								return { kind: "error", status: 400, message: `ask-next: ${message}` };
+							}
+							if (decision === "allow" && (scope === "session" || scope === "place")) {
+								const actionKey = consentActionKey(input.action);
+								const grants = await ctx.get(AskNextConsent, {});
+								await grants.grant(
+									{
+										actionKey,
+										kind: input.action.kind,
+										summary: input.action.summary,
+										scope,
+										session: view.workspace,
+										place: view.place,
+										expiresAt: scope === "place" ? Date.now() + PLACE_GRANT_MS : 0,
+									},
+									ctx,
+								);
+							}
+							await handle.answer({ answer }, ctx);
+							return { kind: "json", value: { ok: true } };
+						} catch {
+							return { kind: "error", status: 404, message: "ask-next: no such consent request" };
+						}
+					},
+				},
+			},
+		});
+	});
+}
+
 export default defineFacet((host, self) => {
-	serveRequestTypes(self, [AskRequest, NextStepsRequest, ArtifactsRequest, VoteRequest, SecretRequest]);
+	serveRequestTypes(self, [
+		AskRequest,
+		NextStepsRequest,
+		ArtifactsRequest,
+		VoteRequest,
+		SecretRequest,
+		ConsentRequest,
+	]);
 	serveTools(host);
 	serveSecrets(host);
+	serveConsent(host);
 });

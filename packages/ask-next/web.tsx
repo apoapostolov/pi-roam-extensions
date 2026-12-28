@@ -9,6 +9,7 @@ import { AnswerFoot, type CardCall, type Label, toolCard } from "@earendil-works
 import { AnswerFootWithProceed } from "./answer-foot.tsx";
 import { ArtifactsForm } from "./artifacts-form.tsx";
 import { AskForm } from "./ask-form.tsx";
+import { ConsentForm } from "./consent-form.tsx";
 import {
 	ArtifactsRequest,
 	ASK_NEXT_SWITCHES,
@@ -16,6 +17,7 @@ import {
 	type AskInput,
 	AskNextToolsKind,
 	AskRequest,
+	ConsentRequest,
 	type NextStepsAnswer,
 	type NextStepsInput,
 	NextStepsRequest,
@@ -23,7 +25,7 @@ import {
 	VoteRequest,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, CONSENT_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
@@ -111,6 +113,11 @@ export default defineFacet((_host, self) => {
 		title: messages.message("secretLabel"),
 		icon: ForumIcon,
 	});
+	// The agents' consent: allow or deny one exact consequential action.
+	requestForm(self, ConsentRequest, ConsentForm, {
+		title: messages.message("consentLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -142,6 +149,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, SECRET_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("secretOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("secretOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, CONSENT_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("consentOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("consentOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

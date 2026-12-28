@@ -26,6 +26,7 @@ import {
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ARTIFACTS_USAGE, toArtifactsInput } from "./artifacts.ts";
 import { ASK_USAGE, toAskInput } from "./ask-input.ts";
+import { CONSENT_USAGE, toConsentInput } from "./consent.ts";
 import {
 	ARTIFACTS_MAX,
 	ARTIFACTS_MIN,
@@ -33,12 +34,14 @@ import {
 	type AskNextOutcome,
 	AskRequest,
 	CHOICES_MAX,
+	type ConsentInput,
+	ConsentRequest,
 	NextStepsRequest,
 	PROMPTS_MAX,
 	SecretRequest,
 	VoteRequest,
 } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, CONSENT_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
@@ -73,6 +76,7 @@ const STEPS_ASKED = askNextPlugin.id("steps-asked");
 const ARTIFACTS_ASKED = askNextPlugin.id("artifacts-asked");
 const VOTE_ASKED = askNextPlugin.id("vote-asked");
 const SECRET_ASKED = askNextPlugin.id("secret-asked");
+const CONSENT_ASKED = askNextPlugin.id("consent-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -88,7 +92,7 @@ const ToolPrompt = obj({
 
 /** The plugin's tools, offered through its tools kind. */
 export function askNextTools() {
-	return [askTool(), nextStepsTool(), artifactsTool(), voteTool(), secretTool()];
+	return [askTool(), nextStepsTool(), artifactsTool(), voteTool(), secretTool(), consentTool()];
 }
 
 /** The outcome of a settled request as the tools answer it: the answer's text, or the status it ended with. */
@@ -334,6 +338,54 @@ function secretTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(SECRET_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function consentTool() {
+	return defineTool({
+		name: CONSENT_TOOL,
+		description:
+			"Asks a person to allow or deny one exact consequential action in a card under the reply. Provide " +
+			"`action` ({ kind: command|edit|http|other, summary, details } with the exact command, diff or request), " +
+			"1–8 consequence `impacts`, `risk` (low, medium or high) and optional `scopes` (once and session by " +
+			"default; include place only when explicitly needed, valid for 24 hours). High-risk actions require typing " +
+			"a confirmation `phrase` (default: the action summary). Call `consent({})` for usage. Waits for the " +
+			'person: returns `{ status: "resolved", text }` with the decision and scope, or the status it ended with.',
+		parameters: obj({
+			action: opt(
+				obj({
+					kind: oneOf("command", "edit", "http", "other"),
+					summary: str({ min: 1, max: 300 }),
+					details: opt(str({ max: 4000 })),
+				}),
+			),
+			impacts: opt(arr(str({ min: 1, max: 500 }), { max: 8 })),
+			risk: opt(oneOf("low", "medium", "high")),
+			scopes: opt(arr(oneOf("once", "session", "place"), { max: 3 })),
+			phrase: opt(str({ max: 120 })),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(CONSENT_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toConsentInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `consent: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: CONSENT_USAGE });
+			const receipt = await raiseAsAgents(
+				ConsentRequest,
+				{ input: parsed.input as ConsentInput, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(CONSENT_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});
