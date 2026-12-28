@@ -4,7 +4,10 @@
 
 import {
 	arr,
+	bool,
 	type Ctx,
+	type EpochMs,
+	epochNow,
 	eq,
 	evolveTable,
 	type FacetHost,
@@ -24,10 +27,16 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
 	BATCH_MAX,
+	type BulkArgs,
+	BulkFields,
+	type CleanupArgs,
+	CleanupFields,
 	type CreateArgs,
 	CreateFields,
 	type ListArgs,
 	ListFields,
+	ReorderFields,
+	TodoBulkEdited,
 	TodoCleared,
 	TodoCreated,
 	TodoGot,
@@ -35,14 +44,28 @@ import {
 	TodoItem,
 	TodoListData,
 	TodoListed,
+	TodoNext,
 	TodoRemoved,
+	TodoReordered,
 	TodoStatus,
 	TodoUpdated,
 	type UpdateArgs,
 	UpdateFields,
 } from "./contract.ts";
 import { todoPlugin } from "./plugin.ts";
-import { clearTasks, createTasks, deleteTask, EMPTY_LIST, getTask, listTasks, updateTask } from "./todo.ts";
+import {
+	bulkTasks,
+	cleanupTasks,
+	clearTasks,
+	createTasks,
+	deleteTask,
+	EMPTY_LIST,
+	getTask,
+	listTasks,
+	nextTask,
+	reorderTasks,
+	updateTask,
+} from "./todo.ts";
 
 /** A task as version 1 of the lists table stored it: without the important mark. */
 export const TodoItemV1 = obj({
@@ -56,7 +79,20 @@ export const TodoItemV1 = obj({
 });
 export type TodoItemV1 = Static<typeof TodoItemV1>;
 
-/** The lists table at version 1, kept for the version 2 migration and its test. */
+/** A task as version 2 of the lists table stored it: with the important mark, before ordering, cancellation and times. */
+export const TodoItemV2 = obj({
+	id: TodoId,
+	subject: str({ min: 1, max: 400 }),
+	description: str({ max: 4000 }),
+	activeForm: str({ max: 400 }),
+	status: TodoStatus,
+	blockedBy: arr(TodoId, { max: BATCH_MAX }),
+	owner: str({ max: 120 }),
+	important: bool(),
+});
+export type TodoItemV2 = Static<typeof TodoItemV2>;
+
+/** The lists table at version 1, kept for the migrations and their tests. */
 export const ListsV1 = todoPlugin.table("lists", {
 	version: 1,
 	columns: { session: SessionId, items: json(arr(TodoItemV1), { version: 1 }), nextId: int() },
@@ -64,43 +100,82 @@ export const ListsV1 = todoPlugin.table("lists", {
 });
 
 /** Adds `important: false` to every task a version 1 cell stored; pure, as `migrate` is. */
-export function migrateTodoItems(old: readonly TodoItemV1[]): TodoItem[] {
+export function migrateTodoItems(old: readonly TodoItemV1[]): TodoItemV2[] {
 	return old.map((item) => ({ ...item, important: false }));
 }
 
-/**
- * One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session.
- * Version 2 adds each task's `important` mark; a cell stored at version 1 migrates when read.
- */
-export const Lists = evolveTable(ListsV1, (t) =>
+/** The lists table at version 2: a cell's tasks carry their important mark; version 1 cells migrate when read. */
+export const ListsV2 = evolveTable(ListsV1, (t) =>
 	t.json(
 		"items",
-		json(arr(TodoItem), {
+		json(arr(TodoItemV2), {
 			version: 2,
 			migrate: (old) => migrateTodoItems(old as unknown as readonly TodoItemV1[]),
 		}),
 	),
 );
 
+/**
+ * Adds the dense list order, empty cancellation reason, creation/update times and null completion/cancellation times
+ * to every task a version 2 cell stored. Existing tasks keep their stored order (array index 0, 1, ...).
+ */
+export function migrateTodoItemsV3(old: readonly TodoItemV2[]): TodoItem[] {
+	return old.map((item, order) => ({
+		...item,
+		order,
+		cancelReason: "",
+		createdAt: 0 as EpochMs,
+		updatedAt: 0 as EpochMs,
+		completedAt: null,
+		cancelledAt: null,
+	}));
+}
+
+/**
+ * One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session.
+ * Version 3 adds order, cancellation and timestamps; older cells migrate when read.
+ */
+export const Lists = evolveTable(ListsV2, (t) =>
+	t.json(
+		"items",
+		json(arr(TodoItem), {
+			version: 3,
+			migrate: (old, from) => {
+				let items = old as unknown as readonly TodoItemV2[];
+				if (from < 2) items = migrateTodoItems(old as unknown as readonly TodoItemV1[]);
+				return migrateTodoItemsV3(items);
+			},
+		}),
+	),
+);
+
 /** The store's local contract: the live query a session's list is read through, and every write by the session id. */
 export const TodoStore = todoPlugin.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		/** The list rows by session (`ofSession`: the key, one row or none). */
 		lists: queries(TodoListData, { ofSession: obj({ session: SessionId }) }),
-		/** Creates one task or a batch (`createTasks`); answers the tasks made. */
+		/** Creates one task or a batch, optionally inserted after/before another (`createTasks`). */
 		create: method(obj({ session: SessionId, ...CreateFields }), TodoCreated),
-		/** Updates a task's fields, status or dependencies (`updateTask`); answers it and whether it changed. */
+		/** Updates a task's fields, status, cancellation reason or dependencies (`updateTask`). */
 		update: method(obj({ session: SessionId, ...UpdateFields }), TodoUpdated),
 		/** Tombstones a task (`deleteTask`); answers it. */
 		remove: method(obj({ session: SessionId, id: TodoId }), TodoRemoved),
 		/** Empties the list and answers how many tasks it held (tombstones left out). */
 		clear: method(obj({ session: SessionId }), TodoCleared),
-		/** The tasks the filter asks for (`listTasks`), in id order. */
+		/** The tasks the filter asks for (`listTasks`), in list order. */
 		list: method(obj({ session: SessionId, ...ListFields }), TodoListed),
 		/** One task and the ids of the tasks it blocks (`getTask`). */
 		get: method(obj({ session: SessionId, id: TodoId }), TodoGot),
+		/** Reorders every non-deleted task (`reorderTasks`); answers them and whether anything changed. */
+		reorder: method(obj({ session: SessionId, ...ReorderFields }), TodoReordered),
+		/** Applies status, reason, importance, delete or move to a batch (`bulkTasks`). */
+		bulk: method(obj({ session: SessionId, ...BulkFields }), TodoBulkEdited),
+		/** Removes completed (or named closed) tasks (`cleanupTasks`). */
+		cleanup: method(obj({ session: SessionId, ...CleanupFields }), TodoCleared),
+		/** The first ready task, important first then list order (`nextTask`). */
+		next: method(obj({ session: SessionId }), TodoNext),
 		/** Removes the session's row; safe to repeat. */
 		forget: method(obj({ session: SessionId }), nul()),
 	},
@@ -130,21 +205,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			create: ({ session, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const result = createTasks(dataOf(await read(tx, session)), args as CreateArgs);
+					const result = createTasks(dataOf(await read(tx, session)), args as CreateArgs, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
 					tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
 					return { tasks: result.created };
 				}, ctx),
 			update: ({ session, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const result = updateTask(dataOf(await read(tx, session)), args as UpdateArgs);
+					const result = updateTask(dataOf(await read(tx, session)), args as UpdateArgs, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
 					if (result.changed) tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
 					return { task: result.task, changed: result.changed };
 				}, ctx),
 			remove: ({ session, id }, ctx) =>
 				self.tx(async (tx) => {
-					const result = deleteTask(dataOf(await read(tx, session)), id);
+					const result = deleteTask(dataOf(await read(tx, session)), id, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
 					tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
 					return { task: result.task };
@@ -165,6 +240,31 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
 					return { task: result.task, blocks: result.blocks };
 				}, ctx),
+			reorder: ({ session, ...args }, ctx) =>
+				self.tx(async (tx) => {
+					const result = reorderTasks(dataOf(await read(tx, session)), args.ids, epochNow());
+					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
+					if (result.changed) tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					return { tasks: result.tasks, changed: result.changed };
+				}, ctx),
+			bulk: ({ session, ...args }, ctx) =>
+				self.tx(async (tx) => {
+					const result = bulkTasks(dataOf(await read(tx, session)), args as BulkArgs, epochNow());
+					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
+					if (result.changed) tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					return { tasks: result.tasks, changed: result.changed };
+				}, ctx),
+			cleanup: ({ session, ...args }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await read(tx, session);
+					const result = cleanupTasks(dataOf(row), args as CleanupArgs, epochNow());
+					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
+					if (row !== undefined && result.cleared > 0) {
+						tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					}
+					return { cleared: result.cleared };
+				}, ctx),
+			next: ({ session }, ctx) => self.tx(async (tx) => nextTask(dataOf(await read(tx, session))), ctx),
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					if ((await read(tx, session)) !== undefined) tx.delete(lists, { session });

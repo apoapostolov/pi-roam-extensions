@@ -13,10 +13,18 @@ export const TODO_TOOL_PREFIX = `${TODO_TOOLS}__`;
 export const TODO_CREATE = agentTool(TodoToolsKind.name, "create");
 /** `update`: changes a task's fields, status or dependencies. */
 export const TODO_UPDATE = agentTool(TodoToolsKind.name, "update");
+/** `reorder`: reorders every non-deleted task atomically. */
+export const TODO_REORDER = agentTool(TodoToolsKind.name, "reorder");
 /** `list`: lists the session's tasks, optionally filtered by status. */
 export const TODO_LIST = agentTool(TodoToolsKind.name, "list");
+/** `next`: reads the first ready task, important first then list order. */
+export const TODO_NEXT = agentTool(TodoToolsKind.name, "next");
 /** `get`: reads one task with its blockedBy and the ids it blocks. */
 export const TODO_GET = agentTool(TodoToolsKind.name, "get");
+/** `bulk`: changes status, reason, importance, delete or moves several tasks atomically. */
+export const TODO_BULK = agentTool(TodoToolsKind.name, "bulk");
+/** `cleanup`: removes completed tasks (or other closed statuses) from the list. */
+export const TODO_CLEANUP = agentTool(TodoToolsKind.name, "cleanup");
 /** `delete`: tombstones a task by id. */
 export const TODO_DELETE = agentTool(TodoToolsKind.name, "delete");
 /** `clear`: empties the session's list. */

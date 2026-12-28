@@ -1,8 +1,8 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.todo",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"title": "Todo",
-	"description": "The agent's todo list for a session: tasks with statuses, dependencies and an important mark, in a pill above the composer that expands into a panel on hover.",
+	"description": "The agent's ordered todo list for a session: tasks with statuses, cancellation, ordering, cleanup, dependencies and an important mark, in a pill above the composer that expands into a panel on hover with inline actions.",
 	"icon": "task_alt"
 }

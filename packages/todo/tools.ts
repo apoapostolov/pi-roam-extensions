@@ -5,19 +5,37 @@ import { forbidden, obj, type SessionId } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, type CodeModeTool, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+	BulkArgs,
+	CleanupArgs,
 	CreateArgs,
 	ListArgs,
+	NextArgs,
+	ReorderArgs,
 	TaskIdArgs,
 	TodoBoard,
+	TodoBulkEdited,
 	TodoCleared,
 	TodoCreated,
 	TodoGot,
 	TodoListed,
+	TodoNext,
 	TodoRemoved,
+	TodoReordered,
 	TodoUpdated,
 	UpdateArgs,
 } from "./contract.ts";
-import { TODO_CLEAR, TODO_CREATE, TODO_DELETE, TODO_GET, TODO_LIST, TODO_UPDATE } from "./names.ts";
+import {
+	TODO_BULK,
+	TODO_CLEANUP,
+	TODO_CLEAR,
+	TODO_CREATE,
+	TODO_DELETE,
+	TODO_GET,
+	TODO_LIST,
+	TODO_NEXT,
+	TODO_REORDER,
+	TODO_UPDATE,
+} from "./names.ts";
 
 /** The member of the board a tool calls, or a refusal when the grant gives none (a reader holds only the state). */
 function needs<T>(member: T | undefined, what: string): T {
@@ -30,8 +48,12 @@ export function todoTools(session: SessionId): CodeModeTool[] {
 	return [
 		createTool(session),
 		updateTool(session),
+		reorderTool(session),
 		listTool(session),
+		nextTool(session),
 		getTool(session),
+		bulkTool(session),
+		cleanupTool(session),
 		deleteTool(session),
 		clearTool(session),
 	];
@@ -42,9 +64,10 @@ function createTool(session: SessionId) {
 		name: TODO_CREATE,
 		description:
 			"Adds one task (`subject`, with optional `description`, `activeForm`, `owner` and `blockedBy`) or several " +
-			"independent tasks (`tasks[]`, each with those fields) to the session's todo list, all pending. " +
-			"`blockedBy` names existing task ids; batch items cannot name each other. Answers `{ tasks }` (the new " +
-			"tasks with their ids).",
+			"tasks (`tasks[]`, each with those fields) to the session's todo list, all pending. Tasks append at the end " +
+			"unless `insertAfterId` or `insertBeforeId` names an existing task: then the new task or batch is inserted " +
+			"right there, shifting the rest (use this when a plan gains a step between existing steps). `blockedBy` names " +
+			"existing task ids; batch items cannot name each other. Answers `{ tasks }` (the new tasks with their ids).",
 		parameters: CreateArgs,
 		structuredOutputSchema: TodoCreated,
 		execute: async (args, _api, context) =>
@@ -61,11 +84,12 @@ function updateTool(session: SessionId) {
 	return defineTool({
 		name: TODO_UPDATE,
 		description:
-			"Changes a task of the session's todo list by `id`: its `status` (pending, in_progress, completed, deleted; " +
-			"deleted is terminal and completed cannot go back to in_progress), `subject`, `description`, `activeForm`, " +
-			"`owner`, `important` (true marks it to be done before the rest of the list), or adds/removes " +
-			"`addBlockedBy`/`removeBlockedBy` ids (no self-block, no cycle). At least one field besides `id`. " +
-			"Answers `{ task, changed }`.",
+			"Changes a task of the session's todo list by `id`: its `status` (pending, in_progress, completed, cancelled, " +
+			"deleted; deleted is terminal, cancelled is skipped by next, and completed or cancelled can reopen to pending), " +
+			"`subject`, `description`, `activeForm`, `owner`, `important` (true marks it to be done before the rest " +
+			"of the list), `cancelReason` (only while cancelled), or adds/removes `addBlockedBy`/`removeBlockedBy` ids " +
+			"(no self-block, no cycle). At least one field besides `id`. Answers `{ task, changed }` with order, " +
+			"cancellation reason and created/updated/completed/cancelled timestamps.",
 		parameters: UpdateArgs,
 		structuredOutputSchema: TodoUpdated,
 		execute: async (args, _api, context) =>
@@ -78,12 +102,31 @@ function updateTool(session: SessionId) {
 	});
 }
 
+function reorderTool(session: SessionId) {
+	return defineTool({
+		name: TODO_REORDER,
+		description:
+			"Sets the order of every non-deleted task of the session's todo list atomically: `ids` must name each of " +
+			"them exactly once, in the desired order. Tombstones stay hidden. Answers `{ tasks, changed }` (the " +
+			"non-deleted tasks in their new order).",
+		parameters: ReorderArgs,
+		structuredOutputSchema: TodoReordered,
+		execute: async (args, _api, context) =>
+			answered(
+				await chord(async (ctx) => {
+					const board = await ctx.get(TodoBoard, { session });
+					return needs(board.reorder, "reorder")(args, ctx);
+				}, context),
+			),
+	});
+}
+
 function listTool(session: SessionId) {
 	return defineTool({
 		name: TODO_LIST,
 		description:
-			"Lists the session's todo tasks in id order, optionally only one `status`; deleted tasks (tombstones) are " +
-			"hidden unless `includeDeleted` is true. Answers `{ tasks }`.",
+			"Lists the session's todo tasks in list order (manual order), optionally only one `status`; deleted tasks " +
+			"(tombstones) are hidden unless `includeDeleted` is true. Answers `{ tasks }`.",
 		parameters: ListArgs,
 		structuredOutputSchema: TodoListed,
 		replay: "safe",
@@ -92,6 +135,26 @@ function listTool(session: SessionId) {
 				await chord(async (ctx) => {
 					const board = await ctx.get(TodoBoard, { session });
 					return needs(board.list, "list")(args, ctx);
+				}, context),
+			),
+	});
+}
+
+function nextTool(session: SessionId) {
+	return defineTool({
+		name: TODO_NEXT,
+		description:
+			"Answers the next task to do: among pending or in_progress tasks whose blockedBy prerequisites are all " +
+			"completed, cancelled or deleted, the important ones first, then list order. Cancelled and deleted tasks are " +
+			"never returned. Answers `{ task }` (null when nothing is ready).",
+		parameters: NextArgs,
+		structuredOutputSchema: TodoNext,
+		replay: "safe",
+		execute: async (_args, _api, context) =>
+			answered(
+				await chord(async (ctx) => {
+					const board = await ctx.get(TodoBoard, { session });
+					return needs(board.next, "next")({}, ctx);
 				}, context),
 			),
 	});
@@ -116,12 +179,54 @@ function getTool(session: SessionId) {
 	});
 }
 
+function bulkTool(session: SessionId) {
+	return defineTool({
+		name: TODO_BULK,
+		description:
+			"Changes several tasks of the session's todo list atomically by `ids` (unique, non-empty): `status`, " +
+			"`cancelReason`, `important`, `delete: true` (tombstones, cannot combine with other changes), or moves the " +
+			"whole block `insertAfterId`/`insertBeforeId` relative to an existing task. Use it when a person drops or " +
+			"changes several points at once (for example cancel or delete #21 and #22 so they are skipped). Answers " +
+			"`{ tasks, changed }`.",
+		parameters: BulkArgs,
+		structuredOutputSchema: TodoBulkEdited,
+		execute: async (args, _api, context) =>
+			answered(
+				await chord(async (ctx) => {
+					const board = await ctx.get(TodoBoard, { session });
+					return needs(board.bulk, "bulk")(args, ctx);
+				}, context),
+			),
+	});
+}
+
+function cleanupTool(session: SessionId) {
+	return defineTool({
+		name: TODO_CLEANUP,
+		description:
+			"Removes finished tasks from the session's todo list so long sessions stay small: `statuses` names closed " +
+			"statuses to remove (completed, cancelled, deleted), defaulting to completed. Their ids are stripped from the " +
+			"remaining tasks' blockedBy arrays; ids keep rising (never reused). Answers `{ cleared }` (how many tasks " +
+			"were removed).",
+		parameters: CleanupArgs,
+		structuredOutputSchema: TodoCleared,
+		execute: async (args, _api, context) =>
+			answered(
+				await chord(async (ctx) => {
+					const board = await ctx.get(TodoBoard, { session });
+					return needs(board.cleanup, "cleanup")(args, ctx);
+				}, context),
+			),
+	});
+}
+
 function deleteTool(session: SessionId) {
 	return defineTool({
 		name: TODO_DELETE,
 		description:
 			"Deletes a task of the session's todo list by `id`: it stays as a tombstone (status deleted) so historic " +
-			"blockedBy references resolve, and is hidden from `list` unless asked for. Answers `{ task }`.",
+			"blockedBy references resolve, and is hidden from `list` unless asked for. Deleted is terminal; use cancel " +
+			"when the task may be reopened, and cleanup to remove tombstones. Answers `{ task }`.",
 		parameters: TaskIdArgs,
 		structuredOutputSchema: TodoRemoved,
 		execute: async (args, _api, context) =>
@@ -138,7 +243,8 @@ function clearTool(session: SessionId) {
 	return defineTool({
 		name: TODO_CLEAR,
 		description:
-			"Empties the session's todo list and starts ids again at 1. Answers `{ cleared }` (the tasks it held).",
+			"Empties the session's todo list and starts ids again at 1. Answers `{ cleared }` (the tasks it held). For " +
+			"removing only finished tasks, use cleanup instead.",
 		parameters: obj({}),
 		structuredOutputSchema: TodoCleared,
 		execute: async (_args, _api, context) =>

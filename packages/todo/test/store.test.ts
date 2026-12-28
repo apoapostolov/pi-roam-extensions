@@ -1,5 +1,6 @@
-// The lists table's version 2: a cell stored before the important mark opens with `important: false` on each task, and
-// nothing else in the cell changes. The old table and the old store object write the store; the current store reads it.
+// The lists table's versions 2 and 3: a cell stored before the important mark opens with important: false; a cell
+// stored before order, cancellation and timestamps opens with dense order and empty/null new fields; nothing else
+// changes. The old tables and old store objects write the store; the current store reads it.
 
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
@@ -24,7 +25,16 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { todoPlugin } from "../plugin.ts";
-import { ListsV1, migrateTodoItems, serveStore, TodoItemV1, TodoStore } from "../store.ts";
+import {
+	ListsV1,
+	ListsV2,
+	migrateTodoItems,
+	migrateTodoItemsV3,
+	serveStore,
+	TodoItemV1,
+	TodoItemV2,
+	TodoStore,
+} from "../store.ts";
 
 /** The store object at version 1: it writes a row of the version 1 table and nothing else. */
 const OldStore = todoPlugin.local("store", {
@@ -38,6 +48,28 @@ const OldStore = todoPlugin.local("store", {
 const oldFacet = defineFacet((host) => {
 	host.serve(OldStore, (_params, self) => {
 		const rows = self.table(ListsV1);
+		return {
+			put: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(rows, row);
+					return null;
+				}, ctx),
+		};
+	});
+});
+
+/** The store object at version 2: it writes a row of the version 2 table and nothing else. */
+const OldStoreV2 = todoPlugin.local("store", {
+	version: 2,
+	params: {},
+	members: {
+		put: method(obj({ session: SessionId, items: arr(TodoItemV2), nextId: int() })),
+	},
+});
+
+const oldFacetV2 = defineFacet((host) => {
+	host.serve(OldStoreV2, (_params, self) => {
+		const rows = self.table(ListsV2);
 		return {
 			put: (row, ctx) =>
 				self.tx(async (tx) => {
@@ -81,6 +113,21 @@ const OLD_TASK: TodoItemV1 = {
 	owner: "ann",
 };
 
+const OLD_TASK_V2: TodoItemV2 = {
+	...OLD_TASK,
+	important: false,
+};
+
+const MIGRATED_TASK = {
+	...OLD_TASK_V2,
+	order: 0,
+	cancelReason: "",
+	createdAt: 0,
+	updatedAt: 0,
+	completedAt: null,
+	cancelledAt: null,
+};
+
 it("migrates a version 1 task list: every task gains important: false and nothing else changes", () => {
 	const old = [OLD_TASK];
 	const now = migrateTodoItems(old);
@@ -91,7 +138,28 @@ it("migrates a version 1 task list: every task gains important: false and nothin
 	assert.deepEqual(migrateTodoItems([]), []);
 });
 
-it("opens a version 1 store and reads its tasks with important: false", async () => {
+it("migrates a version 2 task list: dense order, empty cancellation and null timestamps, nothing else", () => {
+	const second: TodoItemV2 = { ...OLD_TASK_V2, id: 2, subject: "Second", important: true, status: "completed" };
+	const old = [OLD_TASK_V2, second];
+	const now = migrateTodoItemsV3(old);
+	assert.deepEqual(now, [
+		MIGRATED_TASK,
+		{
+			...second,
+			order: 1,
+			cancelReason: "",
+			createdAt: 0,
+			updatedAt: 0,
+			completedAt: null,
+			cancelledAt: null,
+		},
+	]);
+	assert.equal("order" in old[0]!, false);
+	assert.deepEqual(migrateTodoItemsV3(old), now);
+	assert.deepEqual(migrateTodoItemsV3([]), []);
+});
+
+it("opens a version 1 store and reads its tasks migrated through versions 2 and 3", async () => {
 	const path = join(await mkdtemp(join(tmpdir(), "todo-")), "store.db");
 	const session = "01a2b90e-d3d6-72a0-88e0-f8f04b3221dc" as SessionId;
 	await on(path, oldFacet, async (host) => {
@@ -101,6 +169,47 @@ it("opens a version 1 store and reads its tasks with important: false", async ()
 	await on(path, newFacet, async (host) => {
 		const store = await host.get(TodoStore, {}, context);
 		const listed = await store.list({ session }, context);
-		assert.deepEqual(listed, { tasks: [{ ...OLD_TASK, important: false }] });
+		assert.deepEqual(listed, { tasks: [MIGRATED_TASK] });
+	});
+});
+
+it("opens a version 2 store and reads its tasks with v3 fields, then keeps ids and cleanup working", async () => {
+	const path = join(await mkdtemp(join(tmpdir(), "todo-")), "store.db");
+	const session = "01a2b90e-d3d6-72a0-88e0-f8f04b3221dc" as SessionId;
+	const second: TodoItemV2 = { ...OLD_TASK_V2, id: 2, subject: "Done already", important: true, status: "completed" };
+	await on(path, oldFacetV2, async (host) => {
+		const old = await host.get(OldStoreV2, {}, context);
+		await old.put({ session, items: [OLD_TASK_V2, second], nextId: 3 }, context);
+	});
+	await on(path, newFacet, async (host) => {
+		const store = await host.get(TodoStore, {}, context);
+		const listed = await store.list({ session }, context);
+		assert.deepEqual(
+			listed.tasks.map((task) => [task.id, task.order, task.important]),
+			[
+				[1, 0, false],
+				[2, 1, true],
+			],
+		);
+		const cleaned = await store.cleanup({ session, statuses: ["completed"] }, context);
+		assert.deepEqual(cleaned, { cleared: 1 });
+		const empty = await store.list({ session }, context);
+		assert.deepEqual(
+			empty.tasks.map((task) => task.id),
+			[1],
+		);
+		const made = await store.create({ session, subject: "After cleanup" }, context);
+		assert.equal(made.tasks[0]?.id, 3, "cleanup keeps nextId rising");
+	});
+	await on(path, newFacet, async (host) => {
+		const store = await host.get(TodoStore, {}, context);
+		const listed = await store.list({ session }, context);
+		assert.deepEqual(
+			listed.tasks.map((task) => [task.id, task.order]),
+			[
+				[1, 0],
+				[3, 1],
+			],
+		);
 	});
 });

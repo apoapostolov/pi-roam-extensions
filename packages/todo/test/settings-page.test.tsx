@@ -1,4 +1,4 @@
-// The Todo tools kind's Settings page in a page of a real browser on a real Pi: the six tool switches, the manage row
+// The Todo tools kind's Settings page in a page of a real browser on a real Pi: the ten tool switches, the manage row
 // and the note above them; switching one off saves it, and it stays off after the page draws again.
 
 import assert from "node:assert/strict";

@@ -1,3 +1,22 @@
+## [1.0.2]
+
+### Added
+
+- **Ordering**: every task carries a dense \`order\`; \`create\` accepts \`insertAfterId\` / \`insertBeforeId\` (single or batch) to place new steps between existing ones, and the new \`reorder({ ids })\` tool sets every non-deleted task's order atomically.
+- **Cancellation and reopen**: a \`cancelled\` status with an optional \`cancelReason\`; completed and cancelled tasks can reopen to pending; cancelled and deleted tasks are skipped by the new \`next()\` query and by the prompt guidance. The \`deleted\` tombstone remains terminal.
+- **Timestamps**: each task records \`createdAt\`, \`updatedAt\`, \`completedAt\` and \`cancelledAt\`.
+- **\`next()\`**: returns the first ready task (pending or in_progress, blockers completed/cancelled/deleted), important first then list order.
+- **\`bulk({ ids, ... })\`**: changes status, cancellation reason or importance, tombstones, or moves a block of tasks atomically. \`create\` and \`bulk\` also accept \`insertAfterId\` / \`insertBeforeId\` for moves.
+- **\`cleanup({ statuses? })\`**: removes completed tasks by default (or cancelled/deleted when named), strips their ids from remaining \`blockedBy\` arrays and keeps ids rising; a **Clear completed** action in the panel heading does the same for completed tasks.
+- **Inline panel actions**: start, complete, cancel and reopen buttons on each row, a **Clear completed** heading action, and drag-handle or ArrowUp/ArrowDown reordering saved through the board. Cancelled rows show their reason and stay dim, not struck through.
+- **Migration**: the \`lists\` table is version 3 (dense order, cancellation and timestamps; version 1 and 2 cells migrate when read), the tools kind and its switches value are version 2 so stored switches carry over while the four new switches start on.
+
+### Tests
+
+- Pure rules for insertion, reorder, cancellation/reopen, timestamps, next, bulk changes, cleanup and cleanup's blockedBy stripping.
+- Version 2 and 3 list migrations and the switches migration; the tools end to end through the new tools.
+- Full-page inline status, cancel/reopen, cleanup and reorder actions, plus component tests for cancelled rows, actions and drag/keyboard reorder.
+
 ## [1.0.1]
 
 ### Fixed

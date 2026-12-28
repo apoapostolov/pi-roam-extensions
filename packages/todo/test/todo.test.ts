@@ -1,13 +1,31 @@
-// The todo list's pure rules: creating one task or a batch, the status machine, blockedBy validation and cycles,
-// deleting as a tombstone, listing with filters, reading one task with what it blocks, and clearing.
+// The todo list's pure rules: creating one task or a batch (appended or inserted between tasks), the status machine
+// with cancellation and reopen, blockedBy validation and cycles, deleting as a tombstone, ordering, bulk changes,
+// cleanup of closed tasks, listing with filters, reading one task and the next ready task, and clearing.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { TodoListData } from "../contract.ts";
-import { clearTasks, createTasks, deleteTask, EMPTY_LIST, getTask, listTasks, updateTask } from "../todo.ts";
+import type { EpochMs } from "@earendil-works/pi-roam/v1";
+import type { TodoItem, TodoListData } from "../contract.ts";
+import {
+	bulkTasks,
+	cleanupTasks,
+	clearTasks,
+	createTasks,
+	deleteTask,
+	EMPTY_LIST,
+	getTask,
+	listTasks,
+	nextTask,
+	reorderTasks,
+	updateTask,
+} from "../todo.ts";
 
-function made(list: TodoListData, args: Parameters<typeof createTasks>[1]): TodoListData {
-	const result = createTasks(list, args);
+const T0 = 1_000 as EpochMs;
+const T1 = 2_000 as EpochMs;
+const T2 = 3_000 as EpochMs;
+
+function made(list: TodoListData, args: Parameters<typeof createTasks>[1], now = T0): TodoListData {
+	const result = createTasks(list, args, now);
 	if (!result.ok) throw new Error(result.message);
 	return result.data;
 }
@@ -17,26 +35,43 @@ function refusal(result: { readonly ok: true } | { readonly ok: false; readonly 
 	return result.message;
 }
 
+function item(id: number, subject: string, extra: Partial<TodoItem> = {}): TodoItem {
+	return {
+		id,
+		subject,
+		description: "",
+		activeForm: "",
+		status: "pending",
+		blockedBy: [],
+		owner: "",
+		important: false,
+		order: id - 1,
+		cancelReason: "",
+		createdAt: T0,
+		updatedAt: T0,
+		completedAt: null,
+		cancelledAt: null,
+		...extra,
+	};
+}
+
 it("creates one task as pending with the next id, and a batch of independent tasks together", () => {
-	const one = createTasks(EMPTY_LIST, { subject: "  Write the parser  ", owner: "ann", activeForm: "writing" });
+	const one = createTasks(EMPTY_LIST, { subject: "  Write the parser  ", owner: "ann", activeForm: "writing" }, T0);
 	assert.equal(one.ok, true);
 	if (!one.ok) return;
-	assert.deepEqual(one.created, [
-		{
-			id: 1,
-			subject: "Write the parser",
-			description: "",
-			activeForm: "writing",
-			status: "pending",
-			blockedBy: [],
-			owner: "ann",
-			important: false,
-		},
-	]);
+	assert.deepEqual(one.created, [item(1, "Write the parser", { owner: "ann", activeForm: "writing" })]);
 	assert.equal(one.data.nextId, 2);
-	const batch = createTasks(one.data, {
-		tasks: [{ subject: "Design" }, { subject: "Implement", blockedBy: [1] }, { subject: "Release", blockedBy: [1] }],
-	});
+	const batch = createTasks(
+		one.data,
+		{
+			tasks: [
+				{ subject: "Design" },
+				{ subject: "Implement", blockedBy: [1] },
+				{ subject: "Release", blockedBy: [1] },
+			],
+		},
+		T0,
+	);
 	assert.equal(batch.ok, true);
 	if (!batch.ok) return;
 	assert.deepEqual(
@@ -50,7 +85,50 @@ it("creates one task as pending with the next id, and a batch of independent tas
 	assert.equal(batch.data.nextId, 5);
 });
 
-it("refuses a create with neither or both shapes, a blank subject, an unknown dependency or a sibling", () => {
+it("inserts a batch between existing tasks, shifts the rest and keeps ids rising", () => {
+	const list = made(EMPTY_LIST, {
+		tasks: [1, 2, 3, 4, 5, 6].map((n) => ({ subject: `Step ${n}` })),
+	});
+	const after = createTasks(
+		list,
+		{
+			tasks: [{ subject: "Step 16" }, { subject: "Step 17" }, { subject: "Step 18" }],
+			insertAfterId: 3,
+		},
+		T1,
+	);
+	assert.equal(after.ok, true);
+	if (!after.ok) return;
+	assert.deepEqual(
+		after.created.map((task) => [task.id, task.order]),
+		[
+			[7, 3],
+			[8, 4],
+			[9, 5],
+		],
+	);
+	assert.deepEqual(
+		listTasks(after.data, {}).map((task) => task.id),
+		[1, 2, 3, 7, 8, 9, 4, 5, 6],
+	);
+	assert.deepEqual(
+		after.data.items.map((task) => task.order),
+		[0, 1, 2, 3, 4, 5, 6, 7, 8],
+	);
+	assert.equal(after.data.items.find((task) => task.id === 4)?.updatedAt, T0, "existing rows keep their edit time");
+	const before = createTasks(after.data, { subject: "Before one", insertBeforeId: 1 }, T1);
+	assert.equal(before.ok, true);
+	if (!before.ok) return;
+	assert.deepEqual(
+		listTasks(before.data, {})
+			.slice(0, 2)
+			.map((task) => task.subject),
+		["Before one", "Step 1"],
+	);
+	assert.equal(before.created[0]?.id, 10);
+});
+
+it("refuses a create with neither or both shapes, bad positions, a blank subject, an unknown dependency or a sibling", () => {
 	assert.equal(refusal(createTasks(EMPTY_LIST, {})), "subject required for create");
 	assert.match(refusal(createTasks(EMPTY_LIST, { subject: "A", tasks: [{ subject: "B" }] })), /not both/);
 	assert.equal(refusal(createTasks(EMPTY_LIST, { tasks: [] })), "tasks[] must be non-empty");
@@ -65,57 +143,97 @@ it("refuses a create with neither or both shapes, a blank subject, an unknown de
 		refusal(createTasks(EMPTY_LIST, { tasks: [{ subject: "A" }, { subject: "B", blockedBy: [2] }] })),
 		"blockedBy: #2 is another item in this batch; create the prerequisite first, then the dependent with blockedBy",
 	);
+	const list = made(EMPTY_LIST, { subject: "A" });
+	assert.equal(
+		refusal(createTasks(list, { subject: "B", insertAfterId: 1, insertBeforeId: 1 })),
+		"create takes insertAfterId or insertBeforeId, not both",
+	);
+	assert.equal(refusal(createTasks(list, { subject: "B", insertAfterId: 9 })), "insertAfterId: #9 not found");
+	const gone = deleteTask(list, 1, T1);
+	if (!gone.ok) throw new Error(gone.message);
+	assert.equal(refusal(createTasks(gone.data, { subject: "B", insertBeforeId: 1 })), "insertBeforeId: #1 is deleted");
 });
 
 it("refuses a dependency on a tombstone", () => {
 	const list = made(EMPTY_LIST, { subject: "A" });
-	const gone = deleteTask(list, 1);
+	const gone = deleteTask(list, 1, T1);
 	if (!gone.ok) throw new Error(gone.message);
 	assert.equal(refusal(createTasks(gone.data, { subject: "B", blockedBy: [1] })), "blockedBy: #1 is deleted");
 });
 
-it("moves along the status machine and refuses completed back to in_progress", () => {
+it("moves along the status machine, timestamps completion and cancellation, and reopens to pending", () => {
 	let list = made(EMPTY_LIST, { subject: "A" });
-	const toProgress = updateTask(list, { id: 1, status: "in_progress" });
-	assert.equal(toProgress.ok, true);
-	if (!toProgress.ok) return;
-	assert.equal(toProgress.changed, true);
-	assert.equal(toProgress.task.status, "in_progress");
-	list = toProgress.data;
-	const done = updateTask(list, { id: 1, status: "completed", description: "Done" });
-	assert.equal(done.ok, true);
-	if (!done.ok) return;
-	assert.equal(done.task.status, "completed");
-	assert.equal(done.task.description, "Done");
-	list = done.data;
+	let result = updateTask(list, { id: 1, status: "in_progress" }, T1);
+	assert.equal(result.ok, true);
+	if (!result.ok) return;
+	assert.equal(result.changed, true);
+	assert.equal(result.task.status, "in_progress");
+	assert.equal(result.task.updatedAt, T1);
+	assert.equal(result.task.completedAt, null);
+	list = result.data;
+	result = updateTask(list, { id: 1, status: "completed" }, T2);
+	if (!result.ok) throw new Error(result.message);
+	assert.equal(result.task.status, "completed");
+	assert.equal(result.task.completedAt, T2);
+	assert.equal(result.task.cancelledAt, null);
+	assert.equal(result.task.updatedAt, T2);
+	list = result.data;
 	assert.equal(
-		refusal(updateTask(list, { id: 1, status: "in_progress" })),
+		refusal(updateTask(list, { id: 1, status: "in_progress" }, T2)),
 		"illegal transition completed → in_progress",
 	);
-	const same = updateTask(list, { id: 1, status: "completed" });
+	result = updateTask(list, { id: 1, status: "pending" }, T2);
+	if (!result.ok) throw new Error(result.message);
+	assert.equal(result.task.status, "pending");
+	assert.equal(result.task.completedAt, null, "reopening clears the completion time");
+	assert.equal(result.task.updatedAt, T2);
+	list = result.data;
+	result = updateTask(list, { id: 1, status: "cancelled", cancelReason: " dropped by the person " }, T2);
+	if (!result.ok) throw new Error(result.message);
+	assert.equal(result.task.status, "cancelled");
+	assert.equal(result.task.cancelReason, "dropped by the person");
+	assert.equal(result.task.cancelledAt, T2);
+	assert.equal(result.task.completedAt, null);
+	list = result.data;
+	const same = updateTask(list, { id: 1, status: "cancelled" }, T2);
 	assert.equal(same.ok, true);
 	if (same.ok) assert.equal(same.changed, false);
-	const deleted = updateTask(list, { id: 1, status: "deleted" });
-	assert.equal(deleted.ok, true);
-	if (!deleted.ok) return;
+	result = updateTask(list, { id: 1, cancelReason: "changed again" }, T2);
+	if (!result.ok) throw new Error(result.message);
+	assert.equal(result.task.cancelReason, "changed again");
+	result = updateTask(result.data, { id: 1, status: "pending" }, T2);
+	if (!result.ok) throw new Error(result.message);
+	assert.equal(result.task.cancelledAt, null);
+	assert.equal(result.task.cancelReason, "");
+	result = updateTask(result.data, { id: 1, status: "deleted" }, T2);
+	if (!result.ok) throw new Error(result.message);
+	assert.equal(result.task.status, "deleted");
 	assert.equal(
-		refusal(updateTask(deleted.data, { id: 1, status: "pending" })),
+		refusal(updateTask(result.data, { id: 1, status: "pending" }, T2)),
 		"illegal transition deleted → pending",
+	);
+	const pending = made(EMPTY_LIST, { subject: "B" });
+	assert.equal(
+		refusal(updateTask(pending, { id: 1, cancelReason: "not cancelled" }, T2)),
+		"cancelReason requires status cancelled",
 	);
 });
 
 it("marks a task important and clears the mark", () => {
 	const list = made(EMPTY_LIST, { subject: "A" });
-	const marked = updateTask(list, { id: 1, important: true });
+	const marked = updateTask(list, { id: 1, important: true }, T1);
 	assert.equal(marked.ok, true);
 	if (!marked.ok) return;
 	assert.equal(marked.changed, true);
 	assert.equal(marked.task.important, true);
 	assert.equal(marked.task.subject, "A");
-	const same = updateTask(marked.data, { id: 1, important: true });
+	const same = updateTask(marked.data, { id: 1, important: true }, T2);
 	assert.equal(same.ok, true);
-	if (same.ok) assert.equal(same.changed, false);
-	const cleared = updateTask(marked.data, { id: 1, important: false });
+	if (same.ok) {
+		assert.equal(same.changed, false);
+		assert.equal(same.task.updatedAt, T1, "an unchanged update keeps updatedAt");
+	}
+	const cleared = updateTask(marked.data, { id: 1, important: false }, T2);
 	assert.equal(cleared.ok, true);
 	if (!cleared.ok) return;
 	assert.equal(cleared.task.important, false);
@@ -125,42 +243,205 @@ it("marks a task important and clears the mark", () => {
 
 it("refuses an update with no field, an unknown id and a blank subject", () => {
 	const list = made(EMPTY_LIST, { subject: "A" });
-	assert.match(refusal(updateTask(list, { id: 1 })), /at least one mutable field/);
-	assert.equal(refusal(updateTask(list, { id: 9, status: "completed" })), "#9 not found");
-	assert.equal(refusal(updateTask(list, { id: 1, subject: "  " })), "subject can't be empty");
+	assert.match(refusal(updateTask(list, { id: 1 }, T1)), /at least one mutable field/);
+	assert.equal(refusal(updateTask(list, { id: 9, status: "completed" }, T1)), "#9 not found");
+	assert.equal(refusal(updateTask(list, { id: 1, subject: "  " }, T1)), "subject can't be empty");
 });
 
 it("validates addBlockedBy and removeBlockedBy: unknown, tombstone, self and cycles", () => {
 	let list = made(made(EMPTY_LIST, { subject: "A" }), { tasks: [{ subject: "B", blockedBy: [1] }] });
-	assert.equal(refusal(updateTask(list, { id: 1, addBlockedBy: [9] })), "addBlockedBy: #9 not found");
-	assert.equal(refusal(updateTask(list, { id: 1, addBlockedBy: [1] })), "cannot block #1 on itself");
+	assert.equal(refusal(updateTask(list, { id: 1, addBlockedBy: [9] }, T1)), "addBlockedBy: #9 not found");
+	assert.equal(refusal(updateTask(list, { id: 1, addBlockedBy: [1] }, T1)), "cannot block #1 on itself");
 	assert.equal(
-		refusal(updateTask(list, { id: 1, addBlockedBy: [2] })),
+		refusal(updateTask(list, { id: 1, addBlockedBy: [2] }, T1)),
 		"addBlockedBy would create a cycle in the blockedBy graph",
 	);
-	const removed = updateTask(list, { id: 2, removeBlockedBy: [1] });
+	const removed = updateTask(list, { id: 2, removeBlockedBy: [1] }, T1);
 	assert.equal(removed.ok, true);
 	if (!removed.ok) return;
 	assert.deepEqual(removed.task.blockedBy, []);
 	list = removed.data;
-	const added = updateTask(list, { id: 1, addBlockedBy: [2] });
+	const added = updateTask(list, { id: 1, addBlockedBy: [2] }, T1);
 	assert.equal(added.ok, true);
 	if (!added.ok) return;
 	assert.deepEqual(added.task.blockedBy, [2]);
-	const gone = deleteTask(added.data, 2);
+	const gone = deleteTask(added.data, 2, T1);
 	if (!gone.ok) throw new Error(gone.message);
-	assert.equal(refusal(updateTask(gone.data, { id: 1, addBlockedBy: [2] })), "addBlockedBy: #2 is deleted");
+	assert.equal(refusal(updateTask(gone.data, { id: 1, addBlockedBy: [2] }, T1)), "addBlockedBy: #2 is deleted");
+});
+
+it("reorders every non-deleted task atomically and keeps tombstones hidden", () => {
+	const list = made(made(EMPTY_LIST, { subject: "A" }), {
+		tasks: [{ subject: "B" }, { subject: "C" }, { subject: "D" }],
+	});
+	const gone = deleteTask(list, 2, T0);
+	if (!gone.ok) throw new Error(gone.message);
+	const reordered = reorderTasks(gone.data, [4, 1, 3], T1);
+	assert.equal(reordered.ok, true);
+	if (!reordered.ok) return;
+	assert.equal(reordered.changed, true);
+	assert.deepEqual(
+		reordered.tasks.map((task) => [task.id, task.order, task.updatedAt]),
+		[
+			[4, 0, T1],
+			[1, 1, T1],
+			[3, 2, T1],
+		],
+	);
+	assert.deepEqual(
+		listTasks(reordered.data, {}).map((task) => task.id),
+		[4, 1, 3],
+	);
+	assert.deepEqual(
+		listTasks(reordered.data, { includeDeleted: true }).map((task) => task.id),
+		[4, 1, 3, 2],
+	);
+	const same = reorderTasks(reordered.data, [4, 1, 3], T2);
+	assert.equal(same.ok, true);
+	if (same.ok) assert.equal(same.changed, false);
+	assert.equal(refusal(reorderTasks(gone.data, [4, 1, 3, 2], T1)), "reorder: #2 is deleted");
+	assert.equal(refusal(reorderTasks(gone.data, [4, 1], T1)), "reorder must list every non-deleted task: missing #3");
+	assert.equal(refusal(reorderTasks(gone.data, [4, 4, 1, 3], T1)), "reorder: duplicate id #4");
+	assert.equal(refusal(reorderTasks(gone.data, [4, 1, 9, 3], T1)), "reorder: #9 not found");
+});
+
+it("updates, cancels, deletes and moves a batch atomically", () => {
+	let list = made(EMPTY_LIST, {
+		tasks: [{ subject: "A" }, { subject: "B" }, { subject: "C" }, { subject: "D" }, { subject: "E" }],
+	});
+	const cancelled = bulkTasks(list, { ids: [2, 3], status: "cancelled", cancelReason: "person dropped them" }, T1);
+	assert.equal(cancelled.ok, true);
+	if (!cancelled.ok) return;
+	assert.equal(cancelled.changed, true);
+	assert.deepEqual(
+		cancelled.tasks.map((task) => [task.id, task.status, task.cancelReason, task.cancelledAt]),
+		[
+			[2, "cancelled", "person dropped them", T1],
+			[3, "cancelled", "person dropped them", T1],
+		],
+	);
+	list = cancelled.data;
+	const deleted = bulkTasks(list, { ids: [2, 3], delete: true }, T2);
+	assert.equal(deleted.ok, true);
+	if (!deleted.ok) return;
+	assert.deepEqual(
+		deleted.tasks.map((task) => task.status),
+		["deleted", "deleted"],
+	);
+	list = deleted.data;
+	const moved = bulkTasks(list, { ids: [4, 5], insertBeforeId: 1 }, T2);
+	assert.equal(moved.ok, true);
+	if (!moved.ok) return;
+	assert.deepEqual(
+		moved.tasks.map((task) => task.id),
+		[4, 5],
+	);
+	assert.deepEqual(
+		listTasks(moved.data, {}).map((task) => task.id),
+		[4, 5, 1],
+	);
+	list = moved.data;
+	const important = bulkTasks(list, { ids: [4, 5], important: true }, T2);
+	assert.equal(important.ok, true);
+	if (!important.ok) return;
+	assert.deepEqual(
+		important.tasks.map((task) => task.important),
+		[true, true],
+	);
+	list = important.data;
+	const before = JSON.stringify(list);
+	assert.equal(refusal(bulkTasks(list, { ids: [1, 99], important: false }, T2)), "#99 not found");
+	assert.equal(JSON.stringify(list), before, "a failed bulk change leaves the list alone");
+	assert.equal(
+		refusal(bulkTasks(list, { ids: [1], delete: true, status: "cancelled" }, T2)),
+		"bulk delete can't be combined with status, cancelReason, important or a move",
+	);
+	assert.equal(refusal(bulkTasks(list, { ids: [], important: false }, T2)), "bulk requires at least one task id");
+	assert.equal(refusal(bulkTasks(list, { ids: [1, 1], important: false }, T2)), "bulk ids must be unique");
+	assert.match(refusal(bulkTasks(list, { ids: [1] }, T2)), /bulk requires status/);
+});
+
+it("picks the next ready task important first then in list order, skipping cancelled and deleted work", () => {
+	let list = made(EMPTY_LIST, { subject: "A" });
+	list = made(list, { subject: "B", blockedBy: [1] });
+	list = made(list, { subject: "C" });
+	list = made(list, { subject: "D", blockedBy: [2] });
+	assert.equal(nextTask(list).task?.id, 1);
+	const marked = updateTask(list, { id: 3, important: true }, T1);
+	if (!marked.ok) throw new Error(marked.message);
+	list = marked.data;
+	assert.equal(nextTask(list).task?.id, 3, "an important ready task comes before earlier list order");
+	const cancelled = updateTask(list, { id: 3, status: "cancelled" }, T1);
+	if (!cancelled.ok) throw new Error(cancelled.message);
+	list = cancelled.data;
+	assert.equal(nextTask(list).task?.id, 1, "cancelled tasks are skipped");
+	const done = updateTask(list, { id: 1, status: "completed" }, T1);
+	if (!done.ok) throw new Error(done.message);
+	list = done.data;
+	assert.equal(nextTask(list).task?.id, 2);
+	const cancelledB = updateTask(list, { id: 2, status: "cancelled" }, T1);
+	if (!cancelledB.ok) throw new Error(cancelledB.message);
+	list = cancelledB.data;
+	assert.equal(nextTask(list).task?.id, 4, "a cancelled prerequisite no longer blocks its dependent");
+	const deleted = deleteTask(list, 4, T1);
+	if (!deleted.ok) throw new Error(deleted.message);
+	assert.equal(nextTask(deleted.data).task, null);
+});
+
+it("cleans up completed tasks, strips their blockedBy references and keeps ids rising", () => {
+	let list = made(EMPTY_LIST, { subject: "A" });
+	list = made(list, { tasks: [{ subject: "B" }, { subject: "C", blockedBy: [1] }, { subject: "D" }] });
+	const done = updateTask(list, { id: 1, status: "completed" }, T1);
+	if (!done.ok) throw new Error(done.message);
+	list = done.data;
+	const cleaned = cleanupTasks(list, {}, T2);
+	assert.equal(cleaned.ok, true);
+	if (!cleaned.ok) return;
+	assert.equal(cleaned.cleared, 1);
+	assert.deepEqual(
+		cleaned.data.items.map((task) => task.id),
+		[2, 3, 4],
+	);
+	assert.deepEqual(
+		cleaned.data.items.map((task) => task.order),
+		[0, 1, 2],
+	);
+	assert.deepEqual(cleaned.data.items.find((task) => task.id === 3)?.blockedBy, []);
+	assert.equal(cleaned.data.items.find((task) => task.id === 3)?.updatedAt, T2);
+	assert.equal(cleaned.data.nextId, 5);
+	const created = createTasks(cleaned.data, { subject: "New" }, T2);
+	if (!created.ok) throw new Error(created.message);
+	assert.equal(created.created[0]?.id, 5, "cleanup never reuses ids");
+	assert.equal(nextTask(cleaned.data).task?.id, 2);
+	const cancelled = updateTask(list, { id: 2, status: "cancelled" }, T1);
+	if (!cancelled.ok) throw new Error(cancelled.message);
+	const removed = cleanupTasks(cancelled.data, {}, T2);
+	if (!removed.ok) throw new Error(removed.message);
+	assert.equal(removed.cleared, 1);
+	const withoutCompleted = cleanupTasks(cancelled.data, {}, T2);
+	if (!withoutCompleted.ok) throw new Error(withoutCompleted.message);
+	const tombstones = cleanupTasks(withoutCompleted.data, { statuses: ["cancelled"] }, T2);
+	if (!tombstones.ok) throw new Error(tombstones.message);
+	assert.equal(tombstones.cleared, 1);
+	assert.equal(
+		refusal(cleanupTasks(list, { statuses: [] }, T2)),
+		"cleanup requires at least one closed status: completed, cancelled or deleted",
+	);
+	const nothing = cleanupTasks(made(EMPTY_LIST, { subject: "Open" }), {}, T2);
+	assert.equal(nothing.ok, true);
+	if (nothing.ok) assert.equal(nothing.cleared, 0);
 });
 
 it("deletes as a tombstone, hidden from list unless asked, and reads what a task blocks", () => {
 	let list = made(made(EMPTY_LIST, { subject: "A" }), { tasks: [{ subject: "B", blockedBy: [1] }] });
-	const gone = deleteTask(list, 2);
+	const gone = deleteTask(list, 2, T1);
 	assert.equal(gone.ok, true);
 	if (!gone.ok) return;
 	assert.equal(gone.task.status, "deleted");
+	assert.equal(gone.task.updatedAt, T1);
 	list = gone.data;
-	assert.equal(refusal(deleteTask(list, 2)), "#2 is already deleted");
-	assert.equal(refusal(deleteTask(list, 9)), "#9 not found");
+	assert.equal(refusal(deleteTask(list, 2, T1)), "#2 is already deleted");
+	assert.equal(refusal(deleteTask(list, 9, T1)), "#9 not found");
 	assert.deepEqual(
 		listTasks(list, {}).map((task) => task.id),
 		[1],

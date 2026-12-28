@@ -14,7 +14,18 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { TODO_CLEAR, TODO_CREATE, TODO_DELETE, TODO_GET, TODO_LIST, TODO_UPDATE } from "../names.ts";
+import {
+	TODO_BULK,
+	TODO_CLEANUP,
+	TODO_CLEAR,
+	TODO_CREATE,
+	TODO_DELETE,
+	TODO_GET,
+	TODO_LIST,
+	TODO_NEXT,
+	TODO_REORDER,
+	TODO_UPDATE,
+} from "../names.ts";
 import { jsonValue } from "./json-value.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -57,8 +68,26 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 	const value = jsonValue(result.text) as {
 		one: { tasks: { id: number; subject: string; status: string; activeForm: string }[] };
 		batch: { tasks: { id: number; blockedBy: number[] }[] };
-		moved: { task: { status: string }; changed: boolean };
-		got: { task: { id: number; status: string }; blocks: number[] };
+		moved: {
+			task: {
+				id: number;
+				subject: string;
+				description: string;
+				activeForm: string;
+				status: string;
+				blockedBy: number[];
+				owner: string;
+				important: boolean;
+				order: number;
+				cancelReason: string;
+				createdAt: number;
+				updatedAt: number;
+				completedAt: number | null;
+				cancelledAt: number | null;
+			};
+			changed: boolean;
+		};
+		got: { task: { id: number; status: string } & Record<string, unknown>; blocks: number[] };
 		listed: { tasks: { id: number; status: string }[] };
 	};
 	assert.deepEqual(
@@ -72,8 +101,11 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 			[3, [1]],
 		],
 	);
-	assert.deepEqual(value.moved, {
-		task: {
+	const movedTask = { ...value.moved.task };
+	assert.ok(movedTask.createdAt > 0 && movedTask.updatedAt >= movedTask.createdAt);
+	assert.deepEqual(
+		{ ...movedTask, createdAt: 0, updatedAt: 0 },
+		{
 			id: 1,
 			subject: "Write the parser",
 			description: "",
@@ -82,22 +114,19 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 			blockedBy: [],
 			owner: "",
 			important: false,
+			order: 0,
+			cancelReason: "",
+			createdAt: 0,
+			updatedAt: 0,
+			completedAt: null,
+			cancelledAt: null,
 		},
-		changed: true,
-	});
-	assert.deepEqual(value.got, {
-		task: {
-			id: 1,
-			subject: "Write the parser",
-			description: "",
-			activeForm: "writing the parser",
-			status: "in_progress",
-			blockedBy: [],
-			owner: "",
-			important: false,
-		},
-		blocks: [3],
-	});
+	);
+	assert.equal(value.moved.changed, true);
+	assert.deepEqual(value.got.blocks, [3]);
+	assert.equal(value.got.task.id, 1);
+	assert.equal(value.got.task.status, "in_progress");
+	assert.equal(value.got.task.subject, "Write the parser");
 	assert.deepEqual(
 		value.listed.tasks.map((task) => [task.id, task.status]),
 		[
@@ -116,6 +145,76 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 	assert.ok(section.includes("blockedBy"), section);
 	assert.ok(section.includes("do not leave a stale list behind"), section);
 	assert.ok(section.includes("marked `important` is a priority"), section);
+	for (const name of [TODO_REORDER, TODO_NEXT, TODO_BULK, TODO_CLEANUP]) {
+		assert.ok(section.includes(name), section);
+	}
+	assert.ok(section.includes("insertAfterId"), section);
+	assert.ok(section.includes("cancelled"), section);
+});
+
+it("inserts between tasks, reorders, cancels in bulk, reads next and cleans up through the tools", async () => {
+	answer(`
+		const a = await tools.${TODO_CREATE}({ subject: "A" });
+		const b = await tools.${TODO_CREATE}({ subject: "B" });
+		const inserted = await tools.${TODO_CREATE}({ tasks: [{ subject: "B1" }, { subject: "B2" }], insertAfterId: 2 });
+		const reordered = await tools.${TODO_REORDER}({ ids: [1, 3, 4, 2] });
+		const bulk = await tools.${TODO_BULK}({ ids: [2, 3], status: "cancelled", cancelReason: "dropped" });
+		const done = await tools.${TODO_UPDATE}({ id: 1, status: "completed" });
+		const next = await tools.${TODO_NEXT}({});
+		const cleaned = await tools.${TODO_CLEANUP}({});
+		const listed = await tools.${TODO_LIST}({});
+		return { a, b, inserted, reordered, bulk, done, next, cleaned, listed };
+	`);
+	assert.equal((await h.ask("Change the plan.", context)).status, "done");
+	const result = h.results().at(-1);
+	assert.ok(result !== undefined && !result.isError, result?.text);
+	const value = jsonValue(result.text) as {
+		inserted: { tasks: { id: number; order: number }[] };
+		reordered: { tasks: { id: number; order: number }[]; changed: boolean };
+		bulk: { tasks: { id: number; status: string; cancelReason: string; cancelledAt: number | null }[] };
+		done: { task: { status: string; completedAt: number | null } };
+		next: { task: { id: number; status: string } | null };
+		cleaned: { cleared: number };
+		listed: { tasks: { id: number; status: string }[] };
+	};
+	assert.deepEqual(
+		value.inserted.tasks.map((task) => [task.id, task.order]),
+		[
+			[3, 2],
+			[4, 3],
+		],
+	);
+	assert.deepEqual(
+		value.reordered.tasks.map((task) => [task.id, task.order]),
+		[
+			[1, 0],
+			[3, 1],
+			[4, 2],
+			[2, 3],
+		],
+	);
+	assert.equal(value.reordered.changed, true);
+	assert.deepEqual(
+		value.bulk.tasks.map((task) => [task.id, task.status, task.cancelReason]),
+		[
+			[2, "cancelled", "dropped"],
+			[3, "cancelled", "dropped"],
+		],
+	);
+	assert.ok(value.bulk.tasks.every((task) => typeof task.cancelledAt === "number"));
+	assert.equal(value.done.task.status, "completed");
+	assert.equal(typeof value.done.task.completedAt, "number");
+	assert.equal(value.next.task?.id, 4);
+	assert.equal(value.next.task?.status, "pending");
+	assert.deepEqual(value.cleaned, { cleared: 1 });
+	assert.deepEqual(
+		value.listed.tasks.map((task) => [task.id, task.status]),
+		[
+			[3, "cancelled"],
+			[4, "pending"],
+			[2, "cancelled"],
+		],
+	);
 });
 
 it("refuses an illegal transition as an error result, hides a deleted task and clears the list", async () => {

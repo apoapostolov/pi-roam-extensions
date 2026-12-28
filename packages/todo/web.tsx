@@ -7,15 +7,30 @@ import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { type CardCall, composerPart, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { TODO_SWITCHES, TodoToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { TODO_CLEAR, TODO_CREATE, TODO_DELETE, TODO_GET, TODO_LIST, TODO_UPDATE } from "./names.ts";
+import {
+	TODO_BULK,
+	TODO_CLEANUP,
+	TODO_CLEAR,
+	TODO_CREATE,
+	TODO_DELETE,
+	TODO_GET,
+	TODO_LIST,
+	TODO_NEXT,
+	TODO_REORDER,
+	TODO_UPDATE,
+} from "./names.ts";
 import { TodoPillMount } from "./todo-pill.tsx";
 
 /** The words each todo tool's call shows: while it runs and once it ended. */
 const CARD_WORDS = [
 	{ tool: TODO_CREATE, running: "creating", done: "created" },
 	{ tool: TODO_UPDATE, running: "updating", done: "updated" },
+	{ tool: TODO_REORDER, running: "reordering", done: "reordered" },
 	{ tool: TODO_LIST, running: "listing", done: "listed" },
+	{ tool: TODO_NEXT, running: "readingNext", done: "readNext" },
 	{ tool: TODO_GET, running: "reading", done: "read" },
+	{ tool: TODO_BULK, running: "bulkUpdating", done: "bulkUpdated" },
+	{ tool: TODO_CLEANUP, running: "cleaningUp", done: "cleanedUp" },
 	{ tool: TODO_DELETE, running: "deleting", done: "deleted" },
 	{ tool: TODO_CLEAR, running: "clearing", done: "cleared" },
 ] as const;
@@ -24,11 +39,12 @@ type CardWord = (typeof CARD_WORDS)[number];
 
 /** The status filter a list call names, as its message key. */
 const STATUS_KEYS: Readonly<
-	Record<string, "statusPending" | "statusInProgress" | "statusCompleted" | "statusDeleted">
+	Record<string, "statusPending" | "statusInProgress" | "statusCompleted" | "statusCancelled" | "statusDeleted">
 > = {
 	pending: "statusPending",
 	in_progress: "statusInProgress",
 	completed: "statusCompleted",
+	cancelled: "statusCancelled",
 	deleted: "statusDeleted",
 };
 
@@ -57,6 +73,9 @@ function cardLabel({ tool, running, done }: CardWord, isRunning: boolean, call: 
 		const object = taskId(args.id);
 		return object === undefined ? base : { ...base, object };
 	}
+	if ((tool === TODO_REORDER || tool === TODO_BULK) && Array.isArray(args.ids)) {
+		return { ...base, extra: messages.message("taskCount", args.ids.length) };
+	}
 	if (tool === TODO_LIST && typeof args.status === "string") {
 		const key = STATUS_KEYS[args.status];
 		return key === undefined ? base : { ...base, extra: messages.message(key) };
@@ -81,8 +100,12 @@ export default defineFacet((_host, self) => {
 				line: messages.message("createSwitchLine"),
 			},
 			update: { label: messages.message("updateSwitch"), line: messages.message("updateSwitchLine") },
+			reorder: { label: messages.message("reorderSwitch"), line: messages.message("reorderSwitchLine") },
 			list: { label: messages.message("listSwitch"), line: messages.message("listSwitchLine") },
+			next: { label: messages.message("nextSwitch"), line: messages.message("nextSwitchLine") },
 			get: { label: messages.message("getSwitch"), line: messages.message("getSwitchLine") },
+			bulk: { label: messages.message("bulkSwitch"), line: messages.message("bulkSwitchLine") },
+			cleanup: { label: messages.message("cleanupSwitch"), line: messages.message("cleanupSwitchLine") },
 			delete: { label: messages.message("deleteSwitch"), line: messages.message("deleteSwitchLine") },
 			clear: { label: messages.message("clearSwitch"), line: messages.message("clearSwitchLine") },
 		},

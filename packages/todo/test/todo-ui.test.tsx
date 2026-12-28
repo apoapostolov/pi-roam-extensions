@@ -21,6 +21,12 @@ const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoI
 	blockedBy: [],
 	owner: "",
 	important: false,
+	order: id - 1,
+	cancelReason: "",
+	createdAt: 0 as TodoItem["createdAt"],
+	updatedAt: 0 as TodoItem["createdAt"],
+	completedAt: null,
+	cancelledAt: null,
 	...extra,
 });
 
@@ -336,4 +342,108 @@ it("fits the panel above the composer on a phone in the dark scheme and closes i
 	assert.ok(box.bottom <= anchor.top, "the panel opens above the pill");
 	await page.user.click(document.querySelector("[data-outside]") ?? document.body);
 	await waitFor(() => assert.equal(panel.hasAttribute("data-open"), false));
+});
+
+it("draws cancelled rows with their reason and the compact status, cancel and reopen actions", async () => {
+	const page = await componentPage({ as: "editor" });
+	const calls: [number, string][] = [];
+	const shown = [
+		TASK(1, "Pending"),
+		TASK(2, "Working", { status: "in_progress" }),
+		TASK(3, "Done", { status: "completed" }),
+		TASK(4, "Dropped out", { status: "cancelled", cancelReason: "person dropped it" }),
+	];
+	page.render(<TodoTasks tasks={shown} onStatus={(task, status) => calls.push([task.id, status])} />);
+	await page.loaded();
+	const cancelled = document.querySelector<HTMLElement>('[data-todo-item="4"]');
+	assert.ok(cancelled !== null);
+	assert.equal(cancelled.textContent?.includes("Cancelled"), true);
+	assert.equal(cancelled.textContent?.includes("Reason: person dropped it"), true);
+	assert.equal(cancelled.querySelector("[data-todo-subject]")?.hasAttribute("data-done"), true);
+	assert.equal(
+		cancelled.querySelector('span[aria-hidden="true"][data-status="cancelled"]')?.getAttribute("data-status"),
+		"cancelled",
+	);
+	const action = (id: number, name: string) =>
+		document.querySelector<HTMLButtonElement>(`[data-todo-item="${id}"] [data-todo-status-action="${name}"]`);
+	assert.ok(action(1, "start") !== null && action(1, "cancel") !== null);
+	assert.equal(action(1, "complete"), null);
+	assert.ok(action(2, "complete") !== null && action(2, "cancel") !== null);
+	assert.ok(action(3, "reopen") !== null);
+	assert.ok(action(4, "reopen") !== null);
+	assert.equal(action(1, "start")?.getAttribute("aria-label"), "Start “Pending”");
+	assert.equal(action(3, "reopen")?.getAttribute("aria-label"), "Reopen “Done”");
+	await page.user.click(action(1, "start") ?? document.body);
+	await page.user.click(action(1, "cancel") ?? document.body);
+	await page.user.click(action(2, "complete") ?? document.body);
+	await page.user.click(action(2, "cancel") ?? document.body);
+	await page.user.click(action(3, "reopen") ?? document.body);
+	await page.user.click(action(4, "reopen") ?? document.body);
+	assert.deepEqual(calls, [
+		[1, "in_progress"],
+		[1, "cancelled"],
+		[2, "completed"],
+		[2, "cancelled"],
+		[3, "pending"],
+		[4, "pending"],
+	]);
+});
+
+it("reorders the rows from the drag handle with arrow keys and by dropping a row", async () => {
+	const page = await componentPage({ as: "editor" });
+	const orders: number[][] = [];
+	page.render(
+		<div style={{ inlineSize: "420px" }}>
+			<TodoTasks
+				tasks={[TASK(1, "One"), TASK(2, "Two"), TASK(3, "Three")]}
+				onReorder={(ids) => orders.push([...ids])}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const handle = document.querySelector<HTMLButtonElement>('[data-todo-reorder="2"]');
+	assert.ok(handle !== null);
+	assert.equal(handle.getAttribute("aria-label"), "Reorder “Two”");
+	handle.focus();
+	await page.user.keyboard("{ArrowUp}");
+	assert.deepEqual(orders.at(-1), [2, 1, 3]);
+	await page.user.keyboard("{ArrowDown}");
+	assert.deepEqual(orders.at(-1), [1, 3, 2]);
+	const rows = [...document.querySelectorAll<HTMLElement>("[data-todo-item]")];
+	assert.equal(
+		rows.every((row) => row.draggable),
+		true,
+	);
+	const data = new DataTransfer();
+	rows[0]?.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
+	const target = rows[2]?.getBoundingClientRect();
+	assert.ok(target !== undefined);
+	const drop = { bubbles: true, cancelable: true, dataTransfer: data, clientY: target.bottom - 1 };
+	rows[2]?.dispatchEvent(new DragEvent("dragover", drop));
+	rows[2]?.dispatchEvent(new DragEvent("drop", drop));
+	assert.deepEqual(orders.at(-1), [2, 3, 1]);
+});
+
+it("shows the completed cleanup action in the heading when there is something to clear", async () => {
+	const page = await componentPage({ as: "editor" });
+	let cleaned = 0;
+	page.render(
+		<TodoTasks
+			tasks={[
+				TASK(1, "Open"),
+				TASK(2, "Done one", { status: "completed" }),
+				TASK(3, "Done two", { status: "completed" }),
+			]}
+			onCleanup={() => {
+				cleaned += 1;
+			}}
+		/>,
+	);
+	await page.loaded();
+	const button = document.querySelector<HTMLButtonElement>("[data-todo-cleanup]");
+	assert.ok(button !== null);
+	assert.equal(button.textContent, "Clear 2 completed");
+	assert.equal(document.querySelector("[data-todo-heading]")?.textContent, "Todos (2/3)");
+	await page.user.click(button);
+	assert.equal(cleaned, 1);
 });

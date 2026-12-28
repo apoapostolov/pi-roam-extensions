@@ -13,7 +13,7 @@ import {
 	type PiRoamPrincipal,
 	type SessionId,
 } from "@earendil-works/pi-roam/v1";
-import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { callerOfPrincipal, givesTo, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
@@ -22,8 +22,20 @@ import { TODO_SWITCHES, TodoBoard, type TodoItem, TodoToolsKind } from "./contra
 import { todoPlugin } from "./plugin.ts";
 import { serveStore, TodoStore } from "./store.ts";
 
-/** The todo tools' switches, a value per thing: none off until written. */
-const Switches = todoPlugin.thingValue(TodoToolsKind, "switches", switchesValue(TODO_SWITCHES));
+/** A stored value of an older version as the switches: known names kept, unknown ones dropped. */
+export function migrateSwitches(old: unknown): string[] {
+	if (!Array.isArray(old)) return [];
+	const known = new Set<string>([...TODO_SWITCHES, MANAGE]);
+	const kept = old.filter((name): name is string => typeof name === "string" && known.has(name));
+	return [...new Set(kept)];
+}
+
+/** The todo tools' switches, a value per thing: none off until written; version 2 adds the four new switches. */
+const Switches = todoPlugin.thingValue(TodoToolsKind, "switches", {
+	...switchesValue(TODO_SWITCHES),
+	version: 2,
+	migrate: migrateSwitches,
+});
 
 /** No tasks yet: what `TodoBoard.items` answers while the session has no row. */
 const NO_ITEMS: TodoItem[] = [];
@@ -65,6 +77,10 @@ export default defineFacet((host) => {
 				clear: (_args, ctx) => store.clear({ session }, ctx),
 				list: (args, ctx) => store.list({ session, ...args }, ctx),
 				get: (args, ctx) => store.get({ session, ...args }, ctx),
+				reorder: (args, ctx) => store.reorder({ session, ...args }, ctx),
+				bulk: (args, ctx) => store.bulk({ session, ...args }, ctx),
+				cleanup: (args, ctx) => store.cleanup({ session, ...args }, ctx),
+				next: (_args, ctx) => store.next({ session }, ctx),
 			};
 		},
 		{ admit: admitAtSession },

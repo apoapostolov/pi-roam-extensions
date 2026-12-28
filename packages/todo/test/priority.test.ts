@@ -70,6 +70,12 @@ it("marks a task important and sends the agent a priority message", async () => 
 	);
 	await page.browser.click("[data-todo-pill]");
 	await page.browser.wait(`document.querySelector("[data-todo-panel]")?.hasAttribute("data-open") === true`);
+	await page.browser.wait(
+		`(() => {
+			const panel = document.querySelector("[data-todo-panel]");
+			return panel !== null && getComputedStyle(panel).transform === "matrix(1, 0, 0, 1, 0, 0)";
+		})()`,
+	);
 	const button = '[data-todo-item="1"] [data-todo-important]';
 	await page.browser.wait(`document.querySelector('${button}') !== null`);
 	assert.equal(
@@ -85,7 +91,7 @@ it("marks a task important and sends the agent a priority message", async () => 
 	);
 	// A second press clears the mark and sends nothing more (once the first call settled).
 	const before = (await task()).important;
-	await new Promise((done) => setTimeout(done, 400));
+	await page.browser.wait(`document.querySelector("[data-todo-busy]") === null`);
 	await page.browser.click(button);
 	await page.browser.wait(`document.querySelector('${button}')?.getAttribute("aria-pressed") === "false"`);
 	assert.equal(before, true);

@@ -9,7 +9,7 @@ import { createPortal, TaskAltIcon, useAction, useHeld, useMessages } from "@ear
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { TodoBoard, type TodoItem } from "./contract.ts";
+import { TodoBoard, type TodoItem, type TodoStatus } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
 import { TodoTasks } from "./todo-tasks.tsx";
@@ -42,13 +42,25 @@ function composerOf(marker?: RefObject<HTMLElement | null>): HTMLElement | undef
 export function TodoPillView({
 	tasks,
 	marker,
+	busy,
 	onImportant,
+	onStatus,
+	onReorder,
+	onCleanup,
 }: {
 	readonly tasks: readonly TodoItem[];
 	/** The hidden marker inside the composer's DOM: the composer around it is the pill's place. */
 	readonly marker?: RefObject<HTMLElement | null>;
+	/** Whether a board action is in flight; controls are disabled until it settles. */
+	readonly busy?: boolean;
 	/** Marks a task important or clears the mark; given, the rows draw the important button. */
 	readonly onImportant?: (task: TodoItem) => void;
+	/** Moves a task to another status; given, the rows draw status, cancel and reopen actions. */
+	readonly onStatus?: (task: TodoItem, status: TodoStatus) => void;
+	/** Sets the new id order of every non-deleted task; given, the rows can be dragged and keyboard-reordered. */
+	readonly onReorder?: (ids: readonly number[]) => void;
+	/** Clears completed tasks; given and there are completed tasks, the heading shows the cleanup action. */
+	readonly onCleanup?: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const panelId = useId();
@@ -242,7 +254,15 @@ export function TodoPillView({
 				onPointerEnter={holdOpen}
 				onPointerLeave={scheduleClose}
 			>
-				<TodoTasks tasks={tasks} headingId={headingId} onImportant={onImportant} />
+				<TodoTasks
+					tasks={tasks}
+					headingId={headingId}
+					busy={busy}
+					onImportant={onImportant}
+					onStatus={onStatus}
+					onReorder={onReorder}
+					onCleanup={onCleanup}
+				/>
 			</section>
 		</div>,
 		document.body,
@@ -289,10 +309,44 @@ export function TodoPill({
 		},
 		[action, edit, sender, t],
 	);
+	const onStatus = useCallback(
+		(task: TodoItem, status: TodoStatus) => {
+			if (edit === undefined) return;
+			void action.run(async (ctx) => {
+				await edit.update({ id: task.id, status }, ctx);
+			});
+		},
+		[action, edit],
+	);
+	const onReorder = useCallback(
+		(ids: readonly number[]) => {
+			if (edit === undefined) return;
+			void action.run(async (ctx) => {
+				await edit.reorder({ ids: [...ids] }, ctx);
+			});
+		},
+		[action, edit],
+	);
+	const onCleanup = useCallback(() => {
+		if (edit === undefined) return;
+		void action.run(async (ctx) => {
+			await edit.cleanup({ statuses: ["completed"] }, ctx);
+		});
+	}, [action, edit]);
 	if (hold.kind !== "ready") return null;
 	const tasks = hold.held.data.items;
 	if (!tasks.some((task) => task.status !== "deleted")) return null;
-	return <TodoPillView tasks={tasks} marker={marker} onImportant={edit === undefined ? undefined : onImportant} />;
+	return (
+		<TodoPillView
+			tasks={tasks}
+			marker={marker}
+			busy={action.pending}
+			onImportant={edit === undefined ? undefined : onImportant}
+			onStatus={edit === undefined ? undefined : onStatus}
+			onReorder={edit === undefined ? undefined : onReorder}
+			onCleanup={edit === undefined ? undefined : onCleanup}
+		/>
+	);
 }
 
 /**

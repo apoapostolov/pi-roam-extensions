@@ -6,21 +6,26 @@ import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { defineExtension, section, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { TODO_SWITCHES, TodoToolsKind } from "./contract.ts";
-import { TODO_CREATE, TODO_GET, TODO_LIST, TODO_TOOL_PREFIX, TODO_UPDATE } from "./names.ts";
+import {
+	TODO_BULK,
+	TODO_CLEANUP,
+	TODO_CREATE,
+	TODO_GET,
+	TODO_LIST,
+	TODO_NEXT,
+	TODO_REORDER,
+	TODO_TOOL_PREFIX,
+	TODO_UPDATE,
+} from "./names.ts";
 import { todoPlugin } from "./plugin.ts";
 import { todoTools } from "./tools.ts";
 
 /** The namespace's one line in every request's code-mode section. */
 export const TODO_DESCRIPTION =
-	"Todo: the session's task list, with statuses and blockedBy dependencies, shown live to the people in the session.";
+	"Todo: the session's ordered task list, with statuses, cancellation, timestamps and blockedBy dependencies, shown live to the people in the session.";
 
 /** What the model reads on demand (`api("apo__todo__tools")`). */
-export const TODO_INSTRUCTIONS =
-	`\`create({ subject, description?, activeForm?, owner?, blockedBy? })\` or \`create({ tasks: [...] })\`; ` +
-	"`update({ id, status?, subject?, description?, activeForm?, owner?, important?, addBlockedBy?, removeBlockedBy? })`; " +
-	`\`list({ status?, includeDeleted? })\`; \`get({ id })\`; \`delete({ id })\`; \`clear()\`. Statuses: pending, ` +
-	"in_progress, completed, deleted (terminal); completed cannot go back to in_progress. Answers: create `{ tasks }`, " +
-	"update `{ task, changed }`, list `{ tasks }`, get `{ task, blocks }`, delete `{ task }`, clear `{ cleared }`.";
+export const TODO_INSTRUCTIONS = `\`create({ subject, description?, activeForm?, owner?, blockedBy?, insertAfterId?, insertBeforeId? })\` or \`create({ tasks: [...] , insertAfterId?, insertBeforeId? })\`; \`update({ id, status?, subject?, description?, activeForm?, owner?, important?, cancelReason?, addBlockedBy?, removeBlockedBy? })\`; \`reorder({ ids })\`; \`list({ status?, includeDeleted? })\`; \`next()\`; \`get({ id })\`; \`bulk({ ids, status?, cancelReason?, important?, delete?, insertAfterId?, insertBeforeId? })\`; \`cleanup({ statuses? })\`; \`delete({ id })\`; \`clear()\`. Statuses: pending, in_progress, completed, cancelled, deleted (terminal); completed and cancelled reopen to pending; cancelReason requires cancelled; next skips cancelled/deleted and blocked tasks. Answers: create \`{ tasks }\`, update \`{ task, changed }\`, reorder \`{ tasks, changed }\`, list \`{ tasks }\`, next \`{ task }\`, get \`{ task, blocks }\`, bulk \`{ tasks, changed }\`, cleanup \`{ cleared }\`, delete \`{ task }\`, clear \`{ cleared }\`.`;
 
 /** The prompt section, shown while any todo tool is callable. */
 export const TODO_GUIDANCE =
@@ -30,8 +35,15 @@ export const TODO_GUIDANCE =
 	"at a time and finish it before starting the next, mark a task `completed` as soon as it lands (never with failing " +
 	"tests), use `blockedBy` only for real ordering dependencies, and complete or delete tasks that turned out to be " +
 	`unnecessary instead of leaving them pending. Read the list with \`${TODO_LIST}\` or \`${TODO_GET}\`; do not leave ` +
-	"a stale list behind when the work is done. A task marked `important` is a priority: complete it as quickly as " +
-	"possible, before the order you chose. The people in the session see the list live.";
+	"a stale list behind when the work is done. When the plan changes mid-flight, insert new steps between existing ones " +
+	`with \`${TODO_CREATE}\`'s \`insertAfterId\`/\`insertBeforeId\` (or move a block with \`${TODO_BULK}\`), and reorder ` +
+	`with \`${TODO_REORDER}\` if the sequence changes. When the person drops or changes their mind about points, close ` +
+	`them with \`${TODO_UPDATE}\` \`status: "cancelled"\` and a \`cancelReason\` (or \`${TODO_BULK}\` to cancel or delete ` +
+	"several at once); cancelled and deleted tasks are skipped and must never be started or completed. Use " +
+	`\`${TODO_NEXT}\` to pick the next ready task (important first, then list order). When many completed tasks pile ` +
+	`up, run \`${TODO_CLEANUP}\` (defaults to completed; pass statuses for cancelled/deleted too) so long sessions stay small. ` +
+	"A task marked `important` is a priority: complete it as quickly as possible, before the order you chose. The " +
+	"people in the session see the list live.";
 
 export default defineFacet((host, self) => {
 	contribute(host, todoPlugin.id("prompt"), (part) => {
