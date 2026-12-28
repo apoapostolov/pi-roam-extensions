@@ -2,7 +2,9 @@
 
 The agent's ordered task list for a session: tasks with pending, in-progress, completed, cancelled and deleted statuses,
 `blockedBy` dependencies, an `important` mark, cancellation reasons and timestamps, in a pill centered above the composer
-with a weighted progress bar that expands into a panel above it on hover. An optional checkbox `TODO.md` handoff document
+with a weighted progress bar that expands into a panel above it on hover. Each conversation of a session has its own
+list: the main conversation's is the session's list, and every other conversation (a subagent's) gets a list of its
+own. An optional checkbox `TODO.md` handoff document
 keeps step with the list when Markdown is on, and an optional Project Management mode lets the AI tag tasks with freeform
 labels whose story-point weights drive the progress bar. A port of the Pi **rpiv-todo** extension to Pi Roam.
 
@@ -15,7 +17,9 @@ labels whose story-point weights drive the progress bar. A port of the Pi **rpiv
 ## What it adds
 
 - **Ten tools** (`apo__todo__tools__create`, `__update`, `__reorder`, `__list`, `__next`, `__get`, `__bulk`, `__cleanup`,
-  `__delete`, `__clear`, behind code mode):
+  `__delete`, `__clear`, behind code mode). Each call edits the list of the conversation it is made in: the session's
+  list in the main conversation, and a list of its own in a subagent conversation (so a subagent's plan never lands in
+  the orchestrator's list):
   - `create({ subject, description?, activeForm?, owner?, blockedBy?, tags?, insertAfterId?, insertBeforeId? })` or
     `create({ tasks: [...], insertAfterId?, insertBeforeId? })` adds one task or a batch of independent tasks, all
     pending. Without a position they append; `insertAfterId` / `insertBeforeId` inserts the task or batch right between
@@ -66,8 +70,9 @@ labels whose story-point weights drive the progress bar. A port of the Pi **rpiv
   subject only when it does not. Task ids (`#2`) appear beside the subjects whenever any task carries a `blockedBy`, so
   the dependency names a row. Tombstones are hidden; an empty list says so.
 - **Inline actions in the panel**: people at Participant or above can start a pending task, complete an in-progress
-  task, cancel a task, reopen a completed or cancelled task, and clean completed tasks, saving through the session's
-  board. Every icon button carries a native `title` hover matching its accessible label, so the steer, start,
+  task, cancel a task, reopen a completed or cancelled task, and clean completed tasks, saving through the board of
+  the conversation its composer belongs to (the session's board in the main conversation, that conversation's own board
+  above a subagent's composer). Every icon button carries a native `title` hover matching its accessible label, so the steer, start,
   complete, cancel and reopen controls are easy to tell apart. Ordering changes through the agent's `reorder` tool
   only; the panel draws no drag handle and no manual reordering. The important bolt toggles the mark and, when
   marking, sends the session's agent a priority message steering it to finish that task as quickly as possible before
@@ -82,7 +87,8 @@ labels whose story-point weights drive the progress bar. A port of the Pi **rpiv
   on by default, then **Markdown** and **Project Management**, both off by default. **Row actions** gates the steer
   (important) and status (start, complete, cancel, reopen) icon columns on each task row; turned off, both columns
   disappear while the status circle, status label and heading cleanup action stay. **Markdown** keeps `TODO.md` in the session's working folder as a
-  checkbox handoff document on every todo change through the agent tools or the panel: `# Todos (done/total)`,
+  checkbox handoff document on every todo change through the agent tools or the panel of the session's own list (a
+  subagent conversation's list never writes `TODO.md`): `# Todos (done/total)`,
   `- [x]` completed tasks, `- [ ]` open and cancelled tasks in list order, and indented sublines for `In progress`,
   `Tags` (when Project Management is on), `Important`, `For`, `Blocked by`, `Cancelled` and `Description`; task ids
   appear when any task is blocked by another. Turning Markdown off stops writing and leaves the existing file as it is.
@@ -98,10 +104,15 @@ labels whose story-point weights drive the progress bar. A port of the Pi **rpiv
   task with `next`, and clean up finished tasks with `cleanup`.
 - **The transcript's tool lines**: each call says what it did to what — a created task's subject or a batch's count,
   an updated/read/deleted task's `#id`, a reorder/bulk count, and a list's status filter.
-- **Storage per session**: one row per session (`lists`, version 4: tasks carry AI tags with story-point weights;
-  version 3 added order, cancellation and timestamps; version 2 added `important`; older cells migrate on read),
-  written in one transaction per call so two calls at once both hold; the list survives worker restarts and goes when
-  the session is removed for good. The tools kind and its switches value are version 2, keeping stored switches while
+- **For other plugins**: `@apoapostolov/pi-roam-todo/contract` exports `TodoBoard` (the session's own list) and
+  `TodoThreadBoard` (a conversation's own list, by `session` and `conversation` key) with the same `items` state, the
+  same methods and the same `edit` tick, so a plugin can read a conversation's tasks, as a per-thread tally.
+- **Storage per session and conversation**: one row per session for the session's own list (`lists`, version 4: tasks
+  carry AI tags with story-point weights; version 3 added order, cancellation and timestamps; version 2 added
+  `important`; older cells migrate on read) and one row per conversation of a session for a subagent conversation's
+  list (`threads`, version 1, keyed by the session and the conversation key, starting empty and storing the same task
+  shape), each written in one transaction per call so two calls at once both hold; the lists survive worker restarts
+  and go when the session is removed for good (every conversation's list with it). The tools kind and its switches value are version 2, keeping stored switches while
   the four new tools start on. The general settings kind and its values are version 3, keeping Markdown and Project
   Management from version 2 and adding Row actions on; Row actions starts on, while Markdown and Project Management
   start off.
@@ -142,14 +153,15 @@ Nothing. It has no network access and runs no programs.
 ## Limits
 
 - A session's list holds at most 500 tasks (tombstones and completed included until `cleanup` removes them) and a
-  batch adds at most 50. `cleanup` removes completed tasks by default (or cancelled/deleted when named), strips them
+  batch adds at most 50. Each conversation's own list holds as many and counts its ids on its own. `cleanup` removes completed tasks by default (or cancelled/deleted when named), strips them
   from remaining `blockedBy` arrays and never reuses their ids.
 - A task holds at most 8 tags; each name is 1–32 characters and each weight is an integer 1–13 (`1` normal, higher
   multiples heavy). Duplicate tag names (case-insensitively) are refused; a task's story weight is its highest tag
   weight. With Project Management off, tags are hidden and progress counts every active task as 1.
 - The agent's `metadata` field from the Pi extension is not kept; `owner` is.
-- The list is edited by the agent's tools and by people at Participant or above through `TodoBoard`'s methods and the
-  panel's inline actions; viewers read it only.
+- The list is edited by the agent's tools and by people at Participant or above through `TodoBoard`'s methods (a
+  conversation's own list through `TodoThreadBoard`'s) and the panel's inline actions; viewers read it only. The
+  session's pages, the `/todo` command and the `TODO.md` handoff hold the session's own list.
 
 ## Develop
 
@@ -161,9 +173,10 @@ npm test
 npm run test:page
 ```
 
-`npm test` covers the pure rules (`test/todo.test.ts`), the board's admission (`test/server.test.ts`), the tools with
-an agent on a faux model, including a worker restart (`test/harness.test.ts`), the lists table's version 2, 3 and 4
-migrations (`test/store.test.ts`), the switches and settings migrations (`test/switches.test.ts`,
+`npm test` covers the pure rules (`test/todo.test.ts`), the boards' admission and the lists' cleanup when a session is
+removed (`test/server.test.ts`), the tools with an agent on a faux model, including a worker restart and the separate
+lists of the main conversation and other conversations of the session (`test/harness.test.ts`), the lists table's
+version 2, 3 and 4 migrations and the thread lists (`test/store.test.ts`), the switches and settings migrations (`test/switches.test.ts`,
 `test/settings-migration.test.ts`), the Project Management gate and tag tools (`test/project-management.test.ts`),
 the important button's full-page priority send (`test/priority.test.ts`), typed `/todo` commands and the full-page
 command flow (`test/command.test.ts`, `test/todo-command.test.ts`), the inline panel actions and cleanup

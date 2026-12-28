@@ -1,6 +1,7 @@
 // The lists table's versions 2 and 3: a cell stored before the important mark opens with important: false; a cell
 // stored before order, cancellation and timestamps opens with dense order and empty/null new fields; nothing else
-// changes. The old tables and old store objects write the store; the current store reads it.
+// changes. The old tables and old store objects write the store; the current store reads it. And the thread lists: a
+// conversation's own row, apart from the session's list, forgotten with the session.
 
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
@@ -24,6 +25,7 @@ import {
 	sqliteBackend,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { todoPlugin } from "../plugin.ts";
 import {
 	ListsV1,
@@ -261,5 +263,70 @@ it("opens a version 3 store and reads its tasks with tags: []", async () => {
 		const store = await host.get(TodoStore, {}, context);
 		const listed = await store.list({ session }, context);
 		assert.deepEqual(listed, { tasks: [TAGGED_TASK] });
+	});
+});
+
+it("keeps each conversation's list in a row of its own and forgets them all with the session", async () => {
+	const path = join(await mkdtemp(join(tmpdir(), "todo-")), "store.db");
+	const session = "01a2b90e-d3d6-72a0-88e0-f8f04b3221dc" as SessionId;
+	const other = "01a2b90e-d3d6-72a0-88e0-f8f04b3221de" as SessionId;
+	const one = ids.conversation("2");
+	const two = ids.conversation("3");
+	await on(path, newFacet, async (host) => {
+		const store = await host.get(TodoStore, {}, context);
+		await store.create({ session, subject: "Main" }, context);
+		const first = await store.create({ session, conversation: one, subject: "Thread one" }, context);
+		assert.deepEqual(
+			first.tasks.map((task) => [task.id, task.subject]),
+			[[1, "Thread one"]],
+			"a conversation's list starts at id 1 of its own",
+		);
+		await store.create({ session, conversation: two, subject: "Thread two" }, context);
+		await store.create({ session: other, conversation: one, subject: "Another session's thread" }, context);
+
+		// Each list reads, updates and cleans up on its own; the session's own row and its other rows are untouched.
+		assert.deepEqual(
+			(await store.list({ session }, context)).tasks.map((task) => task.subject),
+			["Main"],
+		);
+		assert.deepEqual(
+			(await store.list({ session, conversation: one }, context)).tasks.map((task) => task.subject),
+			["Thread one"],
+		);
+		assert.equal((await store.next({ session, conversation: two }, context)).task?.subject, "Thread two");
+		const updated = await store.update({ session, conversation: one, id: 1, status: "completed" }, context);
+		assert.equal(updated.task.status, "completed");
+		assert.equal(updated.changed, true);
+		assert.equal(
+			(await store.list({ session }, context)).tasks[0]?.status,
+			"pending",
+			"the session's own task did not change",
+		);
+		assert.deepEqual(await store.cleanup({ session, conversation: one, statuses: ["completed"] }, context), {
+			cleared: 1,
+		});
+		assert.deepEqual((await store.list({ session, conversation: one }, context)).tasks, []);
+		assert.equal(
+			(await store.create({ session, conversation: one, subject: "After cleanup" }, context)).tasks[0]?.id,
+			2,
+			"cleanup keeps the conversation's own ids rising",
+		);
+		assert.deepEqual(await store.clear({ session, conversation: two }, context), { cleared: 1 });
+		assert.deepEqual((await store.list({ session }, context)).tasks.length, 1);
+		assert.deepEqual(
+			(await store.list({ session: other, conversation: one }, context)).tasks.map((task) => task.subject),
+			["Another session's thread"],
+		);
+
+		// forget takes the session's own row and every thread list of the session; another session's rows stay.
+		await store.forget({ session }, context);
+		assert.deepEqual((await store.list({ session }, context)).tasks, []);
+		assert.deepEqual((await store.list({ session, conversation: one }, context)).tasks, []);
+		assert.deepEqual((await store.list({ session, conversation: two }, context)).tasks, []);
+		assert.deepEqual(
+			(await store.list({ session: other, conversation: one }, context)).tasks.map((task) => task.subject),
+			["Another session's thread"],
+		);
+		assert.equal((await store.create({ session, conversation: two, subject: "Fresh" }, context)).tasks[0]?.id, 1);
 	});
 });

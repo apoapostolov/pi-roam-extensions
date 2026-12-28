@@ -11,6 +11,7 @@ import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roa
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	builtInPlugin,
+	ids,
 	owner,
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
@@ -20,7 +21,7 @@ import {
 	thingsStore,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { TODO_MARKDOWN_FILE, TodoBoard, TodoSettingsKind } from "../contract.ts";
+import { TODO_MARKDOWN_FILE, TodoBoard, TodoSettingsKind, TodoThreadBoard } from "../contract.ts";
 import { TODO_CREATE, TODO_UPDATE } from "../names.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -120,6 +121,17 @@ it("creates and keeps TODO.md in step with tool and panel changes only when Mark
 		await board.update!({ id: 2, status: "pending" }, ctx);
 		await board.bulk!({ ids: [2], status: "cancelled", cancelReason: "handoff" }, ctx);
 		await board.cleanup!({}, ctx);
+	}, context);
+	assert.equal(
+		await markdown(),
+		["# Todos (0/1)", "", "- [ ] Second task", "  - For ann", "  - Cancelled: handoff", ""].join("\n"),
+	);
+
+	// A conversation's own list never writes the session's TODO.md: the handoff stays the session's main list's.
+	await client.root(async (ctx) => {
+		const board = await ctx.get(TodoThreadBoard, { session: h.session, conversation: ids.conversation("2") });
+		await board.create!({ subject: "A thread's task", owner: "ann" }, ctx);
+		await board.update!({ id: 1, status: "completed" }, ctx);
 	}, context);
 	assert.equal(
 		await markdown(),
