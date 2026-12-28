@@ -5,7 +5,7 @@
 import { Button, Chip, Input, TextArea } from "@earendil-works/elanor-react";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type EvidenceItem, EvidencePicker } from "./ask-evidence.tsx";
 import styles from "./ask-next.module.css";
 import { AskTypedControl } from "./ask-typed.tsx";
@@ -83,6 +83,7 @@ export function GrillForm({
 	const [filter, setFilter] = useState<RailFilter>("all");
 	const [evidenceItems, setEvidenceItems] = useState<Record<string, readonly EvidenceItem[]>>({});
 	const [error, setError] = useState("");
+	const advanceTimer = useRef<number | null>(null);
 
 	const byId = useMemo(() => new Map(Object.entries(answers)), [answers]);
 	const visible = useMemo(
@@ -107,6 +108,13 @@ export function GrillForm({
 	const missingVisible = visible.filter((question) => !settled(question));
 	const uploading = Object.values(evidenceItems).some((items) => items.some((item) => item.status === "uploading"));
 	const disabled = !canAnswer || pending;
+
+	useEffect(
+		() => () => {
+			if (advanceTimer.current !== null) window.clearTimeout(advanceTimer.current);
+		},
+		[],
+	);
 
 	// J/K move between the currently visible questions (and into/out of Review), skipping text fields.
 	useEffect(() => {
@@ -173,23 +181,32 @@ export function GrillForm({
 		return <SettledAnswer attrs={{ "data-grill-settled": "" }} label={t("grillSettled")} text={text} />;
 	}
 
+	const cancelAdvance = () => {
+		if (advanceTimer.current !== null) {
+			window.clearTimeout(advanceTimer.current);
+			advanceTimer.current = null;
+		}
+	};
 	const saveDraft = (next: Record<string, GrillAnswerItem>, nextAligned = aligned) => {
 		const list = Object.values(next).map((item) => ({ ...item }));
 		if (setDraft && list.length > 0) setDraft({ answers: list, aligned: nextAligned });
 	};
 	const updateAnswer = (item: GrillAnswerItem) => {
+		cancelAdvance();
 		const next = { ...answers, [item.id]: item };
 		setAnswers(next);
 		saveDraft(next);
 		setError("");
 	};
 	const removeAnswer = (id: string) => {
+		cancelAdvance();
 		const next = { ...answers };
 		delete next[id];
 		setAnswers(next);
 		saveDraft(next);
 	};
 	const goTo = (id: string) => {
+		cancelAdvance();
 		setCurrentId(id);
 		setReviewing(false);
 		setMapOpen(false);
@@ -204,10 +221,12 @@ export function GrillForm({
 	};
 	const goNext = () => {
 		if (current === undefined) return;
+		cancelAdvance();
 		// Next is navigation only: it moves on even when this question is unanswered.
 		advance(answers, current.id);
 	};
 	const goBack = () => {
+		cancelAdvance();
 		if (reviewing) {
 			setReviewing(false);
 			const last = visible.at(-1);
@@ -219,6 +238,7 @@ export function GrillForm({
 	};
 	const skip = () => {
 		if (current === undefined) return;
+		cancelAdvance();
 		const next = { ...answers, [current.id]: { id: current.id, kind: "skipped" as const, values: [], text: "" } };
 		setAnswers(next);
 		saveDraft(next);
@@ -226,15 +246,26 @@ export function GrillForm({
 	};
 	const applyRecommendation = (question: GrillQuestion, value: string) => {
 		const kind = questionKind(question);
+		let item: GrillAnswerItem;
 		if (kind === "choice") {
-			updateAnswer({ id: question.id, kind: "choice", values: [value], text: "" });
+			item = { id: question.id, kind: "choice", values: [value], text: "" };
 		} else if (kind === "evidence") {
 			return;
 		} else if (kind === "text") {
-			updateAnswer({ id: question.id, kind: "text", values: [], text: value });
+			item = { id: question.id, kind: "text", values: [], text: value };
 		} else {
-			updateAnswer({ id: question.id, kind, values: [], text: value });
+			item = { id: question.id, kind, values: [], text: value };
 		}
+		cancelAdvance();
+		const next = { ...answers, [question.id]: item };
+		setAnswers(next);
+		saveDraft(next);
+		setError("");
+		// Let the chosen recommendation show for a beat, then advance automatically.
+		advanceTimer.current = window.setTimeout(() => {
+			advanceTimer.current = null;
+			advance(next, question.id);
+		}, 450);
 	};
 	const handleEvidence = (question: GrillQuestion, items: readonly EvidenceItem[]) => {
 		setEvidenceItems((before) => ({ ...before, [question.id]: items }));
@@ -252,6 +283,7 @@ export function GrillForm({
 	};
 	const submit = () => {
 		if (!canAnswer || pending) return;
+		cancelAdvance();
 		if (missingVisible.length > 0) {
 			setAttempted(true);
 			goTo(missingVisible[0]!.id);

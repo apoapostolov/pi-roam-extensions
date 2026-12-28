@@ -149,7 +149,7 @@ it("runs the grill tool in a real session and returns the summary", async () => 
 	assert.match(value.text, /3\. Anything else\?: Skipped \(ask later\)/);
 });
 
-it("supports rounds, recommendations, coverage, typed answers, alignment and kept branches", async () => {
+it("supports rounds, recommendations, coverage, typed answers, confirmation and kept branches", async () => {
 	const parsed = toGrillInput({
 		title: "Plan",
 		rounds: "auto",
@@ -214,7 +214,7 @@ it("supports rounds, recommendations, coverage, typed answers, alignment and kep
 	assert.equal(rollback?.status, "open");
 	assert.equal(rollback?.critical, true);
 	assert.match(result.text, /Coverage: Scope done, Technical done, Rollback open \(critical\)/);
-	assert.match(result.text, /Alignment: confirmed/);
+	assert.match(result.text, /Review: these answers look right/);
 
 	// A hidden branch's answer is kept, not required, and excluded from the main summary lines.
 	const kept = buildGrillResult(input, {

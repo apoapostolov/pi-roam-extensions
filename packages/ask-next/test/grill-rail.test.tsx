@@ -91,14 +91,15 @@ it("shows the rail, moves with Next, unlocks branches, uses the recommendation a
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='instances']") !== null));
 	assert.match(document.body.textContent ?? "", /Recommended answer: 3/);
 	await page.user.click(document.querySelector("[data-grill-use-rec]") ?? document.body);
+	// The recommendation shows briefly, then automatically moves to the next question.
 	await waitFor(() => assert.equal(document.querySelector<HTMLInputElement>("[data-ask-typed='number']")?.value, "3"));
-	// Move to the last question, then Review; Submit with missing jumps back and marks the rail amber.
-	await page.user.click(document.querySelector("[data-grill-next]") ?? document.body);
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='notes']") !== null));
+	// Submit with missing jumps back and marks the rail amber.
 	await page.user.click(document.querySelector("[data-grill-next]") ?? document.body);
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-review]") !== null));
 	assert.match(document.body.textContent ?? "", /Coverage/);
-	assert.match(document.body.textContent ?? "", /Aligned/);
+	assert.match(document.body.textContent ?? "", /Do these answers look right\?/);
+	assert.match(document.body.textContent ?? "", /Yes — these look right/);
 	await page.user.click(document.querySelector("[data-grill-submit]") ?? document.body);
 	await waitFor(() => assert.ok(document.querySelector("[data-grill-question='notes']") !== null));
 	assert.equal(tab("notes")?.getAttribute("data-state"), "current-missing");

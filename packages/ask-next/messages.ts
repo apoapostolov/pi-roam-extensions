@@ -298,9 +298,9 @@ export const messages = askNextPlugin.messages({
 		grillCoverageTitle: "Coverage",
 		grillCoverageStatus: (area: string, status: string, critical: boolean) =>
 			`${area}: ${status}${critical ? " (critical)" : ""}`,
-		grillAlignment: "Aligned?",
-		grillAligned: "Aligned — ready to proceed",
-		grillNotAligned: "Not aligned — keep open",
+		grillAlignment: "Do these answers look right?",
+		grillAligned: "Yes — these look right",
+		grillNotAligned: "Not yet — I want to change something",
 		grillMissingHint: (questions: string) =>
 			`Still missing: question ${questions}. Amber numbers stay until answered.`,
 		grillKeptAnswer: (answer: string) => `Kept: ${answer}`,
@@ -629,9 +629,9 @@ export const messages = askNextPlugin.messages({
 		grillCoverageTitle: "Abdeckung",
 		grillCoverageStatus: (area: string, status: string, critical: boolean) =>
 			`${area}: ${status}${critical ? " (kritisch)" : ""}`,
-		grillAlignment: "Abgestimmt?",
-		grillAligned: "Abgestimmt — bereit fortzufahren",
-		grillNotAligned: "Nicht abgestimmt — offen lassen",
+		grillAlignment: "Stimmen diese Antworten?",
+		grillAligned: "Ja — passt so",
+		grillNotAligned: "Noch nicht — ich möchte etwas ändern",
 		grillMissingHint: (questions: string) =>
 			`Noch fehlend: Frage ${questions}. Bernsteinfarbene Nummern bleiben bis zur Antwort.`,
 		grillKeptAnswer: (answer: string) => `Behalten: ${answer}`,

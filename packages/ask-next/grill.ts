@@ -22,7 +22,7 @@ export const GRILL_USAGE =
 	"(number, range, date, datetime, time, window, availability, evidence), optional `recommendation: { value, why }`, " +
 	"earlier-only `showIf` (one condition or `{ all }`/`{ any }`), `section`, `round`, `coverage`, `critical`, " +
 	'`context` and `probe`. `rounds: "auto"` groups questions into frontier rounds. The card offers a question rail ' +
-	"with progress, typed questions, Back/Next, Ask later, Not sure, Review and alignment confirmation. Returns " +
+	"with progress, typed questions, Back/Next, Ask later, Not sure, Review and a final confirmation choice. Returns " +
 	'`{ status: "resolved", text }` plus structured decisions/open items/coverage in the result.';
 
 export const GRILL_QUESTIONS_MIN = 2;
@@ -502,7 +502,8 @@ export function grillSummaryText(input: GrillInput, answer: GrillAnswer): string
 			lines.push(`- ${question.title}: ${answerDisplay(question, byId.get(question.id)!)}`);
 		}
 	}
-	if (answer.aligned !== undefined) lines.push(`Alignment: ${answer.aligned ? "confirmed" : "not confirmed"}`);
+	if (answer.aligned !== undefined)
+		lines.push(answer.aligned ? "Review: these answers look right" : "Review: still open for changes");
 	return lines.join("\n");
 }
 
