@@ -1,7 +1,7 @@
 {
 	"name": "@apoapostolov/pi-roam-markdown-editor",
-	"version": "1.0.0",
-	"description": "A Markdown document with a header, a View/Edit switch and a toolbar of Markdown controls over its source, saved as you type.",
+	"version": "0.1.0",
+	"description": "Work in progress, not released: a Markdown document with a header, a View/Edit switch and a toolbar of every Markdown control over its source, saved as you type.",
 	"keywords": [
 		"pi-roam-plugin",
 		"markdown",

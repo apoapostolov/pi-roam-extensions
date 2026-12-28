@@ -6,6 +6,10 @@ text), and switch to Edit to write the Markdown itself: the toolbar holds every 
 tables and horizontal rules, each acting on the selected words or lines. Every change is saved as you type, with no
 Save button.
 
+> **Work in progress — not released.** Parked in the monorepo and off by default (`"default": "off"` in
+> `plugin.json`): not tagged, not on npm. It is a document kind of its own until Pi Roam lets a plugin add a view to
+> another plugin's kind or wrap the Markdown documents view — [earendil-works/pi#13805](https://github.com/earendil-works/pi/issues/13805).
+
 ## What it adds
 
 - **Markdown document** (kind `apo.markdown-editor.document`): one Markdown text as a value of the document,
@@ -28,28 +32,25 @@ Save button.
 
 ## What it does not do
 
-- It does not edit Pi Roam's own Markdown documents (`pi.markdown-documents`): a plugin cannot add a view to another
-  plugin's kind, so this is a document kind of its own with its own view.
+- It does not edit Pi Roam's own Markdown documents (`pi.markdown-documents`): Pi Roam 1.12 has no extension point
+  for a plugin to add a view to another plugin's kind or to replace a component in its document view (its `thingPage`
+  views are not extensible and its view is not a component token), so this is a document kind of its own with its own
+  view. Tracked in [earendil-works/pi#13805](https://github.com/earendil-works/pi/issues/13805).
 - No agent tools and no comments: this plugin is the editor and its document.
 - Two tabs editing the same document at once keep their own drafts; the last save wins.
 
 ## Install
 
-Install from npm:
-
-```sh
-pi-roam plugin install npm:@apoapostolov/pi-roam-markdown-editor
-```
-
-Or install from a checkout of this repository:
+Not on npm yet: it is work in progress. Install from a checkout of this repository:
 
 ```sh
 git clone https://github.com/apoapostolov/pi-roam-extensions.git
 pi-roam plugin install ./pi-roam-extensions/packages/markdown-editor
 ```
 
-After updating the source, run Apply on the Plugins page (or call `pi__control__plugins__apply({})`). Requires Pi Roam
-`^1.12.0` (1.12.0 or newer).
+It starts **off** (`"default": "off"`): switch **Markdown Editor** on in the Plugins page. After updating the source,
+run Apply on the Plugins page (or call `pi__control__plugins__apply({})`). Requires Pi Roam `^1.12.0` (1.12.0 or
+newer).
 
 ## Disclosures
 

@@ -1,9 +1,11 @@
 # Changelog
 
-## [1.0.0]
+## [0.1.0] — work in progress (not released)
 
-- First release: the Markdown Editor extension (plugin `apo.markdown-editor`, package
-  `@apoapostolov/pi-roam-markdown-editor`).
+Parked in the monorepo as work in progress, off by default (`"default": "off"` in `plugin.json`), not tagged and not
+on npm. It is a document kind of its own until Pi Roam lets a plugin add a view to another plugin's kind or wrap the
+Markdown documents view: [earendil-works/pi#13805](https://github.com/earendil-works/pi/issues/13805).
+
 - A Markdown document kind (`apo.markdown-editor.document`) with one view: a header naming the document and a
   View/Edit switch; view mode renders the Markdown with Elanor's prose; edit mode adds a toolbar with every Markdown
   control (heading levels 1–3, bold, italic, strikethrough, inline code, quote, bulleted, numbered and task lists,
