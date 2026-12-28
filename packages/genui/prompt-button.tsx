@@ -9,16 +9,32 @@ import styles from "./genui.module.css";
 import { messages } from "./messages.ts";
 import { addMine, fillPrompt, loadMine, SHIPPED_PROMPTS } from "./prompts.ts";
 
-/** The element that holds the composer: the nearest ancestor whose class says composer, or the form around the pill. */
-function composerOf(from: HTMLElement | null): HTMLElement | null {
-	let node: HTMLElement | null = from?.parentElement ?? null;
-	while (node !== null) {
-		const cls = typeof node.className === "string" ? node.className : "";
-		if (/composer/i.test(cls) || node.hasAttribute("data-composer")) return node;
-		if (node.tagName === "FORM") return node;
+/** The composer container around the pill: the nearest ancestor that also holds the composer's text field (a
+ *  textarea, a contenteditable, a text input that is not ours), whatever its class names; when no field is found
+ *  (a test page, a stub), the nearest ancestor wide and tall enough to be the whole composer. */
+function composerOf(pill: HTMLElement): HTMLElement | null {
+	const selector =
+		'textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], input:not([type]), input[type="text"]';
+	const fieldIn = (node: HTMLElement): boolean => {
+		for (const field of node.querySelectorAll(selector)) {
+			if (!pill.contains(field)) return true;
+		}
+		return false;
+	};
+	let node: HTMLElement | null = pill.parentElement;
+	while (node !== null && node !== document.body && node !== document.documentElement) {
+		if (fieldIn(node)) return node;
 		node = node.parentElement;
 	}
-	return null;
+	// No text field around (a skeleton page): the biggest nearby ancestor that is clearly a container, not a row.
+	let up: HTMLElement | null = pill.parentElement;
+	let chosen: HTMLElement | null = null;
+	for (let depth = 0; up !== null && up !== document.body && depth < 6; depth += 1) {
+		const rect = up.getBoundingClientRect();
+		if (rect.width >= 240 && rect.height >= 64) chosen = up;
+		up = up.parentElement;
+	}
+	return chosen;
 }
 
 type Placed = { top: number; left: number; width: number; maxHeight: number };

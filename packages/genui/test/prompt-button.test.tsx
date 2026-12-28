@@ -54,18 +54,17 @@ it("the ✦ button opens the ideas panel, inserts a template's text at the caret
 it("opens its panel in the upper right corner inside the composer container", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(
-		<div
-			className="composer ai-card"
-			data-test-composer=""
-			style={{ position: "absolute", left: 160, top: 120, width: 480, height: 240 }}
-		>
-			<PromptIdeasButton
-				{...({
-					where: {},
-					insert: () => undefined,
-					focus: () => undefined,
-				} as unknown as ComposerButtonProps)}
-			/>
+		<div data-test-composer="" style={{ position: "absolute", left: 160, top: 120, width: 480, height: 240 }}>
+			<textarea aria-label="Message" style={{ width: "100%", height: 120 }} />
+			<div style={{ display: "flex", justifyContent: "flex-end" }}>
+				<PromptIdeasButton
+					{...({
+						where: {},
+						insert: () => undefined,
+						focus: () => undefined,
+					} as unknown as ComposerButtonProps)}
+				/>
+			</div>
 		</div>,
 	);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-prompt-ideas]") !== null));
