@@ -1,3 +1,20 @@
+## [1.0.1]
+
+### Changed
+
+- **A table for the routines**: the routines page lists every routine with column titles (Routine, Schedule, Last
+  run, Next) and aligned columns on a wide list, and the side pane draws the same routine as a compact row (name and
+  actions, the last run under it, schedule and next run together). The layout follows the list's own width, not the
+  window's.
+- **State at a glance**: a status glyph per row (the only colour), the group heading with its count, and the last
+  run's word beside its text (Posted, Woke the agent, Nothing new or Failed; Nothing new in the last N runs;
+  Never ran). The next column reads a time, Paused, Done, or Waiting in your Inbox.
+- **Actions on the row**: pause/resume and run now are icon buttons on each row, so a routine no longer has to be
+  opened to pause it or run it; Delete stays in the opened routine with its confirmation.
+- **Opened routine**: its prompt, recent runs (word, time, cost and text), script and remembered memory in labelled
+  sections, with the script in a quiet code block.
+- **Empty list**: a calendar glyph in a soft square over the words.
+
 ## [1.0.0]
 
 The first release under Apo's own plugin, `@apoapostolov/pi-roam-routines`, rebased onto the

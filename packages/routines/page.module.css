@@ -23,7 +23,7 @@
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	inline-size: 100%;
-	max-inline-size: 40rem;
+	max-inline-size: 48rem;
 	margin-inline: auto;
 	box-sizing: border-box;
 }

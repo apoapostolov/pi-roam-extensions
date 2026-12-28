@@ -1,58 +1,88 @@
 import { Button, Stack } from "@earendil-works/elanor-react";
 import { type SessionId, Workspace, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, NotAvailable, useHeld, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	CalendarMonthIcon,
+	ErrorLine,
+	NotAvailable,
+	useHeld,
+	useLinks,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
 import { type Routine, RoutinesPage } from "../contract.ts";
 import { messages } from "../messages.ts";
 import styles from "./pane.module.css";
-import { type Calls, RoutineRow } from "./routine-row.tsx";
+import { type Calls, GROUPS, groupOf, RoutineRow } from "./routine-row.tsx";
 
 const READ = ["routines"] as const;
-const GROUPS = ["attention", "suggested", "active", "paused", "done"] as const;
-
-function groupOf({ nextAt, paused, recent, state }: Routine) {
-	if (state === "suggested") return "suggested";
-	if (recent[0]?.ending === "failed") return "attention";
-	if (paused) return "paused";
-	return nextAt === 0 ? "done" : "active";
-}
 
 /**
  * The routines by group, as the side pane and the routines page draw them. `session`: the chat they stand beside;
- * left out, each names its chat. `empty`: the words where there is none.
+ * left out, each names its chat. `headers`: column titles above the list (the wide routines page). `empty`: the
+ * words where there is none.
  */
 export function RoutineList({
 	routines,
 	calls,
 	empty,
 	session,
+	headers = false,
 }: {
 	readonly routines: readonly Routine[];
 	readonly calls: Calls;
 	readonly empty: string;
 	readonly session?: SessionId;
+	readonly headers?: boolean;
 }) {
 	const { t } = useMessages(messages);
-	if (routines.length === 0) return <p data-routines-empty="">{empty}</p>;
-	const groups = Map.groupBy(routines, groupOf);
-	return GROUPS.map((group) => {
-		const items = groups.get(group);
+	if (routines.length === 0)
 		return (
-			items && (
-				<section data-routines-group={group} key={group}>
-					<h3 className={styles.group}>{t(group)}</h3>
-					{items.map((routine) => (
-						<RoutineRow
-							calls={calls}
-							chat={routine.session === session ? undefined : <Chat session={routine.session} />}
-							key={routine.id}
-							routine={routine}
-						/>
-					))}
-				</section>
-			)
+			<div className={styles.empty} data-routines-empty="">
+				<span className={styles.emptyGlyph} aria-hidden="true">
+					<CalendarMonthIcon />
+				</span>
+				<p>{empty}</p>
+			</div>
 		);
-	});
+	const groups = Map.groupBy(routines, groupOf);
+	return (
+		<div className={styles.list} data-routines-list={headers ? "table" : "compact"}>
+			{headers && (
+				<div className={styles.head} aria-hidden="true">
+					<span>{t("routineColumn")}</span>
+					<span>{t("scheduleColumn")}</span>
+					<span>{t("lastColumn")}</span>
+					<span>{t("nextColumn")}</span>
+					<span />
+				</div>
+			)}
+			{GROUPS.map((group) => {
+				const items = groups.get(group);
+				return (
+					items && (
+						<section data-routines-group={group} key={group}>
+							<h3 className={styles.group}>
+								<span>{t(group)}</span>
+								<span className={styles.count} data-routines-count="">
+									{items.length}
+								</span>
+							</h3>
+							<div className={styles.rows}>
+								{items.map((routine) => (
+									<RoutineRow
+										calls={calls}
+										chat={routine.session === session ? undefined : <Chat session={routine.session} />}
+										key={routine.id}
+										routine={routine}
+									/>
+								))}
+							</div>
+						</section>
+					)
+				);
+			})}
+		</div>
+	);
 }
 
 export function RoutinesPane({ session }: { session: SessionId }) {

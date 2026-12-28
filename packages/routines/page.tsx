@@ -82,6 +82,7 @@ export function RoutinesPageView({ close }: ModalRouteProps) {
 						<RoutineList
 							calls={hold.held.plain as Calls}
 							empty={t("emptyAnywhere")}
+							headers
 							routines={hold.held.data.routines}
 						/>
 					</div>

@@ -1,3 +1,8 @@
+/* The routines list, in the side pane (compact rows) and on the routines page (a wide table with column titles). The
+ * row grid is wide only when the list itself is wide, never by the window: the side pane is narrow on a wide screen.
+ * Colour lives on the status glyph and the failure word alone; group headings and column titles are small
+ * letter-spaced caps. Elanor's tokens only. */
+
 .pane {
 	flex: 1 1 0;
 	min-block-size: 0;
@@ -7,69 +12,339 @@
 	padding: var(--semantic-dimension-space-padding-medium);
 	font: var(--semantic-typography-ui-secondary);
 }
-.group {
+
+/* The empty list: a calendar glyph in a soft square over the words. */
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-x-large);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
-	margin-block: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-gap-x-small);
+	text-align: center;
 }
-.routine {
-	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
-	padding-block: var(--semantic-dimension-space-padding-small);
-}
-.routine summary {
-	cursor: pointer;
-	display: grid;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	list-style: none;
-}
-.routine[open] summary {
-	margin-block-end: var(--semantic-dimension-space-padding-small);
-}
-.routine h4 {
-	font: var(--semantic-typography-ui-secondary);
-	font-weight: 600;
+.empty p {
 	margin: 0;
+	max-inline-size: 26rem;
+}
+.emptyGlyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-size-large);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-icon-secondary);
+}
+.emptyGlyph svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
+}
+
+/* The list is its own size container: rows lay out as a table only where there is room for one. */
+.list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	container-type: inline-size;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.group {
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding-block-end: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.count {
+	font-variant-numeric: tabular-nums;
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.rows {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+/* One routine: a hairline above each and one below the last, so the group reads as one table. */
+.routine {
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	min-inline-size: 0;
+}
+.routine:last-child {
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+/* Compact row (side pane, phone): name and actions, the last run under them, then schedule and next run together. */
+.row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-areas:
+		"who actions"
+		"last last"
+		"schedule next";
+	align-items: center;
+	column-gap: var(--semantic-dimension-space-gap-small);
+	row-gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.row:hover,
+.routine[data-open] .row {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+/* The name and the chevron that opens the routine: one button, so its hit area is the whole label. */
+.who {
+	grid-area: who;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+.toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+.toggle:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-halo);
+	outline-offset: var(--semantic-dimension-border-width-small);
+}
+.glyph {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	color: var(--semantic-color-icon-primary);
+}
+.glyph[data-group="attention"] {
+	color: var(--semantic-color-icon-negative);
+}
+.glyph[data-group="suggested"] {
+	color: var(--semantic-color-icon-information);
+}
+.glyph[data-group="paused"],
+.glyph[data-group="done"] {
+	color: var(--semantic-color-icon-secondary);
+}
+.glyph svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
 }
 .name {
-	font-weight: 600;
-}
-.last {
-	display: -webkit-box;
+	min-inline-size: 0;
 	overflow: hidden;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.when,
-.runs time {
+.chevron {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	color: var(--semantic-color-icon-secondary);
+}
+.chevron svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+.chat {
+	max-inline-size: 100%;
+	min-inline-size: 0;
+	overflow: hidden;
+	/* Aligned with the name, past the glyph and its gap. */
+	padding-inline-start: calc(var(--semantic-dimension-size-icon-small) + var(--semantic-dimension-space-gap-x-small));
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.chat a {
+	color: inherit;
+}
+
+.schedule {
+	grid-area: schedule;
+	min-inline-size: 0;
+	overflow: hidden;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 	font-variant-numeric: tabular-nums;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.when a {
-	color: inherit;
+
+.last {
+	grid-area: last;
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
 }
-.runs {
-	display: grid;
-	gap: var(--semantic-dimension-space-gap-small);
-	list-style: none;
+.text {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The word a run ended by: read, not only coloured; only a failure takes a hue. */
+.word {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	white-space: nowrap;
+}
+.word[data-ending="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.next {
+	grid-area: next;
+	justify-self: end;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.actions {
+	grid-area: actions;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+/* The opened routine: its prompt, its runs, its script, what it remembers and the delete action. */
+.panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-x-small)
+		var(--semantic-dimension-space-padding-large);
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	overflow-wrap: anywhere;
+}
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+.panel h4 {
 	margin: 0;
-	padding: 0;
-}
-.runs li {
-	display: grid;
-}
-.runs span {
-	white-space: pre-wrap;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
 }
 .prompt {
 	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
 	white-space: pre-wrap;
 }
-.routine pre,
-.code {
-	font: var(--semantic-typography-code-secondary);
+.runs {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.runs li {
+	display: grid;
+	grid-template-areas:
+		"word time"
+		"text text";
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: baseline;
+	column-gap: var(--semantic-dimension-space-gap-small);
+	row-gap: var(--semantic-dimension-space-gap-xx-small);
+	font: var(--semantic-typography-ui-tertiary);
+}
+.runs .word {
+	grid-area: word;
+}
+.runs time {
+	grid-area: time;
+	justify-self: end;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.runText {
+	grid-area: text;
+	color: var(--semantic-color-text-primary);
+	white-space: pre-wrap;
+}
+.panel pre {
 	margin: 0;
 	max-block-size: 20rem;
 	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	font: var(--semantic-typography-code-secondary);
 	white-space: pre-wrap;
+}
+
+/* The wide table (the routines page, when the list itself has room): column titles over aligned columns. */
+.head {
+	display: none;
+}
+
+@container (min-width: 36rem) {
+	.head,
+	.row {
+		grid-template-areas: "who schedule last next actions";
+		grid-template-columns: minmax(10rem, 1.4fr) 7.5rem minmax(0, 1.8fr) 9rem auto;
+		align-items: center;
+		column-gap: var(--semantic-dimension-space-gap-medium);
+		row-gap: 0;
+	}
+	.head {
+		display: grid;
+		padding-block: 0 var(--semantic-dimension-space-padding-xx-small);
+		padding-inline: var(--semantic-dimension-space-padding-x-small);
+		color: var(--semantic-color-text-secondary);
+		font: var(--semantic-typography-ui-tertiary);
+		font-weight: var(--semantic-font-weight-ui-selected);
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+	}
+	.last {
+		flex-wrap: nowrap;
+	}
 }

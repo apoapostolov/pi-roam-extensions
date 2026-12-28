@@ -35,14 +35,23 @@ agent**, so a check that finds nothing costs nothing.
   `daily 09:00`, `weekdays 09:00`, `mon,thu 17:30`, `in 10m` and `at 2027-01-05T09:00`; a script at most every
   5 minutes, words alone at most every 15.
 - **The Routines row in the sidebar**, below Search, opens the routines page (`?modal=apo.routines.page`) drawn in
-  the coding app's content area beside the rail: every routine of this Pi by group (needs a fix, suggested, active,
-  paused, done), each naming its chat.
-- **The Routines pane** beside a conversation (`+ → Routines`): the same list for that chat or everywhere, with pause,
-  run now, delete, the prompt, the script, what it remembers and its recent runs.
+  the coding app's content area beside the rail: every routine of this Pi as one **table** by group (needs a fix,
+  suggested, active, paused, done), with column titles **Routine · Schedule · Last run · Next**: a status glyph per
+  row (the only colour), the routine's name and its chat, the schedule, the last run's word and text (Posted, Woke the
+  agent, Nothing new, Failed), the next run (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume
+  and run-now icon buttons. A press on a routine opens it in place for its prompt, its recent runs with times, its
+  script, what it remembers and Delete.
+- **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
+  everywhere (name and actions, the last run under them, schedule and next run together), with the same opened
+  details and actions.
 - **Retries and failure.** A failed run retries once after five minutes; a second failure in a row pauses the routine
   and tells the agent why, so a broken routine never just goes quiet.
 - **Storage**: per-session routines with their recent runs and memory, a clock that runs the due ones on the session's
   worker, and the runs removed when the session is removed. A routine's conversation is its own, owned by no one.
+
+## Screenshots
+
+![The routines page as a table: column titles Routine, Schedule, Last run and Next, grouped by needs a fix, suggested, active and paused, each row with its status glyph and pause and run actions](docs/screenshot-routines.png)
 
 ## Install
 

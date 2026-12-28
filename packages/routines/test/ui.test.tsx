@@ -1,6 +1,7 @@
-// The routines components in a real Chromium page: the list by group with each routine's last outcome, schedule and
-// times, its prompt, script, memory and runs once opened, and its pause, run and delete actions calling the page's
-// methods; the empty words; a post's name and markdown; and the suggestion request form's Start and No thanks.
+// The routines components in a real Chromium page: the list by group with each routine's status glyph, count, last
+// outcome, schedule and next run, the opened routine's prompt, script, memory, runs and delete, the pause/resume and
+// run actions on the row, the column titles of the wide page, the empty words, a post's name and markdown, and the
+// suggestion request form's Start and No thanks.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -59,7 +60,10 @@ function calls() {
 	};
 }
 
-it("lists routines by group and opens one to show its prompt, script, memory, runs and actions", async () => {
+const row = (name: string) => document.querySelector<HTMLElement>(`[data-routines-row="${name}"]`);
+const textOf = (selector: string) => document.querySelector(selector)?.textContent ?? "";
+
+it("lists routines by group with their state, last run and next run, and opens one for its prompt, script, memory and runs", async () => {
 	const page = await componentPage({ as: "owner" });
 	const { made, calls: handlers } = calls();
 	const list = [
@@ -73,6 +77,7 @@ it("lists routines by group and opens one to show its prompt, script, memory, ru
 			memory: '{"seen":1}',
 			recent: [run("post", "Run 3")],
 		}),
+		routine({ id: "e", name: "Quiet", quiet: 4, recent: [run("quiet", "")] }),
 		routine({ id: "c", name: "Later", paused: true, recent: [] }),
 		routine({ id: "d", name: "Finished", nextAt: 0 as Routine["nextAt"], recent: [run("quiet", "")] }),
 	];
@@ -81,33 +86,61 @@ it("lists routines by group and opens one to show its prompt, script, memory, ru
 	assert.deepEqual(
 		[...document.querySelectorAll<HTMLElement>("[data-routines-group]")].map((section) => [
 			section.dataset.routinesGroup,
-			section.querySelector("h3")?.textContent,
+			section.querySelector("h3 span")?.textContent,
+			section.querySelector("[data-routines-count]")?.textContent,
 		]),
 		[
-			["attention", "Needs a fix"],
-			["suggested", "Suggested, waiting in your Inbox"],
-			["active", "Active"],
-			["paused", "Paused"],
-			["done", "Done"],
+			["attention", "Needs a fix", "1"],
+			["suggested", "Suggested, waiting in your Inbox", "1"],
+			["active", "Active", "2"],
+			["paused", "Paused", "1"],
+			["done", "Done", "1"],
 		],
 	);
-	const rows = [...document.querySelectorAll<HTMLDetailsElement>("details")];
 	assert.deepEqual(
-		rows.map((row) => row.querySelector("summary span")?.textContent),
-		["Broken", "Offered", "Digest", "Later", "Finished"],
+		[...document.querySelectorAll<HTMLElement>("[data-routines-row]")].map((one) => ({
+			name: one.dataset.routinesRow,
+			group: one.dataset.group,
+		})),
+		[
+			{ name: "Broken", group: "attention" },
+			{ name: "Offered", group: "suggested" },
+			{ name: "Digest", group: "active" },
+			{ name: "Quiet", group: "active" },
+			{ name: "Later", group: "paused" },
+			{ name: "Finished", group: "done" },
+		],
 	);
-	const digest = rows[2]!;
-	const summary = digest.querySelector("summary")?.textContent ?? "";
-	assert.ok(summary.includes("Run 3"), summary);
-	assert.ok(summary.includes("every 30m"), summary);
-	assert.ok(summary.includes("Last "), summary);
-	assert.ok(summary.includes("Next "), summary);
-	const offered = rows[1]!.querySelector("summary")?.textContent ?? "";
-	assert.ok(offered.includes("You ask every day"), offered);
-	assert.ok(!offered.includes("Next "), "a suggestion has no next run");
-	await page.user.click(digest.querySelector("summary") ?? digest);
-	assert.ok(digest.open, "a press opens the routine");
-	const text = digest.textContent ?? "";
+	// A failed run names its word and its error; the next run reads "Next ...".
+	const broken = row("Broken") ?? document.body;
+	assert.deepEqual(
+		[...(broken.querySelector("[data-routines-last]")?.children ?? [])].map((cell) => cell.textContent),
+		["Failed", "HTTP 500"],
+	);
+	assert.ok(
+		(broken.querySelector("[data-routines-next]")?.textContent ?? "").startsWith("Next "),
+		"an active routine names its next run",
+	);
+	const offered = row("Offered");
+	assert.equal(textOf('[data-routines-row="Offered"] [data-routines-last]'), "You ask every day");
+	assert.equal(textOf('[data-routines-row="Offered"] [data-routines-next]'), "Waiting in your Inbox");
+	assert.equal(offered?.querySelector("[data-routines-actions]")?.children.length, 0, "a suggestion has no actions");
+	assert.equal(textOf('[data-routines-row="Quiet"] [data-routines-last]'), "Nothing new in the last 4 runs");
+	assert.equal(textOf('[data-routines-row="Later"] [data-routines-next]'), "Paused");
+	assert.equal(textOf('[data-routines-row="Finished"] [data-routines-next]'), "Done");
+	const digest = row("Digest") ?? document.body;
+	assert.deepEqual(
+		[...(digest.querySelector("[data-routines-last]")?.children ?? [])].map((cell) => cell.textContent),
+		["Posted", "Run 3"],
+	);
+	assert.ok((digest.textContent ?? "").includes("every 30m"));
+	assert.equal(digest.querySelector("[data-routines-panel]"), null, "a closed routine shows no panel");
+	const inDigest = inside(digest);
+	await page.user.click(inDigest.getByRole("button", { name: "Digest" }));
+	assert.equal(inDigest.getByRole("button", { name: "Digest" }).getAttribute("aria-expanded"), "true");
+	const panel = digest.querySelector<HTMLElement>("[data-routines-panel]");
+	assert.ok(panel !== null, "a press opens the routine");
+	const text = panel.textContent ?? "";
 	for (const words of [
 		"Tells the agent when the script finds something",
 		"Sum up my day",
@@ -118,38 +151,44 @@ it("lists routines by group and opens one to show its prompt, script, memory, ru
 		'{"seen":1}',
 	])
 		assert.ok(text.includes(words), `the open routine says "${words}"`);
-	assert.equal(digest.querySelector("pre")?.textContent, "return { post: 'x' }");
-	const inDigest = inside(digest);
+	assert.equal(panel.querySelector("pre")?.textContent, "return { post: 'x' }");
 	await page.user.click(inDigest.getByRole("button", { name: "Pause" }));
 	await page.user.click(inDigest.getByRole("button", { name: "Run now" }));
 	assert.deepEqual(made, [
 		{ verb: "pause", name: "Digest", session: SESSION },
 		{ verb: "run", name: "Digest", session: SESSION },
 	]);
-	assert.ok(inDigest.getByRole("button", { name: "Delete" }), "a delete button is offered");
+	assert.ok(inside(panel).getByRole("button", { name: "Delete" }), "a delete button is offered in the open routine");
 });
 
-it("says so when there are no routines and resumes a paused one instead of pausing it", async () => {
+it("shows column titles for the wide page, says so when empty, and resumes a paused one instead of pausing it", async () => {
 	const page = await componentPage({ as: "owner" });
 	const { made, calls: handlers } = calls();
-	page.render(<RoutineList calls={handlers} empty="No routines yet." routines={[]} session={SESSION} />);
+	page.render(<RoutineList calls={handlers} empty="No routines yet." headers routines={[]} session={SESSION} />);
 	await page.loaded();
-	assert.equal(document.querySelector("[data-routines-empty]")?.textContent, "No routines yet.");
+	assert.equal(document.querySelector("[data-routines-empty] p")?.textContent, "No routines yet.");
 	page.render(
 		<RoutineList
 			calls={handlers}
 			empty="No routines yet."
-			routines={[routine({ name: "Later", paused: true })]}
+			headers
+			routines={[routine({ name: "Later", paused: true, recent: [] })]}
 			session={SESSION}
 		/>,
 	);
 	await page.loaded();
-	const row = document.querySelector<HTMLDetailsElement>("details");
-	await page.user.click(row?.querySelector("summary") ?? document.body);
-	await page.user.click(await page.screen.findByRole("button", { name: "Resume" }));
+	assert.equal(document.querySelector("[data-routines-list]")?.getAttribute("data-routines-list"), "table");
+	const head = document.querySelector<HTMLElement>("[data-routines-list] > div");
+	assert.ok(head !== null && head.getAttribute("aria-hidden") === "true", "the column titles are decorative");
+	assert.deepEqual(
+		[...(head?.children ?? [])].slice(0, 4).map((cell) => cell.textContent),
+		["Routine", "Schedule", "Last run", "Next"],
+	);
+	const later = row("Later") ?? document.body;
+	assert.equal(later.querySelector("[data-routines-last]")?.textContent, "Never ran");
+	await page.user.click(inside(later).getByRole("button", { name: "Resume" }));
 	assert.deepEqual(made, [{ verb: "resume", name: "Later", session: SESSION }]);
 });
-
 it("draws a post with its name and its markdown", async () => {
 	const page = await componentPage({ as: "owner" });
 	page.render(<Post name="News" text={"**Found one**\n\n- first"} />);

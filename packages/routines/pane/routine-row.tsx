@@ -1,7 +1,21 @@
-import { Button, Stack } from "@earendil-works/elanor-react";
+import { Button, IconButton, Stack } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
-import { ConfirmPopover, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import type { ReactNode } from "react";
+import {
+	CalendarMonthIcon,
+	CheckIcon,
+	ConfirmPopover,
+	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
+	InboxIcon,
+	RefreshIcon,
+	RestartAltIcon,
+	StopCircleIcon,
+	useAction,
+	useMessages,
+	WarningIcon,
+} from "@earendil-works/pi-roam/v1/web";
+import { type ReactNode, useId, useState } from "react";
 import type { Routine, Run } from "../contract.ts";
 import { messages } from "../messages.ts";
 import styles from "./pane.module.css";
@@ -17,15 +31,32 @@ const time = (at: number) =>
 		...(new Date(at).toDateString() === today() ? {} : { weekday: "short", month: "short", day: "numeric" }),
 	});
 
-function useOutcome() {
-	const { t } = useMessages(messages);
-	return ({ ending, text }: Run) =>
-		ending === "quiet"
-			? text || t("quiet")
-			: ending === "post"
-				? text
-				: `${t(ending === "wake" ? "woke" : "failed")}: ${text}`;
+/** The group a routine is listed under, in the order the list draws them. */
+export const GROUPS = ["attention", "suggested", "active", "paused", "done"] as const;
+export type Group = (typeof GROUPS)[number];
+
+export function groupOf({ nextAt, paused, recent, state }: Routine): Group {
+	if (state === "suggested") return "suggested";
+	if (recent[0]?.ending === "failed") return "attention";
+	if (paused) return "paused";
+	return nextAt === 0 ? "done" : "active";
 }
+
+/** One glyph per group: colour and shape live here alone, the group heading names the state. */
+const GLYPHS = {
+	attention: WarningIcon,
+	suggested: InboxIcon,
+	active: CalendarMonthIcon,
+	paused: StopCircleIcon,
+	done: CheckIcon,
+} as const;
+
+/** The word a run's ending is shown by, so the state is read and not only coloured. */
+export const endingWord = (ending: Run["ending"]) =>
+	ending === "post" ? "posted" : ending === "wake" ? "woke" : ending === "failed" ? "failed" : "quiet";
+
+/** The text of a run after its word: the message, the error, or nothing for a quiet one. */
+export const endingText = ({ ending, text }: Run) => (ending === "quiet" ? "" : text);
 
 export function RoutineRow({
 	routine,
@@ -38,91 +69,136 @@ export function RoutineRow({
 	chat?: ReactNode;
 }) {
 	const { t } = useMessages(messages);
-	const outcome = useOutcome();
 	const action = useAction();
+	const [open, setOpen] = useState(false);
+	const panel = useId();
 	const { memory, name, nextAt, paused, quiet, recent, script, session } = routine;
 	const { prompt, state, why } = routine;
 	const suggested = state === "suggested";
+	const group = groupOf(routine);
+	const Glyph = GLYPHS[group];
 	const [last] = recent;
 	const call = (verb: keyof Calls) => void action.run((ctx) => calls[verb]({ session, name }, ctx));
+	const next = suggested ? t("inInbox") : paused ? t("paused") : nextAt === 0 ? t("done") : t("next", time(nextAt));
 	return (
-		<details className={styles.routine} name="routine">
-			<summary>
-				<span className={styles.name}>{name}</span>
-				<span className={styles.last}>
-					{suggested ? why : quiet > 1 ? t("quietRuns", quiet) : last && outcome(last)}
+		<article className={styles.routine} data-routines-row={name} data-group={group} data-open={open ? "" : undefined}>
+			<div className={styles.row}>
+				<span className={styles.who}>
+					<button
+						aria-controls={panel}
+						aria-expanded={open}
+						className={styles.toggle}
+						onClick={() => setOpen(!open)}
+						title={name}
+						type="button"
+					>
+						<span className={styles.glyph} data-group={group} aria-hidden="true">
+							<Glyph />
+						</span>
+						<span className={styles.name}>{name}</span>
+						<span className={styles.chevron} aria-hidden="true">
+							{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+						</span>
+					</button>
+					{chat && <span className={styles.chat}>{chat}</span>}
 				</span>
-				<span className={styles.when}>
-					{chat && <>{chat} · </>}
-					{routine.schedule}
-					{last && ` · ${t("last", time(last.at))}`}
-					{!paused && nextAt > 0 && ` · ${t("next", time(nextAt))}`}
+				<span className={styles.schedule}>{routine.schedule}</span>
+				<span className={styles.last} data-routines-last="">
+					{suggested ? (
+						why
+					) : quiet > 1 ? (
+						t("quietRuns", quiet)
+					) : last ? (
+						<>
+							<span className={styles.word} data-ending={last.ending}>
+								{t(endingWord(last.ending))}
+							</span>
+							{endingText(last) && <span className={styles.text}>{endingText(last)}</span>}
+						</>
+					) : (
+						t("never")
+					)}
 				</span>
-			</summary>
-			<Stack gap="small">
-				<Stack direction="row" gap="small" wrap="wrap">
+				<span className={styles.next} data-routines-next="">
+					{next}
+				</span>
+				<span className={styles.actions} data-routines-actions="">
 					{!suggested && (nextAt > 0 || paused) && (
-						<Button
-							hierarchy="secondary"
+						<IconButton
+							aria-label={t(paused ? "resume" : "pause")}
 							onClick={() => call(paused ? "resume" : "pause")}
-							pending={action.pending}
+							semantic="neutral"
+							title={t(paused ? "resume" : "pause")}
 						>
-							{t(paused ? "resume" : "pause")}
-						</Button>
+							{paused ? <RestartAltIcon /> : <StopCircleIcon />}
+						</IconButton>
 					)}
 					{!suggested && (
-						<Button hierarchy="secondary" onClick={() => call("run")} pending={action.pending}>
-							{t("run")}
-						</Button>
+						<IconButton aria-label={t("run")} onClick={() => call("run")} title={t("run")}>
+							<RefreshIcon />
+						</IconButton>
+					)}
+				</span>
+			</div>
+			{open && (
+				<div className={styles.panel} data-routines-panel="" id={panel}>
+					{action.error !== undefined && <ErrorLine text={action.error} />}
+					{prompt && (
+						<section className={styles.section}>
+							<h4>{t(script ? "tellsAfter" : "tells")}</h4>
+							<p className={styles.prompt}>{prompt}</p>
+						</section>
+					)}
+					{recent.length > 0 && (
+						<section className={styles.section}>
+							<h4>{t("runs")}</h4>
+							<ol className={styles.runs}>
+								{recent.map((run) => (
+									<li data-ending={run.ending} key={run.at}>
+										<span className={styles.word} data-ending={run.ending}>
+											{t(endingWord(run.ending))}
+										</span>
+										<time dateTime={new Date(run.at).toISOString()}>
+											{time(run.at)}
+											{run.cost ? ` · ${t("cost", run.cost.toFixed(run.cost < 0.01 ? 4 : 2))}` : ""}
+										</time>
+										<span className={styles.runText}>{endingText(run) || t("quiet")}</span>
+									</li>
+								))}
+							</ol>
+						</section>
+					)}
+					{script && (
+						<section className={styles.section}>
+							<h4>{t("script")}</h4>
+							<pre>{script}</pre>
+						</section>
+					)}
+					{memory !== "{}" && (
+						<section className={styles.section}>
+							<h4>{t("memory")}</h4>
+							<pre>{memory}</pre>
+						</section>
 					)}
 					{!suggested && (
-						<ConfirmPopover
-							act={t("remove")}
-							onConfirm={async (ctx) => {
-								await calls.remove({ session, name }, ctx);
-							}}
-							text={t("confirm")}
-							title={t("remove")}
-							trigger={
-								<Button hierarchy="secondary" semantic="negative">
-									{t("remove")}
-								</Button>
-							}
-						/>
+						<Stack direction="row" gap="small" wrap="wrap">
+							<ConfirmPopover
+								act={t("remove")}
+								onConfirm={async (ctx) => {
+									await calls.remove({ session, name }, ctx);
+								}}
+								text={t("confirm")}
+								title={t("remove")}
+								trigger={
+									<Button hierarchy="secondary" semantic="negative">
+										{t("remove")}
+									</Button>
+								}
+							/>
+						</Stack>
 					)}
-				</Stack>
-				{action.error !== undefined && <ErrorLine text={action.error} />}
-				{prompt && (
-					<>
-						<h4>{t(script ? "tellsAfter" : "tells")}</h4>
-						<p className={styles.prompt}>{prompt}</p>
-					</>
-				)}
-				{recent.length > 0 && <h4>{t("runs")}</h4>}
-				<ol className={styles.runs}>
-					{recent.map((run) => (
-						<li key={run.at}>
-							<time dateTime={new Date(run.at).toISOString()}>
-								{time(run.at)}
-								{run.cost ? ` · ${t("cost", run.cost.toFixed(run.cost < 0.01 ? 4 : 2))}` : ""}
-							</time>
-							<span>{outcome(run)}</span>
-						</li>
-					))}
-				</ol>
-				{script && (
-					<>
-						<h4>{t("script")}</h4>
-						<pre>{script}</pre>
-					</>
-				)}
-				{memory !== "{}" && (
-					<>
-						<h4>{t("memory")}</h4>
-						<pre>{memory}</pre>
-					</>
-				)}
-			</Stack>
-		</details>
+				</div>
+			)}
+		</article>
 	);
 }
