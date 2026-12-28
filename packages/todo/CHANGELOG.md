@@ -1,3 +1,13 @@
+## [1.0.7]
+
+### Added
+
+- **Composer commands**: `/todo` or `/todo build` sends the session agent a request to review the session context and build the todo list of the non-completed planned parts; `/todo clear` removes completed tasks only; `/todo remove` removes every task (completed and incomplete) and resets the list. All are offered in the composer's `/` completion list, clear the field, and are not sent as literal text; anything else after `/todo` is left to the composer.
+
+### Tests
+
+- Typed `/todo` parser for empty/`build`/`clear`/`remove`, and a full-page test that `/todo clear` removes only completed tasks, empty `/todo` sends the remaining-plan request, and `/todo remove` clears every task.
+
 ## [1.0.6]
 
 ### Added

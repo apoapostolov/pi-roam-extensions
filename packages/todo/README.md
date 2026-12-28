@@ -72,6 +72,12 @@ labels whose story-point weights drive the progress bar. A port of the Pi **rpiv
   only; the panel draws no drag handle and no manual reordering. The important bolt toggles the mark and, when
   marking, sends the session's agent a priority message steering it to finish that task as quickly as possible before
   the order it chose. Viewers still read the list only.
+- **Composer commands**: `/todo` or `/todo build` sends the session's agent a request to review the session context and
+  build the todo list of the non-completed planned parts; `/todo clear` removes completed tasks from the session's
+  todo list (finished work ids leave the list, blockedBy references to them are stripped, and cancelled, pending and
+  in-progress tasks stay). `/todo remove` removes every task, completed and incomplete, and resets the list. All
+  appear in the composer's `/` completion list, clear the field without being sent as literal text, and work even when
+  Row actions is off; anything else after `/todo` is left to the composer.
 - **General Settings page**: a seeded configuration thing (`Todo`) opens its own Settings page with **Row actions**
   on by default, then **Markdown** and **Project Management**, both off by default. **Row actions** gates the steer
   (important) and status (start, complete, cancel, reopen) icon columns on each task row; turned off, both columns
@@ -157,7 +163,8 @@ npm run test:page
 an agent on a faux model, including a worker restart (`test/harness.test.ts`), the lists table's version 2, 3 and 4
 migrations (`test/store.test.ts`), the switches and settings migrations (`test/switches.test.ts`,
 `test/settings-migration.test.ts`), the Project Management gate and tag tools (`test/project-management.test.ts`),
-the important button's full-page priority send (`test/priority.test.ts`), the inline panel actions and cleanup
+the important button's full-page priority send (`test/priority.test.ts`), typed `/todo` commands and the full-page
+command flow (`test/command.test.ts`, `test/todo-command.test.ts`), the inline panel actions and cleanup
 (`test/actions.test.ts`), the checkbox markdown renderer (`test/markdown.test.ts`), the `TODO.md` handoff sync through
 tools and the board (`test/markdown-sync.test.ts`), and the popover layering (`test/layering.test.ts`).
 `npm run test:page` runs the panel and pill (centered above the composer, hover expand to the composer's width, pin,

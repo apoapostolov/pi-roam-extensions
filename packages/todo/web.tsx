@@ -19,7 +19,9 @@ import {
 	TODO_REORDER,
 	TODO_UPDATE,
 } from "./names.ts";
+import { todoPlugin } from "./plugin.ts";
 import { TodoSettings } from "./settings.tsx";
+import { TodoCommand, TodoCommandSource } from "./todo-command.tsx";
 import { TodoPillMount } from "./todo-pill.tsx";
 
 /** The words each todo tool's call shows: while it runs and once it ended. */
@@ -122,6 +124,15 @@ export default defineFacet((_host, self) => {
 	// The composer part leaves no visible row: mounted in a session, it marks the composer and portals the pill just above
 	// it, so the pill exists only while a session shows.
 	composerPart(self, { slot: "below", part: "apo.todo.pill", component: TodoPillMount });
+	// /todo and /todo clear in the "/" completion list, beside the prompt templates and /compact.
+	composerPart(self, {
+		slot: "suggestions",
+		part: todoPlugin.id("commands"),
+		trigger: { character: "/", position: "start" },
+		completes: { kind: "text", title: messages.message("commandsTitle"), source: TodoCommandSource },
+	});
+	// Typed /todo (or /todo build) asks the agent to build the remaining plan as todos; /todo clear cleans completed.
+	composerPart(self, { slot: "below", part: todoPlugin.id("command"), component: TodoCommand });
 	for (const words of CARD_WORDS) {
 		toolCard(self, words.tool, {
 			describe: (call) => cardLabel(words, false, call),

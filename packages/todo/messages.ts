@@ -10,6 +10,10 @@ export const messages = todoPlugin.messages({
 		tickEdit: "Edit",
 		settingsNote: "General settings for Todo.",
 		settingsHeadGeneral: "General",
+		commandsTitle: "Todo command",
+		todoCommandHint: "Build the todo list of the non-completed planned parts from this session's context",
+		todoClearHint: "Clear completed tasks from this session's todo list",
+		todoRemoveHint: "Remove all tasks (completed and incomplete) from this session's todo list",
 		rowActionsLabel: "Row actions",
 		rowActionsDescription:
 			"Show the steer (important) and status icon columns — start, complete, cancel and reopen — on each task row; on by default.",
@@ -104,6 +108,11 @@ export const messages = todoPlugin.messages({
 		tickEdit: "Bearbeiten",
 		settingsNote: "Allgemeine Einstellungen für Aufgaben.",
 		settingsHeadGeneral: "Allgemein",
+		commandsTitle: "Todo-Befehl",
+		todoCommandHint:
+			"Die Aufgabenliste der noch nicht erledigten geplanten Teile aus dem Kontext dieser Sitzung erstellen",
+		todoClearHint: "Erledigte Aufgaben aus der Aufgabenliste dieser Sitzung entfernen",
+		todoRemoveHint: "Alle Aufgaben (erledigte und offene) aus der Aufgabenliste dieser Sitzung entfernen",
 		rowActionsLabel: "Zeilenaktionen",
 		rowActionsDescription:
 			"Die Spalten für Steuern (wichtig) und Status — starten, erledigen, abbrechen und wieder öffnen — an jeder Aufgabenzeile zeigen; standardmäßig an.",
