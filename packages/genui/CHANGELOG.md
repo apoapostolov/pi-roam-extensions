@@ -1,3 +1,45 @@
+## [1.2.0]
+
+Presets replace tuning 68 switches by hand: pick a named preset, with one command in the command menu to set it for
+this session or the project. Plus an `advancedCharts` switch and a much shorter guide for the model.
+
+### Presets
+- Five named presets over the switches — **off**, **minimal**, **standard**, **infographic**, **full** — with exact
+  masks in `presets.ts`: off turns everything off; minimal keeps 11 basic blocks and the 4 core tools (show,
+  find_photos, check_render_capability, block_guide); standard is 41 blocks (basics, data, explainers and the six
+  interactive blocks) with show and the 6 tools; infographic is a sibling profile of 35 blocks (basics, data, the
+  explainers including flow, layers, story, drawing) with the same 6 tools; full is all 53 blocks and the 12 tools
+  except standin_photos. `ideas` is on everywhere except off; `advancedCharts` is on only in full;
+  `standin_photos` is on in no preset (Custom can turn it on).
+- There is no stored preset: the active preset is the one whose mask equals the thing's `disabled` switches, else
+  **Custom** (the line says some switches were changed by hand).
+- Settings: the preset picker sits at the top (the active preset on, a press writes the exact mask through the new
+  `setPreset` method); the 65 switches stay folded under "Show all N switches" unless a switch was hand-tuned.
+- New things start from **standard** (the seeded Pi thing and the make form); existing things keep their switches
+  untouched (no silent migration). Making an override starts from the thing it overrides.
+- Switches value version 8 (adds advancedCharts); genui tools kind version 6 (setPreset and inherit).
+
+### advancedCharts
+- New general switch `advancedCharts`, off in every preset except full; off refuses the 14 advanced chart kinds
+  (combo, scatter, waterfall, histogram, range, gauge, bullet, funnel, pareto, radar, control, bubble, box, treemap)
+  with a message naming the 7 common ones (line, bar, hbar, area, pie, donut, stacked), and the guide and
+  `block_guide` say the same.
+
+### Command menu: GenUI: Choose preset…
+- A command in ⌘K (handled while a composer is mounted): its page lists the five presets with block and tool counts
+  and the one in effect checked.
+- **This session** writes an override at the session's place (made there from the picked mask when the session only
+  inherits the project's), and **Use project setting** deletes that override through the new `inherit` method so the
+  project's applies again. **Project** edits the project's own GenUI thing, or makes one there when the project only
+  inherits Pi's seed (Pi's seed is never edited by the command).
+- When the reader cannot change the preset at a place the choices are shown disabled with a note (or a read-only
+  line naming where a project's preset comes from).
+
+### Leaner guide
+- `genuiInstructions` no longer embeds the ~26 kB catalog: it lists the tools callable here, the names of the block
+  kinds on here (with the advanced-charts note when off), and points to `block_guide({})` for the menu and
+  `block_guide({ kind })` for a kind's fields and JSON example (both now offered while block_guide is on).
+
 ## [1.1.1]
 
 Follow-up release after 1.1.0: the prompt ideas chip and the Today page, plus the setting to turn the chip off.

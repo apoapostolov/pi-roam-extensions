@@ -14,7 +14,7 @@ import type {
 	ThingId,
 	ThingKind,
 } from "@earendil-works/pi-roam/v1";
-import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { contribute, defineFacet, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import {
 	Http,
 	serveRequestTypes,
@@ -76,7 +76,7 @@ function serveTools<C extends Contract, I extends { readonly disabled?: readonly
 ): void {
 	const implementation = {
 		values: [Switches],
-		implement: ({ thing, self }: ThingImplementArgs<C>) => {
+		implement: ({ thing, self, workspace }: ThingImplementArgs<C>) => {
 			const switches = Switches.at(self, thing as never);
 			return {
 				disabled: () => self.derive([switches.value], ([off]) => inOrder(off)),
@@ -106,6 +106,14 @@ function serveTools<C extends Contract, I extends { readonly disabled?: readonly
 						return written;
 					}, ctx);
 					return written;
+				},
+				/** Deletes this place's override so the one above applies again: removing is deleting. */
+				inherit: async (_args: Record<string, never>, ctx: Ctx<PiRoamPrincipal>) => {
+					const move = withTicks(await ctx.get(Workspace, { workspace }), "move");
+					if (move === undefined)
+						throw new Error("Removing this override here needs the Move tick at this place.");
+					await move.removeThing({ thing }, ctx);
+					return true;
 				},
 			};
 		},

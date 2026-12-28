@@ -2,7 +2,7 @@
 // show tool's line in the transcript.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { AutoAwesomeIcon, ImageIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { AutoAwesomeIcon, command, ImageIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { composerPart, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { GenuiPhotosKind, GenuiRequest, GenuiToolsKind } from "./contract.ts";
 import { GenuiForm } from "./form.tsx";
@@ -10,11 +10,15 @@ import { messages } from "./messages.ts";
 import { GENUI_SHOW } from "./names.ts";
 import { GenuiPhotosSettings, PHOTOS_READ } from "./photos-settings.tsx";
 import { genuiPlugin } from "./plugin.ts";
+import { ChoosePreset, PresetCommand } from "./preset-command.tsx";
 import { PromptIdeasButton } from "./prompt-button.tsx";
 import { GenuiToolsMake, GenuiToolsSettings } from "./settings.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	// GenUI: Choose preset… in the command menu (⌘K), handled while a composer is mounted.
+	command(self, ChoosePreset);
+	composerPart(self, { slot: "below", part: genuiPlugin.id("preset-command"), component: PresetCommand });
 	// The ✦ prompt ideas button in the row of chips under the composer.
 	composerPart(self, { slot: "below", part: genuiPlugin.id("prompt-ideas"), component: PromptIdeasButton });
 	// The genui tools kind: its Settings face (the show switch and the four groups of blocks) and its make form

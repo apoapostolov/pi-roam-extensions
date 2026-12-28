@@ -76,7 +76,7 @@ export type BlockGroupName = Static<typeof BlockGroupName>;
  */
 export const GenuiToolsKind = genuiPlugin.thing("tools", {
 	implements: AgentTools,
-	version: 5,
+	version: 6,
 	make: { atLeast: { people: editor, agents: admin } },
 	override: true,
 	state: { disabled: Disabled },
@@ -87,13 +87,15 @@ export const GenuiToolsKind = genuiPlugin.thing("tools", {
 		switchGroup: method(obj({ group: BlockGroupName, on: bool() }), Disabled),
 		/** Sets the switches to exactly one preset (off, minimal, standard, infographic, full); answers `disabled` then. */
 		setPreset: method(obj({ preset: oneOf(...PRESET_NAMES) }), Disabled),
+		/** Deletes this place's override, so the one above applies again (Use project setting); answers true. */
+		inherit: method(obj({}), bool()),
 	},
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["disabled"], atLeast: viewer },
 		use: { label: messages.message("tickUse"), for: "agents", gives: ["read"], atLeast: viewer },
 		edit: {
 			label: messages.message("tickEdit"),
-			gives: ["read", "switchTool", "switchGroup", "setPreset"],
+			gives: ["read", "switchTool", "switchGroup", "setPreset", "inherit"],
 			atLeast: { people: editor, agents: admin },
 		},
 	},

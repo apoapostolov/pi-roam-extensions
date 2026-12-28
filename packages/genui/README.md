@@ -7,6 +7,15 @@ next message.
 
 
 
+## What's new in 1.2.0
+
+**Presets** instead of tuning 68 switches by hand: **off**, **minimal**, **standard**, **infographic** and **full**,
+picked at the top of the GenUI settings (the 65 switches fold away under "Show all N switches" unless hand-tuned,
+which reads **Custom**). New things start at standard; existing things stay as they are. A new **advancedCharts**
+switch (on only in full) gates the 14 advanced chart kinds. **GenUI: Choose preset…** in the command menu (⌘K) sets it
+for this session or the project, and Use project setting drops a session's override. The guide the model reads is
+much shorter: it lists what is on and calls `block_guide` for fields and examples.
+
 ## What's new in 1.1.1
 
 The ideas chip floats in the composer's upper right with its menu portaled above chips, a Prompt ideas button switch in the GenUI settings (on by default) turns it off, and dashboard({ today: true }) builds the Today page. See CHANGELOG.md.
