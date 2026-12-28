@@ -45,7 +45,6 @@ export function TodoPillView({
 	busy,
 	onImportant,
 	onStatus,
-	onReorder,
 	onCleanup,
 }: {
 	readonly tasks: readonly TodoItem[];
@@ -57,8 +56,6 @@ export function TodoPillView({
 	readonly onImportant?: (task: TodoItem) => void;
 	/** Moves a task to another status; given, the rows draw status, cancel and reopen actions. */
 	readonly onStatus?: (task: TodoItem, status: TodoStatus) => void;
-	/** Sets the new id order of every non-deleted task; given, the rows can be dragged and keyboard-reordered. */
-	readonly onReorder?: (ids: readonly number[]) => void;
 	/** Clears completed tasks; given and there are completed tasks, the heading shows the cleanup action. */
 	readonly onCleanup?: () => void;
 }) {
@@ -260,7 +257,6 @@ export function TodoPillView({
 					busy={busy}
 					onImportant={onImportant}
 					onStatus={onStatus}
-					onReorder={onReorder}
 					onCleanup={onCleanup}
 				/>
 			</section>
@@ -318,15 +314,6 @@ export function TodoPill({
 		},
 		[action, edit],
 	);
-	const onReorder = useCallback(
-		(ids: readonly number[]) => {
-			if (edit === undefined) return;
-			void action.run(async (ctx) => {
-				await edit.reorder({ ids: [...ids] }, ctx);
-			});
-		},
-		[action, edit],
-	);
 	const onCleanup = useCallback(() => {
 		if (edit === undefined) return;
 		void action.run(async (ctx) => {
@@ -343,7 +330,6 @@ export function TodoPill({
 			busy={action.pending}
 			onImportant={edit === undefined ? undefined : onImportant}
 			onStatus={edit === undefined ? undefined : onStatus}
-			onReorder={edit === undefined ? undefined : onReorder}
 			onCleanup={edit === undefined ? undefined : onCleanup}
 		/>
 	);

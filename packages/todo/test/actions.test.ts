@@ -1,5 +1,5 @@
-// Full-page test: the panel's inline actions move a task through its status, cancel, reopen, clear completed tasks and
-// reorder with the keyboard, each saving through the session's TodoBoard and showing live.
+// Full-page test: the panel's inline actions move a task through its status, cancel, reopen and clear completed tasks,
+// each saving through the session's TodoBoard and showing live. The panel offers no manual reordering.
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
@@ -36,7 +36,7 @@ before(async () => {
 	await client.root(async (ctx) => {
 		const board = await ctx.get(TodoBoard, { session: h.session });
 		await board.create!(
-			{ tasks: [{ subject: "Start task" }, { subject: "Drop task" }, { subject: "Move task" }] },
+			{ tasks: [{ subject: "Start task" }, { subject: "Cancel task" }, { subject: "Reopen task" }] },
 			ctx,
 		);
 	}, context);
@@ -62,7 +62,7 @@ async function items(predicate: (list: readonly TodoItem[]) => boolean): Promise
 	}, context);
 }
 
-it("moves through status, cancels and reopens, cleans completed tasks and reorders from the panel", async () => {
+it("moves through status, cancels and reopens, and cleans completed tasks from the panel", async () => {
 	await page.browser.wait(
 		`document.querySelector("[data-todo-pill]") !== null && document.querySelector("[data-todo-layer]")?.hasAttribute("data-todo-placed") === true`,
 	);
@@ -79,6 +79,13 @@ it("moves through status, cancels and reopens, cleans completed tasks and reorde
 		`document.querySelector('[data-todo-item="${id}"]')?.getAttribute("data-status") === "${value}"`;
 
 	await page.browser.wait(`document.querySelector('${action(1, "start")}') !== null`);
+	assert.equal(
+		await page.browser.evaluate(`
+			document.querySelector("[data-todo-reorder]") === null &&
+			[...document.querySelectorAll("[data-todo-item]")].every((row) => row.draggable === false)
+		`),
+		true,
+	);
 	await page.browser.click(action(1, "start"));
 	await page.browser.wait(status(1, "in_progress"));
 	await idle();
@@ -111,24 +118,12 @@ it("moves through status, cancels and reopens, cleans completed tasks and reorde
 	await page.browser.wait(status(2, "pending"));
 	await idle();
 
-	await page.browser.wait(`document.querySelector('[data-todo-reorder="3"]') !== null`);
-	await page.browser.evaluate(`
-		(() => {
-			const handle = document.querySelector('[data-todo-reorder="3"]');
-			handle?.focus();
-			handle?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
-		})()
-	`);
-	await page.browser.wait(
-		`[...document.querySelectorAll("[data-todo-item]")].map((row) => row.getAttribute("data-todo-item")).join(",") === "3,2"`,
-	);
-	await idle();
 	const final = await items((list) => list.length === 2 && list.every((task) => task.status === "pending"));
 	assert.deepEqual(
 		final.map((task) => [task.id, task.subject, task.status, task.order, task.important]),
 		[
-			[3, "Move task", "pending", 0, false],
-			[2, "Drop task", "pending", 1, false],
+			[2, "Cancel task", "pending", 0, false],
+			[3, "Reopen task", "pending", 1, false],
 		],
 	);
 });

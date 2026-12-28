@@ -1,4 +1,4 @@
-// The todo list's content: the heading, the cleanup action, every task with its drag handle, status glyph, present-continuous
+// The todo list's content: the heading, the cleanup action, every task with its status glyph, present-continuous
 // label of what is in progress, what it waits on, who owns it, the important mark and status actions. Drawn in the
 // pill's expanding panel; one line per task (the subject and its sublines share it, unless the subject is long enough
 // for half a line), ellipsis instead of wrapping, Elanor's tokens only.
@@ -9,11 +9,10 @@ import {
 	CheckIcon,
 	ChevronRightIcon,
 	CloseIcon,
-	MenuIcon,
 	RestartAltIcon,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { TodoItem, TodoStatus } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
@@ -25,7 +24,6 @@ export function TodoTasks({
 	busy = false,
 	onImportant,
 	onStatus,
-	onReorder,
 	onCleanup,
 }: {
 	readonly tasks: readonly TodoItem[];
@@ -37,17 +35,12 @@ export function TodoTasks({
 	readonly onImportant?: (task: TodoItem) => void;
 	/** Moves `task` to `status`; given, the rows draw their status, cancel and reopen actions. */
 	readonly onStatus?: (task: TodoItem, status: TodoStatus) => void;
-	/** Sets every non-deleted task's new id order; given, the rows can be dragged and reordered by keyboard. */
-	readonly onReorder?: (ids: readonly number[]) => void;
 	/** Clears completed tasks; given and there are completed tasks, the heading shows the cleanup action. */
 	readonly onCleanup?: () => void;
 }) {
 	const { t } = useMessages(messages);
 	const list = useRef<HTMLOListElement>(null);
-	const dragId = useRef<number | null>(null);
-	const [dragging, setDragging] = useState<number | null>(null);
 	const shown = tasks.filter((item) => item.status !== "deleted");
-	const ids = shown.map((task) => task.id);
 	const showIds = shown.some((task) => task.blockedBy.length > 0);
 	const status = (state: TodoStatus): string => {
 		switch (state) {
@@ -64,35 +57,6 @@ export function TodoTasks({
 		}
 	};
 	const done = shown.filter((item) => item.status === "completed").length;
-
-	/** Reorders `moveId` before or after `targetId`, or one step when `step` is minimal. */
-	const moveTask = useCallback(
-		(moveId: number, targetId: number, after: boolean) => {
-			if (onReorder === undefined || moveId === targetId) return;
-			const from = ids.indexOf(moveId);
-			const target = ids.indexOf(targetId);
-			if (from < 0 || target < 0) return;
-			const next = ids.filter((id) => id !== moveId);
-			const at = next.indexOf(targetId);
-			next.splice(after ? at + 1 : at, 0, moveId);
-			if (next.every((id, index) => id === ids[index])) return;
-			onReorder(next);
-		},
-		[ids, onReorder],
-	);
-	const stepTask = useCallback(
-		(taskId: number, step: -1 | 1) => {
-			if (onReorder === undefined) return;
-			const at = ids.indexOf(taskId);
-			const swap = at + step;
-			if (at < 0 || swap < 0 || swap >= ids.length) return;
-			const next = [...ids];
-			next[at] = ids[swap]!;
-			next[swap] = taskId;
-			onReorder(next);
-		},
-		[ids, onReorder],
-	);
 
 	// A subject long enough for half the task's line pushes its sublines under it; shorter ones keep them after it.
 	// Measured against the natural text width (`scrollWidth`), once before paint and again as the panel resizes.
@@ -126,7 +90,6 @@ export function TodoTasks({
 			data-todo-tasks=""
 			data-todo-actions={onImportant === undefined ? undefined : ""}
 			data-todo-status-actions={onStatus === undefined ? undefined : ""}
-			data-todo-reorder={onReorder === undefined ? undefined : ""}
 			data-todo-busy={busy ? "" : undefined}
 			aria-busy={busy || undefined}
 		>
@@ -174,75 +137,7 @@ export function TodoTasks({
 								data-todo-item={task.id}
 								data-status={task.status}
 								data-important={task.important ? "" : undefined}
-								data-dragging={dragging === task.id ? "" : undefined}
-								draggable={onReorder === undefined ? undefined : true}
-								onDragStart={
-									onReorder === undefined || busy
-										? undefined
-										: (event: DragEvent<HTMLLIElement>) => {
-												dragId.current = task.id;
-												setDragging(task.id);
-												if (event.dataTransfer !== null) {
-													event.dataTransfer.effectAllowed = "move";
-													event.dataTransfer.setData("text/plain", String(task.id));
-												}
-											}
-								}
-								onDragOver={
-									onReorder === undefined || busy
-										? undefined
-										: (event: DragEvent<HTMLLIElement>) => {
-												if (dragId.current === null || dragId.current === task.id) return;
-												event.preventDefault();
-												if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "move";
-											}
-								}
-								onDrop={
-									onReorder === undefined || busy
-										? undefined
-										: (event: DragEvent<HTMLLIElement>) => {
-												event.preventDefault();
-												const raw = dragId.current ?? Number(event.dataTransfer?.getData("text/plain"));
-												const moved = Number.isInteger(raw) && raw > 0 ? raw : null;
-												dragId.current = null;
-												setDragging(null);
-												if (moved === null || moved === task.id) return;
-												const rect = event.currentTarget.getBoundingClientRect();
-												moveTask(moved, task.id, event.clientY >= rect.top + rect.height / 2);
-											}
-								}
-								onDragEnd={
-									onReorder === undefined
-										? undefined
-										: () => {
-												dragId.current = null;
-												setDragging(null);
-											}
-								}
 							>
-								{onReorder === undefined ? null : (
-									<span className={styles.dragCell}>
-										<IconButton
-											aria-label={t("reorderTask", task.subject)}
-											className={styles.dragHandle}
-											data-todo-reorder={task.id}
-											density="compact"
-											disabled={busy}
-											hierarchy="tertiary"
-											onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
-												if (event.key === "ArrowUp") {
-													event.preventDefault();
-													stepTask(task.id, -1);
-												} else if (event.key === "ArrowDown") {
-													event.preventDefault();
-													stepTask(task.id, 1);
-												}
-											}}
-										>
-											<MenuIcon />
-										</IconButton>
-									</span>
-								)}
 								<span className={styles.glyph} data-status={task.status} aria-hidden="true">
 									{task.status === "completed" ? <CheckIcon /> : null}
 								</span>
@@ -272,6 +167,7 @@ export function TodoTasks({
 										{closed ? null : (
 											<IconButton
 												aria-label={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
+												title={t(task.important ? "priorityUnmark" : "priorityMark", task.subject)}
 												aria-pressed={task.important}
 												className={styles.steer}
 												data-todo-important={task.important ? "true" : "false"}
@@ -290,6 +186,7 @@ export function TodoTasks({
 										{task.status === "pending" ? (
 											<IconButton
 												aria-label={t("startTask", task.subject)}
+												title={t("startTask", task.subject)}
 												className={styles.action}
 												data-todo-status-action="start"
 												density="compact"
@@ -303,6 +200,7 @@ export function TodoTasks({
 										{task.status === "in_progress" ? (
 											<IconButton
 												aria-label={t("completeTask", task.subject)}
+												title={t("completeTask", task.subject)}
 												className={styles.action}
 												data-todo-status-action="complete"
 												density="compact"
@@ -316,6 +214,7 @@ export function TodoTasks({
 										{closed ? (
 											<IconButton
 												aria-label={t("reopenTask", task.subject)}
+												title={t("reopenTask", task.subject)}
 												className={styles.action}
 												data-todo-status-action="reopen"
 												density="compact"
@@ -329,6 +228,7 @@ export function TodoTasks({
 										{task.status === "pending" || task.status === "in_progress" ? (
 											<IconButton
 												aria-label={t("cancelTask", task.subject)}
+												title={t("cancelTask", task.subject)}
 												className={styles.action}
 												data-todo-status-action="cancel"
 												density="compact"

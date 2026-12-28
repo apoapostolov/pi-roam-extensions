@@ -160,8 +160,8 @@
 	list-style: none;
 }
 
-/* One line per task: optional drag handle, the glyph, the line (id, subject, sublines), the steer button's column,
- * the status actions' column and the state; fixed columns keep the controls and the states aligned down the list. */
+/* One line per task: the glyph, the line (id, subject, sublines), the steer button's column, the status actions'
+ * column and the state; fixed columns keep the controls and the states aligned down the list. */
 .task {
 	display: flex;
 	align-items: center;
@@ -174,7 +174,6 @@
 	align-items: start;
 }
 
-.dragCell,
 .steerCell {
 	display: grid;
 	flex: none;
@@ -317,28 +316,18 @@
 	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 }
 
-/* Quiet glyph controls: the steer button warns when important; the drag handle and status actions stay secondary. */
+/* Quiet glyph controls: the steer button warns when important; the status actions stay secondary. */
 .task .steer,
-.task .dragHandle,
 .task .action {
 	flex: none;
 	color: var(--semantic-color-icon-secondary);
 }
 
 .task .steer:hover:not([aria-pressed="true"]),
-.task .dragHandle:hover,
 .task .action:hover {
 	color: var(--semantic-color-icon-primary);
 }
 
 .task .steer[aria-pressed="true"] {
 	color: var(--semantic-color-icon-warning);
-}
-
-.task .dragHandle {
-	cursor: grab;
-}
-
-.task[data-dragging] .subject {
-	color: var(--semantic-color-text-secondary);
 }

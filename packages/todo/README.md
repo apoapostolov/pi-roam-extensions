@@ -45,7 +45,7 @@ that expands into a panel above it on hover. A port of the Pi **rpiv-todo** exte
   target around its small size.
 - **The panel the pill expands into on hover** (focus or a click pins it; Escape or a press outside closes it, and
   focus stays on the pill): `Todos (done/total)` as its heading, a **Clear completed** action when there is something
-  to clear, and every task on one line — an optional drag handle, the circle status glyph (empty pending, ring in
+  to clear, and every task on one line — the circle status glyph (empty pending, ring in
   progress, checked completed, muted dash cancelled), the subject and its sublines (active label, cancellation
   reason, `Blocked by`, `For`) in the smaller, firmer UI sans (no serif, no italics), small letter-spaced caps for the
   heading, statuses and ids, the important bolt button, compact status actions and the status word. Colour lives on
@@ -55,9 +55,11 @@ that expands into a panel above it on hover. A port of the Pi **rpiv-todo** exte
   task carries a `blockedBy`, so the dependency names a row. Tombstones are hidden; an empty list says so.
 - **Inline actions in the panel**: people at Participant or above can start a pending task, complete an in-progress
   task, cancel a task, reopen a completed or cancelled task, and clean completed tasks, saving through the session's
-  board. Rows can be dragged by their handle or moved with ArrowUp/ArrowDown on the handle to reorder the list. The
-  important bolt toggles the mark and, when marking, sends the session's agent a priority message steering it to finish
-  that task as quickly as possible before the order it chose. Viewers still read the list only.
+  board. Every icon button carries a native `title` hover matching its accessible label, so the steer, start,
+  complete, cancel and reopen controls are easy to tell apart. Ordering changes through the agent's `reorder` tool
+  only; the panel draws no drag handle and no manual reordering. The important bolt toggles the mark and, when
+  marking, sends the session's agent a priority message steering it to finish that task as quickly as possible before
+  the order it chose. Viewers still read the list only.
 - **The tools kind, Settings page and prompt section**: one switch per tool on a seeded agent-tools thing (`Todo`),
   switched per place or hidden like Pi Roam's own tools. Its Settings page draws one row per switch with what the tool
   does, then Agents pick their own tools and Manage. A short prompt section asks for a todo list on multi-step work
@@ -123,6 +125,6 @@ migrations (`test/store.test.ts`), the switches migration (`test/switches.test.t
 priority send (`test/priority.test.ts`), the inline panel actions and cleanup (`test/actions.test.ts`), and the popover
 layering (`test/layering.test.ts`).
 `npm run test:page` runs the panel and pill (centered above the composer, hover expand to the composer's width, pin,
-keyboard focus, Escape, press outside, phone, inline status/cancel/reopen actions, drag/keyboard reorder, cleanup
-action) and the Todo Settings page component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not
+keyboard focus, Escape, press outside, phone, inline status/cancel/reopen actions, cleanup action, no manual reorder
+handle) and the Todo Settings page component tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not
 find by itself).

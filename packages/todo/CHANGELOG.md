@@ -1,3 +1,12 @@
+## [1.0.4]
+
+### Changed
+
+- The todo panel no longer draws a drag handle before each task or supports manual drag-and-drop / ArrowUp/ArrowDown
+  reordering; ordering stays with the agent's `reorder` tool.
+- The panel's icon buttons (important bolt, start, complete, cancel, reopen) carry native `title` hover text matching
+  their accessible labels so they are easy to tell apart.
+
 ## [1.0.3]
 
 ### Fixed

@@ -58,7 +58,6 @@ export const messages = todoPlugin.messages({
 		completeTask: (subject: string) => `Complete “${subject}”`,
 		cancelTask: (subject: string) => `Cancel “${subject}”`,
 		reopenTask: (subject: string) => `Reopen “${subject}”`,
-		reorderTask: (subject: string) => `Reorder “${subject}”`,
 		cleanupCompleted: (count: number) => `Clear ${count} completed`,
 		// The tools' lines in a run.
 		creating: "Adding todos",
@@ -141,7 +140,6 @@ export const messages = todoPlugin.messages({
 		completeTask: (subject: string) => `„${subject}“ erledigen`,
 		cancelTask: (subject: string) => `„${subject}“ abbrechen`,
 		reopenTask: (subject: string) => `„${subject}“ wieder öffnen`,
-		reorderTask: (subject: string) => `„${subject}“ umsortieren`,
 		cleanupCompleted: (count: number) => `${count} erledigte löschen`,
 		creating: "Fügt Aufgaben hinzu",
 		created: "Aufgaben hinzugefügt",

@@ -140,6 +140,8 @@ it("marks a task important with its glyph button and leaves completed rows witho
 	assert.equal(buttons[1]?.getAttribute("aria-pressed"), "true");
 	assert.equal(buttons[0]?.getAttribute("aria-label"), "Mark “Prioritize me” as important");
 	assert.equal(buttons[1]?.getAttribute("aria-label"), "Remove the important mark from “Already important”");
+	assert.equal(buttons[0]?.getAttribute("title"), "Mark “Prioritize me” as important");
+	assert.equal(buttons[1]?.getAttribute("title"), "Remove the important mark from “Already important”");
 	assert.notEqual(
 		getComputedStyle(buttons[0]!).color,
 		getComputedStyle(buttons[1]!).color,
@@ -373,6 +375,10 @@ it("draws cancelled rows with their reason and the compact status, cancel and re
 	assert.ok(action(4, "reopen") !== null);
 	assert.equal(action(1, "start")?.getAttribute("aria-label"), "Start “Pending”");
 	assert.equal(action(3, "reopen")?.getAttribute("aria-label"), "Reopen “Done”");
+	assert.equal(action(1, "start")?.getAttribute("title"), "Start “Pending”");
+	assert.equal(action(1, "cancel")?.getAttribute("title"), "Cancel “Pending”");
+	assert.equal(action(2, "complete")?.getAttribute("title"), "Complete “Working”");
+	assert.equal(action(3, "reopen")?.getAttribute("title"), "Reopen “Done”");
 	await page.user.click(action(1, "start") ?? document.body);
 	await page.user.click(action(1, "cancel") ?? document.body);
 	await page.user.click(action(2, "complete") ?? document.body);
@@ -389,39 +395,30 @@ it("draws cancelled rows with their reason and the compact status, cancel and re
 	]);
 });
 
-it("reorders the rows from the drag handle with arrow keys and by dropping a row", async () => {
+it("draws no manual reorder handle and keeps every row undraggable", async () => {
 	const page = await componentPage({ as: "editor" });
-	const orders: number[][] = [];
 	page.render(
 		<div style={{ inlineSize: "420px" }}>
 			<TodoTasks
 				tasks={[TASK(1, "One"), TASK(2, "Two"), TASK(3, "Three")]}
-				onReorder={(ids) => orders.push([...ids])}
+				onImportant={() => {}}
+				onStatus={() => {}}
+				onCleanup={() => {}}
 			/>
 		</div>,
 	);
 	await page.loaded();
-	const handle = document.querySelector<HTMLButtonElement>('[data-todo-reorder="2"]');
-	assert.ok(handle !== null);
-	assert.equal(handle.getAttribute("aria-label"), "Reorder “Two”");
-	handle.focus();
-	await page.user.keyboard("{ArrowUp}");
-	assert.deepEqual(orders.at(-1), [2, 1, 3]);
-	await page.user.keyboard("{ArrowDown}");
-	assert.deepEqual(orders.at(-1), [1, 3, 2]);
+	assert.equal(document.querySelector("[data-todo-reorder]"), null);
+	const reorderButtons = [...document.querySelectorAll<HTMLButtonElement>("button")].filter((button) =>
+		button.getAttribute("aria-label")?.startsWith("Reorder"),
+	);
+	assert.equal(reorderButtons.length, 0);
 	const rows = [...document.querySelectorAll<HTMLElement>("[data-todo-item]")];
+	assert.equal(rows.length, 3);
 	assert.equal(
-		rows.every((row) => row.draggable),
+		rows.every((row) => row.draggable === false),
 		true,
 	);
-	const data = new DataTransfer();
-	rows[0]?.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
-	const target = rows[2]?.getBoundingClientRect();
-	assert.ok(target !== undefined);
-	const drop = { bubbles: true, cancelable: true, dataTransfer: data, clientY: target.bottom - 1 };
-	rows[2]?.dispatchEvent(new DragEvent("dragover", drop));
-	rows[2]?.dispatchEvent(new DragEvent("drop", drop));
-	assert.deepEqual(orders.at(-1), [2, 3, 1]);
 });
 
 it("shows the completed cleanup action in the heading when there is something to clear", async () => {
