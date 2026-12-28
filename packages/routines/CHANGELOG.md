@@ -1,3 +1,18 @@
+## [1.0.3]
+
+### Changed
+
+- **Column titles**: positioned tight above the first routine with a single hairline under them (the first row no
+  longer draws a second line) and **pinned to the top** while the page scrolls; Routine starts at the row's own left
+  edge, over the status glyph.
+- **No group heading rows in the wide table**: the state is in each row (the failure word, Paused, Done, Waiting in
+  your Inbox), so the "Active 2" / "Paused 1" lines no longer sit between the column titles and the rows; groups are
+  separated by space and a single hairline. The compact list keeps its group headings, which name the state there.
+- **One hairline per separator**: rows and groups share one line instead of a top and a bottom line meeting; only the
+  last row of the table closes it.
+- **Compact rows**: the last run is no longer a subline under the title; the runs are in the list under the row when
+  it is opened.
+
 ## [1.0.2]
 
 ### Changed

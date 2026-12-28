@@ -35,15 +35,16 @@ agent**, so a check that finds nothing costs nothing.
   `daily 09:00`, `weekdays 09:00`, `mon,thu 17:30`, `in 10m` and `at 2027-01-05T09:00`; a script at most every
   5 minutes, words alone at most every 15.
 - **The Routines row in the sidebar**, below Search, opens the routines page (`?modal=apo.routines.page`) drawn in
-  the coding app's content area beside the rail: every routine of this Pi as one **table** by group (needs a fix,
-  suggested, active, paused, done), with column titles **Routine · Schedule · Last run · Next**: a status glyph per
-  row (the only colour), the routine's name and its chat, the schedule, the last run's word and text (Posted, Woke the
-  agent, Nothing new, Failed), the next run (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume
-  and run-now icon buttons. A press on a routine opens it in place for its prompt, its recent runs with times, its
-  script, what it remembers and Delete.
+  the coding app's content area beside the rail: every routine of this Pi as one **table** ordered by state (needs a
+  fix, suggested, active, paused, done), with column titles **Routine · Schedule · Last run · Next** pinned to the top
+  while the page scrolls: a status glyph per row (the only colour), the routine's name and its chat, the schedule, the
+  last run's word and text (Posted, Woke the agent, Nothing new, Failed), the next run (a time, Paused, Done or
+  Waiting in your Inbox) and compact pause/resume and run-now icon buttons. A press on a routine opens it in place
+  for its prompt, its recent runs with times, its script, what it remembers and Delete.
 - **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
-  everywhere (name and actions, the last run under them, schedule and next run together), with the same opened
-  details and actions.
+  everywhere (name and actions, schedule and next run together; the runs are listed under the row when it is opened),
+  under its group heading (Active, Paused, Needs a fix, Suggested, Done) with the count, with the same opened details
+  and actions.
 - **Retries and failure.** A failed run retries once after five minutes; a second failure in a row pauses the routine
   and tells the agent why, so a broken routine never just goes quiet.
 - **Storage**: per-session routines with their recent runs and memory, a clock that runs the due ones on the session's

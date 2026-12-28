@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Context, Static } from "@earendil-works/pi-roam/v1";
+import { DESKTOP, PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { within as inside } from "@testing-library/dom";
@@ -181,7 +182,7 @@ it("shows column titles for the wide page, says so when empty, and resumes a pau
 	const head = document.querySelector<HTMLElement>("[data-routines-list] > div");
 	assert.ok(head !== null && head.getAttribute("aria-hidden") === "true", "the column titles are decorative");
 	assert.deepEqual(
-		[...(head?.children ?? [])].slice(1, 5).map((cell) => cell.textContent),
+		[...(head?.children ?? [])].map((cell) => cell.textContent),
 		["Routine", "Schedule", "Last run", "Next"],
 	);
 	const later = row("Later") ?? document.body;
@@ -189,6 +190,81 @@ it("shows column titles for the wide page, says so when empty, and resumes a pau
 	await page.user.click(inside(later).getByRole("button", { name: "Resume" }));
 	assert.deepEqual(made, [{ verb: "resume", name: "Later", session: SESSION }]);
 });
+
+it("pins the column titles above the wide table, hides the group heading rows there, and keeps the state in the rows", async () => {
+	const page = await componentPage({ as: "owner" });
+	await page.setViewport(DESKTOP);
+	const { calls: handlers } = calls();
+	page.render(
+		<RoutineList
+			calls={handlers}
+			empty="No routines yet."
+			headers
+			routines={[
+				routine({ id: "a", name: "Active one", recent: [run("post", "Run 3")] }),
+				routine({ id: "b", name: "Paused one", paused: true, recent: [] }),
+			]}
+			session={SESSION}
+		/>,
+	);
+	await page.loaded();
+	const head = document.querySelector<HTMLElement>("[data-routines-list] > div");
+	assert.equal(
+		head === null ? "" : getComputedStyle(head).position,
+		"sticky",
+		"the column titles pin while scrolling",
+	);
+	assert.equal(head === null ? "" : getComputedStyle(head).borderBlockEndStyle, "solid", "a hairline sits under them");
+	assert.deepEqual(
+		[...(head?.children ?? [])].map((cell) => cell.textContent),
+		["Routine", "Schedule", "Last run", "Next"],
+	);
+	assert.equal(
+		getComputedStyle(document.querySelector("[data-routines-group] h3") as HTMLElement).display,
+		"none",
+		"the wide table draws no group heading rows",
+	);
+	const active = row("Active one") ?? document.body;
+	assert.equal(getComputedStyle(active.querySelector("[data-routines-last]") as HTMLElement).display, "flex");
+	assert.ok((active.textContent ?? "").includes("Posted"));
+	assert.equal(row("Paused one")?.querySelector("[data-routines-next]")?.textContent, "Paused");
+});
+
+it("keeps the compact row to its title and times: no last-run subline, runs listed under the opened row", async () => {
+	const page = await componentPage({ as: "owner" });
+	await page.setViewport(PHONE);
+	const { calls: handlers } = calls();
+	page.render(
+		<RoutineList
+			calls={handlers}
+			empty="No routines yet."
+			headers
+			routines={[routine({ name: "Digest", recent: [run("post", "Run 3")] })]}
+			session={SESSION}
+		/>,
+	);
+	await page.loaded();
+	const digest = row("Digest") ?? document.body;
+	const head = document.querySelector<HTMLElement>("[data-routines-list] > div");
+	assert.equal(head === null ? "none" : getComputedStyle(head).display, "none", "no column titles on a narrow list");
+	assert.equal(
+		getComputedStyle(digest.querySelector("[data-routines-last]") as HTMLElement).display,
+		"none",
+		"the last run is not a subline of the compact row",
+	);
+	assert.notEqual(
+		getComputedStyle(document.querySelector("[data-routines-group] h3") as HTMLElement).display,
+		"none",
+		"the compact list keeps its group heading",
+	);
+	assert.equal(digest.querySelector("[data-routines-panel]"), null);
+	await page.user.click(inside(digest).getByRole("button", { name: "Details of Digest" }));
+	const panel = digest.querySelector<HTMLElement>("[data-routines-panel]");
+	assert.ok(panel !== null, "opening the row shows the panel below it");
+	const runs = panel.textContent ?? "";
+	assert.ok(runs.includes("Recent runs") && runs.includes("Posted") && runs.includes("Run 3"), runs);
+});
+
 it("draws a post with its name and its markdown", async () => {
 	const page = await componentPage({ as: "owner" });
 	page.render(<Post name="News" text={"**Found one**\n\n- first"} />);
