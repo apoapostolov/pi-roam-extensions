@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.conductor",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"title": "Conductor",
 	"description": "Conductor: durable, autonomous, multi-agent orchestration for Pi Roam: a persistent task graph in .conductor, bounded subagent delegation, transactional compaction with automatic reinjection, recovery and budgets.",
 	"icon": "call_split"

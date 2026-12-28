@@ -411,7 +411,12 @@ export class Store {
 		}
 		const warnings: string[] = [];
 		const tasks: Task[] = [];
-		for (const name of names.filter((file) => file.endsWith(".md")).sort()) {
+		for (const name of names.sort()) {
+			// Only `TASK-<number>.md` files are task files: a stray name (or a link dressed as one) is skipped, never read.
+			if (!/^TASK-\d+\.md$/.test(name)) {
+				warnings.push(`task file ${name} skipped: not a TASK-<number>.md file`);
+				continue;
+			}
 			const text = await this.readText(`${PATHS.tasks}/${name}`);
 			if (text === null) continue;
 			try {

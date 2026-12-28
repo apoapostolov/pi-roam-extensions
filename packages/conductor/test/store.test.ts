@@ -102,6 +102,13 @@ it("saves tasks atomically and reads them back; a malformed task file is skipped
 	const withBroken = await store.readTasks();
 	assert.equal(withBroken.tasks.length, 2);
 	assert.match(withBroken.warnings[0] ?? "", /TASK-999\.md skipped/);
+	// A file that is not TASK-<number>.md is never read as a task, whatever it holds.
+	await writeFile(join(dir, PATHS.tasks, "evil.md"), "anything", "utf8");
+	const withEvil = await store.readTasks();
+	assert.equal(withEvil.tasks.length, 2);
+	assert.match(withEvil.warnings.join(" "), /evil\.md skipped: not a TASK-<number>\.md file/);
+	await rm(join(dir, PATHS.tasks, "evil.md"));
+	await rm(join(dir, PATHS.tasks, "TASK-999.md"));
 	// Overwriting an existing task replaces it whole (write + rename).
 	const edited: Task = { ...tasks[0]!, title: "One (renamed)" };
 	await store.saveTask(edited);

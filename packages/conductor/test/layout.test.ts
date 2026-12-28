@@ -9,7 +9,9 @@ import { addTasks } from "../graph.ts";
 import {
 	buildContextPackage,
 	checkpointId,
+	evidencePath,
 	formatKnowledgeEntry,
+	isTaskId,
 	nextKnowledgeNumber,
 	PATHS,
 	parseKnowledge,
@@ -17,11 +19,13 @@ import {
 	renderPromptSection,
 	renderResultDoc,
 	renderStateDoc,
+	resultPath,
 	SECTION_DIGEST_CHARS,
 	SKILL_BRIEF,
 	SKILL_TEXT,
 	serializeTask,
 	statusCounts,
+	taskPath,
 	truncate,
 } from "../layout.ts";
 import type { AgentRecord, AgentResult, KnowledgeEntry, MetricsRecord, StateRecord, Task } from "../types.ts";
@@ -156,6 +160,14 @@ it("serialises a task to markdown and parses every field back", () => {
 	assert.throws(() => parseTaskMarkdown("# no front matter"), /no front matter/);
 	assert.throws(() => parseTaskMarkdown("---\nid: TASK-001\n---\nbody"), /not JSON/);
 	assert.throws(() => parseTaskMarkdown('---\nid: "TASK-001"\n---\nbody'), /title/);
+	// A task id has one shape: anything else (a path, a relative id) is refused on the way in and out.
+	const sneaky = serializeTask({ ...task, id: "../../../escaped" as Task["id"] });
+	assert.throws(() => parseTaskMarkdown(sneaky), /task id must look like TASK-001/);
+	assert.equal(isTaskId("TASK-001"), true);
+	assert.equal(isTaskId("../TASK-001"), false);
+	assert.throws(() => taskPath("../../../escaped"), /task id must look like TASK-001/);
+	assert.throws(() => resultPath("../../escaped"), /task id must look like TASK-001/);
+	assert.throws(() => evidencePath(".."), /task id must look like TASK-001/);
 });
 
 it("formats knowledge entries and parses them back with status, kind, provenance and date", () => {

@@ -20,6 +20,10 @@ and the harness's prompt sections and hooks.
   `verification.json`, numbered `checkpoints/checkpoint-NNNN.json`, the append-only `events/execution.jsonl` journal,
   `metrics/metrics.json` + `metrics/usage.jsonl`, `locks/`, and the generated views `OBJECTIVE.md`, `CONSTRAINTS.md`,
   `DECISIONS.md`, `KNOWLEDGE.md`, `STATE.md`, `TASKS.md`, `PLAN.md`, `SKILL.md`.
+- **Task ids are checked**: every id read from a task file must be `TASK-<number>` (only `TASK-<number>.md`
+  files under `tasks/` are read), and a task id is used in a path only after that check, so a task file shipped
+  with a cloned project cannot make the conductor write outside `.conductor/`. A `.conductor/` folder that came
+  with a project is project data like any other file; review it before delegating work.
 - **A dynamic task graph** with explicit states (`PENDING`, `READY`, `RUNNING`, `AWAITING_VALIDATION`, `COMPLETED`,
   `FAILED`, `BLOCKED`, `CANCELLED`, `SUPERSEDED`), dependencies (cycles refused), priorities, attempts, leases,
   acceptance criteria, required artifacts, token budgets, downstream invalidation when an upstream task changes, and a

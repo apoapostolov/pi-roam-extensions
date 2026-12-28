@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-conductor",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Conductor: durable, autonomous, multi-agent orchestration for Pi Roam: a persistent task graph in .conductor, bounded subagent delegation, transactional compaction with automatic reinjection, recovery and budgets.",
 	"keywords": [
 		"pi-roam-plugin",

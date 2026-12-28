@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.1]
+
+### Fixed
+
+- **Task ids are checked before they touch the filesystem.** `parseTaskMarkdown` and the `taskPath`,
+  `resultPath` and `evidencePath` builders accept only `TASK-<number>` (`TASK_ID_PATTERN`, `isTaskId`),
+  and `readTasks` reads only `TASK-<number>.md` files: a task file from a cloned project can no longer
+  ship an id like `../../../something` that `recover` or a save would write outside `.conductor/` (such
+  files are skipped with a warning). The README notes that a `.conductor/` folder shipped with a cloned
+  project is project data to review like any other file.
+
 ## [1.0.0]
 
 ### Added

@@ -43,19 +43,36 @@ export const PATHS = {
 	locks: `${ROOT}/locks`,
 } as const;
 
+/** A task id's one shape: `TASK-` and digits. Nothing else is ever taken for a task id, read or written. */
+export const TASK_ID_PATTERN = /^TASK-\d+$/;
+
+/** Whether `id` is a task id (see `TASK_ID_PATTERN`). */
+export function isTaskId(id: string): boolean {
+	return TASK_ID_PATTERN.test(id);
+}
+
+/**
+ * Refuses an id that is not `TASK-<number>`: ids come from task files (a cloned project can ship one) and are used in
+ * paths under .conductor/, so an id like `../../../something` would write a file outside the project.
+ */
+function checkedTaskId(id: string): string {
+	if (!isTaskId(id)) throw new Error(`task id must look like TASK-001: ${JSON.stringify(id)}`);
+	return id;
+}
+
 /** Where one task's markdown file lives, relative to the working folder. */
 export function taskPath(id: string): string {
-	return `${PATHS.tasks}/${id}.md`;
+	return `${PATHS.tasks}/${checkedTaskId(id)}.md`;
 }
 
 /** Where one task's result document lives, relative to the working folder. */
 export function resultPath(id: string): string {
-	return `${PATHS.results}/${id}/result.md`;
+	return `${PATHS.results}/${checkedTaskId(id)}/result.md`;
 }
 
 /** Where one task's evidence document lives, relative to the working folder. */
 export function evidencePath(id: string): string {
-	return `${PATHS.results}/${id}/evidence.json`;
+	return `${PATHS.results}/${checkedTaskId(id)}/evidence.json`;
 }
 
 /** Where the checkpoint numbered `n` lives, relative to the working folder. */
@@ -180,8 +197,10 @@ export function parseTaskMarkdown(text: string): Task {
 	};
 	const objectiveAt = body.indexOf("## Objective");
 	const objective = objectiveAt >= 0 ? body.slice(objectiveAt + "## Objective".length).trim() : body.trim();
+	const id = text_("id");
+	if (!isTaskId(id)) throw new Error(`task id must look like TASK-001: ${JSON.stringify(id)}`);
 	return {
-		id: text_("id"),
+		id,
 		title: text_("title"),
 		objective,
 		status: text_("status") as TaskStatus,
