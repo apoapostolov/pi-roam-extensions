@@ -7,8 +7,10 @@ import { GENUI_SWITCHES } from "../contract.ts";
 const read = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 
 it("every agent tool has its own switch and a group, and the settings expose each with a label and a line", () => {
-	assert.deepEqual(GENUI_SWITCHES.slice(0, BLOCK_KINDS.length + 1), ["show", ...BLOCK_KINDS]);
-	assert.deepEqual(GENUI_SWITCHES.slice(BLOCK_KINDS.length + 1), TOOL_SWITCHES);
+	assert.deepEqual(GENUI_SWITCHES.slice(0, 1), ["show"]);
+	assert.deepEqual(GENUI_SWITCHES.slice(1, 2), ["ideas"]);
+	assert.deepEqual(GENUI_SWITCHES.slice(2, BLOCK_KINDS.length + 2), BLOCK_KINDS);
+	assert.deepEqual(GENUI_SWITCHES.slice(BLOCK_KINDS.length + 2), TOOL_SWITCHES);
 	const grouped = new Map<string, string>();
 	for (const group of TOOL_GROUPS) {
 		for (const tool of group.tools) {

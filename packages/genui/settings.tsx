@@ -161,6 +161,7 @@ function order(names: readonly GenuiSwitch[]): GenuiSwitch[] {
 /** Every switch the kind knows, in its listed order. */
 const GENUI_ORDER: readonly GenuiSwitch[] = [
 	"show",
+	"ideas",
 	...BLOCK_GROUPS.flatMap((group) => group.kinds),
 	...TOOL_GROUPS.flatMap((group) => group.tools),
 ];
@@ -192,6 +193,13 @@ export function GenuiToolsSettings({ held, readOnly }: ThingSettingsProps<typeof
 						description={t("switchShowLine")}
 						label={t("switchShowLabel")}
 						onChange={saveTool === undefined ? undefined : (on) => saveTool("show", on)}
+					/>
+					<SwitchRow
+						checked={!off.includes("ideas")}
+						data={{ "data-genui-switch": "ideas" }}
+						description={t("switchIdeasLine")}
+						label={t("switchIdeasLabel")}
+						onChange={saveTool === undefined ? undefined : (on) => saveTool("ideas", on)}
 					/>
 				</RowList>
 				<Sections off={off} onGroup={saveGroup} onSwitch={saveTool} />
@@ -349,6 +357,14 @@ function MakeForm({
 					disabled={blocked}
 					label={t("switchShowLabel")}
 					onChange={(on) => flip("show", on)}
+				/>
+				<CheckRow
+					checked={!fields.disabled.includes("ideas")}
+					data={{ "data-genui-switch": "ideas" }}
+					description={t("switchIdeasLine")}
+					disabled={blocked}
+					label={t("switchIdeasLabel")}
+					onChange={(on) => flip("ideas", on)}
 				/>
 			</RowList>
 			<Sections disabled={blocked} off={fields.disabled} onGroup={flipGroup} onSwitch={flip} row={CheckRow} />

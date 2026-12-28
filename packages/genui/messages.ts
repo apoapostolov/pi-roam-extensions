@@ -35,6 +35,8 @@ export const messages = genuiPlugin.messages({
 			"Pick the blocks the agent may draw in this project. A block switched off is refused and left out of the guide, so replies stay short and cost less.",
 		switchShowLabel: "Use GenUI here",
 		switchShowLine: "Let the agent draw boards in this project. Off takes the tool away.",
+		switchIdeasLabel: "Prompt ideas button",
+		switchIdeasLine: "Show the ✦ ideas chip in the composer; off hides the chip and its menu.",
 		hiddenLine: "Hidden here: agents here and below draw no boards.",
 		// The photos settings: the page's name (GenUI) and the provider keys (Openverse optional, Unsplash's own).
 		photosKindTitle: "GenUI",
@@ -268,6 +270,8 @@ export const messages = genuiPlugin.messages({
 			"Wähle die Bausteine, die der Agent in diesem Projekt zeichnen darf. Ein ausgeschalteter Baustein wird abgelehnt und fehlt im Leitfaden, so bleiben Antworten kurz und günstig.",
 		switchShowLabel: "GenUI hier verwenden",
 		switchShowLine: "Der Agent darf hier Tafeln zeichnen. Aus nimmt das Werkzeug weg.",
+		switchIdeasLabel: "Prompt-Ideen-Knopf",
+		switchIdeasLine: "Zeigt den ✦-Ideen-Knopf im Eingabefeld; aus blendet Knopf und Menü aus.",
 		hiddenLine: "Hier ausgeblendet: Agenten hier und darunter zeichnen keine Tafeln.",
 		// Die Foto-Einstellungen: der Unsplash Access Key.
 		photosKindTitle: "GenUI",

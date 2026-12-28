@@ -1,7 +1,7 @@
 // The plugin on the server: its board request type, and the genui tools kind (`show` and every block kind as a
 // switch, seeded in Pi, overridden per place). The switches are a value per thing: one flips in the value's
 // transaction, a group flips all its kinds in it, and a thing's first value is its input's. The stored value is
-// version 6 (version 5 added the tools beside show; version 4 the block kinds after parity; version 3 was "show" and the 31 kinds before 0.6 parity; version 2 "show" and the first 30;
+// version 7 adds the ideas chip switch; version 6 added the dashboard tool; version 5 the tools beside show; version 4 the block kinds after parity; version 3 was "show" and the 31 kinds before 0.6 parity; version 2 "show" and the first 30;
 // version 1 only "show" beside "manage"), migrated
 // by dropping names no longer known.
 
@@ -39,9 +39,9 @@ export function inOrder(names: readonly string[]): GenuiSwitch[] {
 	return GENUI_SWITCHES.filter((name) => names.includes(name));
 }
 
-/** A stored value of an older version as the switches of version 5: `show`, the block kinds and tools it knows kept. */
+/** A stored value of an older version as the switches of version 7: `show`, the block kinds and tools it knows kept. */
 export function migrateSwitches(old: JsonValue, from: number): GenuiSwitch[] {
-	if (from > 6 || !Array.isArray(old)) return [];
+	if (from > 7 || !Array.isArray(old)) return [];
 	return inOrder(old.filter((name): name is string => typeof name === "string"));
 }
 
@@ -57,9 +57,9 @@ export function flipGroup(off: readonly GenuiSwitch[], group: BlockGroupName, on
 	return inOrder(on ? rest : [...rest, ...kinds]);
 }
 
-/** The switches, a value per thing: none off until written; version 6 is `show`, every block kind and every tool. */
+/** The switches, a value per thing: none off until written; version 7 is `show`, `ideas`, every block kind and every tool. */
 export const Switches = genuiPlugin.thingValue(GenuiToolsKind, "switches", {
-	version: 6,
+	version: 7,
 	schema: Disabled,
 	empty: [],
 	migrate: migrateSwitches,

@@ -2,10 +2,11 @@
 // stays empty — the pill is placed over the composer box, not under its footer). Its panel opens under the pill,
 // inside the composer too. Picking a template writes its text into the message at the caret, blanks as [word].
 
-import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMessages, useThing, useThings } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { GenuiToolsKind } from "./contract.ts";
 import styles from "./genui.module.css";
 import { messages } from "./messages.ts";
 import { addMine, fillPrompt, loadMine, SHIPPED_PROMPTS } from "./prompts.ts";
@@ -85,7 +86,30 @@ export function spotFor(pill: HTMLElement, element: HTMLElement | null = null): 
 }
 
 /** The ✦ pill floating in the composer's upper right corner: template titles and the person's saved prompts. */
-export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
+export function PromptIdeasButton(props: ComposerButtonProps) {
+	const workspace = props.where?.workspace as unknown as string | undefined;
+	if (workspace === undefined || workspace === null || workspace === "") {
+		return <IdeasChip insert={props.insert} focus={props.focus} />;
+	}
+	return <IdeasGated insert={props.insert} focus={props.focus} workspace={workspace} />;
+}
+
+type ChipProps = { readonly insert: ComposerButtonProps["insert"]; readonly focus: ComposerButtonProps["focus"] };
+
+/** The gate: reads the ideas switch on the nearest GenUI tools thing for the workspace (absent: on); off hides the chip. */
+function IdeasGated({ insert, focus, workspace }: ChipProps & { readonly workspace: string }) {
+	const listed = useThings(workspace as never);
+	const nearest =
+		listed.kind === "ready"
+			? [...listed.rows].filter((row) => row.kind === GenuiToolsKind.name && !row.hidden && row.available).at(-1)
+			: undefined;
+	const held = useThing(GenuiToolsKind, workspace as never, nearest?.thing as never, ["disabled"]);
+	if (held.kind === "ready" && held.held.data.disabled.includes("ideas")) return null;
+	return <IdeasChip insert={insert} focus={focus} />;
+}
+
+/** The chip and its panel. */
+function IdeasChip({ insert, focus }: ChipProps) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
 	const [saved, setSaved] = useState<string[]>(() => loadMine());

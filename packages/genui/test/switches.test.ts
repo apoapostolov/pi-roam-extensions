@@ -29,7 +29,8 @@ it("puts every block kind in one of four groups", () => {
 
 it("lists show first, then the block kinds, each once", () => {
 	assert.equal(GENUI_SWITCHES[0], "show");
-	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 1 + TOOL_SWITCHES.length);
+	assert.equal(GENUI_SWITCHES[1], "ideas");
+	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 2 + TOOL_SWITCHES.length);
 	assert.equal(new Set(GENUI_SWITCHES).size, GENUI_SWITCHES.length);
 });
 
@@ -77,7 +78,8 @@ it("migrates the old one-switch value to the block switches", () => {
 	assert.deepEqual(migrateSwitches(["chart"], 4), ["chart"]);
 	assert.deepEqual(migrateSwitches(["chart", "boards"], 5), ["chart", "boards"]);
 	assert.deepEqual(migrateSwitches(["chart", "dashboard"], 6), ["chart", "dashboard"]);
-	assert.deepEqual(migrateSwitches(["chart"], 7), []);
+	assert.deepEqual(migrateSwitches(["chart", "ideas"], 7), ["ideas", "chart"]);
+	assert.deepEqual(migrateSwitches(["chart"], 8), []);
 });
 
 it("lists only the block kinds switched on in the catalog and the guide", () => {

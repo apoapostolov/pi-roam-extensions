@@ -45,10 +45,11 @@ export const GenuiBlock = oneOf(...BLOCK_KINDS);
 export type GenuiBlock = Static<typeof GenuiBlock>;
 
 /**
- * The genui switches, in the order Settings lists them: `show` (the agent draws boards here at all), then every
- * block kind (the kinds a board may use here), then every agent tool beside show. A switch absent is on.
+ * The genui switches, in the order Settings lists them: `show` (the agent draws boards here at all), `ideas` (the
+ * ✦ prompt ideas chip in the composer), then every block kind (the kinds a board may use here), then every agent
+ * tool beside show. A switch absent is on.
  */
-export const GENUI_SWITCHES = ["show", ...BLOCK_KINDS, ...TOOL_SWITCHES] as const;
+export const GENUI_SWITCHES = ["show", "ideas", ...BLOCK_KINDS, ...TOOL_SWITCHES] as const;
 
 /** One genui switch's name: `show` or a block kind. */
 export const GenuiSwitch = oneOf(...GENUI_SWITCHES);
@@ -73,12 +74,12 @@ export type BlockGroupName = Static<typeof BlockGroupName>;
  */
 export const GenuiToolsKind = genuiPlugin.thing("tools", {
 	implements: AgentTools,
-	version: 3,
+	version: 4,
 	make: { atLeast: { people: editor, agents: admin } },
 	override: true,
 	state: { disabled: Disabled },
 	methods: {
-		/** Switches one switch on or off (its block kind, or `show`); the others stay. Answers `disabled` then. */
+		/** Switches one switch on or off (its block kind, `show` or `ideas`); the others stay. Answers `disabled` then. */
 		switchTool: method(obj({ tool: GenuiSwitch, on: bool() }), Disabled),
 		/** Switches a whole group (of block kinds, or of agent tools) on or off; the rest stay. Answers `disabled` then. */
 		switchGroup: method(obj({ group: BlockGroupName, on: bool() }), Disabled),
