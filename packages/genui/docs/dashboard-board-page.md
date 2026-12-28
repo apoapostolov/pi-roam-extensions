@@ -26,3 +26,9 @@ A dashboard is a **board saved as a Pi thing**:
 
 Saving a dashboard needs the board store (W4.1) so a board has an identity, versions and a place in the workspace;
 the store also unblocks `include` (a board placed by id).
+
+## Today
+
+`dashboard({ today: true, place?, symbols?, range? })` builds the Today page: a briefing section
+(weather, stocks, waiting items, live boards, machine) from the live feeds and the assistant's items, followed
+by an include of every live saved board, saved as one live dashboard (title Today) and answered with its page.

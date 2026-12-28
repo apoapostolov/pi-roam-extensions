@@ -29,6 +29,8 @@ feel stays Pi Roam (tokens only); 1.0.0's blocks, switches, photo blocks and pho
 - The ✦ prompt ideas button in the composer (a chip under the field, its panel in the composer's upper right
   corner): the 15 templates with their [blanks] insert at the caret; the person's own prompts can be saved.
 - dashboard tool: saves a board as a kept live dashboard (updates in place by id) with a self-contained HTML page.
+  `dashboard({ today: true, place?, symbols?, range? })` builds and saves the Today page: the briefing
+  block over the live feeds and waiting items, then an include of every live board.
 - Every agent tool has its own switch and a group switch in the GenUI settings (show, the block kinds, and find_photos,
   check_render_capability, block_guide, market_history, videos, recipes, save_recipe, boards, board_page, prompt_ideas,
   assistant, standin_photos grouped as lookups / boards and records); switches value schema version 5, tools kind

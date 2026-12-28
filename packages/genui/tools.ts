@@ -28,13 +28,14 @@ import {
 	boardsAnswer,
 	emptyBoardStore,
 	getBoard,
+	listBoards,
 	resolveIncludes,
 	saveBoard,
 	summarize,
 } from "./boards.ts";
 import { blockGuideText } from "./catalog.ts";
 import { FoundPhotos, GenuiAlign, type GenuiInput, GenuiRequest, PhotosSearch } from "./contract.ts";
-import { marketHistory } from "./market.ts";
+import { marketHistory, symbolsIn } from "./market.ts";
 import {
 	GENUI_ASSISTANT,
 	GENUI_BLOCK_GUIDE,
@@ -56,6 +57,7 @@ import { photoAnswer } from "./photos.ts";
 import { promptIdeasText } from "./prompts.ts";
 import { recipeMenu, saveRecipeAnswer } from "./recipes.ts";
 import { standinAnswer } from "./standin.ts";
+import { todayBoardBlocks, todayBriefing } from "./today.ts";
 import { videosAnswer } from "./videos.ts";
 
 /** The tool's answer: the request's receipt, or the usage text when called without blocks. */
@@ -419,11 +421,43 @@ export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 			title: opt(str({ max: 120 })),
 			id: opt(str({ max: 8 })),
 			live: opt(bool()),
+			today: opt(
+				described(
+					bool(),
+					"Build the Today page: the briefing (weather, stocks, waiting items, live boards, machine) plus the live boards, saved as one live dashboard.",
+				),
+			),
+			place: opt(described(str({ max: 80 }), "With today: the place for the weather section.")),
+			symbols: opt(described(str({ max: 120 }), "With today: tickers for the stocks sections, e.g. 'AAPL, MSFT'.")),
+			range: opt(described(str({ max: 20 }), "With today: the price range, e.g. 1mo or 1y (default 1y).")),
 		}),
 		structuredOutputSchema: obj({ ok: bool(), id: str(), text: str(), html: str() }),
 		replay: "safe",
 		execute: async (args) => {
-			const called = args as ShowArgs & { id?: string; live?: boolean };
+			const called: {
+				blocks?: unknown[];
+				title?: string;
+				id?: string;
+				live?: boolean;
+				today?: boolean;
+				place?: string;
+				symbols?: string;
+				range?: string;
+			} = { ...(args as Record<string, unknown>) };
+			if (called.today === true) {
+				const boards = listBoards(sharedBoards).filter((board) => board.live);
+				const briefing = await todayBriefing({
+					place: called.place,
+					symbols: called.symbols === undefined ? [] : symbolsIn(called.symbols),
+					range: called.range,
+					items: assistantStore.items,
+					boards: listBoards(sharedBoards),
+				});
+				const built = todayBoardBlocks(briefing, boards);
+				called.blocks = Array.isArray(built) ? built : [built];
+				if (called.title === undefined || called.title === "") called.title = "Today";
+				called.live = true;
+			}
 			const saved = called.id === undefined || called.id === "" ? null : getBoard(sharedBoards, called.id);
 			if (called.id !== undefined && called.id !== "" && saved === null)
 				throw invalid("args", "genui: no saved board with that id");

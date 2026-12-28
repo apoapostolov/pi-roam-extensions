@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { addItem, emptyStore, setStatus } from "../assistant.ts";
+import { readBoard } from "../blocks.ts";
 import { emptyBoardStore, listBoards, saveBoard } from "../boards.ts";
 import { FeedCache } from "../feeds.ts";
-import { todayBriefing } from "../today.ts";
+import { todayBoardBlocks, todayBriefing } from "../today.ts";
 
 const geoJson = { results: [{ name: "Lisbon", latitude: 38.72, longitude: -9.14 }] };
 const weatherJson = {
@@ -84,4 +85,28 @@ it("todayBriefing gathers weather, stocks, waiting items, live boards and the ma
 		empty.sections.map((s) => s.kind),
 		["text"],
 	);
+});
+
+it("todayBoardBlocks puts the briefing beside an include of each live board, or the briefing alone", () => {
+	const briefing = {
+		type: "briefing" as const,
+		title: "Today",
+		sections: [{ kind: "text" as const, title: "Machine", text: "Running", source: "system" }],
+	};
+	assert.deepEqual(todayBoardBlocks(briefing, []), briefing);
+	assert.deepEqual(todayBoardBlocks(briefing, [{ id: "b1" }, { id: "b4" }]), [
+		briefing,
+		{ type: "include", id: "b1" },
+		{ type: "include", id: "b4" },
+	]);
+	// The blocks read and resolve: an include of a saved board becomes a titled section.
+	const read = readBoard(todayBoardBlocks(briefing, [{ id: "b1" }]) as never[]);
+	assert.deepEqual(
+		readBoard([
+			{ type: "briefing", sections: [{ kind: "text", title: "A", text: "B" }] },
+			{ type: "include", id: "b1" },
+		]).problems,
+		[],
+	);
+	assert.deepEqual(read.problems, []);
 });

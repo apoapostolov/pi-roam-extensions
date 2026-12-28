@@ -2,7 +2,7 @@
 // gathered into one briefing block by the same words the block reads.
 
 import { type AssistantItem, briefingLines } from "./assistant.ts";
-import type { BriefingBlock, BriefingSection } from "./blocks.ts";
+import type { Block, BriefingBlock, BriefingSection } from "./blocks.ts";
 import type { BoardSummary } from "./boards.ts";
 import { FEED_TTL_MS, FeedCache, type FeedOptions, quoteLoad, systemLoad, weatherLoad } from "./feeds.ts";
 
@@ -96,4 +96,14 @@ export async function todayBriefing(
 		source: "system",
 	});
 	return { type: "briefing", title: "Today", sections };
+}
+
+/** The blocks of the kept Today board: the briefing on top, then a link (an include) for each live saved board, so the
+ *  page is one live dashboard that refreshes with dashboard({ today: true }). */
+export function todayBoardBlocks(
+	briefing: BriefingBlock,
+	liveBoards: readonly { readonly id: string }[],
+): BriefingBlock | Block[] {
+	if (liveBoards.length === 0) return briefing;
+	return [briefing, ...liveBoards.map((board): Block => ({ type: "include", id: board.id }))];
 }
