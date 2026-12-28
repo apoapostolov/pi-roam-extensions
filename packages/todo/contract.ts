@@ -5,6 +5,7 @@ import {
 	arr,
 	bool,
 	EpochMs,
+	editor,
 	type IdOf,
 	int,
 	method,
@@ -17,12 +18,14 @@ import {
 	type Static,
 	str,
 	union,
+	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { messages } from "./messages.ts";
 import { todoPlugin } from "./plugin.ts";
 
 /** The plugin's message catalog, for translations. */
-export { messages } from "./messages.ts";
+export { messages };
 
 /** The todo tools' switches, in the order Settings shows them: the last part of each tool's name. */
 export const TODO_SWITCHES = [
@@ -56,6 +59,40 @@ export const TodoToolsKind = TodoToolsKindV1.evolve(
 /** A todo tools thing's id. */
 export type TodoToolsId = IdOf<typeof TodoToolsKind>;
 export const TodoToolsId = str<TodoToolsId>();
+
+/** The checkbox markdown file the tool keeps beside the list when Markdown management is on. */
+export const TODO_MARKDOWN_FILE = "TODO.md";
+
+/**
+ * The plugin's general settings (`apo.todo.settings`), one seeded configuration thing in Pi ("Todo"): whether
+ * Markdown management is on. Off by default; people with Edit change it, readers see it.
+ */
+export const TodoSettingsKind = todoPlugin.thing("settings", {
+	version: 1,
+	state: { markdown: bool() },
+	methods: {
+		/** Turns Markdown todo-file management on or off; answers the value now. */
+		setMarkdown: method(obj({ enabled: bool() }), bool()),
+	},
+	ticks: {
+		read: {
+			label: messages.message("tickRead"),
+			gives: ["markdown"],
+			atLeast: viewer,
+		},
+		edit: {
+			label: messages.message("tickEdit"),
+			for: "people",
+			gives: ["read", "setMarkdown"],
+			atLeast: editor,
+		},
+	},
+	input: obj({ markdown: opt(bool()) }),
+	seed: { name: "Todo", input: {} },
+});
+
+/** A general settings thing's id. */
+export type TodoSettingsId = IdOf<typeof TodoSettingsKind>;
 
 /** The statuses a task moves through; `deleted` is a tombstone kept so historic blockedBy references resolve. */
 export const TodoStatus = oneOf("pending", "in_progress", "completed", "cancelled", "deleted");

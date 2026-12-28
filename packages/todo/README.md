@@ -2,13 +2,14 @@
 
 The agent's ordered task list for a session: tasks with pending, in-progress, completed, cancelled and deleted statuses,
 `blockedBy` dependencies, an `important` mark, cancellation reasons and timestamps, in a pill centered above the composer
-that expands into a panel above it on hover. A port of the Pi **rpiv-todo** extension to Pi Roam.
+that expands into a panel above it on hover. An optional checkbox `TODO.md` handoff document keeps step with the list
+when Markdown management is on. A port of the Pi **rpiv-todo** extension to Pi Roam.
 
 ## Screenshots
 
 ![The todo pill centered above the composer, hovered open into the panel above it at the composer's width](docs/screenshot-pill.png)
 
-![The Todo Settings page with its ten tool switches](docs/screenshot-settings.png)
+![The Todo tools Settings page with its ten tool switches](docs/screenshot-settings.png)
 
 ## What it adds
 
@@ -62,18 +63,25 @@ that expands into a panel above it on hover. A port of the Pi **rpiv-todo** exte
   only; the panel draws no drag handle and no manual reordering. The important bolt toggles the mark and, when
   marking, sends the session's agent a priority message steering it to finish that task as quickly as possible before
   the order it chose. Viewers still read the list only.
-- **The tools kind, Settings page and prompt section**: one switch per tool on a seeded agent-tools thing (`Todo`),
-  switched per place or hidden like Pi Roam's own tools. Its Settings page draws one row per switch with what the tool
-  does, then Agents pick their own tools and Manage. A short prompt section asks for a todo list on multi-step work
-  while any todo tool is callable, tells the agent to insert mid-plan steps with `insertAfterId`/`insertBeforeId`,
-  close dropped points as cancelled or deleted with a reason, read the next ready task with `next`, and clean up
-  finished tasks with `cleanup`.
+- **General Settings page**: a seeded configuration thing (`Todo`) opens its own Settings page with **Markdown
+  management**, off by default. When on, every todo change — through the agent tools or the panel — rewrites `TODO.md`
+  in the session's working folder as a checkbox handoff document: `# Todos (done/total)`, `- [x]` completed tasks,
+  `- [ ]` open and cancelled tasks in list order, and indented sublines for `In progress`, `Important`, `For`,
+  `Blocked by`, `Cancelled` and `Description`; task ids appear when any task is blocked by another. The file is meant
+  to be passed to another session or harness; turning the switch off stops writing and leaves the existing file as it is.
+- **The tools kind, Todo tools Settings page and prompt section**: one switch per tool on a seeded agent-tools thing
+  (`Todo`), switched per place or hidden like Pi Roam's own tools. Its **Todo tools** Settings page draws one row per
+  switch with what the tool does, then Agents pick their own tools and Manage. A short prompt section asks for a todo
+  list on multi-step work while any todo tool is callable, tells the agent to insert mid-plan steps with
+  `insertAfterId`/`insertBeforeId`, close dropped points as cancelled or deleted with a reason, read the next ready
+  task with `next`, and clean up finished tasks with `cleanup`.
 - **The transcript's tool lines**: each call says what it did to what — a created task's subject or a batch's count,
   an updated/read/deleted task's `#id`, a reorder/bulk count, and a list's status filter.
 - **Storage per session**: one row per session (`lists`, version 3: tasks carry order, cancellation and timestamps;
   version 2 added `important`; a version 1 or 2 cell migrates on read), written in one transaction per call so two
   calls at once both hold; the list survives worker restarts and goes when the session is removed for good. The tools
-  kind and its switches value are version 2, keeping stored switches while the four new tools start on.
+  kind and its switches value are version 2, keeping stored switches while the four new tools start on. The general
+  settings kind and its values are version 1, seeded in Pi with Markdown management off.
 
 ## Install
 
@@ -94,9 +102,11 @@ After updating the source, run Apply on the Plugins page (or call `pi__control__
 
 ## Setup
 
-Install the extension (see [Install](#install)). Nothing else is needed: the tools kind
-is seeded in Pi with every switch on. To turn a tool off at a place, open the seeded `Todo` tools thing's Settings
-(Settings → Things → Todo), or hide or override it in that place's Settings.
+Install the extension (see [Install](#install)). Nothing else is needed: the tools kind is seeded in Pi with every
+switch on, and the general settings kind is seeded with Markdown management off. To turn a tool off at a place, open
+the seeded `Todo` tools thing's **Todo tools** Settings page (Settings → Things → Todo tools), or hide or override it
+in that place's Settings. To write `TODO.md` beside a session's list, open the general **Todo** Settings page and turn
+**Markdown management** on.
 
 ## What it runs, downloads and connects to
 
@@ -124,10 +134,10 @@ npm run test:page
 `npm test` covers the pure rules (`test/todo.test.ts`), the board's admission (`test/server.test.ts`), the tools with
 an agent on a faux model, including a worker restart (`test/harness.test.ts`), the lists table's version 2 and 3
 migrations (`test/store.test.ts`), the switches migration (`test/switches.test.ts`), the important button's full-page
-priority send (`test/priority.test.ts`), the inline panel actions and cleanup (`test/actions.test.ts`), and the popover
-layering (`test/layering.test.ts`).
+priority send (`test/priority.test.ts`), the inline panel actions and cleanup (`test/actions.test.ts`), the checkbox
+markdown renderer (`test/markdown.test.ts`), the `TODO.md` handoff sync through tools and the board
+(`test/markdown-sync.test.ts`), and the popover layering (`test/layering.test.ts`).
 `npm run test:page` runs the panel and pill (centered above the composer, hover expand to the composer's width, pin,
 keyboard focus, Escape, press outside, phone, inline status/cancel/reopen actions, cleanup action, no manual reorder
-handle, icon-count-aware subline fitting and tight icon columns) and the Todo Settings page component tests in
-Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not
-find by itself).
+handle, icon-count-aware subline fitting and tight icon columns) and the Todo and Todo tools Settings page component
+tests in Chrome or Chromium (`CHROMIUM_BIN` names a browser it does not find by itself).

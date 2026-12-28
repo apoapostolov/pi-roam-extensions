@@ -5,6 +5,14 @@ import { todoPlugin } from "./plugin.ts";
 export const messages = todoPlugin.messages({
 	en: {
 		kindTitle: "Todo",
+		toolsTitle: "Todo tools",
+		tickRead: "Read",
+		tickEdit: "Edit",
+		settingsNote: "General settings for Todo.",
+		settingsHeadGeneral: "General",
+		markdownLabel: "Markdown management",
+		markdownDescription:
+			"Keep a checkbox TODO.md in the session's working folder in step with this todo list, for handing the work to another session or harness.",
 		// The tools kind's Settings page.
 		toolsNote:
 			"Todo gives the agents a task list for each session: ten tools, the todo pill above the chat and the panel its " +
@@ -84,6 +92,14 @@ export const messages = todoPlugin.messages({
 	},
 	de: {
 		kindTitle: "Aufgaben",
+		toolsTitle: "Aufgaben-Werkzeuge",
+		tickRead: "Lesen",
+		tickEdit: "Bearbeiten",
+		settingsNote: "Allgemeine Einstellungen für Aufgaben.",
+		settingsHeadGeneral: "Allgemein",
+		markdownLabel: "Markdown-Verwaltung",
+		markdownDescription:
+			"Eine TODO.md mit Kästchen im Arbeitsordner der Sitzung mit dieser Aufgabenliste abgleichen, um die Arbeit an eine andere Sitzung oder ein anderes Werkzeug zu übergeben.",
 		toolsNote:
 			"Todo gibt den Agenten eine Aufgabenliste je Sitzung: zehn Werkzeuge, die Aufgaben-Pille über dem Chat und das " +
 			"Panel, das beim Überfahren aufgeht. Ein Ort kann diese Schalter für die Orte darunter überschreiben.",

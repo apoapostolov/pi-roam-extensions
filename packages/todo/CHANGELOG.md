@@ -1,5 +1,21 @@
 ## [1.0.5]
 
+### Added
+
+- **General Settings page**: the seeded general settings thing (`apo.todo.settings`, named "Todo") opens its own
+  Settings page with **Markdown management**, off by default. The agent tools Settings page is titled **Todo tools**.
+- **Checkbox markdown handoff file**: while Markdown management is on, every todo change through the agent tools or the
+  panel keeps a `TODO.md` checkbox document in the session's working folder in step with the list. It has a
+  `# Todos (done/total)` heading, `- [x]` completed tasks, `- [ ]` open or cancelled tasks in list order, and indented
+  `In progress`, `Important`, `For`, `Blocked by`, `Cancelled` and `Description` sublines; ids appear beside subjects
+  whenever a task is blocked by another. Turning the switch off stops writing and leaves the existing file in place.
+
+### Tests
+
+- Pure markdown rendering, an end-to-end test that turns Markdown management on through the seeded settings thing and
+  verifies `TODO.md` after tool and board changes (and stays off by default), and a browser test for the general
+  Settings switch saving its value.
+
 ### Changed
 
 - The task row's icon controls take only the width of the icons actually shown (one to three) and sit closer together:

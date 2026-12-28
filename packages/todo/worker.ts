@@ -43,7 +43,9 @@ export const TODO_GUIDANCE =
 	`\`${TODO_NEXT}\` to pick the next ready task (important first, then list order). When many completed tasks pile ` +
 	`up, run \`${TODO_CLEANUP}\` (defaults to completed; pass statuses for cancelled/deleted too) so long sessions stay small. ` +
 	"A task marked `important` is a priority: complete it as quickly as possible, before the order you chose. The " +
-	"people in the session see the list live.";
+	"people in the session see the list live. When Markdown management is on in Todo Settings, the plugin also keeps " +
+	"a checkbox TODO.md in the session's working folder in step with the list for handoff; change tasks through the " +
+	"todo tools, never by editing TODO.md by hand.";
 
 export default defineFacet((host, self) => {
 	contribute(host, todoPlugin.id("prompt"), (part) => {

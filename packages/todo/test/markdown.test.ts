@@ -1,0 +1,66 @@
+// The checkbox markdown handoff document: order, checks, sublines, ids beside blockedBy references and the empty list.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { TodoItem } from "../contract.ts";
+import { renderTodoMarkdown } from "../markdown.ts";
+
+const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoItem => ({
+	id,
+	subject,
+	description: "",
+	activeForm: "",
+	status: "pending",
+	blockedBy: [],
+	owner: "",
+	important: false,
+	order: id - 1,
+	cancelReason: "",
+	createdAt: 0 as TodoItem["createdAt"],
+	updatedAt: 0 as TodoItem["createdAt"],
+	completedAt: null,
+	cancelledAt: null,
+	...extra,
+});
+
+it("renders non-deleted tasks in order as checkbox markdown with their sublines", () => {
+	const tasks = [
+		TASK(4, "Dropped", { order: 3, status: "cancelled", cancelReason: "not needed" }),
+		TASK(2, "Done", { order: 1, status: "completed", important: true }),
+		TASK(5, "Gone", { order: 4, status: "deleted" }),
+		TASK(1, "Open task", { order: 0, owner: "ann", description: "First line\nSecond line" }),
+		TASK(3, "Working", {
+			order: 2,
+			status: "in_progress",
+			activeForm: "wiring the markdown",
+			blockedBy: [1],
+		}),
+	];
+	assert.equal(
+		renderTodoMarkdown(tasks),
+		[
+			"# Todos (1/4)",
+			"",
+			"- [ ] #1 Open task",
+			"  - For ann",
+			"  - Description: First line",
+			"    Second line",
+			"- [x] #2 Done",
+			"  - Important",
+			"- [ ] #3 Working",
+			"  - In progress: wiring the markdown",
+			"  - Blocked by #1",
+			"- [ ] #4 Dropped",
+			"  - Cancelled: not needed",
+			"",
+		].join("\n"),
+	);
+});
+
+it("leaves ids out when nothing is blocked and writes a clear empty document", () => {
+	assert.equal(
+		renderTodoMarkdown([TASK(1, "  Plain\n subject  "), TASK(2, "Checked", { status: "completed" })]),
+		["# Todos (1/2)", "", "- [ ] Plain subject", "- [x] Checked", ""].join("\n"),
+	);
+	assert.equal(renderTodoMarkdown([]), "# Todos (0/0)\n\nNo todos.\n");
+});
