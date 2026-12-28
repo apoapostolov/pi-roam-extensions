@@ -28,7 +28,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type ComposerButtonProps, useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import {
 	type SERVICE_ARTIFACT_READ,
 	type ServiceEntry,
@@ -116,7 +116,7 @@ function ServiceProject({
 	}
 }
 
-/** The running view over the project's held `Services`: syncs, starts what it shows, and calls the server for actions. */
+/** The running view over the project's held `Services`: syncs and calls the server for actions (a service starts only when the person presses Start). */
 function Runner({ held, initial }: { readonly held: ServiceHeld; readonly initial: ServiceId }) {
 	const view = held.data.view;
 	const artifacts = held.data.artifacts;
@@ -131,8 +131,6 @@ function Runner({ held, initial }: { readonly held: ServiceHeld; readonly initia
 		services.find((service) => service.id === initial) ??
 		services[0];
 	const chosenKey = chosen?.id;
-	const phase: ServicePhase =
-		(chosenKey === undefined ? undefined : view.runs.find((each) => each.id === chosenKey)?.phase) ?? "stopped";
 
 	// Opening the artifact reads the project's file and registers its artifacts; the service starts once it is known.
 	const syncOnMount = useEffectEvent(() => {
@@ -141,17 +139,6 @@ function Runner({ held, initial }: { readonly held: ServiceHeld; readonly initia
 	useEffect(() => {
 		syncOnMount();
 	}, []);
-
-	// Opening the artifact starts the service it shows; a service picked later starts too, one stopped by hand stays stopped.
-	const started = useRef(new Set<string>());
-	const autoStart = useEffectEvent((id: string) => {
-		if (started.current.has(id)) return;
-		started.current.add(id);
-		void action.overlap((ctx) => plain.start({ id: id as ServiceId }, ctx));
-	});
-	useEffect(() => {
-		if (chosenKey !== undefined && phase === "stopped" && view.file.kind === "ready") autoStart(chosenKey);
-	}, [chosenKey, phase, view.file.kind]);
 
 	const refresh = () => {
 		void action.overlap((ctx) => plain.refresh({}, ctx));
@@ -470,6 +457,10 @@ function Body({
 	return (
 		<div className={styles.status} data-service-stopped="">
 			<Text className={styles.note}>{t("stopped")}</Text>
+			{/* The command is shown before it runs: a project can ship its own .pi-service.json. */}
+			<pre className={styles.log} data-service-command="">
+				{chosen.command}
+			</pre>
 			<Button hierarchy="secondary" onClick={() => onStart(chosen.id)}>
 				{t("start")}
 			</Button>

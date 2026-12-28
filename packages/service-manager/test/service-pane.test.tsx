@@ -210,4 +210,21 @@ it("shows the missing file with Register, and a failed run with its problem and 
 	assert.equal(el("[data-service-log]").textContent, "boom");
 	await page.user.click(el('button[aria-label="Start service"]'));
 	await waitFor(() => assert.deepEqual(started, ["web"]));
+
+	// A stopped service shows its command before it runs, and starts only when the person presses Start.
+	started.length = 0;
+	page.render(
+		<ServicePanel
+			{...makeProps(
+				{ file: { kind: "ready", version: 1, services: [WEB] }, runs: [RUN("web", "stopped")] },
+				{ onStart: (id) => void started.push(id) },
+			)}
+		/>,
+	);
+	await waitFor(() => assert.equal(el("[data-service-stopped]") !== null, true));
+	assert.equal(el("[data-service-command]").textContent, WEB.command);
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.deepEqual(started, [], "a stopped service does not start on its own");
+	await page.user.click(el("[data-service-stopped] button"));
+	await waitFor(() => assert.deepEqual(started, ["web"]));
 });

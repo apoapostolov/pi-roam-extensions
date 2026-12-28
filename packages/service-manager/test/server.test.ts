@@ -206,6 +206,15 @@ it("reads the file, starts the service, proxies its page rewritten and stops it"
 	const base = `http://127.0.0.1:${t.port}`;
 	const home = await fetch(`${base}${run.proxy}`);
 	assert.equal(home.status, 200);
+	const policy = home.headers.get("content-security-policy") ?? "";
+	assert.ok(policy.includes("sandbox allow-scripts"), "the proxied page runs sandboxed");
+	assert.equal(policy.includes("allow-same-origin"), false, "the proxied page has an opaque origin, not Pi's");
+	assert.equal(
+		home.headers.get("access-control-allow-origin"),
+		"*",
+		"its modules and fetches work from the opaque origin",
+	);
+	assert.equal(home.headers.get("cross-origin-resource-policy"), "cross-origin");
 	const html = await home.text();
 	assert.ok(html.includes(`<base href="${run.proxy}">`), html);
 	assert.ok(html.includes(`src="${prefix}/app.js"`), html);

@@ -163,10 +163,17 @@ function rewriteLocation(location: string, target: string, entry: ServiceEntry, 
 	return url.href;
 }
 
-/** The headers every proxied response carries: a policy that lets the framed app run, framed by Pi's own page. */
+/**
+ * The headers every proxied response carries: a policy that lets the framed app run, framed by Pi's own page, and a
+ * sandbox without `allow-same-origin` so its scripts run in an opaque origin. Served from Pi's own origin otherwise,
+ * the project's page could call Pi as the signed-in person. `Access-Control-Allow-Origin: *` and a cross-origin
+ * resource policy keep module scripts, fetches and stylesheets working from that opaque origin (the token in the
+ * path is the capability; no cookie is needed here, and Pi's own authenticated paths never send these headers).
+ */
 function responseHeaders(request: HttpRequest): Readonly<Record<string, string>> {
 	const framers = ["'self'", ...(request.framer === undefined ? [] : [request.framer])];
 	const csp = [
+		"sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock",
 		"default-src 'self' data: blob: https: http:",
 		"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
 		"style-src 'self' 'unsafe-inline' data: https: http:",
@@ -178,6 +185,8 @@ function responseHeaders(request: HttpRequest): Readonly<Record<string, string>>
 	return {
 		"Content-Security-Policy": csp,
 		"Cache-Control": "no-store",
+		"Access-Control-Allow-Origin": "*",
+		"Cross-Origin-Resource-Policy": "cross-origin",
 		...(request.framer === undefined ? { "X-Frame-Options": "SAMEORIGIN" } : {}),
 	};
 }

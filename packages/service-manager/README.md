@@ -2,9 +2,19 @@
 
 Service Manager runs a project's web services from a session and previews them in a **Service artifact**: the project declares its
 services in a `.pi-service.json` at its root, the plugin registers each service as an artifact in the session's "+"
-dropdown (the session's things), and opening one starts that service on the conversation's machine inside Pi and
-renders it in a browser view. When a project has more than one service (a frontend and a backend, or a monorepo's
-apps) each service is its own artifact, and the view's header carries a dropdown to switch to its siblings.
+dropdown (the session's things), and opening one shows that service's command and, once you start it with its
+Start button, runs it on the conversation's machine inside Pi and renders it in a browser view. When a project has
+more than one service (a frontend and a backend, or a monorepo's apps) each service is its own artifact, and the
+view's header carries a dropdown to switch to its siblings.
+
+## New in 1.0.1
+
+- **Preview proxy sandbox**: proxied responses add `sandbox` to their CSP (scripts and forms allowed, no
+  `allow-same-origin`) with `Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin`,
+  so the framed project page runs in an opaque origin and cannot call Pi as the signed-in person.
+- **The command is shown before it runs**: opening a Service artifact no longer starts the service by itself; a
+  stopped service lists its command and a Start button. A project that ships its own `.pi-service.json` is seen
+  before anything runs.
 
 ## New in 1.0.0
 
@@ -24,10 +34,11 @@ The first release of Service:
 
 - **Service artifacts** (kind `apo.service-manager.service`, one thing per service of the project, living in the session):
   they appear in the session area's **+** dropdown with the session's things, named after their service. Selecting one
-  opens its view: it reads `.pi-service.json`, starts the service if it is stopped and renders it in a browser frame. A
-  browser on the machine itself opens the service directly (`http://127.0.0.1:<port>`); another browser (a phone, a
-  remote host) loads it through the preview proxy at `/x/apo.service-manager/preview/<grant>/…`, rewriting the service's
-  root-absolute URLs under that prefix. The view's header row carries the status dot, the service's name and the
+  opens its view: it reads `.pi-service.json`, shows the service's command while stopped (Start runs it, in a kept
+  terminal) and renders it in a browser frame once it listens. A browser on the machine itself opens the service
+  directly (`http://127.0.0.1:<port>`); another browser (a phone, a remote host) loads it through the preview proxy at
+  `/x/apo.service-manager/preview/<grant>/…`, rewriting the service's root-absolute URLs under that prefix and
+  sandboxing the page in an opaque origin. The view's header row carries the status dot, the service's name and the
   service file's **version count** (`Version 1`) on the left, and on the right the **service dropdown** (it opens the
   sibling service's artifact), reload, start/restart, stop and open in a new tab.
 - **Registration keeps the artifacts in step**: an invisible part in the session's composer holds `Services` for the
@@ -79,8 +90,8 @@ Requires Pi Roam `^1.12.0` (1.12.0 or newer).
 
 Install the extension (see [Install](#install)). Open a session in a project that is a web service: the plugin reads
 the project's `.pi-service.json` and registers one artifact per service in the session's "+" dropdown (detecting and
-writing the file first when it is missing). Pick a service's artifact: its view starts the service and shows it in a
-browser. With several services, the dropdown in the view's header switches to the sibling service's artifact. To
+writing the file first when it is missing). Pick a service's artifact: its view shows the service's command and a
+Start button; press Start (or the header's start control) to run it and show it in a browser. With several services, the dropdown in the view's header switches to the sibling service's artifact. To
 declare or change services by hand, edit `.pi-service.json` or ask the agent to call the service tools; the next sync
 (on the session's next page load, window focus, or within 15 seconds) brings the artifacts in line. **Reload the
 service file** in the view's header reads it again.

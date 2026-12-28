@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.1]
+
+### Fixed
+
+- **The preview proxy serves the project's page in a sandboxed opaque origin.** Proxied responses add
+  `sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock` to
+  their CSP (no `allow-same-origin`) with `Access-Control-Allow-Origin: *` and
+  `Cross-Origin-Resource-Policy: cross-origin`, so the framed app's scripts and module scripts keep working
+  while they can no longer call Pi as the signed-in person.
+- **Opening a Service artifact no longer runs the project's command by itself.** A stopped service shows
+  its command and a Start button; the person starts it from there (or the header's start control). A
+  project that ships its own `.pi-service.json` is seen before it runs.
+
 ## [1.0.0]
 
 The first release: a project's web services as Service artifacts that start and render inside a session, with a
