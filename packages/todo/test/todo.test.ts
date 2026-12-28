@@ -17,6 +17,8 @@ import {
 	listTasks,
 	nextTask,
 	reorderTasks,
+	storyWeight,
+	todoProgress,
 	updateTask,
 } from "../todo.ts";
 
@@ -45,6 +47,7 @@ function item(id: number, subject: string, extra: Partial<TodoItem> = {}): TodoI
 		blockedBy: [],
 		owner: "",
 		important: false,
+		tags: [],
 		order: id - 1,
 		cancelReason: "",
 		createdAt: T0,
@@ -135,7 +138,7 @@ it("refuses a create with neither or both shapes, bad positions, a blank subject
 	assert.equal(refusal(createTasks(EMPTY_LIST, { subject: "   " })), "subject required for create");
 	assert.equal(
 		refusal(createTasks(EMPTY_LIST, { tasks: [{ subject: "A" }], owner: "ann" })),
-		"create with tasks[] takes description, activeForm, blockedBy and owner on each item, not at the top level",
+		"create with tasks[] takes description, activeForm, blockedBy, owner and tags on each item, not at the top level",
 	);
 	assert.match(refusal(createTasks(EMPTY_LIST, { tasks: [{ subject: " " }] })), /tasks\[0\]: subject required/);
 	assert.equal(refusal(createTasks(EMPTY_LIST, { subject: "A", blockedBy: [9] })), "blockedBy: #9 not found");
@@ -478,4 +481,89 @@ it("reports the tasks that wait on one, and clears the list to start again at 1"
 	assert.equal(cleared.cleared, 3);
 	assert.deepEqual(cleared.data, EMPTY_LIST);
 	assert.equal(clearTasks(EMPTY_LIST).cleared, 0);
+});
+
+it("cleans, validates and updates freeform tags with their story-point weights", () => {
+	const created = createTasks(
+		EMPTY_LIST,
+		{
+			subject: "Epic",
+			tags: [
+				{ name: "epic", weight: 5 },
+				{ name: " feature ", weight: 2 },
+			],
+		},
+		T0,
+	);
+	assert.equal(created.ok, true);
+	if (!created.ok) return;
+	assert.deepEqual(created.created[0]?.tags, [
+		{ name: "epic", weight: 5 },
+		{ name: "feature", weight: 2 },
+	]);
+	assert.equal(
+		refusal(createTasks(EMPTY_LIST, { subject: "X", tags: [{ name: " ", weight: 1 }] }, T0)),
+		"tags[0]: name required",
+	);
+	assert.equal(
+		refusal(createTasks(EMPTY_LIST, { subject: "X", tags: [{ name: "epic", weight: 0 }] }, T0)),
+		'tag "epic": weight must be an integer from 1 to 13',
+	);
+	assert.equal(
+		refusal(createTasks(EMPTY_LIST, { subject: "X", tags: [{ name: "epic", weight: 14 }] }, T0)),
+		'tag "epic": weight must be an integer from 1 to 13',
+	);
+	assert.equal(
+		refusal(
+			createTasks(
+				EMPTY_LIST,
+				{
+					subject: "X",
+					tags: [
+						{ name: "Epic", weight: 2 },
+						{ name: "epic", weight: 5 },
+					],
+				},
+				T0,
+			),
+		),
+		'duplicate tag "epic"',
+	);
+	assert.equal(
+		refusal(createTasks(EMPTY_LIST, { tasks: [{ subject: "Y" }], tags: [{ name: "epic", weight: 2 }] }, T0)),
+		"create with tasks[] takes description, activeForm, blockedBy, owner and tags on each item, not at the top level",
+	);
+	const updated = updateTask(created.data, { id: 1, tags: [{ name: "epic", weight: 8 }] }, T1);
+	assert.equal(updated.ok, true);
+	if (updated.ok) assert.deepEqual(updated.task.tags, [{ name: "epic", weight: 8 }]);
+	if (updated.ok) assert.equal(updated.changed, true);
+	const cleared = updateTask(created.data, { id: 1, tags: [] }, T2);
+	assert.equal(cleared.ok, true);
+	if (cleared.ok) assert.deepEqual(cleared.task.tags, []);
+});
+
+it("weights story points by the highest tag weight and builds progress excluding cancelled work", () => {
+	assert.equal(storyWeight([]), 1);
+	assert.equal(
+		storyWeight([
+			{ name: "feature", weight: 2 },
+			{ name: "epic", weight: 5 },
+		]),
+		5,
+	);
+	const tasks = [
+		item(1, "Done", { status: "completed", tags: [{ name: "feature", weight: 2 }] }),
+		item(2, "Epic", { status: "in_progress", tags: [{ name: "epic", weight: 5 }] }),
+		item(3, "Small", { tags: [{ name: "test", weight: 1 }] }),
+		item(4, "Dropped", { status: "cancelled", tags: [{ name: "epic", weight: 13 }] }),
+		item(5, "Gone", { status: "deleted", tags: [{ name: "epic", weight: 8 }] }),
+	];
+	assert.deepEqual(todoProgress(tasks, true), { done: 2, total: 8, percent: 25 });
+	assert.deepEqual(todoProgress(tasks, false), { done: 1, total: 3, percent: 33 });
+	assert.deepEqual(todoProgress([], true), { done: 0, total: 0, percent: 0 });
+	assert.deepEqual(todoProgress([item(1, "Dropped", { status: "cancelled" })], true), {
+		done: 0,
+		total: 0,
+		percent: 0,
+	});
 });

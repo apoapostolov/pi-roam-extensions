@@ -2,10 +2,10 @@
 // expands it into the session's task panel above it, the todo tools' lines in the transcript, and its texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { TaskAltIcon } from "@earendil-works/pi-roam/v1/web";
+import { TaskAltIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { type CardCall, composerPart, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
-import { TODO_SWITCHES, TodoToolsKind } from "./contract.ts";
+import { TODO_SWITCHES, TodoSettingsKind, TodoToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import {
 	TODO_BULK,
@@ -19,6 +19,7 @@ import {
 	TODO_REORDER,
 	TODO_UPDATE,
 } from "./names.ts";
+import { TodoSettings } from "./settings.tsx";
 import { TodoPillMount } from "./todo-pill.tsx";
 
 /** The words each todo tool's call shows: while it runs and once it ended. */
@@ -85,10 +86,18 @@ function cardLabel({ tool, running, done }: CardWord, isRunning: boolean, call: 
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
-	// The tools kind's Settings page: the six switches, the manage row and the note above them, so a place can turn one
+	// The plugin's general Settings page: Markdown and Project Management, both off by default, seeded as a configuration thing in Pi.
+	thingPage(self, TodoSettingsKind, {
+		title: messages.message("kindTitle"),
+		icon: TaskAltIcon,
+		views: [],
+		configuration: true,
+		settings: { component: TodoSettings },
+	});
+	// The tools kind's Settings page: the ten switches, the manage row and the note above them, so a place can turn one
 	// tool off or override the kind as Pi Roam's own tools are.
 	switchesPage(self, TodoToolsKind, {
-		title: messages.message("kindTitle"),
+		title: messages.message("toolsTitle"),
 		icon: TaskAltIcon,
 		switches: TODO_SWITCHES,
 		note: messages.message("toolsNote"),

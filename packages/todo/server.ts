@@ -6,19 +6,46 @@ import {
 	type Admission,
 	type Admit,
 	allow,
+	bool,
+	type Ctx,
 	constant,
 	contribute,
 	defineFacet,
 	deny,
+	type FolderPath,
+	idOf,
+	invalid,
+	obj,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type SessionId,
+	ThingsList,
 } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { callerOfPrincipal, givesTo, WorkspaceKindOf } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerOfPrincipal,
+	givesTo,
+	OneThing,
+	ServerRuntime,
+	Things,
+	thingServer,
+	WorkspaceKindOf,
+} from "@earendil-works/pi-roam/v1/server";
+import { MachineConnections, reachMachine } from "@earendil-works/pi-roam/v1/server/environments";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { TODO_SWITCHES, TodoBoard, type TodoItem, TodoToolsKind } from "./contract.ts";
+import { AgentKind, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	TODO_MARKDOWN_FILE,
+	TODO_SWITCHES,
+	TodoBoard,
+	type TodoItem,
+	type TodoSettingsId,
+	TodoSettingsKind,
+	TodoToolsKind,
+} from "./contract.ts";
+import { renderTodoMarkdown } from "./markdown.ts";
 import { todoPlugin } from "./plugin.ts";
 import { serveStore, TodoStore } from "./store.ts";
 
@@ -36,6 +63,47 @@ const Switches = todoPlugin.thingValue(TodoToolsKind, "switches", {
 	version: 2,
 	migrate: migrateSwitches,
 });
+
+/** The general settings stored value: Row actions on by default, Markdown and Project Management off until written. */
+export type TodoSettingsValue = { rowActions: boolean; markdown: boolean; projectManagement: boolean };
+
+/** Version 3 adds rowActions: true to older stored settings values and keeps both older switches. */
+export function migrateSettings(old: unknown): TodoSettingsValue {
+	const record = typeof old === "object" && old !== null ? (old as Record<string, unknown>) : {};
+	return {
+		rowActions: record.rowActions !== false,
+		markdown: record.markdown === true,
+		projectManagement: record.projectManagement === true,
+	};
+}
+
+const SettingsValues = todoPlugin.thingValue(TodoSettingsKind, "values", {
+	version: 3,
+	schema: obj({ rowActions: bool(), markdown: bool(), projectManagement: bool() }),
+	empty: { rowActions: true, markdown: false, projectManagement: false },
+	migrate: migrateSettings,
+});
+
+/** Where session `session` works: its agent thing's default location, or none. */
+async function sessionLocation(
+	session: SessionId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<{ readonly machine: MachineId; readonly folder: FolderPath } | undefined> {
+	const listed = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+	const watched = await listed.list.watch(ctx);
+	const row = watched.value.rows.findLast((entry) => !entry.hidden);
+	await watched.stop();
+	if (row === undefined) return undefined;
+	const thing = idOf(AgentKind, row);
+	if (thing === undefined) return undefined;
+	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing });
+	const at = (
+		agent as unknown as {
+			location?: { readonly value?: { machine: MachineId; folder: FolderPath } | null };
+		}
+	).location?.value;
+	return at ?? undefined;
+}
 
 /** No tasks yet: what `TodoBoard.items` answers while the session has no row. */
 const NO_ITEMS: TodoItem[] = [];
@@ -63,23 +131,165 @@ const admitAtSession: Admit<typeof TodoBoard, PiRoamPrincipal> = ({ session }, p
 
 export default defineFacet((host) => {
 	serveToolSwitches(host, TodoToolsKind, TODO_SWITCHES, Switches);
+	thingServer(host, TodoSettingsKind, {
+		values: [SettingsValues],
+		implement: ({ thing, self }) => {
+			const settings = SettingsValues.at(self, thing as TodoSettingsId);
+			return {
+				rowActions: () => self.derive([settings.value], ([{ rowActions }]) => rowActions),
+				markdown: () => self.derive([settings.value], ([{ markdown }]) => markdown),
+				projectManagement: () => self.derive([settings.value], ([{ projectManagement }]) => projectManagement),
+				setRowActions: async ({ enabled }, ctx) => {
+					let written = enabled;
+					await settings.update((current) => {
+						current.rowActions = enabled;
+						written = current.rowActions;
+						return current;
+					}, ctx);
+					return written;
+				},
+				setMarkdown: async ({ enabled }, ctx) => {
+					let written = enabled;
+					await settings.update((current) => {
+						current.markdown = enabled;
+						written = current.markdown;
+						return current;
+					}, ctx);
+					return written;
+				},
+				setProjectManagement: async ({ enabled }, ctx) => {
+					let written = enabled;
+					await settings.update((current) => {
+						current.projectManagement = enabled;
+						written = current.projectManagement;
+						return current;
+					}, ctx);
+					return written;
+				},
+			};
+		},
+		making: async ({ thing, input }, ctx) => {
+			await SettingsValues.start(
+				thing,
+				{
+					rowActions: input.rowActions ?? true,
+					markdown: input.markdown ?? false,
+					projectManagement: input.projectManagement ?? false,
+				},
+				ctx,
+			);
+		},
+	});
 	serveStore(host);
 	host.serve(
 		TodoBoard,
 		({ session }, _principal, _admitted, self) => {
 			const store = self.get(TodoStore, {});
+			const things = self.get(Things, {});
+			const connections = self.registry(MachineConnections);
+			const runtime = self.registry(ServerRuntime);
 			const rows = self.liveQuery(store.lists.ofSession, { session }, { first: 1 });
+			/** Reads the seeded general settings as the server: Markdown and Project Management both off until written. */
+			const readSettings = (ctx: Ctx<PiRoamPrincipal>): Promise<TodoSettingsValue> =>
+				runtime.value.host.root(async (root) => {
+					const one = await root.get(OneThing, { kind: TodoSettingsKind.name });
+					const thing = one.thing.value;
+					if (thing === "") return { rowActions: true, markdown: false, projectManagement: false };
+					const settings = await root.get(TodoSettingsKind.contract, {
+						workspace: PI_WORKSPACE,
+						thing,
+					});
+					const value = settings as unknown as {
+						rowActions?: { readonly value?: unknown };
+						markdown?: { readonly value?: unknown };
+						projectManagement?: { readonly value?: unknown };
+					};
+					return {
+						rowActions: value.rowActions?.value !== false,
+						markdown: value.markdown?.value === true,
+						projectManagement: value.projectManagement?.value === true,
+					};
+				}, ctx);
+			const hasCreateTags = (args: {
+				readonly tags?: unknown;
+				readonly tasks?: readonly { readonly tags?: unknown }[];
+			}) => args.tags !== undefined || (args.tasks ?? []).some((task) => task.tags !== undefined);
+			const needProjectManagement = (settings: TodoSettingsValue) => {
+				if (!settings.projectManagement) {
+					throw invalid("args", "todo: tags require Project Management on in Todo Settings");
+				}
+			};
+			/** After a change, writes TODO.md in the session's working folder when Markdown is on. */
+			const syncMarkdown = async (ctx: Ctx<PiRoamPrincipal>, settings: TodoSettingsValue): Promise<void> => {
+				if (!settings.markdown) return;
+				await runtime.value.host.root(async (root) => {
+					const location = await sessionLocation(session, root);
+					if (location === undefined) return;
+					const host = await reachMachine(things, connections.value, session, location.machine, root);
+					if (host === undefined) return;
+					const { tasks } = await store.list({ session }, root);
+					const path = await host.env.joinPath([location.folder, TODO_MARKDOWN_FILE], root);
+					if (!path.ok) {
+						throw invalid("args", `todo: could not resolve ${TODO_MARKDOWN_FILE}: ${path.error.message}`);
+					}
+					const written = await host.env.writeFile(
+						path.value,
+						renderTodoMarkdown(tasks, settings.projectManagement),
+						root,
+					);
+					if (!written.ok) {
+						throw invalid("args", `todo: could not write ${TODO_MARKDOWN_FILE}: ${written.error.message}`);
+					}
+				}, ctx);
+			};
 			return {
 				items: self.derive([rows], ([{ rows: found }]) => found[0]?.items ?? NO_ITEMS),
-				create: (args, ctx) => store.create({ session, ...args }, ctx),
-				update: (args, ctx) => store.update({ session, ...args }, ctx),
-				remove: (args, ctx) => store.remove({ session, ...args }, ctx),
-				clear: (_args, ctx) => store.clear({ session }, ctx),
+				create: async (args, ctx) => {
+					const settings = await readSettings(ctx);
+					if (hasCreateTags(args)) needProjectManagement(settings);
+					const result = await store.create({ session, ...args }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
+				update: async (args, ctx) => {
+					const settings = await readSettings(ctx);
+					if (args.tags !== undefined) needProjectManagement(settings);
+					const result = await store.update({ session, ...args }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
+				remove: async (args, ctx) => {
+					const settings = await readSettings(ctx);
+					const result = await store.remove({ session, ...args }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
+				clear: async (_args, ctx) => {
+					const settings = await readSettings(ctx);
+					const result = await store.clear({ session }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
 				list: (args, ctx) => store.list({ session, ...args }, ctx),
 				get: (args, ctx) => store.get({ session, ...args }, ctx),
-				reorder: (args, ctx) => store.reorder({ session, ...args }, ctx),
-				bulk: (args, ctx) => store.bulk({ session, ...args }, ctx),
-				cleanup: (args, ctx) => store.cleanup({ session, ...args }, ctx),
+				reorder: async (args, ctx) => {
+					const settings = await readSettings(ctx);
+					const result = await store.reorder({ session, ...args }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
+				bulk: async (args, ctx) => {
+					const settings = await readSettings(ctx);
+					const result = await store.bulk({ session, ...args }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
+				cleanup: async (args, ctx) => {
+					const settings = await readSettings(ctx);
+					const result = await store.cleanup({ session, ...args }, ctx);
+					await syncMarkdown(ctx, settings);
+					return result;
+				},
 				next: (_args, ctx) => store.next({ session }, ctx),
 			};
 		},

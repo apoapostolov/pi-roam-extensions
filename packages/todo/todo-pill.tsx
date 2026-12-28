@@ -3,7 +3,7 @@
 // panel above it, as wide as the composer; a click pins it for touch and keyboard, Escape or a press outside closes it.
 
 import { Chip } from "@earendil-works/elanor-react";
-import { type SessionId, uuidv7 } from "@earendil-works/pi-roam/v1";
+import { type SessionId, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { createPortal, TaskAltIcon, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
@@ -12,7 +12,9 @@ import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef,
 import { TodoBoard, type TodoItem, type TodoStatus } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
+import { todoProgress } from "./todo.ts";
 import { TodoTasks } from "./todo-tasks.tsx";
+import { useTodoSettings } from "./use-todo-settings.ts";
 
 /** What the pill reads of the board: its tasks. */
 const READ = ["items"] as const;
@@ -46,6 +48,8 @@ export function TodoPillView({
 	onImportant,
 	onStatus,
 	onCleanup,
+	rowActions = true,
+	projectManagement = false,
 }: {
 	readonly tasks: readonly TodoItem[];
 	/** The hidden marker inside the composer's DOM: the composer around it is the pill's place. */
@@ -58,6 +62,10 @@ export function TodoPillView({
 	readonly onStatus?: (task: TodoItem, status: TodoStatus) => void;
 	/** Clears completed tasks; given and there are completed tasks, the heading shows the cleanup action. */
 	readonly onCleanup?: () => void;
+	/** Whether the steer and status icon columns are drawn on task rows; on by default, off hides both. */
+	readonly rowActions?: boolean;
+	/** Whether Project Management is on: tags are drawn and story-point weights drive the progress bar. */
+	readonly projectManagement?: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const panelId = useId();
@@ -72,6 +80,7 @@ export function TodoPillView({
 	const expanded = pinned || over || focused;
 	const shown = tasks.filter((item) => item.status !== "deleted");
 	const done = shown.filter((item) => item.status === "completed").length;
+	const progress = todoProgress(tasks, projectManagement);
 	const current = shown.find((item) => item.status === "in_progress");
 	const now = current === undefined ? "" : current.activeForm !== "" ? current.activeForm : current.subject;
 
@@ -239,6 +248,20 @@ export function TodoPillView({
 							{now}
 						</span>
 					)}
+					<span
+						className={styles.pillProgress}
+						data-todo-progress=""
+						data-todo-progress-percent={progress.percent}
+						data-todo-progress-done={progress.done}
+						data-todo-progress-total={progress.total}
+						role="progressbar"
+						aria-label={t("progressLabel", progress.percent)}
+						aria-valuemin={0}
+						aria-valuemax={100}
+						aria-valuenow={progress.percent}
+					>
+						<i style={{ inlineSize: `${progress.percent}%` }} />
+					</span>
 				</Chip.Label>
 			</Chip.Root>
 			<section
@@ -258,6 +281,8 @@ export function TodoPillView({
 					onImportant={onImportant}
 					onStatus={onStatus}
 					onCleanup={onCleanup}
+					rowActions={rowActions}
+					projectManagement={projectManagement}
 				/>
 			</section>
 		</div>,
@@ -277,6 +302,7 @@ export function TodoPill({
 	readonly marker?: RefObject<HTMLElement | null>;
 }) {
 	const hold = useHeld(TodoBoard, { session }, READ);
+	const settings = useTodoSettings(session as unknown as WorkspaceId);
 	const mainHold = useMainConversation(session);
 	const main = mainHold.kind === "ready" ? mainHold.main : undefined;
 	const feed = useHeld(AgentConversation, main === undefined ? undefined : { session, conversation: main }, NO_READ);
@@ -331,6 +357,8 @@ export function TodoPill({
 			onImportant={edit === undefined ? undefined : onImportant}
 			onStatus={edit === undefined ? undefined : onStatus}
 			onCleanup={edit === undefined ? undefined : onCleanup}
+			rowActions={settings?.rowActions !== false}
+			projectManagement={settings?.projectManagement === true}
 		/>
 	);
 }

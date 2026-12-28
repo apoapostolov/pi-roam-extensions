@@ -5,6 +5,20 @@ import { todoPlugin } from "./plugin.ts";
 export const messages = todoPlugin.messages({
 	en: {
 		kindTitle: "Todo",
+		toolsTitle: "Todo tools",
+		tickRead: "Read",
+		tickEdit: "Edit",
+		settingsNote: "General settings for Todo.",
+		settingsHeadGeneral: "General",
+		rowActionsLabel: "Row actions",
+		rowActionsDescription:
+			"Show the steer (important) and status icon columns — start, complete, cancel and reopen — on each task row; on by default.",
+		markdownLabel: "Markdown",
+		markdownDescription:
+			"Keep a checkbox TODO.md in the session's working folder in step with this todo list, for handing the work to another session or harness.",
+		projectManagementLabel: "Project Management",
+		projectManagementDescription:
+			"Let the AI tag tasks and set story-point tag weights (for example epic ×5) that drive the weighted progress bar; off by default.",
 		// The tools kind's Settings page.
 		toolsNote:
 			"Todo gives the agents a task list for each session: ten tools, the todo pill above the chat and the panel its " +
@@ -59,6 +73,7 @@ export const messages = todoPlugin.messages({
 		cancelTask: (subject: string) => `Cancel “${subject}”`,
 		reopenTask: (subject: string) => `Reopen “${subject}”`,
 		cleanupCompleted: (count: number) => `Clear ${count} completed`,
+		progressLabel: (percent: number) => `Progress: ${percent}%`,
 		// The tools' lines in a run.
 		creating: "Adding todos",
 		created: "Added todos",
@@ -84,6 +99,20 @@ export const messages = todoPlugin.messages({
 	},
 	de: {
 		kindTitle: "Aufgaben",
+		toolsTitle: "Aufgaben-Werkzeuge",
+		tickRead: "Lesen",
+		tickEdit: "Bearbeiten",
+		settingsNote: "Allgemeine Einstellungen für Aufgaben.",
+		settingsHeadGeneral: "Allgemein",
+		rowActionsLabel: "Zeilenaktionen",
+		rowActionsDescription:
+			"Die Spalten für Steuern (wichtig) und Status — starten, erledigen, abbrechen und wieder öffnen — an jeder Aufgabenzeile zeigen; standardmäßig an.",
+		markdownLabel: "Markdown",
+		markdownDescription:
+			"Eine TODO.md mit Kästchen im Arbeitsordner der Sitzung mit dieser Aufgabenliste abgleichen, um die Arbeit an eine andere Sitzung oder ein anderes Werkzeug zu übergeben.",
+		projectManagementLabel: "Projektverwaltung",
+		projectManagementDescription:
+			"Die KI darf Aufgaben mit Schlagworten und Story-Point-Gewichten (z. B. epic ×5) versehen, die den gewichteten Fortschrittsbalken steuern; standardmäßig aus.",
 		toolsNote:
 			"Todo gibt den Agenten eine Aufgabenliste je Sitzung: zehn Werkzeuge, die Aufgaben-Pille über dem Chat und das " +
 			"Panel, das beim Überfahren aufgeht. Ein Ort kann diese Schalter für die Orte darunter überschreiben.",
@@ -141,6 +170,7 @@ export const messages = todoPlugin.messages({
 		cancelTask: (subject: string) => `„${subject}“ abbrechen`,
 		reopenTask: (subject: string) => `„${subject}“ wieder öffnen`,
 		cleanupCompleted: (count: number) => `${count} erledigte löschen`,
+		progressLabel: (percent: number) => `Fortschritt: ${percent}%`,
 		creating: "Fügt Aufgaben hinzu",
 		created: "Aufgaben hinzugefügt",
 		taskCount: (count: number) => `${count} ${count === 1 ? "Aufgabe" : "Aufgaben"}`,

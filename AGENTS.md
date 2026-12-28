@@ -109,7 +109,14 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
    **Every release gets a GitHub Release, always made before `npm publish`, never after.** Backfilling an older
    tag later can move GitHub's "Latest" badge to it: re-run `gh release edit <newest tag> --latest` and check
    `gh release list` shows the newest version as Latest.
-5. **npm publish only after the tag, only when asked, from `packages/<extension>`.** On this Mac Pi's runtime `node/bin`
+5. **npm publish only after the tag, only when asked.** Always give the person the complete publish command with an explicit
+   `cd` to the repository root, never a bare `npm publish`, because their terminal may be in any folder:
+   ```zsh
+   cd <repo-root>
+   npm publish --workspace packages/<extension> --access public
+   ```
+   In a reply, write the checkout's real absolute path in place of `<repo-root>`. To publish from the package folder instead,
+   `cd <repo-root>/packages/<extension>` and run `npm publish --access public`. On this Mac Pi's runtime `node/bin`
    contains only `node` (no `npm` symlink), so a plain `npm publish` fails with *"command not found: npm"* even after adding it
    to PATH. Use:
    ```zsh

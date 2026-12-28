@@ -21,6 +21,7 @@ const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoI
 	blockedBy: [],
 	owner: "",
 	important: false,
+	tags: [],
 	order: id - 1,
 	cancelReason: "",
 	createdAt: 0 as TodoItem["createdAt"],
@@ -168,6 +169,39 @@ it("marks a task important with its glyph button and leaves completed rows witho
 	assert.deepEqual(picked, [2, 3]);
 });
 
+it("draws steer and status icon columns on by default and hides both when row actions are off", async () => {
+	const page = await componentPage({ as: "editor" });
+	const shown = [TASK(1, "Open"), TASK(2, "Done", { status: "completed" })];
+	page.render(<TodoTasks tasks={shown} onImportant={() => {}} onStatus={() => {}} rowActions={false} />);
+	await page.loaded();
+	assert.equal(document.querySelector("[data-todo-important]"), null, "no steer icon column when off");
+	assert.equal(document.querySelector("[data-todo-status-action]"), null, "no status icon column when off");
+	assert.deepEqual(
+		[...document.querySelectorAll("[data-todo-item]")].map((row) => row.getAttribute("data-todo-icons")),
+		["0", "0"],
+	);
+	assert.equal(document.querySelector('[data-todo-item="1"] [data-todo-status]')?.textContent, "Pending");
+	page.render(<TodoTasks tasks={shown} onImportant={() => {}} onStatus={() => {}} />);
+	await page.loaded();
+	assert.notEqual(document.querySelector("[data-todo-important]"), null, "steer icons on by default");
+	assert.equal(document.querySelectorAll("[data-todo-item] [data-todo-status-action]").length, 3);
+	page.render(
+		<>
+			<Frame>
+				<TodoPillView tasks={shown} onImportant={() => {}} onStatus={() => {}} rowActions={false} />
+			</Frame>
+			<Outside />
+		</>,
+	);
+	await waitFor(() => assert.ok(document.querySelector("button[data-todo-pill]") !== null));
+	const pill = document.querySelector<HTMLElement>("button[data-todo-pill]");
+	assert.ok(pill !== null);
+	await page.user.hover(pill);
+	await waitFor(() => assert.equal(document.querySelector("[data-todo-panel]")?.hasAttribute("data-open"), true));
+	assert.equal(document.querySelector("[data-todo-important]"), null, "the pill passes row actions off to its panel");
+	assert.equal(document.querySelector("[data-todo-status-action]"), null);
+});
+
 it("puts sublines after a short subject and under a long one, never wrapping the row", async () => {
 	const page = await componentPage({ as: "editor" });
 	const shown = [
@@ -255,6 +289,118 @@ it("fits sublines by the icons a row shows and keeps the icon columns tight", as
 	);
 	assert.equal(row(2)?.querySelectorAll<HTMLElement>("[data-todo-status-action]").length, 1);
 	assert.equal(row(2)?.querySelector("[data-todo-important]"), null, "closed rows reserve no steer column");
+});
+
+it("draws smaller freeform pills before the subject only when Project Management is on", async () => {
+	const page = await componentPage({ as: "editor" });
+	const tagged = [
+		TASK(1, "Ship the epic", {
+			tags: [
+				{ name: "epic", weight: 5 },
+				{ name: "feature", weight: 2 },
+			],
+		}),
+	];
+	page.render(<TodoTasks tasks={tagged} projectManagement />);
+	await page.loaded();
+	const line = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-line]');
+	assert.ok(line !== null);
+	const children = [...line.children];
+	assert.equal(children[0]?.hasAttribute("data-todo-tags"), true, "pills lead the row before the subject");
+	assert.equal(children[1]?.hasAttribute("data-todo-subject"), true);
+	const pills = [...line.querySelectorAll<HTMLElement>("[data-todo-tag]")];
+	assert.deepEqual(
+		pills.map((pill) => pill.textContent),
+		["epic", "feature"],
+	);
+	assert.deepEqual(
+		pills.map((pill) => pill.getAttribute("data-todo-tag-weight")),
+		["5", "2"],
+	);
+	assert.equal(pills[0]?.getAttribute("title"), "epic · ×5");
+	assert.equal(line.textContent?.includes("5×"), false, "the weight is a property of the tag, not a separate pill");
+	page.render(<TodoTasks tasks={tagged} />);
+	await page.loaded();
+	assert.equal(document.querySelector("[data-todo-tags]"), null, "Project Management off hides the tags");
+});
+
+it("collapses leading pills to +N and truncates a long pill inside its border without spilling", async () => {
+	const page = await componentPage({ as: "editor" });
+	const shown = [
+		TASK(1, "Polish progress bar, AI tags and hover panel", {
+			tags: [
+				{ name: "feature", weight: 2 },
+				{ name: "epic", weight: 5 },
+				{ name: "approval", weight: 1 },
+				{ name: "test", weight: 1 },
+			],
+		}),
+		TASK(2, "Read migration notes", { tags: [{ name: "approval-required-by-release", weight: 3 }] }),
+	];
+	page.render(
+		<div style={{ inlineSize: "280px" }}>
+			<TodoTasks tasks={shown} projectManagement />
+		</div>,
+	);
+	await page.loaded();
+	const tags = () => document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-tags]');
+	const more = () => document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-tag-more]');
+	await waitFor(() => {
+		assert.ok(more() !== null && more()?.hidden === false, "trailing pills collapse into +N");
+		assert.match(more()?.textContent ?? "", /^\+\d+$/);
+		assert.ok(tags()!.scrollWidth <= tags()!.clientWidth + 1, "the pill group never spills past the row");
+	});
+	const pill = document.querySelector<HTMLElement>('[data-todo-item="2"] [data-todo-tag]');
+	assert.ok(pill !== null);
+	assert.ok(pill.scrollWidth > pill.clientWidth, "a long pill truncates inside its own border");
+	const longTags = document.querySelector<HTMLElement>('[data-todo-item="2"] [data-todo-tags]');
+	assert.ok(longTags !== null && longTags.scrollWidth <= longTags.clientWidth + 1);
+});
+
+it("draws the weighted progress bar in the pill when Project Management is on and unweighted when off", async () => {
+	const page = await componentPage({ as: "editor" });
+	const weighted = [
+		TASK(1, "Done feature", { status: "completed", tags: [{ name: "feature", weight: 2 }] }),
+		TASK(2, "Epic", { tags: [{ name: "epic", weight: 5 }] }),
+		TASK(3, "Small", { tags: [{ name: "test", weight: 1 }] }),
+		TASK(4, "Dropped", { status: "cancelled", tags: [{ name: "epic", weight: 13 }] }),
+	];
+	const draw = (projectManagement: boolean) =>
+		page.render(
+			<>
+				<Frame>
+					<TodoPillView tasks={weighted} projectManagement={projectManagement} />
+				</Frame>
+				<Outside />
+			</>,
+		);
+	draw(true);
+	await waitFor(() => assert.ok(document.querySelector("[data-todo-progress]") !== null));
+	let bar = document.querySelector<HTMLElement>("[data-todo-progress]");
+	assert.equal(bar?.getAttribute("data-todo-progress-percent"), "25");
+	assert.equal(bar?.getAttribute("data-todo-progress-done"), "2");
+	assert.equal(bar?.getAttribute("data-todo-progress-total"), "8");
+	assert.equal(bar?.getAttribute("aria-valuenow"), "25");
+	assert.equal((bar?.firstElementChild as HTMLElement | null)?.style.inlineSize, "25%");
+	const pillEl = document.querySelector<HTMLElement>("button[data-todo-pill]");
+	const countEl = document.querySelector<HTMLElement>("[data-todo-count]");
+	assert.ok(pillEl !== null && countEl !== null && bar !== null);
+	const barBox = bar.getBoundingClientRect();
+	const border = parseFloat(getComputedStyle(pillEl).getPropertyValue("--chip-edge-width")) || 1;
+	const below = pillEl.getBoundingClientRect().bottom - barBox.bottom;
+	const above = barBox.top - countEl.getBoundingClientRect().bottom;
+	assert.ok(
+		below - border >= 2.5 && below - border <= 3.5,
+		"clear air inside the bottom edge below the progress bar, got " + (below - border),
+	);
+	assert.ok(above >= 1 && above <= 2.5, "at least 1px of air above the progress bar, got " + above);
+	draw(false);
+	await waitFor(() =>
+		assert.equal(document.querySelector("[data-todo-progress]")?.getAttribute("data-todo-progress-percent"), "33"),
+	);
+	bar = document.querySelector<HTMLElement>("[data-todo-progress]");
+	assert.equal(bar?.getAttribute("data-todo-progress-done"), "1");
+	assert.equal(bar?.getAttribute("data-todo-progress-total"), "3");
 });
 
 it("leaves task ids out when nothing waits on anything", async () => {

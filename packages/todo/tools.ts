@@ -63,8 +63,10 @@ function createTool(session: SessionId) {
 	return defineTool({
 		name: TODO_CREATE,
 		description:
-			"Adds one task (`subject`, with optional `description`, `activeForm`, `owner` and `blockedBy`) or several " +
-			"tasks (`tasks[]`, each with those fields) to the session's todo list, all pending. Tasks append at the end " +
+			"Adds one task (`subject`, with optional `description`, `activeForm`, `owner`, `blockedBy` and `tags`) or several " +
+			"tasks (`tasks[]`, each with those fields) to the session's todo list, all pending. `tags` is a list of " +
+			"`{ name, weight? }` freeform labels with an AI-judged story-point weight (1–13; default 1; e.g. epic 5, " +
+			"feature 2, test 1, approval 1) and requires Project Management on in Todo Settings. Tasks append at the end " +
 			"unless `insertAfterId` or `insertBeforeId` names an existing task: then the new task or batch is inserted " +
 			"right there, shifting the rest (use this when a plan gains a step between existing steps). `blockedBy` names " +
 			"existing task ids; batch items cannot name each other. Answers `{ tasks }` (the new tasks with their ids).",
@@ -87,7 +89,9 @@ function updateTool(session: SessionId) {
 			"Changes a task of the session's todo list by `id`: its `status` (pending, in_progress, completed, cancelled, " +
 			"deleted; deleted is terminal, cancelled is skipped by next, and completed or cancelled can reopen to pending), " +
 			"`subject`, `description`, `activeForm`, `owner`, `important` (true marks it to be done before the rest " +
-			"of the list), `cancelReason` (only while cancelled), or adds/removes `addBlockedBy`/`removeBlockedBy` ids " +
+			"of the list), `tags` (freeform `{ name, weight? }` labels with AI-judged story-point weights 1–13; requires " +
+			"Project Management on in Todo Settings), `cancelReason` (only while cancelled), or adds/removes " +
+			"`addBlockedBy`/`removeBlockedBy` ids " +
 			"(no self-block, no cycle). At least one field besides `id`. Answers `{ task, changed }` with order, " +
 			"cancellation reason and created/updated/completed/cancelled timestamps.",
 		parameters: UpdateArgs,
