@@ -4,7 +4,14 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { isPublicAddress, loadsAsImage, safeToFetch, searchPhotos } from "../photos-net.ts";
+import {
+	forgetOpenverseToken,
+	isPublicAddress,
+	loadsAsImage,
+	OPENVERSE_TOKEN_URL,
+	safeToFetch,
+	searchPhotos,
+} from "../photos-net.ts";
 
 type Call = { readonly url: string; readonly method: string; readonly headers: Headers };
 
@@ -165,4 +172,67 @@ it("refuses local or plain-http addresses, and follows a few https redirects of 
 	}) as typeof fetch;
 	assert.equal(await loadsAsImage(loop, "https://93.184.216.34/again.jpg"), false);
 	assert.equal(asked, 4);
+});
+
+it("asks Openverse with a bearer token from the saved app credentials, caching it, and anonymously when the exchange fails", async () => {
+	forgetOpenverseToken();
+	try {
+		let tokenCalls = 0;
+		const headersSeen: (string | null)[] = [];
+		const fake = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const method = init?.method ?? "GET";
+			if (url === OPENVERSE_TOKEN_URL) {
+				tokenCalls += 1;
+				assert.equal(method, "POST");
+				const body = String(init?.body ?? "");
+				assert.match(body, /grant_type=client_credentials/);
+				assert.match(body, /client_id=app-id/);
+				assert.match(body, /client_secret=app-secret/);
+				return json({ access_token: "bearer-123", expires_in: 3600 });
+			}
+			if (url.startsWith("https://api.openverse.org/")) {
+				headersSeen.push(new Headers(init?.headers).get("authorization"));
+				return json(OPENVERSE_ANSWER);
+			}
+			if (url.startsWith("https://commons.wikimedia.org/")) return json({ query: { pages: [] } });
+			if (url === "https://93.184.216.34/ok.jpg")
+				return new Response(null, { status: 200, headers: { "content-type": "image/jpeg" } });
+			return new Response(null, { status: 404 });
+		}) as typeof fetch;
+		const options = { limit: 4, openverseKey: { id: "app-id", secret: "app-secret" }, fetchImpl: fake };
+		const first = await searchPhotos("Pena Palace", options);
+		assert.equal(tokenCalls, 1);
+		assert.deepEqual(headersSeen, ["Bearer bearer-123"]);
+		assert.ok(first.some((photo) => photo.caption === "Okay"));
+		// The token is kept for the next search inside its hour.
+		await searchPhotos("Pena Palace", options);
+		assert.equal(tokenCalls, 1);
+		assert.deepEqual(headersSeen, ["Bearer bearer-123", "Bearer bearer-123"]);
+		// No credentials: no token request, no Authorization header.
+		forgetOpenverseToken();
+		const plain = standIn();
+		await searchPhotos("Pena Palace", { limit: 2, fetchImpl: plain.fetchImpl });
+		const ov = plain.calls.find((call) => call.url.startsWith("https://api.openverse.org/"));
+		assert.equal(ov?.headers.get("authorization"), null);
+		// A failing exchange falls back to the anonymous search.
+		forgetOpenverseToken();
+		const failing = (async (input: string | URL | Request) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === OPENVERSE_TOKEN_URL) return new Response("no", { status: 500 });
+			if (url.startsWith("https://api.openverse.org/")) return json(OPENVERSE_ANSWER);
+			if (url.startsWith("https://commons.wikimedia.org/")) return json({ query: { pages: [] } });
+			if (url === "https://93.184.216.34/ok.jpg")
+				return new Response(null, { status: 200, headers: { "content-type": "image/jpeg" } });
+			return new Response(null, { status: 404 });
+		}) as typeof fetch;
+		const fallback = await searchPhotos("Pena Palace", {
+			limit: 2,
+			openverseKey: { id: "app-id", secret: "app-secret" },
+			fetchImpl: failing,
+		});
+		assert.ok(fallback.some((photo) => photo.caption === "Okay"));
+	} finally {
+		forgetOpenverseToken();
+	}
 });

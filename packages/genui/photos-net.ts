@@ -35,6 +35,8 @@ const ENDPOINTS: Readonly<Record<PhotoSource, string>> = {
 export type PhotoSearchOptions = {
 	readonly limit?: number;
 	readonly unsplashKey?: string;
+	/** An Openverse OAuth app's client ID and secret (optional: without them Openverse is asked anonymously). */
+	readonly openverseKey?: { readonly id: string; readonly secret: string };
 	readonly fetchImpl?: typeof fetch;
 	readonly signal?: AbortSignal;
 };
@@ -112,6 +114,51 @@ async function getJson(
 	return response.json();
 }
 
+/** Openverse's OAuth2 token endpoint (the client_credentials grant: an app's client ID and secret). */
+export const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
+
+let openverseToken: { value: string; until: number } | null = null;
+
+/** Forgets the cached Openverse token (tests, and after the saved credentials change). */
+export function forgetOpenverseToken(): void {
+	openverseToken = null;
+}
+
+/** A bearer token for Openverse from the saved app credentials, or "" when there are none or the exchange fails —
+ *  the search then goes on anonymously. Kept until a minute before it expires. */
+export async function openverseBearer(
+	options: PhotoSearchOptions,
+	fetchImpl: typeof fetch,
+	signal: AbortSignal,
+): Promise<string> {
+	const id = (options.openverseKey?.id ?? "").trim();
+	const secret = (options.openverseKey?.secret ?? "").trim();
+	if (id === "" || secret === "") return "";
+	if (openverseToken !== null && Date.now() < openverseToken.until) return openverseToken.value;
+	try {
+		const body = new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret });
+		const response = await fetchImpl(OPENVERSE_TOKEN_URL, {
+			method: "POST",
+			headers: {
+				"User-Agent": USER_AGENT,
+				Accept: "application/json",
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+			body: body.toString(),
+			signal,
+		});
+		if (!response.ok) return "";
+		const json = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
+		const token = typeof json.access_token === "string" ? json.access_token : "";
+		if (token === "") return "";
+		const seconds = typeof json.expires_in === "number" && Number.isFinite(json.expires_in) ? json.expires_in : 3600;
+		openverseToken = { value: token, until: Date.now() + Math.max(30, seconds - 60) * 1000 };
+		return token;
+	} catch {
+		return "";
+	}
+}
+
 /** One source's answer for `query`, parsed; throws when the source fails or runs out of time. */
 async function askSource(
 	source: PhotoSource,
@@ -142,10 +189,19 @@ async function askSource(
 					signal,
 				),
 			);
-		case "openverse":
+		case "openverse": {
+			const bearer = await openverseBearer(options, fetchImpl, signal);
+			const headers: Record<string, string> = bearer === "" ? {} : { Authorization: `Bearer ${bearer}` };
 			return parseOpenverse(
-				await getJson(fetchImpl, ENDPOINTS.openverse, { q: query, page_size: "20", mature: "false" }, {}, signal),
+				await getJson(
+					fetchImpl,
+					ENDPOINTS.openverse,
+					{ q: query, page_size: "20", mature: "false" },
+					headers,
+					signal,
+				),
 			);
+		}
 		case "unsplash": {
 			const key = (options.unsplashKey ?? "").trim();
 			if (key === "") return [];

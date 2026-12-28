@@ -1,6 +1,6 @@
-// The GenUI Photos settings part in a page: the key's state line, a secret input whose Save is off until the key is
-// long enough, saving through setUnsplashKey (trimmed), the Remove action when a key is set, and read only without
-// the controls.
+// The GenUI settings part in a page: the key state lines, a secret input whose Save is off until the key is long
+// enough, saving through setUnsplashKey (trimmed), the Remove action when a key is set, the optional Openverse app
+// credentials (client ID and secret) saved through setOpenverseKey, and read only without the controls.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -19,10 +19,16 @@ function watchable<T>(get: () => T) {
 	};
 }
 
-type Call = { readonly method: "setUnsplashKey"; readonly key: string } | { readonly method: "removeUnsplashKey" };
+type Call =
+	| { readonly method: "setUnsplashKey"; readonly key: string }
+	| { readonly method: "removeUnsplashKey" }
+	| { readonly method: "setOpenverseKey"; readonly id: string; readonly secret: string }
+	| { readonly method: "removeOpenverseKey" };
 
-/** A `held` of the photos settings part, recording each write it is asked to make. */
-function fakeHeld(state: { set: boolean; hint: string }) {
+type SettingsState = { set: boolean; hint: string; ovSet?: boolean; ovHint?: string };
+
+/** A `held` of the settings part, recording each write it is asked to make. */
+function fakeHeld(state: SettingsState) {
 	const calls: Call[] = [];
 	const held = {
 		data: {},
@@ -30,6 +36,8 @@ function fakeHeld(state: { set: boolean; hint: string }) {
 			read: {
 				unsplashKeySet: watchable(() => state.set),
 				unsplashKeyHint: watchable(() => state.hint),
+				openverseKeySet: watchable(() => state.ovSet ?? false),
+				openverseKeyHint: watchable(() => state.ovHint ?? ""),
 			},
 			edit: {
 				setUnsplashKey: async (args: { key: string }) => {
@@ -38,6 +46,14 @@ function fakeHeld(state: { set: boolean; hint: string }) {
 				},
 				removeUnsplashKey: async () => {
 					calls.push({ method: "removeUnsplashKey" });
+					return null;
+				},
+				setOpenverseKey: async (args: { id: string; secret: string }) => {
+					calls.push({ method: "setOpenverseKey", id: args.id, secret: args.secret });
+					return null;
+				},
+				removeOpenverseKey: async () => {
+					calls.push({ method: "removeOpenverseKey" });
 					return null;
 				},
 			},
@@ -91,6 +107,36 @@ it("shows the key's ending when one is set and removes it through the row's acti
 	assert.deepEqual(calls[0], { method: "removeUnsplashKey" });
 });
 
+it("offers the optional Openverse app credentials: Client ID and secret, Save gated, and Remove when set", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held, calls } = fakeHeld({ set: false, hint: "", ovSet: false, ovHint: "" });
+	page.render(<Part held={held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-openverse-id]") !== null));
+	const text = document.body.textContent ?? "";
+	assert.match(text, /Openverse \(optional\)/);
+	assert.match(text, /No app credentials: Openverse is asked anonymously/);
+	assert.equal(find("[data-genui-openverse-secret]").getAttribute("type"), "password");
+	assert.equal(find("[data-genui-openverse-save]").hasAttribute("disabled"), true);
+	await page.user.type(find("[data-genui-openverse-id]"), "  app-id  ");
+	await page.user.type(find("[data-genui-openverse-secret]"), "  app-secret-1  ");
+	await waitFor(() => assert.equal(find("[data-genui-openverse-save]").hasAttribute("disabled"), false));
+	await page.user.click(find("[data-genui-openverse-save]"));
+	await waitFor(() => assert.equal(calls.length, 1));
+	assert.deepEqual(calls[0], { method: "setOpenverseKey", id: "app-id", secret: "app-secret-1" });
+	await waitFor(() => assert.equal((find("[data-genui-openverse-id]") as HTMLInputElement).value, ""));
+});
+
+it("shows Openverse credentials when set and removes them", async () => {
+	const page2 = await componentPage({ as: "editor" });
+	const second = fakeHeld({ set: false, hint: "", ovSet: true, ovHint: "1234" });
+	page2.render(<Part held={second.held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-openverse-state]") !== null));
+	assert.match(document.body.textContent ?? "", /Credentials saved, Client ID ending in 1234/);
+	await page2.user.click(find('[aria-label="Remove credentials"]'));
+	await waitFor(() => assert.equal(second.calls.length, 1));
+	assert.deepEqual(second.calls[0], { method: "removeOpenverseKey" });
+});
+
 it("draws no controls read only", async () => {
 	const page = await componentPage({ as: "editor" });
 	const { held } = fakeHeld({ set: true, hint: "abcd" });
@@ -98,6 +144,8 @@ it("draws no controls read only", async () => {
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-unsplash-state]") !== null));
 	assert.equal(document.querySelector("[data-genui-unsplash-key]"), null);
 	assert.equal(document.querySelector("[data-genui-unsplash-save]"), null);
+	assert.equal(document.querySelector("[data-genui-openverse-id]"), null);
+	assert.equal(document.querySelector("[data-genui-openverse-save]"), null);
 	assert.equal(document.querySelector('[aria-label="Remove key"]'), null);
 	assert.match(document.body.textContent ?? "", /Key saved, ending in abcd/);
 });

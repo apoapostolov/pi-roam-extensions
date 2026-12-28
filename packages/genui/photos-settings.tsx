@@ -1,6 +1,7 @@
-// The photo search's Settings part (the GenUI Photos thing): the Unsplash access key entered once and kept in Pi's
-// vault, the key's ending when one is set, and the button that removes it. The search asks Wikimedia Commons and
-// Openverse with or without a key; with one it asks Unsplash too.
+// The photo search's Settings part (the thing seeded as "GenUI"): the Unsplash access key (needed to ask Unsplash at
+// all) and the optional Openverse OAuth app's client ID and secret (Openverse is asked anonymously without them;
+// with them it gets its own token and higher limits), each kept in Pi's vault, its ending when set, and the button
+// that removes it. Wikimedia Commons needs no key.
 
 import { Button, Stack } from "@earendil-works/elanor-react";
 import {
@@ -20,12 +21,14 @@ import type { GenuiPhotosKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const PHOTOS_READ = ["unsplashKeySet", "unsplashKeyHint"] as const;
+export const PHOTOS_READ = ["unsplashKeySet", "unsplashKeyHint", "openverseKeySet", "openverseKeyHint"] as const;
 
 /** How short an Unsplash access key can be and still be a key (real ones are 43 characters). */
 const MIN_KEY = 8;
+/** How short an Openverse app's client ID can be. */
+const MIN_ID = 4;
 
-/** The GenUI Photos Settings part: the Unsplash access key, saved into Pi's vault. */
+/** The GenUI settings part: the Unsplash access key and the optional Openverse app credentials, saved in Pi's vault. */
 export function GenuiPhotosSettings({
 	held,
 	readOnly,
@@ -33,11 +36,17 @@ export function GenuiPhotosSettings({
 	const { t } = useMessages(messages);
 	const set = useWatch(held.can.read?.unsplashKeySet) ?? false;
 	const hint = useWatch(held.can.read?.unsplashKeyHint) ?? "";
+	const ovSet = useWatch(held.can.read?.openverseKeySet) ?? false;
+	const ovHint = useWatch(held.can.read?.openverseKeyHint) ?? "";
 	const edit = readOnly ? undefined : held.can.edit;
 	const action = useAction(held);
 	const [typed, setTyped] = useState("");
+	const [ovId, setOvId] = useState("");
+	const [ovSecret, setOvSecret] = useState("");
 	const [problem, setProblem] = useState<string | undefined>(undefined);
 	const clean = typed.trim();
+	const cleanId = ovId.trim();
+	const cleanSecret = ovSecret.trim();
 	const save = () => {
 		if (edit === undefined || action.pending) return;
 		if (clean.length < MIN_KEY) {
@@ -55,6 +64,27 @@ export function GenuiPhotosSettings({
 		if (edit === undefined || action.pending) return;
 		setProblem(undefined);
 		void action.run((ctx) => edit.removeUnsplashKey({}, ctx));
+	};
+	const saveOpenverse = () => {
+		if (edit === undefined || action.pending) return;
+		if (cleanId.length < MIN_ID || cleanSecret.length < MIN_KEY) {
+			setProblem(t("photosOpenverseTooShort"));
+			return;
+		}
+		setProblem(undefined);
+		void action
+			.run((ctx) => edit.setOpenverseKey({ id: cleanId, secret: cleanSecret }, ctx))
+			.then((result) => {
+				if (result.kind === "done") {
+					setOvId("");
+					setOvSecret("");
+				}
+			});
+	};
+	const removeOpenverse = () => {
+		if (edit === undefined || action.pending) return;
+		setProblem(undefined);
+		void action.run((ctx) => edit.removeOpenverseKey({}, ctx));
 	};
 	return (
 		<Stack aria-busy={action.pending} data-genui-photos-settings="" gap="xxSmall">
@@ -103,6 +133,64 @@ export function GenuiPhotosSettings({
 							onChoose: remove,
 						}}
 						value={t("photosUnsplashSaved", hint)}
+					/>
+				</RowList>
+			) : null}
+			<RowHeading>{t("photosOpenverseHeading")}</RowHeading>
+			<RowList>
+				<ValueRow
+					data={{ "data-genui-openverse-state": "" }}
+					description={t("photosOpenverseDescription")}
+					label={t("photosOpenverseIdLabel")}
+					value={ovSet ? t("photosOpenverseSaved", ovHint) : t("photosOpenverseNotSet")}
+				/>
+				{edit === undefined ? null : (
+					<>
+						<InputRow
+							data={{ "data-genui-openverse-id": "" }}
+							label={t("photosOpenverseIdLabel")}
+							onChange={(value) => {
+								setOvId(value);
+								setProblem(undefined);
+							}}
+							onSubmit={saveOpenverse}
+							value={ovId}
+						/>
+						<InputRow
+							data={{ "data-genui-openverse-secret": "" }}
+							end={
+								<Button
+									data-genui-openverse-save=""
+									disabled={cleanId.length < MIN_ID || cleanSecret.length < MIN_KEY}
+									hierarchy="secondary"
+									onClick={saveOpenverse}
+									pending={action.pending}
+								>
+									{t("photosOpenverseSave")}
+								</Button>
+							}
+							label={t("photosOpenverseSecretLabel")}
+							onChange={(value) => {
+								setOvSecret(value);
+								setProblem(undefined);
+							}}
+							onSubmit={saveOpenverse}
+							secret
+							value={ovSecret}
+						/>
+					</>
+				)}
+			</RowList>
+			{ovSet && edit !== undefined ? (
+				<RowList>
+					<ValueRow
+						data={{ "data-genui-openverse-remove-row": "" }}
+						label={t("photosOpenverseSet")}
+						more={{
+							label: t("photosOpenverseRemove"),
+							onChoose: removeOpenverse,
+						}}
+						value={t("photosOpenverseSaved", ovHint)}
 					/>
 				</RowList>
 			) : null}

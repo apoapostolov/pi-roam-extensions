@@ -158,35 +158,40 @@ export const FoundPhotos = arr(FoundPhoto, { max: 12 });
 export type FoundPhotos = Static<typeof FoundPhotos>;
 
 /**
- * The photo search's settings (kind "photos", seeded in Pi as "GenUI Photos"): the Unsplash access key that lets the
- * agents' photo search ask Unsplash. It is kept in Pi's vault (Secrets), never in the thing's state: the state carries
- * only whether a key is set and the last 4 characters as a hint. Without a key the search still asks Wikimedia
- * Commons and Openverse, which need none.
+ * The photo search's settings (kind "photos", seeded in Pi as "GenUI"): the keys that let the agents' photo search
+ * ask more of its providers. Wikimedia Commons needs no key. Openverse is asked anonymously and, with an app's
+ * optional OAuth client ID and secret saved, with its own bearer token (higher rate limits). Unsplash needs an Access
+ * Key to be asked at all. Keys are kept in Pi's vault (Secrets), never in the thing's state: the state carries only
+ * whether each is set and the last 4 characters as a hint.
  */
 export const GenuiPhotosKind = genuiPlugin.thing("photos", {
-	version: 1,
+	version: 2,
 	make: { atLeast: { people: editor, agents: admin } },
-	state: { unsplashKeySet: bool(), unsplashKeyHint: str() },
+	state: { unsplashKeySet: bool(), unsplashKeyHint: str(), openverseKeySet: bool(), openverseKeyHint: str() },
 	methods: {
 		/** Saves the Unsplash access key (trimmed) in Pi's vault; a key set before is replaced. */
 		setUnsplashKey: method(obj({ key: str({ min: 8, max: 400 }) }), nul()),
 		/** Forgets the Unsplash access key and its vault value. */
 		removeUnsplashKey: method(obj({}), nul()),
+		/** Saves an Openverse OAuth app's client ID and secret (both trimmed) in Pi's vault; older ones are replaced. */
+		setOpenverseKey: method(obj({ id: str({ min: 4, max: 200 }), secret: str({ min: 8, max: 400 }) }), nul()),
+		/** Forgets the Openverse app credentials and their vault value. */
+		removeOpenverseKey: method(obj({}), nul()),
 	},
 	ticks: {
 		read: {
 			label: messages.message("photosTickRead"),
-			gives: ["unsplashKeySet", "unsplashKeyHint"],
+			gives: ["unsplashKeySet", "unsplashKeyHint", "openverseKeySet", "openverseKeyHint"],
 			atLeast: viewer,
 		},
 		edit: {
 			label: messages.message("photosTickEdit"),
-			gives: ["read", "setUnsplashKey", "removeUnsplashKey"],
+			gives: ["read", "setUnsplashKey", "removeUnsplashKey", "setOpenverseKey", "removeOpenverseKey"],
 			atLeast: { people: admin, agents: admin },
 		},
 	},
 	input: obj({}),
-	seed: { name: "GenUI Photos", input: {} },
+	seed: { name: "GenUI", input: {} },
 });
 
 /** A genui photos settings thing's id. */

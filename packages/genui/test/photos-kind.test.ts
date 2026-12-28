@@ -71,6 +71,13 @@ it("lets the owner save the Unsplash access key, keep only its hint, replace it 
 			await ref.removeUnsplashKey!({}, ctx);
 			await until(ref.unsplashKeySet!, (on) => on === false, within("the key removed", ctx));
 			assert.equal(ref.unsplashKeyHint!.value, "");
+			assert.equal(ref.openverseKeySet?.value, false);
+			assert.equal(ref.openverseKeyHint?.value, "");
+			await ref.setOpenverseKey!({ id: "  client-abc-1234  ", secret: "  secret-abcdef  " }, ctx);
+			await until(ref.openverseKeySet!, (on) => on === true, within("the credentials saved", ctx));
+			assert.equal(ref.openverseKeyHint!.value, "1234");
+			await ref.removeOpenverseKey!({}, ctx);
+			await until(ref.openverseKeySet!, (on) => on === false, within("the credentials removed", ctx));
 		} finally {
 			ref.release();
 		}
@@ -86,6 +93,9 @@ it("gives a person who is no owner the read only: the key's methods are an owner
 			assert.equal(ref.unsplashKeySet?.value, false, "the editor reads whether a key is set");
 			assert.equal(ref.setUnsplashKey, undefined, "an editor is not given the key's method");
 			assert.equal(ref.removeUnsplashKey, undefined, "an editor is not given the remove method");
+			assert.equal(ref.openverseKeySet?.value, false, "the editor reads whether Openverse credentials are set");
+			assert.equal(ref.setOpenverseKey, undefined, "an editor is not given the Openverse save");
+			assert.equal(ref.removeOpenverseKey, undefined, "an editor is not given the Openverse remove");
 		} finally {
 			ref.release();
 		}
