@@ -1,7 +1,8 @@
 // The plugin on the server: its board request type, and the genui tools kind (`show` and every block kind as a
 // switch, seeded in Pi, overridden per place). The switches are a value per thing: one flips in the value's
 // transaction, a group flips all its kinds in it, and a thing's first value is its input's. The stored value is
-// version 3 (version 2 was "show" and the first 30 block kinds; version 1 only "show" beside "manage"), migrated
+// version 4 (version 3 was "show" and the 31 kinds before 0.6 parity; version 2 "show" and the first 30;
+// version 1 only "show" beside "manage"), migrated
 // by dropping names no longer known.
 
 import type {
@@ -31,9 +32,9 @@ export function inOrder(names: readonly string[]): GenuiSwitch[] {
 	return GENUI_SWITCHES.filter((name) => names.includes(name));
 }
 
-/** A stored value of an older version as the switches of version 3: `show` and the block kinds it knows kept. */
+/** A stored value of an older version as the switches of version 4: `show` and the block kinds it knows kept. */
 export function migrateSwitches(old: JsonValue, from: number): GenuiSwitch[] {
-	if (from > 3 || !Array.isArray(old)) return [];
+	if (from > 4 || !Array.isArray(old)) return [];
 	return inOrder(old.filter((name): name is string => typeof name === "string"));
 }
 
@@ -49,9 +50,9 @@ export function flipGroup(off: readonly GenuiSwitch[], group: BlockGroupId, on: 
 	return inOrder(on ? rest : [...rest, ...kinds]);
 }
 
-/** The switches, a value per thing: none off until written; version 3 is `show` and every block kind. */
+/** The switches, a value per thing: none off until written; version 4 is `show` and every block kind. */
 export const Switches = genuiPlugin.thingValue(GenuiToolsKind, "switches", {
-	version: 3,
+	version: 4,
 	schema: Disabled,
 	empty: [],
 	migrate: migrateSwitches,
