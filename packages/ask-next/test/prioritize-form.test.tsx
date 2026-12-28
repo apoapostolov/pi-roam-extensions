@@ -120,7 +120,12 @@ it("allocates points with a live remaining counter and shares", async () => {
 	page.render(<PrioritizeForm {...makeProps({ input, answer: async (value) => void sent.push(value) })} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-prioritize-form]") !== null));
 	assert.match(document.querySelector("[data-prioritize-status]")?.textContent ?? "", /Remaining: 100 of 100/);
-	assert.equal(document.querySelector<HTMLButtonElement>("[data-prioritize-submit]")?.disabled, true);
+	// Send stays clickable and explains what is missing instead of silently sitting disabled.
+	assert.equal(document.querySelector<HTMLButtonElement>("[data-prioritize-submit]")?.disabled, false);
+	await page.user.click(document.querySelector("[data-prioritize-submit]") ?? document.body);
+	await waitFor(() =>
+		assert.match(document.body.textContent ?? "", /Distribute the full 100 first — 100 still unallocated/),
+	);
 	const first = document.querySelector<HTMLInputElement>("[data-prioritize-value='a']");
 	const second = document.querySelector<HTMLInputElement>("[data-prioritize-value='b']");
 	assert.ok(first !== null && second !== null);

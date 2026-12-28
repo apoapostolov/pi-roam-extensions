@@ -11,8 +11,10 @@ import {
 	buildPointResult,
 	markBounds,
 	normalizePoint,
+	POINT_MARK_COLORS,
 	POINT_USAGE,
 	pointImageSupported,
+	pointMarkColor,
 	pointPixels,
 	pointSummaryText,
 	toPointInput,
@@ -113,6 +115,11 @@ it("parses image pointing inputs, normalizes coordinates and validates marks and
 		}),
 	);
 	assert.match(POINT_USAGE, /lasso/);
+	assert.equal(POINT_MARK_COLORS.length, 16);
+	assert.equal(new Set(POINT_MARK_COLORS).size, 16);
+	assert.equal(pointMarkColor(0), POINT_MARK_COLORS[0]);
+	assert.equal(pointMarkColor(16), POINT_MARK_COLORS[0]);
+	assert.equal(pointMarkColor(15), POINT_MARK_COLORS[15]);
 });
 
 it("runs the point tool in a real session and returns normalized coordinates", async () => {

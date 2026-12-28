@@ -2974,13 +2974,13 @@ input.commentField:focus-visible {
 }
 
 .pointShape {
-	fill: var(--semantic-color-background-fill-secondary-information);
-	stroke: var(--semantic-color-border-information);
+	fill: none;
+	stroke: var(--point-mark-color, var(--semantic-color-border-information));
 	stroke-width: 2px;
 }
 
 g[data-selected] .pointShape {
-	stroke: var(--semantic-color-border-primary);
+	stroke: var(--point-mark-color, var(--semantic-color-border-information));
 	stroke-width: 3px;
 }
 
@@ -3015,13 +3015,18 @@ g[data-selected] .pointShape {
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
 	padding: var(--semantic-dimension-space-padding-x-small);
-	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border: var(--semantic-dimension-border-width-small) solid
+		var(--point-mark-color, var(--semantic-color-border-secondary));
 	border-radius: var(--semantic-dimension-radius-medium);
 	background: var(--semantic-color-background-fill-secondary);
 }
 
 .pointMarkRow[data-selected] {
-	border-color: var(--semantic-color-border-information);
+	box-shadow: 0 0 0 1px var(--point-mark-color, var(--semantic-color-border-information));
+}
+
+textarea.pointCommentInput {
+	border-color: var(--point-mark-color, var(--semantic-color-border-secondary));
 }
 
 .pointMarkHead {
@@ -3053,8 +3058,8 @@ g[data-selected] .pointShape {
 	min-inline-size: var(--semantic-dimension-size-small);
 	min-block-size: var(--semantic-dimension-size-small);
 	border-radius: var(--semantic-dimension-radius-full);
-	background: var(--semantic-color-background-fill-secondary-information);
-	color: var(--semantic-color-text-information);
+	background: color-mix(in oklab, var(--point-mark-color, var(--semantic-color-border-information)) 18%, transparent);
+	color: var(--point-mark-color, var(--semantic-color-text-information));
 	font-variant-numeric: tabular-nums;
 }
 

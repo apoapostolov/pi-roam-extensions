@@ -207,7 +207,30 @@ export function PrioritizeForm({ input, draft, setDraft, status, canAnswer, pend
 		setError("");
 	};
 	const submit = () => {
-		if (disabled || !complete) return;
+		if (disabled) return;
+		if (input.mode === "pairwise" && !input.pairs.every((_, index) => picks[index] !== undefined)) {
+			setError(t("prioritizePairMissing"));
+			return;
+		}
+		if (input.mode === "weights" && invalidValue) {
+			setError(t("prioritizeInvalidValue"));
+			return;
+		}
+		if (input.mode === "points" || input.mode === "budget") {
+			if (invalidValue) {
+				setError(t("prioritizeInvalidValue"));
+				return;
+			}
+			if (remaining > 0.01) {
+				setError(t("prioritizeMissingTotal", Math.round(remaining * 100) / 100, input.total));
+				return;
+			}
+			if (remaining < -0.01) {
+				setError(t("prioritizeOverTotal", Math.round(Math.abs(remaining) * 100) / 100, input.total));
+				return;
+			}
+		}
+		if (!complete) return;
 		const value = answerOf();
 		void Promise.resolve(answer(value)).catch(() => setError(t("prioritizeFailed")));
 	};
@@ -469,7 +492,13 @@ export function PrioritizeForm({ input, draft, setDraft, status, canAnswer, pend
 					<Button data-prioritize-reset="" disabled={disabled} hierarchy="tertiary" onClick={reset} type="button">
 						{t("prioritizeReset")}
 					</Button>
-					<Button data-prioritize-submit="" disabled={disabled || !complete} onClick={submit} type="button">
+					<Button
+						data-prioritize-submit=""
+						data-ready={complete ? "" : undefined}
+						disabled={disabled}
+						onClick={submit}
+						type="button"
+					>
 						{t("prioritizeSubmit")}
 					</Button>
 				</div>

@@ -9,11 +9,18 @@ import { Files } from "@earendil-works/pi-roam/v1/files";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { ErrorLine, useAction, useHeld, useMessages, useThings } from "@earendil-works/pi-roam/v1/web";
 import { useConversationLocation } from "@earendil-works/pi-roam/v1/web/sessions";
-import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import {
+	type CSSProperties,
+	type KeyboardEvent,
+	type PointerEvent as ReactPointerEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import styles from "./ask-next.module.css";
 import type { PointAnswer, PointCoord, PointCrop, PointInput, PointMark } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { markBounds, normalizePoint, pointPixels, pointSummaryText } from "./point.ts";
+import { markBounds, normalizePoint, pointMarkColor, pointPixels, pointSummaryText } from "./point.ts";
 import { SettledAnswer } from "./ui.tsx";
 
 type Props = RequestFormProps<PointInput, PointAnswer>;
@@ -516,6 +523,7 @@ function PointCard({
 											key={index}
 											data-point-shape={index}
 											data-selected={index === selected ? "" : undefined}
+											style={{ "--point-mark-color": pointMarkColor(index) } as CSSProperties}
 										>
 											<PointsOverlay mark={mark} width={width} height={height} />
 										</g>
@@ -611,6 +619,7 @@ function PointCard({
 							className={styles.pointMarkRow}
 							data-point-mark={index}
 							data-selected={index === selected ? "" : undefined}
+							style={{ "--point-mark-color": pointMarkColor(index) } as CSSProperties}
 						>
 							<div className={styles.pointMarkHead}>
 								<button
@@ -646,7 +655,7 @@ function PointCard({
 							</div>
 							<TextArea
 								aria-label={t("pointMarkComment", index + 1)}
-								className={styles.otherInput}
+								className={`${styles.otherInput} ${styles.pointCommentInput}`}
 								data-point-comment={index}
 								disabled={disabled}
 								onValueChange={(text) => setComment(index, text)}

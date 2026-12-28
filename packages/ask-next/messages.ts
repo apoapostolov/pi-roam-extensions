@@ -338,6 +338,11 @@ export const messages = askNextPlugin.messages({
 		prioritizeOffering: "Asking for priorities",
 		prioritizeSettled: "Priorities sent",
 		prioritizeFailed: "The priorities weren't sent. Try again.",
+		prioritizeInvalidValue: "Each value must be within its allowed range.",
+		prioritizeMissingTotal: (remaining: number, total: number) =>
+			`Distribute the full ${total} first — ${remaining} still unallocated.`,
+		prioritizeOverTotal: (over: number, total: number) => `Allocate only ${total} — ${over} over.`,
+		prioritizePairMissing: "Pick a winner or tie for every pair first.",
 		prioritizeModeRank: "Rank in order",
 		prioritizeModePairwise: "Compare in pairs",
 		prioritizeModePoints: "Allocate points",
@@ -738,6 +743,11 @@ export const messages = askNextPlugin.messages({
 		prioritizeOffering: "Fragt nach Prioritäten",
 		prioritizeSettled: "Prioritäten gesendet",
 		prioritizeFailed: "Die Prioritäten wurden nicht gesendet. Bitte erneut versuchen.",
+		prioritizeInvalidValue: "Jeder Wert muss im erlaubten Bereich liegen.",
+		prioritizeMissingTotal: (remaining: number, total: number) =>
+			`Verteile zuerst die vollen ${total} — ${remaining} sind noch offen.`,
+		prioritizeOverTotal: (over: number, total: number) => `Verteile nur ${total} — ${over} zu viel.`,
+		prioritizePairMissing: "Wähle zuerst für jedes Paar einen Gewinner oder Gleichstand.",
 		prioritizeModeRank: "In Reihenfolge bringen",
 		prioritizeModePairwise: "Paarweise vergleichen",
 		prioritizeModePoints: "Punkte verteilen",

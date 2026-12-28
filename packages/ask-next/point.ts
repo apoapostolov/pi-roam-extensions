@@ -12,6 +12,33 @@ export const POINT_USAGE =
 
 export const POINT_MODES = ["point", "box", "lasso", "polygon"] as const;
 export const POINT_MARKS_MAX = 20;
+
+/** Sixteen compatible semantic colours for mark borders and their matching comment boxes. */
+export const POINT_MARK_COLORS = [
+	"var(--semantic-color-text-message-sender-1)",
+	"var(--semantic-color-text-message-sender-2)",
+	"var(--semantic-color-text-message-sender-3)",
+	"var(--semantic-color-text-message-sender-4)",
+	"var(--semantic-color-text-message-sender-5)",
+	"var(--semantic-color-text-message-sender-6)",
+	"var(--semantic-color-background-fill-data-viz-100)",
+	"var(--semantic-color-background-fill-data-viz-200)",
+	"var(--semantic-color-background-fill-data-viz-300)",
+	"var(--semantic-color-background-fill-data-viz-400)",
+	"var(--semantic-color-background-fill-data-viz-500)",
+	"var(--semantic-color-background-fill-data-viz-600)",
+	"var(--semantic-color-background-fill-data-viz-700)",
+	"var(--semantic-color-background-fill-data-viz-800)",
+	"var(--semantic-color-background-fill-data-viz-900)",
+	"var(--semantic-color-background-fill-data-viz-1000)",
+] as const;
+
+/** The colour for mark `index`, cycling through the 16-colour palette. */
+export function pointMarkColor(index: number): string {
+	return POINT_MARK_COLORS[
+		((index % POINT_MARK_COLORS.length) + POINT_MARK_COLORS.length) % POINT_MARK_COLORS.length
+	]!;
+}
 const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".svg"] as const;
 
 export type PointParse =

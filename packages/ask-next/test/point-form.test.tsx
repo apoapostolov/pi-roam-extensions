@@ -57,6 +57,31 @@ it("shows the pointing card hint, crop note and disabled submit until a mark exi
 	assert.equal(document.querySelector("[data-point-mark='0']"), null);
 });
 
+it("gives each mark and its comment row a different palette colour", async () => {
+	const page = await componentPage({ as: "editor" });
+	const draft: PointAnswer = {
+		marks: [
+			{ kind: "box", points: [], box: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, comment: "First" },
+			{ kind: "box", points: [], box: { x: 0.5, y: 0.5, width: 0.2, height: 0.2 }, comment: "Second" },
+		],
+		crops: [],
+		naturalWidth: 800,
+		naturalHeight: 400,
+	};
+	page.render(<PointForm {...makeProps({ draft })} />);
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-point-mark]").length, 2));
+	const first = document.querySelector<HTMLElement>("[data-point-mark='0']");
+	const second = document.querySelector<HTMLElement>("[data-point-mark='1']");
+	assert.ok(first !== null && second !== null);
+	const firstColor = first.style.getPropertyValue("--point-mark-color");
+	const secondColor = second.style.getPropertyValue("--point-mark-color");
+	assert.ok(firstColor !== "");
+	assert.ok(secondColor !== "");
+	assert.notEqual(firstColor, secondColor);
+	assert.ok(document.querySelector("[data-point-comment='0']") !== null);
+	assert.ok(document.querySelector("[data-point-comment='1']") !== null);
+});
+
 it("shows the settled pointing summary", async () => {
 	const page = await componentPage({ as: "editor" });
 	const answer: PointAnswer = {
