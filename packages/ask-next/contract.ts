@@ -175,11 +175,23 @@ export type AskChoice = Static<typeof AskChoice>;
  * One question: its title, an optional body, whether several choices may be picked, and its choices. No choices: an
  * open question answered in the person's own words.
  */
+export const AskPromptKind = oneOf("plain", "number", "range", "date", "datetime", "time", "window", "availability");
+export type AskPromptKind = Static<typeof AskPromptKind>;
+
 export const AskPrompt = obj({
 	title: str({ min: 1, max: 300 }),
 	body: str({ max: 4000 }),
 	multiple: bool(),
 	choices: arr(AskChoice, { max: CHOICES_MAX }),
+	kind: opt(AskPromptKind),
+	min: opt(num()),
+	max: opt(num()),
+	step: opt(num()),
+	unit: opt(str({ max: 40 })),
+	from: opt(str({ max: 10 })),
+	to: opt(str({ max: 10 })),
+	days: opt(arr(str({ max: 20 }), { max: 7 })),
+	slots: opt(arr(str({ max: 40 }), { max: 12 })),
 });
 export type AskPrompt = Static<typeof AskPrompt>;
 
@@ -214,9 +226,13 @@ export type AskNextOutcome = Static<typeof AskNextOutcome>;
  * wakes with the outcome and its text (the person's message).
  */
 export const AskRequest = askNextPlugin.request("prompts", {
-	version: 1,
+	version: 2,
 	input: AskInput,
 	answer: AskAnswer,
+	migrate: {
+		input: (old) => old as AskInput,
+		answer: (old) => old as AskAnswer,
+	},
 	title: messages.message("askLabel"),
 	raisedBy: "agents",
 	workerRaise: true,

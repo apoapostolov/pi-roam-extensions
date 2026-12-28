@@ -16,7 +16,9 @@ import {
 	isAnswered,
 	type PromptState,
 	statesFromDraft,
+	typedAnswerDisplay,
 } from "./ask-rules.ts";
+import { AskTypedControl } from "./ask-typed.tsx";
 import type { AskAnswer, AskInput, AskNextSettings, AskPrompt } from "./contract.ts";
 import { ASK_NEXT_SETTINGS_DEFAULTS } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -106,9 +108,13 @@ function QuestionsPanel({
 	const reviewOf = (prompt: AskPrompt, one: PromptState): string => {
 		if (!isAnswered(prompt, one)) return t("askUnanswered");
 		const parts: string[] = [];
-		if (one.selections.length > 0) parts.push(one.selections.join(", "));
-		const written = one.other.trim();
-		if (written !== "") parts.push(prompt.choices.length > 0 ? `${t("askYourOwnShort")} ${written}` : written);
+		if ((prompt.kind ?? "plain") !== "plain") {
+			parts.push(typedAnswerDisplay(prompt, one.other));
+		} else {
+			if (one.selections.length > 0) parts.push(one.selections.join(", "));
+			const written = one.other.trim();
+			if (written !== "") parts.push(prompt.choices.length > 0 ? `${t("askYourOwnShort")} ${written}` : written);
+		}
 		if (one.rephrase && prompt.choices.length > 0 && parts.length === 0) parts.push(t("askRephraseLine"));
 		if (one.comment.trim() !== "") parts.push(`${t("askCommentShort")}: ${one.comment.trim()}`);
 		return parts.length === 0 ? t("askNoSelection") : parts.join(" · ");
@@ -184,47 +190,58 @@ function QuestionsPanel({
 							<h4 className={styles.promptTitle}>{current.title}</h4>
 							{current.body === "" ? null : <p className={styles.promptBody}>{current.body}</p>}
 						</div>
-						{current.choices.length > 0 ? (
-							<fieldset aria-label={current.title} className={styles.options}>
-								{current.choices.map((choice) => (
-									<OptionRow
-										attrs={{ "data-ask-choice": choice.label }}
-										disabled={!interactive}
-										key={choice.label}
-										label={choice.label}
-										meta={choice.description}
-										multiple={current.multiple}
-										onSelect={() => toggleChoice(tab, current, choice.label)}
-										selected={state.selections.includes(choice.label)}
-									/>
-								))}
-							</fieldset>
-						) : null}
-						{current.choices.length === 0 ? (
-							<TextArea
-								aria-label={t("askOtherLabel", current.title)}
-								className={styles.field}
-								data-ask-other=""
-								disabled={!canAnswer}
-								onValueChange={(text) => changeOther(tab, current, text)}
-								placeholder={t("askYourOwn")}
-								rows={3}
+						{(current.kind ?? "plain") !== "plain" ? (
+							<AskTypedControl
+								disabled={!interactive}
+								prompt={current}
 								value={state.other}
+								onChange={(text) => changeOther(tab, current, text)}
 							/>
-						) : settings.askOther ? (
-							<div className={styles.otherRow}>
-								<TextArea
-									aria-label={t("askOtherLabel", current.title)}
-									className={styles.otherInput}
-									data-ask-other=""
-									disabled={!canAnswer}
-									onValueChange={(text) => changeOther(tab, current, text)}
-									placeholder={t("askYourOwn")}
-									rows={2}
-									value={state.other}
-								/>
-							</div>
-						) : null}
+						) : (
+							<>
+								{current.choices.length > 0 ? (
+									<fieldset aria-label={current.title} className={styles.options}>
+										{current.choices.map((choice) => (
+											<OptionRow
+												attrs={{ "data-ask-choice": choice.label }}
+												disabled={!interactive}
+												key={choice.label}
+												label={choice.label}
+												meta={choice.description}
+												multiple={current.multiple}
+												onSelect={() => toggleChoice(tab, current, choice.label)}
+												selected={state.selections.includes(choice.label)}
+											/>
+										))}
+									</fieldset>
+								) : null}
+								{current.choices.length === 0 ? (
+									<TextArea
+										aria-label={t("askOtherLabel", current.title)}
+										className={styles.field}
+										data-ask-other=""
+										disabled={!canAnswer}
+										onValueChange={(text) => changeOther(tab, current, text)}
+										placeholder={t("askYourOwn")}
+										rows={3}
+										value={state.other}
+									/>
+								) : settings.askOther ? (
+									<div className={styles.otherRow}>
+										<TextArea
+											aria-label={t("askOtherLabel", current.title)}
+											className={styles.otherInput}
+											data-ask-other=""
+											disabled={!canAnswer}
+											onValueChange={(text) => changeOther(tab, current, text)}
+											placeholder={t("askYourOwn")}
+											rows={2}
+											value={state.other}
+										/>
+									</div>
+								) : null}
+							</>
+						)}
 					</Tabs.Panel>
 				) : null}
 			</Tabs.Root>

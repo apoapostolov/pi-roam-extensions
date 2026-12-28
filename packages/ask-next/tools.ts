@@ -8,6 +8,7 @@ import {
 	bool,
 	int,
 	invalid,
+	num,
 	obj,
 	oneOf,
 	opt,
@@ -107,6 +108,15 @@ const ToolPrompt = obj({
 	body: opt(str({ max: 4000 })),
 	multiple: opt(bool()),
 	choices: opt(arr(ToolChoice, { max: CHOICES_MAX })),
+	kind: opt(oneOf("plain", "number", "range", "date", "datetime", "time", "window", "availability")),
+	min: opt(num()),
+	max: opt(num()),
+	step: opt(num()),
+	unit: opt(str({ max: 40 })),
+	from: opt(str({ max: 10 })),
+	to: opt(str({ max: 10 })),
+	days: opt(arr(str({ max: 20 }), { max: 7 })),
+	slots: opt(arr(str({ max: 40 }), { max: 12 })),
 });
 
 /** The plugin's tools, offered through its tools kind. */

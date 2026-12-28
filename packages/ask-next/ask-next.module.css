@@ -2066,3 +2066,94 @@ input.commentField:focus-visible {
 	grid-column: 2;
 	grid-row: 1 / span 2;
 }
+
+/* Typed ask questions: numbers, sliders, dates/times, windows and the availability grid. */
+.typedRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.typedInput {
+	flex: 1;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-large);
+	padding: 0 var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+@media (pointer: coarse) {
+	.typedInput,
+	.rangeSlider,
+	.availabilityCell {
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
+.typedInput:focus-visible,
+.rangeSlider:focus-visible,
+.availabilityCell:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.unit {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.rangeBlock {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.rangeSlider {
+	inline-size: 100%;
+	accent-color: var(--semantic-color-background-fill-primary-information);
+}
+
+.availability {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	overflow-x: auto;
+	min-inline-size: 0;
+}
+
+.availabilityHead,
+.availabilityRow {
+	display: grid;
+	grid-template-columns: minmax(3rem, auto) repeat(auto-fit, minmax(3.5rem, 1fr));
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	align-items: center;
+}
+
+.availabilitySlot,
+.availabilityDay {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.availabilityCell {
+	min-block-size: var(--semantic-dimension-size-large);
+	margin: 0;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+.availabilityCell[data-on] {
+	border-color: var(--semantic-color-border-primary);
+	background: var(--semantic-color-background-fill-secondary);
+}

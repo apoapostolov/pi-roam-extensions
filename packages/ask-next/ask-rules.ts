@@ -15,6 +15,73 @@ export type PromptState = {
 /** A prompt nothing was answered for yet. */
 export const EMPTY_PROMPT_STATE: PromptState = { selections: [], other: "", comment: "", rephrase: false };
 
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Whether `text` is a real calendar date (YYYY-MM-DD). */
+function validDate(text: string): boolean {
+	const match = DATE_PATTERN.exec(text);
+	if (match === null) return false;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	const date = new Date(Date.UTC(year, month - 1, day));
+	return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** Whether a typed prompt's value is a valid answer for its kind and constraints. */
+export function typedAnswerValid(prompt: AskPrompt, value: string): boolean {
+	const text = value.trim();
+	const kind = prompt.kind ?? "plain";
+	if (kind === "plain") return text !== "";
+	if (kind === "number" || kind === "range") {
+		if (text === "") return false;
+		const number = Number(text);
+		if (!Number.isFinite(number)) return false;
+		if (prompt.min !== undefined && number < prompt.min) return false;
+		if (prompt.max !== undefined && number > prompt.max) return false;
+		return true;
+	}
+	if (kind === "date") return validDate(text);
+	if (kind === "datetime") {
+		const match = DATETIME_PATTERN.exec(text);
+		return match !== null && validDate(`${match[1]}-${match[2]}-${match[3]}`);
+	}
+	if (kind === "time") return TIME_PATTERN.test(text);
+	if (kind === "window") {
+		const parts = text.split(/[–-]/);
+		if (parts.length !== 2) return false;
+		const from = parts[0]!.trim();
+		const to = parts[1]!.trim();
+		return TIME_PATTERN.test(from) && TIME_PATTERN.test(to) && from < to;
+	}
+	if (kind === "availability") {
+		const days = text
+			.split("; ")
+			.map((part) => part.trim())
+			.filter((part) => part !== "");
+		if (days.length === 0) return false;
+		return days.every((part) => {
+			const at = part.indexOf(": ");
+			return at > 0 && part.slice(at + 2).trim() !== "";
+		});
+	}
+	return text !== "";
+}
+
+/** The display text of a typed answer, with its unit or human formatting. */
+export function typedAnswerDisplay(prompt: AskPrompt, value: string): string {
+	const text = value.trim();
+	const kind = prompt.kind ?? "plain";
+	if (kind === "number" || kind === "range") {
+		return prompt.unit === undefined || prompt.unit === "" ? text : `${text} ${prompt.unit}`;
+	}
+	if (kind === "datetime") return text.replace("T", " ");
+	if (kind === "window") return text.replace(/[–-]/, "–");
+	return text;
+}
+
 /** The phrase a rephrase answer sends. */
 export const REPHRASE_LINE = "Rephrase the question.";
 /** The phrase an unanswered prompt sends. */
@@ -22,6 +89,7 @@ export const NO_SELECTION = "No selection";
 
 /** Whether the prompt was answered: a choice, their own words, a comment, or (for a choice question) a rephrase. */
 export function isAnswered(prompt: AskPrompt, state: PromptState): boolean {
+	if ((prompt.kind ?? "plain") !== "plain") return typedAnswerValid(prompt, state.other);
 	if (state.selections.length > 0 || state.other.trim() !== "" || state.comment.trim() !== "") return true;
 	return state.rephrase && prompt.choices.length > 0;
 }
@@ -29,10 +97,14 @@ export function isAnswered(prompt: AskPrompt, state: PromptState): boolean {
 /** The line one prompt's answer is sent as: its question, the answer, and a comment under it. */
 export function answerLine(prompt: AskPrompt, state: PromptState): string {
 	const parts: string[] = [];
-	if (state.selections.length > 0) parts.push(state.selections.join(", "));
-	const written = state.other.trim();
-	if (written !== "") parts.push(prompt.choices.length > 0 ? `Other: ${written}` : written);
-	if (state.rephrase && prompt.choices.length > 0 && parts.length === 0) parts.push(REPHRASE_LINE);
+	if ((prompt.kind ?? "plain") !== "plain") {
+		parts.push(typedAnswerDisplay(prompt, state.other));
+	} else {
+		if (state.selections.length > 0) parts.push(state.selections.join(", "));
+		const written = state.other.trim();
+		if (written !== "") parts.push(prompt.choices.length > 0 ? `Other: ${written}` : written);
+		if (state.rephrase && prompt.choices.length > 0 && parts.length === 0) parts.push(REPHRASE_LINE);
+	}
 	const answer = parts.length === 0 ? NO_SELECTION : parts.join("; ");
 	const comment = state.comment.trim();
 	return `${prompt.title}: ${answer}${comment === "" ? "" : `\n  Comment: ${comment}`}`;
