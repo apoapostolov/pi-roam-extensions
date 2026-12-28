@@ -185,6 +185,7 @@ export const AskPrompt = obj({
 	multiple: bool(),
 	choices: arr(AskChoice, { max: CHOICES_MAX }),
 	kind: opt(AskPromptKind),
+	evidence: opt(bool()),
 	min: opt(num()),
 	max: opt(num()),
 	step: opt(num()),
@@ -207,7 +208,17 @@ export type AskInput = Static<typeof AskInput>;
  * What an ask answers: the message it sends back, with each question, its answer and any comment. The answer is
  * `{ text }` alone so Pi Roam's settlement row draws it as the person's message, not a bare "Answered".
  */
-export const AskAnswer = obj({ text: str({ min: 1, max: 32000 }) });
+export const AskEvidence = obj({
+	question: str({ max: 300 }),
+	name: str({ max: 300 }),
+	path: str({ max: 2048 }),
+});
+export type AskEvidence = Static<typeof AskEvidence>;
+
+export const AskAnswer = obj({
+	text: str({ min: 1, max: 32000 }),
+	evidence: opt(arr(AskEvidence, { max: 20 })),
+});
 export type AskAnswer = Static<typeof AskAnswer>;
 
 /**
@@ -227,7 +238,7 @@ export type AskNextOutcome = Static<typeof AskNextOutcome>;
  * wakes with the outcome and its text (the person's message).
  */
 export const AskRequest = askNextPlugin.request("prompts", {
-	version: 2,
+	version: 3,
 	input: AskInput,
 	answer: AskAnswer,
 	migrate: {

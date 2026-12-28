@@ -6,6 +6,7 @@ import { Button, Chip, Input, Tabs, TextArea } from "@earendil-works/elanor-reac
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useState } from "react";
+import { type EvidenceItem, EvidencePicker } from "./ask-evidence.tsx";
 import styles from "./ask-next.module.css";
 import {
 	allAnswered,
@@ -38,6 +39,7 @@ export function AskForm(props: Props) {
 const REVIEW = "review";
 
 function QuestionsPanel({
+	workspace,
 	input,
 	draft,
 	setDraft,
@@ -55,6 +57,7 @@ function QuestionsPanel({
 	const [states, setStates] = useState<PromptState[]>(() => statesFromDraft(prompts, draft));
 	const [tab, setTab] = useState(0);
 	const [showUnanswered, setShowUnanswered] = useState(false);
+	const [evidence, setEvidence] = useState<Record<number, readonly EvidenceItem[]>>({});
 
 	// Settled: the person's own answers stay as the record of what they sent.
 	if (status !== "open") {
@@ -93,8 +96,9 @@ function QuestionsPanel({
 		const state = states[index] ?? EMPTY_PROMPT_STATE;
 		update(index, { ...state, rephrase: !state.rephrase, selections: [], other: "" });
 	};
+	const uploading = Object.values(evidence).some((items) => items.some((item) => item.status === "uploading"));
 	const submit = () => {
-		if (!interactive) return;
+		if (!interactive || uploading) return;
 		if (!allAnswered(prompts, states)) {
 			setShowUnanswered(true);
 			const first = prompts.findIndex((prompt, index) => !isAnswered(prompt, states[index] ?? EMPTY_PROMPT_STATE));
@@ -102,7 +106,18 @@ function QuestionsPanel({
 			return;
 		}
 		setShowUnanswered(false);
-		void answer(answerOf(prompts, states));
+		const base = answerOf(prompts, states);
+		const used = prompts.flatMap((prompt, index) =>
+			(evidence[index] ?? [])
+				.filter((item) => item.status === "ready" && item.path !== "")
+				.map((item) => ({ question: prompt.title, name: item.name, path: item.path })),
+		);
+		if (used.length === 0) {
+			void answer(base);
+			return;
+		}
+		const text = `${base.text}\n\nEvidence:\n${used.map((item) => `- ${item.question}: ${item.name} (${item.path})`).join("\n")}`;
+		void answer({ text, evidence: used });
 	};
 	const review = tab >= prompts.length;
 	const reviewOf = (prompt: AskPrompt, one: PromptState): string => {
@@ -242,6 +257,14 @@ function QuestionsPanel({
 								) : null}
 							</>
 						)}
+						{current.evidence === true ? (
+							<EvidencePicker
+								disabled={!interactive}
+								items={evidence[tab] ?? []}
+								workspace={workspace}
+								onChange={(items) => setEvidence((before) => ({ ...before, [tab]: items }))}
+							/>
+						) : null}
 					</Tabs.Panel>
 				) : null}
 			</Tabs.Root>
@@ -285,7 +308,13 @@ function QuestionsPanel({
 						>
 							{t("askNotNow")}
 						</Button>
-						<Button data-ask-submit="" disabled={!interactive} onClick={submit} pending={pending} type="button">
+						<Button
+							data-ask-submit=""
+							disabled={!interactive || uploading}
+							onClick={submit}
+							pending={pending}
+							type="button"
+						>
 							{t("askSubmit")}
 						</Button>
 					</div>

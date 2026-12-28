@@ -113,6 +113,7 @@ const ToolPrompt = obj({
 	multiple: opt(bool()),
 	choices: opt(arr(ToolChoice, { max: CHOICES_MAX })),
 	kind: opt(oneOf("plain", "number", "range", "date", "datetime", "time", "window", "availability")),
+	evidence: opt(bool()),
 	min: opt(num()),
 	max: opt(num()),
 	step: opt(num()),

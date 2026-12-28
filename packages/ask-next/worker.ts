@@ -30,7 +30,7 @@ export const ASK_NEXT_DESCRIPTION =
 /** What the model reads on demand (`api("apo__ask_next__tools")`). */
 export const ASK_NEXT_INSTRUCTIONS =
 	"`ask({ prompts?, handoff? })`: prompts are `{ title, body?, multiple?, choices?: [{ label, description? }], kind?, min?, max?, step?, unit?, from?, to?, days?, slots? }`, " +
-	"1 to 10; a prompt with no choices is answered in the person's own words; `kind` adds number/range/date/datetime/time/window/availability. `handoff: true` asks for a manual step " +
+	"1 to 10; a prompt with no choices is answered in the person's own words; `kind` adds number/range/date/datetime/time/window/availability; `evidence: true` allows file attachments. `handoff: true` asks for a manual step " +
 	"only they can do, with the prompts as its steps. `next_steps({ options, title?, multi?, rec?, risky?, " +
 	"subtitles?, tags?, alternates?, other? })`: options are 2–8 short labels; rec and risky are 1-based indexes; " +
 	'alternates groups mutually exclusive options as "1,3|2"; other adds a free-text row. `artifacts({ artifacts, title?, ' +

@@ -10,6 +10,7 @@ export type ToolPrompt = {
 	readonly multiple?: boolean | undefined;
 	readonly choices?: readonly { readonly label: string; readonly description?: string | undefined }[] | undefined;
 	readonly kind?: "plain" | "number" | "range" | "date" | "datetime" | "time" | "window" | "availability" | undefined;
+	readonly evidence?: boolean | undefined;
 	readonly min?: number | undefined;
 	readonly max?: number | undefined;
 	readonly step?: number | undefined;
@@ -42,7 +43,7 @@ export type AskArgsInput =
 /** What `ask({})` answers: how to call the tool. */
 export const ASK_USAGE =
 	"ask({ prompts, handoff? })\n" +
-	"prompts: [{ title, body?, multiple?, choices?: [{ label, description? }], kind?, min?, max?, step?, unit?, from?, to?, days?, slots? }] — 1 to 10 questions. A question with no choices is answered in the person's own words; `multiple` lets several choices be picked. `kind` can be plain (default), number, range (min/max/step/unit), date, datetime, time, window (from/to HH:MM) or availability (days and slots grid).\n" +
+	"prompts: [{ title, body?, multiple?, choices?: [{ label, description? }], kind?, min?, max?, step?, unit?, from?, to?, days?, slots? }] — 1 to 10 questions. A question with no choices is answered in the person's own words; `multiple` lets several choices be picked. `kind` can be plain (default), number, range (min/max/step/unit), date, datetime, time, window (from/to HH:MM) or availability (days and slots grid); `evidence: true` lets the person attach files.\n" +
 	"handoff: true opens a handoff for a step only the person can do (its prompts are the steps); they mark it done " +
 	"or unable to complete.\n" +
 	"Returns a receipt at once; the answers arrive in this conversation as a message.";
@@ -80,6 +81,7 @@ function promptOf(
 				body: (raw.body ?? "").trim().slice(0, 4000),
 				multiple: normalized.length > 0 && raw.multiple === true,
 				choices: normalized,
+				...(raw.evidence === true ? { evidence: true } : {}),
 			},
 		};
 	}
@@ -91,6 +93,7 @@ function promptOf(
 		multiple: false,
 		choices: [],
 		kind,
+		...(raw.evidence === true ? { evidence: true } : {}),
 	};
 	const unit = typeof raw.unit === "string" ? raw.unit.trim().slice(0, 40) : "";
 	if (kind === "number" || kind === "range") {
