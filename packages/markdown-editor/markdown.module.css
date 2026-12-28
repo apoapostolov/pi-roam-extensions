@@ -1,0 +1,179 @@
+/* The Markdown editor's view (editor.tsx): a header (the document's name and the View/Edit switch), the Markdown
+   read in a reading measure, or the toolbar and the source editor under it. Elanor's tokens only. */
+
+.view {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+/* The header: the document's name at the start, the View/Edit switch at the end. */
+.header {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	background-color: var(--semantic-color-background-canvas);
+}
+
+.title {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.titleIcon {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+	color: var(--semantic-color-icon-secondary);
+}
+
+.name {
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.switch {
+	flex: none;
+}
+
+/* View mode: the rendered Markdown scrolls inside the view, in a reading measure. */
+.body {
+	flex: 1;
+	min-block-size: 0;
+	overflow: auto;
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+}
+
+.prose {
+	max-inline-size: var(--semantic-dimension-size-max-width-text);
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.empty {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	padding-block: var(--semantic-dimension-space-padding-large);
+}
+
+.faded {
+	color: var(--semantic-color-text-secondary);
+}
+
+/* Edit mode: the toolbar over the source, which fills what the view leaves and scrolls in itself. */
+.toolbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-gap-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	overflow-x: auto;
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	background-color: var(--semantic-color-background-surface);
+	scrollbar-width: none;
+}
+
+.group {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.group + .group {
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.tool {
+	flex: none;
+}
+
+/* The glyph controls (the heading levels, bold, italic and the rest of the text marks): drawn as type, in the UI face. */
+.glyph {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: var(--semantic-dimension-size-icon-small);
+	color: var(--semantic-color-icon-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: 1;
+}
+
+.glyph[data-glyph="bold"] {
+	font-weight: var(--semantic-font-weight-ui-selected);
+}
+
+.glyph[data-glyph="italic"] {
+	font-family: var(--semantic-font-family-prose);
+	font-style: italic;
+}
+
+.glyph[data-glyph="strike"] {
+	text-decoration: line-through;
+}
+
+.glyph[data-glyph="quote"] {
+	font-family: var(--semantic-font-family-prose);
+	font-size: var(--semantic-typography-ui-primary-font-size);
+}
+
+.glyph[data-glyph="fence"] {
+	font-family: var(--semantic-typography-code-primary-font-family);
+	font-size: var(--semantic-typography-ui-tertiary-font-size);
+	letter-spacing: -0.06em;
+}
+
+.glyph[data-glyph="table"] {
+	font-size: var(--semantic-typography-ui-primary-font-size);
+}
+
+.glyph[data-glyph="rule"] {
+	letter-spacing: -0.1em;
+}
+
+.source {
+	flex: 1;
+	min-block-size: 0;
+	inline-size: 100%;
+	margin: 0;
+	padding-block: var(--semantic-dimension-space-padding-medium);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border: 0;
+	background-color: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-code-primary);
+	resize: none;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.source:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(var(--semantic-dimension-border-width-focus-halo) * -1);
+}
+
+.source::placeholder {
+	color: var(--semantic-color-text-secondary);
+}
