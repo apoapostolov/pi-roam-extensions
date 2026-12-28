@@ -41,9 +41,10 @@ agent**, so a check that finds nothing costs nothing.
   (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume and run-now icon buttons.
 - **An opened routine** (a press on a row or its toggle): a compact card of its most important material, in sections
   with clear headings — **Recent runs**, what the agent is told, **Script** and **Remembers** (and, for a suggestion,
-  **Why it was suggested**), with Delete at the foot. Each run is a **card**: a coloured dot and status word (Posted
-  green, Woke the agent blue, Failed red, Nothing new grey), the date and time of the run and what it cost; a posted
-  run's whole card is a **link to the message it wrote** in the chat (a chevron says so), other runs are plain cards.
+  **Why it was suggested**), with Delete at the foot. Each run is one of Pi Roam's own **grey rows**: a coloured dot
+  and status word (Posted green, Woke the agent blue, Failed red, Nothing new grey), the date and time of the run and
+  what it cost; a posted run's whole row is a **link to the message it wrote** in the chat (a chevron says so, and the
+  row takes the ghost fill on hover and press), other runs are plain rows.
   The runs are those of the last hours (48 by default, set in the plugin's settings; the section says "No runs in the
   last N h" when there are none); run text is not previewed. Prompt and suggestion reason render as **Markdown**; long
   prompt and code blocks scroll in place.

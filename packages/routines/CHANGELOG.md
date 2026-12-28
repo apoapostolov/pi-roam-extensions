@@ -1,3 +1,9 @@
+## [1.3.1]
+
+### Changed
+
+- The run cards in the opened routine use Pi Roam's own grey list-row style (ghost neutral fill, small radius, no border, ghost fill on hover and press, the standard focus halo) instead of a bordered card of their own; status dot and word, date, cost and the post link stay as they are.
+
 ## [1.3.0]
 
 ### Added

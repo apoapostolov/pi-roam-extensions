@@ -193,8 +193,9 @@
 	white-space: nowrap;
 }
 
-/* The opened routine's runs: one card each, the run's status (a coloured dot and its word) at the start and the
- * date of the run (and what it cost) at the end; a post run is a link, the whole card, to its message in the chat. */
+/* The opened routine's runs: Pi Roam's own grey row (ghost neutral fill, small radius, no border) one run each,
+ * with the run's status (a coloured dot and its word) at the start and the date of the run (and what it cost) at the
+ * end; a post run is a link, the whole row, to its message in the chat. */
 .runs {
 	display: flex;
 	flex-direction: column;
@@ -214,9 +215,9 @@
 	min-inline-size: 0;
 	padding-block: var(--semantic-dimension-space-padding-small);
 	padding-inline: var(--semantic-dimension-space-padding-medium);
-	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-medium);
-	background: var(--semantic-color-background-surface);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral);
 	color: inherit;
 	text-decoration: none;
 	font: var(--semantic-typography-ui-tertiary);
@@ -266,7 +267,9 @@ a.card {
 }
 a.card:hover {
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	border-color: var(--semantic-color-border-primary);
+}
+a.card:active {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
 }
 a.card:hover .status {
 	text-decoration: underline;
@@ -276,8 +279,8 @@ a.card:hover .go {
 	color: var(--semantic-color-icon-primary);
 }
 a.card:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-halo);
-	outline-offset: var(--semantic-dimension-border-width-small);
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
 }
 .when {
 	display: inline-flex;
