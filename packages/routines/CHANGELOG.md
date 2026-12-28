@@ -1,3 +1,20 @@
+## [1.0.2]
+
+### Changed
+
+- **One column grid for the table**: the routines page's column titles (Routine, Schedule, Last run, Next) and every
+  row share the same fixed column measures, so each value sits exactly under its heading; the routine and last-run
+  columns share the remaining width (3 : 1.2), schedule, next run, actions and the details toggle keep fixed widths.
+  The content column is 54rem wide and centered.
+- **Names and chats on one line**: the routine's name and its chat sit together after a middle dot, the chat
+  ellipsizes first, and every cell (name, chat, schedule, last run text, next run) truncates on one line with a
+  normalized ellipsis — suggested, quiet and never-run lines included.
+- **Calmer type**: sentence-case group headings and column titles instead of wide-tracked capitals; the group heading
+  in primary ink with its count in muted secondary; shorter next-run times (Dec 29, 02:14 AM, not the weekday too).
+- **Opened routine**: recent runs align in three columns on a wide list (word, text, time and cost) and stack the text
+  under the word on a narrow one; the whole panel is indented to the routine's name. A press anywhere on a row opens
+  it; the details toggle is its own 24 px icon button in the last column, labelled Details of <name>.
+
 ## [1.0.1]
 
 ### Changed

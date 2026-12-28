@@ -136,8 +136,8 @@ it("lists routines by group with their state, last run and next run, and opens o
 	assert.ok((digest.textContent ?? "").includes("every 30m"));
 	assert.equal(digest.querySelector("[data-routines-panel]"), null, "a closed routine shows no panel");
 	const inDigest = inside(digest);
-	await page.user.click(inDigest.getByRole("button", { name: "Digest" }));
-	assert.equal(inDigest.getByRole("button", { name: "Digest" }).getAttribute("aria-expanded"), "true");
+	await page.user.click(inDigest.getByRole("button", { name: "Details of Digest" }));
+	assert.equal(inDigest.getByRole("button", { name: "Details of Digest" }).getAttribute("aria-expanded"), "true");
 	const panel = digest.querySelector<HTMLElement>("[data-routines-panel]");
 	assert.ok(panel !== null, "a press opens the routine");
 	const text = panel.textContent ?? "";
@@ -181,7 +181,7 @@ it("shows column titles for the wide page, says so when empty, and resumes a pau
 	const head = document.querySelector<HTMLElement>("[data-routines-list] > div");
 	assert.ok(head !== null && head.getAttribute("aria-hidden") === "true", "the column titles are decorative");
 	assert.deepEqual(
-		[...(head?.children ?? [])].slice(0, 4).map((cell) => cell.textContent),
+		[...(head?.children ?? [])].slice(1, 5).map((cell) => cell.textContent),
 		["Routine", "Schedule", "Last run", "Next"],
 	);
 	const later = row("Later") ?? document.body;

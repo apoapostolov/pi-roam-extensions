@@ -15,7 +15,7 @@ import {
 	useMessages,
 	WarningIcon,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useId, useState } from "react";
+import { type MouseEvent, type ReactNode, useId, useState } from "react";
 import type { Routine, Run } from "../contract.ts";
 import { messages } from "../messages.ts";
 import styles from "./pane.module.css";
@@ -28,7 +28,7 @@ const time = (at: number) =>
 	new Date(at).toLocaleString(undefined, {
 		hour: "2-digit",
 		minute: "2-digit",
-		...(new Date(at).toDateString() === today() ? {} : { weekday: "short", month: "short", day: "numeric" }),
+		...(new Date(at).toDateString() === today() ? {} : { month: "short", day: "numeric" }),
 	});
 
 /** The group a routine is listed under, in the order the list draws them. */
@@ -80,34 +80,37 @@ export function RoutineRow({
 	const [last] = recent;
 	const call = (verb: keyof Calls) => void action.run((ctx) => calls[verb]({ session, name }, ctx));
 	const next = suggested ? t("inInbox") : paused ? t("paused") : nextAt === 0 ? t("done") : t("next", time(nextAt));
+	/** A press on the row opens it, unless it was a control or a text selection. */
+	const press = (event: MouseEvent<HTMLDivElement>) => {
+		const target = event.target as HTMLElement;
+		if (target.closest("button, a") || window.getSelection()?.toString()) return;
+		setOpen(!open);
+	};
 	return (
 		<article className={styles.routine} data-routines-row={name} data-group={group} data-open={open ? "" : undefined}>
-			<div className={styles.row}>
+			{/** biome-ignore lint/a11y/noStaticElementInteractions: a press on the row opens it as a pointer convenience; the toggle button is its keyboard and screen reader action */}
+			{/** biome-ignore lint/a11y/useKeyWithClickEvents: the toggle button beside it carries the keyboard action */}
+			<div className={styles.row} onClick={press}>
+				<span className={styles.glyph} data-group={group} aria-hidden="true">
+					<Glyph />
+				</span>
 				<span className={styles.who}>
-					<button
-						aria-controls={panel}
-						aria-expanded={open}
-						className={styles.toggle}
-						onClick={() => setOpen(!open)}
-						title={name}
-						type="button"
-					>
-						<span className={styles.glyph} data-group={group} aria-hidden="true">
-							<Glyph />
-						</span>
-						<span className={styles.name}>{name}</span>
-						<span className={styles.chevron} aria-hidden="true">
-							{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-						</span>
-					</button>
-					{chat && <span className={styles.chat}>{chat}</span>}
+					<span className={styles.name}>{name}</span>
+					{chat && (
+						<>
+							<span className={styles.sep} aria-hidden="true">
+								·
+							</span>
+							<span className={styles.chat}>{chat}</span>
+						</>
+					)}
 				</span>
 				<span className={styles.schedule}>{routine.schedule}</span>
 				<span className={styles.last} data-routines-last="">
 					{suggested ? (
-						why
+						<span className={styles.text}>{why}</span>
 					) : quiet > 1 ? (
-						t("quietRuns", quiet)
+						<span className={styles.text}>{t("quietRuns", quiet)}</span>
 					) : last ? (
 						<>
 							<span className={styles.word} data-ending={last.ending}>
@@ -116,7 +119,7 @@ export function RoutineRow({
 							{endingText(last) && <span className={styles.text}>{endingText(last)}</span>}
 						</>
 					) : (
-						t("never")
+						<span className={styles.text}>{t("never")}</span>
 					)}
 				</span>
 				<span className={styles.next} data-routines-next="">
@@ -127,7 +130,6 @@ export function RoutineRow({
 						<IconButton
 							aria-label={t(paused ? "resume" : "pause")}
 							onClick={() => call(paused ? "resume" : "pause")}
-							semantic="neutral"
 							title={t(paused ? "resume" : "pause")}
 						>
 							{paused ? <RestartAltIcon /> : <StopCircleIcon />}
@@ -139,6 +141,16 @@ export function RoutineRow({
 						</IconButton>
 					)}
 				</span>
+				<IconButton
+					aria-controls={panel}
+					aria-expanded={open}
+					aria-label={t("detailsOf", name)}
+					className={styles.toggle}
+					onClick={() => setOpen(!open)}
+					title={t("detailsOf", name)}
+				>
+					{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+				</IconButton>
 			</div>
 			{open && (
 				<div className={styles.panel} data-routines-panel="" id={panel}>
@@ -158,11 +170,11 @@ export function RoutineRow({
 										<span className={styles.word} data-ending={run.ending}>
 											{t(endingWord(run.ending))}
 										</span>
-										<time dateTime={new Date(run.at).toISOString()}>
-											{time(run.at)}
-											{run.cost ? ` · ${t("cost", run.cost.toFixed(run.cost < 0.01 ? 4 : 2))}` : ""}
-										</time>
 										<span className={styles.runText}>{endingText(run) || t("quiet")}</span>
+										<span className={styles.runWhen}>
+											<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
+											{run.cost ? <span>{t("cost", run.cost.toFixed(run.cost < 0.01 ? 4 : 2))}</span> : null}
+										</span>
 									</li>
 								))}
 							</ol>

@@ -49,10 +49,12 @@ export function RoutineList({
 		<div className={styles.list} data-routines-list={headers ? "table" : "compact"}>
 			{headers && (
 				<div className={styles.head} aria-hidden="true">
+					<span />
 					<span>{t("routineColumn")}</span>
 					<span>{t("scheduleColumn")}</span>
 					<span>{t("lastColumn")}</span>
 					<span>{t("nextColumn")}</span>
+					<span />
 					<span />
 				</div>
 			)}

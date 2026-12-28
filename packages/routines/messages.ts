@@ -30,6 +30,7 @@ export const messages = routinesPlugin.messages({
 		posted: "Posted",
 		never: "Never ran",
 		inInbox: "Waiting in your Inbox",
+		detailsOf: (name: string) => `Details of ${name}`,
 		routineColumn: "Routine",
 		scheduleColumn: "Schedule",
 		lastColumn: "Last run",

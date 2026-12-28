@@ -1,7 +1,8 @@
-/* The routines list, in the side pane (compact rows) and on the routines page (a wide table with column titles). The
- * row grid is wide only when the list itself is wide, never by the window: the side pane is narrow on a wide screen.
- * Colour lives on the status glyph and the failure word alone; group headings and column titles are small
- * letter-spaced caps. Elanor's tokens only. */
+/* The routines list, in the side pane and on the routines page. Every row and the column-title line share one column
+ * grid, fixed per width: the list is its own size container, so the wide rows (one line: glyph, routine, schedule,
+ * last run, next run, actions, toggle) appear only where the list itself has room (the page), never by the window.
+ * Colour lives on the status glyph and the failure word alone; titles and group headings are sentence case. Elanor's
+ * tokens only. */
 
 .pane {
 	flex: 1 1 0;
@@ -13,7 +14,7 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
-/* The empty list: a calendar glyph in a soft square over the words. */
+/* The empty list: a calendar glyph in a soft square over the words, centered. */
 .empty {
 	display: flex;
 	flex-direction: column;
@@ -27,7 +28,7 @@
 }
 .empty p {
 	margin: 0;
-	max-inline-size: 26rem;
+	max-inline-size: 24rem;
 }
 .emptyGlyph {
 	display: inline-flex;
@@ -40,15 +41,23 @@
 	color: var(--semantic-color-icon-secondary);
 }
 .emptyGlyph svg {
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
+	inline-size: var(--routines-glyph);
+	block-size: var(--routines-glyph);
 }
 
-/* The list is its own size container: rows lay out as a table only where there is room for one. */
+/* The list is its own size container and holds the one set of column measures every row and the titles use. */
 .list {
+	--routines-glyph: calc(var(--semantic-dimension-size-icon) * 0.8);
+	--routines-actions: calc(var(--semantic-dimension-size-small) * 2 + var(--semantic-dimension-space-gap-x-small));
+	--routines-toggle: var(--semantic-dimension-size-small);
+	--routines-indent: calc(
+		var(--semantic-dimension-space-padding-x-small) +
+		var(--routines-glyph) +
+		var(--semantic-dimension-space-gap-small)
+	);
 	display: flex;
 	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-medium);
+	gap: var(--semantic-dimension-space-gap-large);
 	container-type: inline-size;
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
@@ -61,15 +70,14 @@
 	margin: 0;
 	padding-block-end: var(--semantic-dimension-space-padding-xx-small);
 	padding-inline: var(--semantic-dimension-space-padding-x-small);
-	color: var(--semantic-color-text-secondary);
+	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-tertiary);
 	font-weight: var(--semantic-font-weight-ui-selected);
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
 }
 .count {
+	color: var(--semantic-color-text-secondary);
 	font-variant-numeric: tabular-nums;
-	font-weight: var(--semantic-font-weight-ui-emphasis);
+	font-weight: normal;
 }
 
 .rows {
@@ -78,7 +86,7 @@
 	min-inline-size: 0;
 }
 
-/* One routine: a hairline above each and one below the last, so the group reads as one table. */
+/* One routine: a hairline above each and one below the last, so a group reads as one table. */
 .routine {
 	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 	min-inline-size: 0;
@@ -87,57 +95,36 @@
 	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }
 
-/* Compact row (side pane, phone): name and actions, the last run under them, then schedule and next run together. */
+/* Compact row (side pane, phone): glyph, routine and actions, the last run under them, schedule and next run
+ * together. */
 .row {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-columns:
+		var(--routines-glyph) minmax(0, 1fr) var(--routines-actions)
+		var(--routines-toggle);
 	grid-template-areas:
-		"who actions"
-		"last last"
-		"schedule next";
+		"glyph who actions toggle"
+		". last last last"
+		". schedule next next";
 	align-items: center;
 	column-gap: var(--semantic-dimension-space-gap-small);
 	row-gap: var(--semantic-dimension-space-gap-xx-small);
 	min-inline-size: 0;
-	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-x-small);
+	min-block-size: var(--semantic-dimension-size-large);
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
 	border-radius: var(--semantic-dimension-radius-small);
+	cursor: pointer;
 }
-
 .row:hover,
 .routine[data-open] .row {
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 }
 
-/* The name and the chevron that opens the routine: one button, so its hit area is the whole label. */
-.who {
-	grid-area: who;
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: var(--semantic-dimension-space-gap-xx-small);
-	min-inline-size: 0;
-}
-.toggle {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	min-inline-size: 0;
-	padding: 0;
-	border: 0;
-	border-radius: var(--semantic-dimension-radius-small);
-	background: none;
-	color: inherit;
-	font: inherit;
-	text-align: start;
-	cursor: pointer;
-}
-.toggle:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-halo);
-	outline-offset: var(--semantic-dimension-border-width-small);
-}
+/* The status glyph: the one coloured mark of a row. */
 .glyph {
+	grid-area: glyph;
 	display: inline-flex;
-	flex: none;
 	align-items: center;
 	justify-content: center;
 	color: var(--semantic-color-icon-primary);
@@ -153,10 +140,20 @@
 	color: var(--semantic-color-icon-secondary);
 }
 .glyph svg {
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
+	inline-size: var(--routines-glyph);
+	block-size: var(--routines-glyph);
+}
+
+/* The routine's name, then its chat after a middle dot, both on one line and both ellipsizing inside the cell. */
+.who {
+	grid-area: who;
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
 }
 .name {
+	flex: 0 1 auto;
 	min-inline-size: 0;
 	overflow: hidden;
 	color: var(--semantic-color-text-primary);
@@ -165,22 +162,16 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.chevron {
-	display: inline-flex;
+.sep {
 	flex: none;
-	align-items: center;
-	color: var(--semantic-color-icon-secondary);
-}
-.chevron svg {
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
 }
 .chat {
-	max-inline-size: 100%;
+	flex: 0 0 auto;
+	max-inline-size: 40%;
 	min-inline-size: 0;
 	overflow: hidden;
-	/* Aligned with the name, past the glyph and its gap. */
-	padding-inline-start: calc(var(--semantic-dimension-size-icon-small) + var(--semantic-dimension-space-gap-x-small));
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 	text-overflow: ellipsis;
@@ -201,6 +192,7 @@
 	white-space: nowrap;
 }
 
+/* The last run: its word and its text on one line, the text ellipsizing to the column. */
 .last {
 	grid-area: last;
 	display: flex;
@@ -231,8 +223,9 @@
 .next {
 	grid-area: next;
 	justify-self: end;
-	color: var(--semantic-color-text-secondary);
+	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
@@ -242,18 +235,26 @@
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: var(--semantic-dimension-space-gap-xx-small);
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
 }
 
-/* The opened routine: its prompt, its runs, its script, what it remembers and the delete action. */
+/* The row's own toggle, in its own column at the end so it lines up down the list. */
+.toggle {
+	grid-area: toggle;
+	justify-self: end;
+}
+
+/* The opened routine: its prompt, its runs, its script, what it remembers and the delete action, indented under
+ * the routine's name. */
 .panel {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-medium);
 	min-inline-size: 0;
-	padding: var(--semantic-dimension-space-padding-medium) var(--semantic-dimension-space-padding-x-small)
-		var(--semantic-dimension-space-padding-large);
-	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	padding-block: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-large);
+	padding-inline-start: var(--routines-indent);
+	padding-inline-end: var(--semantic-dimension-space-padding-x-small);
 	overflow-wrap: anywhere;
 }
 .section {
@@ -267,8 +268,6 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 	font-weight: var(--semantic-font-weight-ui-selected);
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
 }
 .prompt {
 	margin: 0;
@@ -276,6 +275,8 @@
 	font: var(--semantic-typography-ui-secondary);
 	white-space: pre-wrap;
 }
+
+/* Recent runs: the word in one column, the text beside it, the time and cost at the end on one line. */
 .runs {
 	display: flex;
 	flex-direction: column;
@@ -287,9 +288,9 @@
 .runs li {
 	display: grid;
 	grid-template-areas:
-		"word time"
+		"word when"
 		"text text";
-	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: baseline;
 	column-gap: var(--semantic-dimension-space-gap-small);
 	row-gap: var(--semantic-dimension-space-gap-xx-small);
@@ -298,16 +299,19 @@
 .runs .word {
 	grid-area: word;
 }
-.runs time {
-	grid-area: time;
-	justify-self: end;
-	color: var(--semantic-color-text-secondary);
-	font-variant-numeric: tabular-nums;
-}
 .runText {
 	grid-area: text;
 	color: var(--semantic-color-text-primary);
 	white-space: pre-wrap;
+}
+.runWhen {
+	grid-area: when;
+	display: flex;
+	justify-self: end;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 .panel pre {
 	margin: 0;
@@ -320,31 +324,45 @@
 	white-space: pre-wrap;
 }
 
-/* The wide table (the routines page, when the list itself has room): column titles over aligned columns. */
+/* Column titles: only in the wide table. */
 .head {
 	display: none;
 }
 
-@container (min-width: 36rem) {
+/* The wide table (the routines page, when the list itself has room): one line per routine, the same column measures
+ * as the column titles so every value sits under its heading. */
+@container (min-width: 44rem) {
+	.list {
+		--routines-indent: calc(
+			var(--semantic-dimension-space-padding-x-small) +
+			var(--routines-glyph) +
+			var(--semantic-dimension-space-gap-medium)
+		);
+	}
 	.head,
 	.row {
-		grid-template-areas: "who schedule last next actions";
-		grid-template-columns: minmax(10rem, 1.4fr) 7.5rem minmax(0, 1.8fr) 9rem auto;
+		grid-template-columns:
+			var(--routines-glyph) minmax(0, 3fr) 7.5rem minmax(0, 1.2fr) 8.5rem
+			var(--routines-actions) var(--routines-toggle);
+		grid-template-areas: "glyph who schedule last next actions toggle";
 		align-items: center;
 		column-gap: var(--semantic-dimension-space-gap-medium);
 		row-gap: 0;
 	}
 	.head {
 		display: grid;
-		padding-block: 0 var(--semantic-dimension-space-padding-xx-small);
+		padding-block: 0 var(--semantic-dimension-space-padding-x-small);
 		padding-inline: var(--semantic-dimension-space-padding-x-small);
 		color: var(--semantic-color-text-secondary);
 		font: var(--semantic-typography-ui-tertiary);
 		font-weight: var(--semantic-font-weight-ui-selected);
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
 	}
-	.last {
-		flex-wrap: nowrap;
+	.head > span:nth-child(5) {
+		justify-self: end;
+	}
+	.runs li {
+		grid-template-areas: "word text when";
+		grid-template-columns: 6rem minmax(0, 1fr) auto;
+		row-gap: 0;
 	}
 }
