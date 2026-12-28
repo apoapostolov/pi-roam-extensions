@@ -36,6 +36,17 @@ it("parses target parts, formats the chosen target and checks completeness", () 
 	};
 	assert.equal(targetComplete(INPUT, choice), true);
 	assert.equal(targetComplete(INPUT, { ...choice, branch: " " }), false);
+	const withSession: TargetInput = { ...INPUT, parts: ["machine", "folder", "branch", "session"] };
+	assert.equal(targetComplete(withSession, { session: { id: "s1", name: "Fix login" } }), true);
+	assert.equal(
+		targetAnswerText(withSession, {
+			machine: { id: "m1", name: "Mac mini" },
+			folder: "/Users/me/app",
+			branch: "main",
+			session: { id: "s1", name: "Fix login" },
+		}),
+		"Target: Deploy\nsession: Fix login (s1)",
+	);
 	assert.equal(
 		targetAnswerText(INPUT, choice),
 		"Target: Deploy\nmachine: Mac mini (m1)\nfolder: /Users/me/app\nbranch: main",

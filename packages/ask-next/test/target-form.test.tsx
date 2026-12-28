@@ -50,3 +50,20 @@ it("picks a suggested branch and sends the target text", async () => {
 	await waitFor(() => assert.equal(sent.length, 1));
 	assert.equal(sent[0]!.text, "Target: Pick branch\nbranch: dev");
 });
+
+it("lists the current session and lets the target be submitted", async () => {
+	const page = await componentPage({ as: "editor" });
+	const sent: TargetAnswer[] = [];
+	const input: TargetInput = { title: "Hand off", body: "", parts: ["session"], branches: [] };
+	page.render(<TargetForm {...makeProps({ input, answer: async (value) => void sent.push(value) })} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-target-session-option]") !== null));
+	const option = document.querySelector<HTMLButtonElement>("[data-target-session-option]");
+	assert.ok(option !== null);
+	await page.user.click(option);
+	await waitFor(() =>
+		assert.equal(document.querySelector<HTMLButtonElement>("[data-target-submit]")?.disabled, false),
+	);
+	await page.user.click(document.querySelector("[data-target-submit]") ?? document.body);
+	await waitFor(() => assert.equal(sent.length, 1));
+	assert.match(sent[0]!.text, /session: /);
+});

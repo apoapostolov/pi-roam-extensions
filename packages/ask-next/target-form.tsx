@@ -2,10 +2,11 @@
 // handoff session from the sessions in the project. The answer text names the chosen target; v1 sends no handoff.
 
 import { Button, Input } from "@earendil-works/elanor-react";
-import { PI_WORKSPACE, RolePlaces } from "@earendil-works/pi-roam/v1";
+import { idOf, PI_WORKSPACE, RolePlaces } from "@earendil-works/pi-roam/v1";
+import { Machine, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
-import { ErrorLine, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, useHeld, useMessages, useThings } from "@earendil-works/pi-roam/v1/web";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { FolderPicker } from "@earendil-works/pi-roam/v1/web/files";
 import { useEffect, useMemo, useState } from "react";
@@ -32,14 +33,24 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 	const places = useHeld(RolePlaces, input.parts.includes("session") ? SESSION_PLACES : undefined, SESSION_LIST);
 	const [machineId, setMachineId] = useState<string>();
 	const [folder, setFolder] = useState("");
-	const [branch, setBranch] = useState("");
+	const [branch, setBranch] = useState(input.branches[0] ?? "");
 	const [sessionId, setSessionId] = useState("");
 	const [sessionName, setSessionName] = useState("");
 	const [sessionQuery, setSessionQuery] = useState("");
 	const [pickingFolder, setPickingFolder] = useState(false);
 	const [error, setError] = useState("");
 
-	const machineRows = machines.kind === "ready" ? machines.rows : [];
+	const devices = useThings(workspace, { kind: ThisDevice });
+	const deviceId =
+		devices.kind === "ready" && devices.rows.length > 0
+			? (idOf(Machine, devices.rows.at(-1)!) as string | undefined)
+			: undefined;
+	const machineRows: { machine: string; name: string; status: string; access: string }[] = (
+		machines.kind === "ready" ? machines.rows : []
+	).map((row) => ({ machine: row.machine, name: row.name, status: row.status, access: row.access }));
+	if (deviceId !== undefined && !machineRows.some((row) => row.machine === deviceId)) {
+		machineRows.push({ machine: deviceId, name: t("targetThisDevice"), status: "ready", access: "use" });
+	}
 	useEffect(() => {
 		if (machineId !== undefined || machineRows.length === 0) return;
 		if (input.parts.includes("machine") || input.parts.includes("folder")) {
@@ -49,13 +60,17 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 	}, [machineId, machineRows, input.parts]);
 
 	const sessionRows = useMemo(() => {
-		if (places.kind !== "ready") return [];
+		const all = places.kind === "ready" ? places.held.data.list.rows : [];
+		const options = all
+			.filter((row) => row.name !== "")
+			.map((row) => ({ id: row.workspace, name: row.name, current: row.workspace === workspace }));
+		// The current session is always selectable, even when the project has no other sessions.
+		if (!options.some((row) => row.current)) {
+			options.unshift({ id: workspace, name: t("targetSessionCurrent"), current: true });
+		}
 		const query = sessionQuery.trim().toLowerCase();
-		return places.held.data.list.rows
-			.filter((row) => row.workspace !== workspace && row.name !== "")
-			.filter((row) => query === "" || row.name.toLowerCase().includes(query))
-			.slice(0, 20);
-	}, [places, sessionQuery, workspace]);
+		return options.filter((row) => query === "" || row.name.toLowerCase().includes(query)).slice(0, 20);
+	}, [places, sessionQuery, workspace, t]);
 
 	if (status !== "open") {
 		return (
@@ -81,9 +96,24 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 	};
 	const complete = targetComplete(input, choice);
 	const selectedMachine = machineRows.find((row) => row.machine === machineId);
+	const sessionSelected = input.parts.includes("session") && choice.session !== undefined;
+	const hasFolderTargetParts = (["machine", "folder", "branch"] as const).some((part) => input.parts.includes(part));
+	const missing: string[] = [];
+	if (!sessionSelected) {
+		if (input.parts.includes("machine") && choice.machine === undefined) missing.push(t("targetMachine"));
+		if (input.parts.includes("folder") && choice.folder === undefined) missing.push(t("targetFolder"));
+		if (input.parts.includes("branch") && choice.branch === undefined) missing.push(t("targetBranch"));
+		if (!hasFolderTargetParts && input.parts.includes("session") && choice.session === undefined) {
+			missing.push(t("targetSession"));
+		}
+	}
 	const disabled = !canAnswer || pending;
 	const submit = () => {
-		if (disabled || !complete) return;
+		if (disabled) return;
+		if (!complete) {
+			setError(t("targetStillNeeded", missing.join(", ")));
+			return;
+		}
 		setError("");
 		void Promise.resolve(answer({ text: targetAnswerText(input, choice) })).catch(() => setError(t("targetFailed")));
 	};
@@ -92,7 +122,7 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 		<fieldset className={styles.root} data-target-form="" aria-label={input.title}>
 			<legend className={styles.legend}>{input.title !== "" ? input.title : t("targetDefaultTitle")}</legend>
 			{input.body === "" ? null : <p className={styles.hint}>{input.body}</p>}
-			{input.parts.includes("machine") || input.parts.includes("folder") ? (
+			{!sessionSelected && (input.parts.includes("machine") || input.parts.includes("folder")) ? (
 				<div className={styles.targetSection} data-target-machines="">
 					<p className={styles.sectionLabel}>{t("targetMachine")}</p>
 					{machines.kind === "loading" ? <p className={styles.hint}>{t("targetMachineLoading")}</p> : null}
@@ -118,7 +148,7 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 					) : null}
 				</div>
 			) : null}
-			{input.parts.includes("folder") ? (
+			{!sessionSelected && input.parts.includes("folder") ? (
 				<div className={styles.targetSection} data-target-folder="">
 					<p className={styles.sectionLabel}>{t("targetFolder")}</p>
 					{folder === "" ? (
@@ -128,6 +158,15 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 							{folder}
 						</code>
 					)}
+					<Input
+						aria-label={t("targetFolder")}
+						data-target-folder-input=""
+						disabled={disabled}
+						onValueChange={setFolder}
+						placeholder={t("targetFolderPlaceholder")}
+						spellCheck={false}
+						value={folder}
+					/>
 					<div className={styles.actionButtons}>
 						<Button
 							disabled={disabled || machineId === undefined}
@@ -155,7 +194,7 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 					) : null}
 				</div>
 			) : null}
-			{input.parts.includes("branch") ? (
+			{!sessionSelected && input.parts.includes("branch") ? (
 				<div className={styles.targetSection} data-target-branch="">
 					<p className={styles.sectionLabel}>{t("targetBranch")}</p>
 					{input.branches.length === 0 ? null : (
@@ -196,30 +235,56 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 						spellCheck={false}
 						value={sessionQuery}
 					/>
-					{places.kind === "loading" ? (
-						<p className={styles.hint}>{t("targetSessionLoading")}</p>
-					) : sessionRows.length === 0 ? (
+					{places.kind === "loading" ? <p className={styles.hint}>{t("targetSessionLoading")}</p> : null}
+					{sessionRows.length === 0 ? (
 						<p className={styles.hint}>{t("targetSessionNone")}</p>
 					) : (
 						<fieldset className={styles.optionList} aria-label={t("targetSession")}>
 							{sessionRows.map((row) => (
 								<OptionRow
-									key={row.workspace}
+									key={row.id}
 									multiple={false}
-									selected={sessionId === row.workspace}
+									selected={sessionId === row.id}
 									disabled={disabled}
 									label={row.name}
-									meta={row.workspace}
-									attrs={{ "data-target-session-option": row.workspace }}
+									meta={row.current ? t("targetSessionCurrent") : row.id}
+									attrs={{ "data-target-session-option": row.id }}
 									onSelect={() => {
-										setSessionId(row.workspace);
+										setSessionId(row.id);
 										setSessionName(row.name);
+										setFolder("");
+										setBranch("");
+										setPickingFolder(false);
+										setError("");
 									}}
 								/>
 							))}
 						</fieldset>
 					)}
+					{sessionSelected ? (
+						<div className={styles.actionButtons}>
+							<Button
+								data-target-session-clear=""
+								disabled={disabled}
+								hierarchy="tertiary"
+								onClick={() => {
+									setSessionId("");
+									setSessionName("");
+									setBranch(input.branches[0] ?? "");
+									setError("");
+								}}
+								type="button"
+							>
+								{t("targetUseFolder")}
+							</Button>
+						</div>
+					) : null}
 				</div>
+			) : null}
+			{missing.length > 0 ? (
+				<p className={styles.hint} data-target-missing="">
+					{t("targetStillNeeded", missing.join(", "))}
+				</p>
 			) : null}
 			{failed || error !== "" ? <ErrorLine text={error !== "" ? error : t("targetFailed")} /> : null}
 			<div className={styles.actions}>
@@ -227,13 +292,7 @@ export function TargetForm({ workspace, input, status, canAnswer, pending, faile
 					{selectedMachine === undefined ? "" : `${selectedMachine.name}${folder === "" ? "" : ` · ${folder}`}`}
 				</p>
 				<div className={styles.actionButtons}>
-					<Button
-						data-target-submit=""
-						disabled={disabled || !complete}
-						onClick={submit}
-						pending={pending}
-						type="button"
-					>
+					<Button data-target-submit="" disabled={disabled} onClick={submit} pending={pending} type="button">
 						{t("targetSubmit")}
 					</Button>
 				</div>

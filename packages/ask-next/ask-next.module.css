@@ -2326,3 +2326,8 @@ input.commentField:focus-visible {
 .evidenceStatus {
 	color: var(--semantic-color-text-secondary);
 }
+
+/* A little more room between the selector mark and the option label in the target pickers. */
+.targetSection .option {
+	column-gap: var(--semantic-dimension-space-gap-medium);
+}

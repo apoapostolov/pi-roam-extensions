@@ -55,10 +55,14 @@ export type TargetChoice = {
 	readonly session?: { readonly id: string; readonly name: string };
 };
 
-/** Formats the chosen target as the message the agent receives. */
+/** Formats the chosen target as the message the agent receives. A picked session is a session handoff target alone. */
 export function targetAnswerText(input: TargetInput, choice: TargetChoice): string {
 	const lines: string[] = [];
 	lines.push(`Target: ${input.title !== "" ? input.title : "working target"}`);
+	if (input.parts.includes("session") && choice.session !== undefined) {
+		lines.push(`session: ${choice.session.name} (${choice.session.id})`);
+		return lines.join("\n");
+	}
 	if (input.parts.includes("machine")) {
 		lines.push(
 			choice.machine === undefined
@@ -68,21 +72,17 @@ export function targetAnswerText(input: TargetInput, choice: TargetChoice): stri
 	}
 	if (input.parts.includes("folder")) lines.push(`folder: ${choice.folder ?? "(not chosen)"}`);
 	if (input.parts.includes("branch")) lines.push(`branch: ${choice.branch ?? ""}`);
-	if (input.parts.includes("session")) {
-		lines.push(
-			choice.session === undefined
-				? "session: (not chosen)"
-				: `session: ${choice.session.name} (${choice.session.id})`,
-		);
-	}
 	return lines.join("\n");
 }
 
-/** Whether the chosen target has every requested part filled. */
+/** Whether the chosen target is ready: a picked session alone completes it; else the machine/folder/branch parts. */
 export function targetComplete(input: TargetInput, choice: TargetChoice): boolean {
+	if (input.parts.includes("session") && choice.session !== undefined) return true;
+	const wantsFolderTarget =
+		input.parts.includes("machine") || input.parts.includes("folder") || input.parts.includes("branch");
+	if (!wantsFolderTarget) return false;
 	if (input.parts.includes("machine") && choice.machine === undefined) return false;
 	if (input.parts.includes("folder") && (choice.folder ?? "").trim() === "") return false;
 	if (input.parts.includes("branch") && (choice.branch ?? "").trim() === "") return false;
-	if (input.parts.includes("session") && choice.session === undefined) return false;
 	return true;
 }
