@@ -1,0 +1,39 @@
+{
+	"name": "@apoapostolov/pi-roam-conductor",
+	"version": "1.0.0",
+	"description": "Conductor: durable, autonomous, multi-agent orchestration for Pi Roam: a persistent task graph in .conductor, bounded subagent delegation, transactional compaction with automatic reinjection, recovery and budgets.",
+	"keywords": [
+		"pi-roam-plugin",
+		"conductor",
+		"agents"
+	],
+	"license": "MIT",
+	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/apoapostolov/pi-roam-extensions.git",
+		"directory": "packages/conductor"
+	},
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.12.0",
+		"@biomejs/biome": "2.3.5",
+		"@testing-library/dom": "10.4.2",
+		"@types/node": "22.19.19",
+		"typescript": "7.1.1-rc"
+	},
+	"scripts": {
+		"format": "biome check --write .",
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
+		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\""
+	}
+}
