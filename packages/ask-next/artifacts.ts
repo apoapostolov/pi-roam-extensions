@@ -27,7 +27,7 @@ export const ARTIFACTS_USAGE =
 	"artifacts: 2 to 6 entries `{ path, title?, description? }` — full paths of files on the session's machine.\n" +
 	'mode: "one" (default) picks one primary artifact, the rest stay as backups; "ranked" picks up to max (2 to 6, ' +
 	"default 3), the first rank 1 (primary) and the next ranks backups in order.\n" +
-	"Returns a receipt at once; the choice arrives in this conversation as a message.";
+	'Waits for the person and returns `{ status: "resolved", text }` naming the primary and backups, or `{ status: "declined" | "closed" | "expired" }` when nobody chose.';
 
 /** The file name in `path` (either system's separators). */
 export function baseName(path: string): string {

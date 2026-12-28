@@ -175,12 +175,7 @@ function askTool() {
 	return defineTool({
 		name: ASK_TOOL,
 		description:
-			"Asks a person one or more questions in a card under the reply: each question has choices (one or several, " +
-			"with `multiple: true`) or is answered in the person's own words, and can get a comment or a request to " +
-			"rephrase. With `handoff: true` it opens a handoff for a step only the person can do (sign-in, authorisation, " +
-			"hardware, another manual step) that they mark done or unable to complete. Waits for the person: returns " +
-			'`{ status: "resolved", text }` with the answers as the message they sent, or `{ status: "declined" | ' +
-			'"closed" | "expired" }` when nobody answered. Call `ask({})` for usage.',
+			'Asks a person one or more questions in a card under the reply: each question has choices (one or several, with `multiple: true`) or is answered in the person\'s own words, and can get a comment or a request to rephrase. With `handoff: true` it opens a handoff for a step only the person can do (sign-in, authorisation, hardware, another manual step) that they mark done or unable to complete. Use it for missing information or decisions before you continue; for 2+ choices at the end of a finished reply use next_steps, for one natural next action use proceed, for a consequential action use consent, and for secrets use secret. Waits for the person: returns `{ status: "resolved", text }` with the answers as the message they sent, or `{ status: "declined" | "closed" | "expired" }` when nobody answered. Call `ask({})` for usage.',
 		parameters: obj({
 			handoff: opt(bool()),
 			prompts: opt(arr(ToolPrompt, { max: PROMPTS_MAX })),
@@ -214,13 +209,7 @@ function nextStepsTool() {
 	return defineTool({
 		name: NEXT_STEPS_TOOL,
 		description:
-			"Offers selectable next steps at the end of a reply: a card under the reply with the options to pick from " +
-			"(one, or several while `multi` is true) and a free-text row when `other` is true. Call it at a choice " +
-			'point or when the reply would end with "say the word and I\'ll…", instead of asking in prose. Provide ' +
-			`${OPTIONS_MIN} to ${OPTIONS_MAX} short options; mark recommended ones with \`rec\` and risky ones (that ` +
-			"could damage files, a build or money) with `risky`, as 1-based indexes. Waits for the person's pick: returns " +
-			'`{ status: "resolved", text }` with it as the message they sent, or `{ status: "declined" | "closed" | ' +
-			'"expired" }` when nobody picked.',
+			'Offers 2–8 selectable next steps at the end of a reply: a card under the reply with the options to pick from (one, or several while `multi` is true) and a free-text row when `other` is true. Call it at a choice point when a finished reply offers a genuine choice among 2 or more next steps, instead of asking in prose. Provide short options; mark recommended ones with `rec` and risky ones (that could damage files, a build or money) with `risky`, as 1-based indexes. For one natural next action with no decision use proceed; for questions before you can continue use ask. Waits for the person\'s pick: returns `{ status: "resolved", text }` with it as the message they sent, or `{ status: "declined" | "closed" | "expired" }` when nobody picked.',
 		parameters: obj({
 			options: arr(str({ min: 1, max: 400 }), { min: OPTIONS_MIN, max: OPTIONS_MAX }),
 			title: opt(str({ max: 120 })),
@@ -267,13 +256,7 @@ function artifactsTool() {
 	return defineTool({
 		name: ARTIFACTS_TOOL,
 		description:
-			"Asks a person to choose between 2 to 6 artifacts (documents, images, videos or any files) in a card at the " +
-			"end of the reply: images show as thumbnails, videos play, text documents preview, and every artifact can be " +
-			'downloaded or copied (images and text); files open in the File pane. With `mode: "one"` (the default) one ' +
-			'artifact is picked as the primary to work with and the rest stay as backups; `mode: "ranked"` lets up to ' +
-			"`max` (2 to 6, default 3) be chosen in order, rank 1 first. Call `artifacts({})` for usage. Waits for the " +
-			'person: returns `{ status: "resolved", text }` naming the primary and backups, or `{ status: "declined" | ' +
-			'"closed" | "expired" }` when nobody chose.',
+			'Asks a person to choose between 2 to 6 artifacts (documents, images, videos or any files) in a card at the end of the reply: images show as thumbnails, videos play, text documents preview, and every artifact can be downloaded or copied (images and text); files open in the File pane. With `mode: "one"` (the default) one artifact is picked as the primary to work with and the rest stay as backups; `mode: "ranked"` lets up to `max` (2 to 6, default 3) be chosen in order, rank 1 first. Use it for files; for pairwise image or style taste use prefer, and for marking a region on one image use point. Call `artifacts({})` for usage. Waits for the person: returns `{ status: "resolved", text }` naming the primary and backups, or `{ status: "declined" | "closed" | "expired" }` when nobody chose.',
 		parameters: obj({
 			artifacts: opt(arr(ToolArtifact, { min: ARTIFACTS_MIN, max: ARTIFACTS_MAX })),
 			title: opt(str({ max: 120 })),
@@ -309,12 +292,7 @@ function voteTool() {
 	return defineTool({
 		name: VOTE_TOOL,
 		description:
-			"Asks a group (or one person) to vote on a question in a card under the reply, with 2 to 12 choices. " +
-			"Counts and bars are live while options stay in place. With `multiple: true` a ballot " +
-			"picks several choices. Optional `voters` fixes the electorate to person ids; `quorum` closes as soon as " +
-			"that many ballots are cast; otherwise the vote closes after 15 minutes. `showVoters` shows voter names " +
-			"beside counts (anonymous counts by default). Call `vote({})` for usage. Waits for the person: returns " +
-			'`{ status: "resolved", text }` with the ordered tally, or the status it ended with.',
+			'Asks a group (or several people) to vote on a question in a card under the reply, with 2 to 12 choices. Counts and bars are live while options stay in place. With `multiple: true` a ballot picks several choices. Optional `voters` fixes the electorate to person ids; `quorum` closes as soon as that many ballots are cast; otherwise the vote closes after 15 minutes. `showVoters` shows voter names beside counts (anonymous counts by default). Use it for a group or live tally; for one person\'s choice use next_steps or ask. Call `vote({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the ordered tally, or the status it ended with.',
 		parameters: obj({
 			title: opt(str({ max: 300 })),
 			body: opt(str({ max: 4000 })),
@@ -367,13 +345,7 @@ function secretTool() {
 	return defineTool({
 		name: SECRET_TOOL,
 		description:
-			"Asks a person for a secret (a token, key or password) in a masked card under the reply. The card stores " +
-			"the value directly in Pi's vault on the server; the secret never enters the request, answer, draft, " +
-			"transcript, logs or model. Call `secret({ name, description?, replace? })` with a short name and why it " +
-			"is needed; `replace: true` allows overwriting a secret already stored for this request. Call " +
-			'`secret({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with a reference ' +
-			'(`secret_…`) and the last characters, or `{ status: "declined" | "closed" | "expired" }` when ' +
-			"nobody answered.",
+			'Asks a person for a secret (a token, key or password) in a masked card under the reply. The card stores the value directly in Pi\'s vault on the server; the secret never enters the request, answer, draft, transcript, logs or model. Call `secret({ name, description?, replace? })` with a short name and why it is needed; `replace: true` allows overwriting a secret already stored for this request. Never request secrets in prose or through ask. Call `secret({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with a reference (`secret_…`) and the last characters, or `{ status: "declined" | "closed" | "expired" }` when nobody answered.',
 		parameters: obj({
 			name: opt(str({ min: 1, max: 200 })),
 			description: opt(str({ max: 1000 })),
@@ -408,12 +380,7 @@ function consentTool() {
 	return defineTool({
 		name: CONSENT_TOOL,
 		description:
-			"Asks a person to allow or deny one exact consequential action in a card under the reply. Provide " +
-			"`action` ({ kind: command|edit|http|other, summary, details } with the exact command, diff or request), " +
-			"1–8 consequence `impacts`, `risk` (low, medium or high) and optional `scopes` (once and session by " +
-			"default; include place only when explicitly needed, valid for 24 hours). High-risk actions require typing " +
-			"a confirmation `phrase` (default: the action summary). Call `consent({})` for usage. Waits for the " +
-			'person: returns `{ status: "resolved", text }` with the decision and scope, or the status it ended with.',
+			'Asks a person to allow or deny one exact consequential action in a card under the reply. Provide `action` ({ kind: command|edit|http|other, summary, details } with the exact command, diff or request), 1–8 consequence `impacts`, `risk` (low, medium or high) and optional `scopes` (once and session by default; include place only when explicitly needed, valid for 24 hours). High-risk actions require typing a confirmation `phrase` (default: the action summary). Use it for consequential actions; for a safe single next action use proceed, and for questions use ask. Call `consent({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the decision and scope, or the status it ended with.',
 		parameters: obj({
 			action: opt(
 				obj({
@@ -456,12 +423,7 @@ function targetTool() {
 	return defineTool({
 		name: TARGET_TOOL,
 		description:
-			"Asks a person to pick the working target in a card under the reply: the machine, folder, branch and/or " +
-			"session to work with. `parts` is a subset of machine, folder, branch, session (default: machine and " +
-			"folder); `branches` may offer branch suggestions; `title` and `body` explain the task. The card lists " +
-			"reachable machines, browses folders, offers a branch field and lists the person's sessions in the project " +
-			'for a handoff target. Call `target({})` for usage. Waits for the person: returns `{ status: "resolved", ' +
-			"text }` with the chosen target, or the status it ended with. No handoff message is sent automatically.",
+			'Asks a person to pick the working target in a card under the reply: the machine, folder, branch and/or session to work with. `parts` is a subset of machine, folder, branch, session (default: machine and folder); `branches` may offer branch suggestions; `title` and `body` explain the task. The card lists reachable machines, browses folders, offers a branch field and lists the person\'s sessions in the project for a handoff target. Use it instead of asking for a path, machine or session in prose; ask handles other missing details. Call `target({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the chosen target, or the status it ended with. No handoff message is sent automatically.',
 		parameters: obj({
 			title: opt(str({ max: 120 })),
 			body: opt(str({ max: 1000 })),
@@ -497,12 +459,7 @@ function redlineTool() {
 	return defineTool({
 		name: REDLINE_TOOL,
 		description:
-			"Asks a person to review a document or diff block by block in a card under the reply. Provide `title`, an " +
-			'optional `intro`, `mode` ("sections" for markdown sections or "diff" for unified diff hunks) and 1–30 ' +
-			"`blocks` `{ title?, body }`. The person accepts, rejects or edits each block and may leave a comment; all " +
-			"blocks must be decided before sending; the verdict is approve or request changes (inferred, overridable). " +
-			'Call `redline({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the ' +
-			"verdict, decisions, comments and reconstructed content, or how the request ended.",
+			'Asks a person to review a document or diff block by block in a card under the reply. Provide `title`, an optional `intro`, `mode` ("sections" for markdown sections or "diff" for unified diff hunks) and 1–30 `blocks` `{ title?, body }`. The person accepts, rejects or edits each block and may leave a comment; all blocks must be decided before sending; the verdict is approve or request changes (inferred, overridable). Use it for document or diff edits and comments; for simple approval use ask or proceed. Call `redline({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the verdict, decisions, comments and reconstructed content, or how the request ended.',
 		parameters: obj({
 			title: opt(str({ min: 1, max: 200 })),
 			intro: opt(str({ max: 2000 })),
@@ -538,15 +495,7 @@ function grillTool() {
 	return defineTool({
 		name: GRILL_TOOL,
 		description:
-			"Asks a person an adaptive plan interview in a one-question-at-a-time wizard with a question rail, progress, " +
-			"typed answers, frontier rounds and Review. Provide `title`, optional `intro`, `rounds` (auto or manual) and " +
-			"2–100 `questions` `{ id, title, body?, choices?, kind?, min?, max?, step?, unit?, from?, to?, days?, slots?, " +
-			"recommendation?: { value, why }, showIf?, section?, round?, coverage?, critical?, context?, probe? }`. A " +
-			"question with no choices and no kind is free text; kind adds number/range/date/datetime/time/window/availability/" +
-			"evidence; `showIf` (one `{ id, equals }` or `{ all }`/`{ any }`) references only earlier questions. The card " +
-			"has a clickable all-question rail, Back/Next, Ask later, Not sure, Map/search, kept hidden-branch answers, " +
-			"coverage, alignment and synthesis Review. Call `grill({})` for usage. Waits for the person: returns " +
-			'`{ status: "resolved", text }` with the summary and structured decisions/open items, or the status it ended with.',
+			'Asks a person an adaptive plan interview in a one-question-at-a-time wizard with a question rail, progress, typed answers, frontier rounds and Review. Provide `title`, optional `intro`, `rounds` (auto or manual) and 2–100 `questions` `{ id, title, body?, choices?, kind?, min?, max?, step?, unit?, from?, to?, days?, slots?, recommendation?: { value, why }, showIf?, section?, round?, coverage?, critical?, context?, probe? }`. A question with no choices and no kind is free text; kind adds number/range/date/datetime/time/window/availability/evidence; `showIf` (one `{ id, equals }` or `{ all }`/`{ any }`) references only earlier questions. The card has a clickable all-question rail, Back/Next, Ask later, Not sure, Map/search, kept hidden-branch answers, coverage, confirmation and synthesis Review. Use it for a branching multi-question plan interview; use ask for a few quick questions. Call `grill({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the summary and decisions/open items, or the status it ended with.',
 		parameters: obj({
 			title: opt(str({ min: 1, max: 200 })),
 			intro: opt(str({ max: 2000 })),
@@ -631,11 +580,7 @@ function preferTool() {
 	return defineTool({
 		name: PREFER_TOOL,
 		description:
-			"Asks a person to compare pairs of images or taste cards one at a time and returns a preference profile. " +
-			"Provide `title`, optional `intro` and 1–12 `pairs` `{ a, b }`; each item is `{ path?, label, description? }` " +
-			"(a full image path on the session's machine, or a labelled style card). For each pair the person picks A, " +
-			"B, Tie or Neither and may leave a comment. Call `prefer({})` for usage. Waits for the person: returns " +
-			'`{ status: "resolved", text }` with the picks, comments and tally, or the status it ended with.',
+			'Asks a person to compare pairs of images or taste cards one at a time and returns a preference profile. Provide `title`, optional `intro` and 1–12 `pairs` `{ a, b }`; each item is `{ path?, label, description? }` (a full image path on the session\'s machine, or a labelled style card). For each pair the person picks A, B, Tie or Neither and may leave a comment. Use it to compare images or styles pairwise; use artifacts to choose files and point to annotate one image. Call `prefer({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the picks, comments and tally, or the status it ended with.',
 		parameters: obj({
 			title: opt(str({ min: 1, max: 200 })),
 			intro: opt(str({ max: 2000 })),
@@ -686,12 +631,7 @@ function prioritizeTool() {
 	return defineTool({
 		name: PRIORITIZE_TOOL,
 		description:
-			"Asks a person to prioritize or allocate across 2–12 items and returns the order, scores and normalized " +
-			'shares. Modes: "rank" (order all items), "pairwise" (A/B or tie picks over pairs, returns wins and ' +
-			'order), "points" (split a total, default 100), "budget" (split a total with per-item min/max) and ' +
-			'"weights" (0–10 per item). Provide `title`, optional `body`, `items` `{ id, label, description?, min?, ' +
-			"max?, unit? }`, optional `total`, `pairs` and `allowTies`. Call `prioritize({})` for usage. Waits for the " +
-			'person: returns `{ status: "resolved", text }` with the result, or the status it ended with.',
+			'Asks a person to prioritize or allocate across 2–12 items and returns the order, scores and normalized shares. Modes: "rank" (order all items), "pairwise" (A/B or tie picks over pairs, returns wins and order), "points" (split a total, default 100), "budget" (split a total with per-item min/max) and "weights" (0–10 per item). Provide `title`, optional `body`, `items` `{ id, label, description?, min?, max?, unit? }`, optional `total`, `pairs` and `allowTies`. Points and budget cap at the total and move other items back proportionally. Use it to rank, compare or allocate items; use next_steps to choose among next actions and prefer for pairwise image or style taste. Call `prioritize({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the result, or the status it ended with.',
 		parameters: obj({
 			title: opt(str({ max: 200 })),
 			body: opt(str({ max: 2000 })),
@@ -750,11 +690,7 @@ function pointTool() {
 	return defineTool({
 		name: POINT_TOOL,
 		description:
-			"Asks a person to point at, box, lasso or outline a polygon on an image or screenshot on the session's " +
-			"machine, with optional comments and cropped PNG outputs. Provide `image` `{ path, label? }`, optional " +
-			'`title`, `question`, `mode` ("point"|"box"|"lasso"|"polygon"), `multiple`, `maxMarks` and `crop`. Call ' +
-			'`point({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with normalized ' +
-			"coordinates, natural dimensions and crop paths, or the status it ended with.",
+			'Asks a person to point at, box, lasso or outline a polygon on an image or screenshot on the session\'s machine, with optional comments and cropped PNG outputs. Provide `image` `{ path, label? }`, optional `title`, `question`, `mode` ("point"|"box"|"lasso"|"polygon"), `multiple`, `maxMarks` and `crop`. Use it to mark a region on one image; use prefer when choosing between images or styles. Call `point({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with normalized coordinates, natural dimensions and crop paths, or the status it ended with.',
 		parameters: obj({
 			title: opt(str({ max: 200 })),
 			question: opt(str({ max: 1000 })),
@@ -793,12 +729,7 @@ function proceedTool() {
 	return defineTool({
 		name: PROCEED_TOOL,
 		description:
-			"Asks a person to approve one natural next action and start it, with Proceed and Propose alternative " +
-			"beside it. Use it only when there is exactly one obvious continuation and no decision or branching for " +
-			"the person to make; use next_steps for 2+ options, ask for a decision or missing information, and " +
-			"artifacts for a file choice. Provide a short `action` label and optional `detail`. Call `proceed({})` " +
-			'for usage. Waits for the person: returns `{ status: "resolved", text }` with the approval or ' +
-			"alternative request, or the status it ended with.",
+			'Asks a person to approve one natural next action and start it, with only the minimal Proceed and Propose alternative button row. Use it only when there is exactly one obvious continuation and no decision or branching for the person to make; use next_steps for 2+ options, ask for a decision or missing information, and artifacts for a file choice. Provide a short `action` label and optional `detail`. Never also ask for approval in prose. Call `proceed({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the approval or alternative request, or the status it ended with.',
 		parameters: obj({
 			action: opt(str({ max: 300 })),
 			detail: opt(str({ max: 2000 })),

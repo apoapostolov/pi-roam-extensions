@@ -23,7 +23,7 @@ export const GRILL_USAGE =
 	"earlier-only `showIf` (one condition or `{ all }`/`{ any }`), `section`, `round`, `coverage`, `critical`, " +
 	'`context` and `probe`. `rounds: "auto"` groups questions into frontier rounds. The card offers a question rail ' +
 	"with progress, typed questions, Back/Next, Ask later, Not sure, Review and a final confirmation choice. Returns " +
-	'`{ status: "resolved", text }` plus structured decisions/open items/coverage in the result.';
+	'`{ status: "resolved", text }` with the answers, decisions, open items and coverage, or how the request ended.';
 
 export const GRILL_QUESTIONS_MIN = 2;
 export const GRILL_QUESTIONS_MAX = 100;

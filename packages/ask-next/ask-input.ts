@@ -46,7 +46,7 @@ export const ASK_USAGE =
 	"prompts: [{ title, body?, multiple?, choices?: [{ label, description? }], kind?, min?, max?, step?, unit?, from?, to?, days?, slots? }] — 1 to 10 questions. A question with no choices is answered in the person's own words; `multiple` lets several choices be picked. `kind` can be plain (default), number, range (min/max/step/unit), date, datetime, time, window (from/to HH:MM) or availability (days and slots grid); `evidence: true` lets the person attach files.\n" +
 	"handoff: true opens a handoff for a step only the person can do (its prompts are the steps); they mark it done " +
 	"or unable to complete.\n" +
-	"Returns a receipt at once; the answers arrive in this conversation as a message.";
+	'Waits for the person and returns `{ status: "resolved", text }` with the answers as the message they sent, or `{ status: "declined" | "closed" | "expired" }` when nobody answered.';
 
 /** One prompt the arguments describe, trimmed and checked. */
 function promptOf(
