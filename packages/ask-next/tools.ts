@@ -294,7 +294,7 @@ function voteTool() {
 		name: VOTE_TOOL,
 		description:
 			"Asks a group (or one person) to vote on a question in a card under the reply, with 2 to 12 choices. " +
-			"Counts are live and options reorder from most selected to least selected. With `multiple: true` a ballot " +
+			"Counts and bars are live while options stay in place. With `multiple: true` a ballot " +
 			"picks several choices. Optional `voters` fixes the electorate to person ids; `quorum` closes as soon as " +
 			"that many ballots are cast; otherwise the vote closes after 15 minutes. `showVoters` shows voter names " +
 			"beside counts (anonymous counts by default). Call `vote({})` for usage. Waits for the person: returns " +

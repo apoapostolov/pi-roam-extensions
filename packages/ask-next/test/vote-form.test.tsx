@@ -63,6 +63,18 @@ it("draws the vote choices, picks one and sends the ballot", async () => {
 	await page.user.click(option("Redline"));
 	await waitFor(() => assert.equal(option("Redline").getAttribute("aria-checked"), "true"));
 	assert.equal(option("Photos").getAttribute("aria-checked"), "false");
+	// The selected option previews the tally live before the ballot is sent: 1 vote, 100%, first row.
+	await waitFor(() => assert.match(option("Redline").textContent ?? "", /1 vote/));
+	assert.match(option("Redline").textContent ?? "", /100%/);
+	assert.match(document.querySelector("[data-vote-status]")?.textContent ?? "", /Preview includes your selection/);
+	const redline = document.querySelector<HTMLElement>("[data-vote-option='Redline']");
+	// Options no longer reorder; the row keeps its place while the count and bar update in place.
+	const rows = [...document.querySelectorAll("[data-vote-option]")];
+	assert.equal(rows[1]?.getAttribute("data-vote-option"), "Redline");
+	assert.equal(redline?.style.order, "");
+	assert.equal(redline?.hasAttribute("data-vote-preview"), true);
+	const bar = redline?.querySelector<HTMLElement>("[class*='voteBar']");
+	assert.equal(bar?.style.inlineSize, "100%");
 	const submit = document.querySelector<HTMLButtonElement>("[data-vote-submit]");
 	assert.ok(submit !== null);
 	assert.equal(submit.disabled, false);

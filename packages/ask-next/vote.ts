@@ -28,7 +28,7 @@ export const VOTE_USAGE =
 	"voters: optional person ids who may vote (default: anyone who can answer at this place).\n" +
 	"quorum: close as soon as this many ballots are cast (default 0: close on the timeout).\n" +
 	"showVoters: show voter names beside counts (default false: anonymous counts).\n" +
-	"Options order live by votes, most selected first. Returns the ordered tally when closed.";
+	"Counts update live while options stay in place. Returns the ordered tally when closed.";
 
 /** What a vote response is, structurally: a ballot, or a decline. */
 export type VoteResponse =

@@ -464,24 +464,24 @@ input.commentField:focus-visible {
 
 /* The cards sit flush in their transcript entry: drop the built-in request card's outer border around our forms. */
 [data-reveal-border]:has(
-	[data-ask-form],
-	[data-next-steps-form],
-	[data-artifacts-form],
-	[data-vote-form],
-	[data-secret-form],
-	[data-consent-form],
-	[data-target-form],
-	[data-redline-form],
-	[data-grill-form],
-	[data-prefer-form],
-	[data-vote-settled],
-	[data-secret-settled],
-	[data-consent-settled],
-	[data-target-settled],
-	[data-redline-settled],
-	[data-grill-settled],
-	[data-prefer-settled]
-) {
+		[data-ask-form],
+		[data-next-steps-form],
+		[data-artifacts-form],
+		[data-vote-form],
+		[data-secret-form],
+		[data-consent-form],
+		[data-target-form],
+		[data-redline-form],
+		[data-grill-form],
+		[data-prefer-form],
+		[data-vote-settled],
+		[data-secret-settled],
+		[data-consent-settled],
+		[data-target-settled],
+		[data-redline-settled],
+		[data-grill-settled],
+		[data-prefer-settled]
+	) {
 	border: 0;
 }
 
@@ -1791,6 +1791,11 @@ input.commentField:focus-visible {
 	font: var(--semantic-typography-ui-tertiary);
 }
 
+[data-vote-form] {
+	/* Reordering rows must never move the transcript's scroll position. */
+	overflow-anchor: none;
+}
+
 .voteList {
 	display: flex;
 	flex-direction: column;
@@ -1799,10 +1804,12 @@ input.commentField:focus-visible {
 	margin: 0;
 	padding: 0;
 	border: 0;
+	overflow-anchor: none;
 }
 
 .voteRow {
 	position: relative;
+	overflow-anchor: none;
 	display: flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
@@ -1901,9 +1908,11 @@ input.commentField:focus-visible {
 	position: absolute;
 	inset-block-end: 0;
 	inset-inline-start: 0;
-	block-size: var(--semantic-dimension-border-width-small);
-	background: var(--semantic-color-background-fill-primary-information);
-	opacity: 0.75;
+	z-index: 1;
+	block-size: calc(var(--semantic-dimension-border-width-small) * 3);
+	background: var(--semantic-color-border-information);
+	opacity: 1;
+	pointer-events: none;
 }
 
 /* The secret card: one masked field, never a draft. */

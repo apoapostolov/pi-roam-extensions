@@ -63,7 +63,7 @@ export function VoteForm({
 			),
 		[answers],
 	);
-	const tally = tallyVotes(input, ballots);
+	const liveTally = tallyVotes(input, ballots);
 	const mine = picksOf(live?.yourAnswer);
 	const [picked, setPicked] = useState<string[]>(() => {
 		const fromDraft = picksOf(draft);
@@ -92,6 +92,19 @@ export function VoteForm({
 		return <SettledAnswer attrs={{ "data-vote-settled": "" }} label={t("voteFinal")} text={text} />;
 	}
 
+	const keyOf = (list: readonly string[]) => [...list].sort().join("\u0000");
+	const previewing = picked.length > 0 && keyOf(picked) !== keyOf(mine);
+	let displayBallots = ballots;
+	if (previewing) {
+		const withoutMine = [...ballots];
+		if (mine.length > 0) {
+			const mineKey = keyOf(mine);
+			const at = withoutMine.findIndex((one) => keyOf(one) === mineKey);
+			if (at >= 0) withoutMine.splice(at, 1);
+		}
+		displayBallots = [...withoutMine, picked];
+	}
+	const tally = tallyVotes(input, displayBallots);
 	const ranked = tally.order;
 	const descOf = new Map(input.choices.map((choice) => [choice.label, choice.description]));
 	const votersOf = (label: string): string[] => {
@@ -118,8 +131,8 @@ export function VoteForm({
 		void answer({ picks: picked });
 	};
 	const countdown = live?.expiresAt === undefined ? "" : t("voteClosesIn", clock(live.expiresAt - now));
-	const statusText = `${t("voteVotedCount", live?.answered ?? 0, live?.eligible ?? 0)}${countdown === "" ? "" : ` · ${countdown}`}`;
-	const summary = `${t("voteBallots", tally.ballots)} · ${picked.length > 0 ? t("voteYourVote", picked.join(", ")) : t("voteNoVote")}`;
+	const statusText = `${t("voteVotedCount", live?.answered ?? 0, live?.eligible ?? 0)}${countdown === "" ? "" : ` · ${countdown}`}${previewing ? ` · ${t("votePreview")}` : ""}`;
+	const summary = `${t("voteBallots", liveTally.ballots)} · ${picked.length > 0 ? t("voteYourVote", picked.join(", ")) : t("voteNoVote")}`;
 	const actionLabel = live?.youAnswered === true ? t("voteUpdate") : t("voteSubmit");
 
 	return (
@@ -131,7 +144,9 @@ export function VoteForm({
 			{input.body === "" ? null : <p className={styles.hint}>{input.body}</p>}
 			<p className={styles.hint}>{input.multiple ? t("voteHintMulti") : t("voteHintOne")}</p>
 			<fieldset className={styles.voteList} aria-label={input.title}>
-				{ranked.map((entry, index) => {
+				{input.choices.map((choice, index) => {
+					const votesByLabel = new Map(ranked.map((one) => [one.label, one.votes]));
+					const entry = { label: choice.label, votes: votesByLabel.get(choice.label) ?? 0 };
 					const selected = picked.includes(entry.label);
 					const percent = tally.ballots === 0 ? 0 : Math.round((entry.votes / tally.ballots) * 100);
 					const voters = votersOf(entry.label);
@@ -146,6 +161,8 @@ export function VoteForm({
 							className={styles.voteRow}
 							data-selected={selected ? "" : undefined}
 							data-vote-option={entry.label}
+							data-vote-order={index}
+							data-vote-preview={previewing ? "" : undefined}
 							disabled={!canPick}
 							onClick={() => toggle(entry.label)}
 						>
