@@ -70,6 +70,18 @@ it("draws every artifact with Download, and Copy only on images and text documen
 	for (const index of [0, 1, 2, 3]) {
 		assert.ok(tile(index).querySelector("[data-artifact-download]") !== null, `artifact ${index} has Download`);
 	}
+	// Every preview action icon sits at the center of its little square box.
+	for (const button of document.querySelectorAll<HTMLElement>("[data-artifact-download], [data-artifact-copy]")) {
+		const box = button.getBoundingClientRect();
+		const icon = button.querySelector("svg")?.getBoundingClientRect();
+		assert.ok(icon !== undefined && icon.width > 0, "the icon is drawn");
+		assert.ok(Math.abs(box.left + box.width / 2 - (icon.left + icon.width / 2)) < 0.6, "centered across");
+		assert.ok(Math.abs(box.top + box.height / 2 - (icon.top + icon.height / 2)) < 0.6, "centered down");
+		const fill = getComputedStyle(button, "::before");
+		const style = getComputedStyle(button);
+		assert.ok(parseFloat(fill.width) <= parseFloat(style.width), "the square fill never overflows its target");
+		assert.ok(parseFloat(fill.height) <= parseFloat(style.height), "the square fill never overflows its target");
+	}
 	assert.ok(tile(0).querySelector("[data-artifact-copy]") !== null, "an image can be copied");
 	assert.ok(tile(3).querySelector("[data-artifact-copy]") !== null, "a text document can be copied");
 	assert.equal(tile(1).querySelector("[data-artifact-copy]"), null, "a video has no Copy");

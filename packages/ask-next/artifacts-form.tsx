@@ -844,7 +844,7 @@ function ArtifactsCard({
 											}
 											className={styles.artifactTool}
 											data-artifact-copy=""
-											density="default"
+											density="compact"
 											disabled={files === undefined}
 											hierarchy="secondary"
 											onClick={(event) => {
@@ -861,7 +861,7 @@ function ArtifactsCard({
 										aria-label={t("artifactsDownload")}
 										className={styles.artifactTool}
 										data-artifact-download=""
-										density="default"
+										density="compact"
 										disabled={files === undefined}
 										hierarchy="secondary"
 										onClick={(event) => {

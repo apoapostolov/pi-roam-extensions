@@ -631,16 +631,6 @@ input.commentField:focus-visible {
 	gap: var(--semantic-dimension-space-gap-xx-small);
 }
 
-.artifactTools .artifactTool {
-	block-size: var(--semantic-dimension-size-small);
-	inline-size: var(--semantic-dimension-size-small);
-}
-
-.artifactTools .artifactTool > svg {
-	inline-size: var(--semantic-dimension-size-icon-small);
-	block-size: var(--semantic-dimension-size-icon-small);
-}
-
 .artifactPlay {
 	position: absolute;
 	inset-block-start: 50%;
