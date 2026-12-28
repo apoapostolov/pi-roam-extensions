@@ -1,3 +1,14 @@
+## [1.1.0]
+
+### Added
+
+- **Each conversation its own todo list**: a subagent conversation (or any conversation other than the session's main one) now has its own todo list instead of sharing the orchestrator's. New `TodoThreadBoard` remote (`apo.todo.thread-board`, version 1) keyed by `{ session, conversation }`; the `apo__todo__tools__*` tools route to the calling conversation's list, the composer pill shows the list of the conversation its composer belongs to, and the important button steers that conversation. The session's main list, `/todo` commands, the todo page and the `TODO.md` handoff stay on `TodoBoard` (version 4, unchanged); thread lists never write `TODO.md`.
+- **Thread list store**: a new `threads` table (version 1) keyed by `[session, conversation]`, removed with its session; the local `TodoStore` contract is version 5 (wire only, nothing stored migrates).
+
+### Tests
+
+- Store: separate id spaces per conversation, update/cleanup/clear, and `forget` removing the session's row and all its thread lists. Server: thread-board admission and separation from the session board. Harness: the main conversation and two subagent conversations keep separate lists. Pill: routing by the composer's conversation. Markdown sync: a thread board leaves the session's `TODO.md` unchanged.
+
 ## [1.0.8]
 
 ### Fixed
