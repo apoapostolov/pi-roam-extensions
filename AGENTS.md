@@ -102,6 +102,13 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
    `CHANGELOG.md`, its README "What's new", and the root `README.md` "What's new" entry **replaced** for that extension (never
    two entries) — run `python3 scripts/check_whats_new.py`. Title `release(<extension>): <version>`, annotated tag
    `<extension>-v<version>`, push branch and tag.
+
+   Then make the GitHub Release for the tag before publishing to npm:
+   `gh release create <extension>-v<version> --title "<Extension> <version>" --notes-file <file>` with the
+   extension's `## [<version>]` CHANGELOG section as the notes (title in title case: `GenUI 1.1.3`).
+   **Every release gets a GitHub Release, always made before `npm publish`, never after.** Backfilling an older
+   tag later can move GitHub's "Latest" badge to it: re-run `gh release edit <newest tag> --latest` and check
+   `gh release list` shows the newest version as Latest.
 5. **npm publish only after the tag, only when asked, from `packages/<extension>`.** On this Mac Pi's runtime `node/bin`
    contains only `node` (no `npm` symlink), so a plain `npm publish` fails with *"command not found: npm"* even after adding it
    to PATH. Use:
