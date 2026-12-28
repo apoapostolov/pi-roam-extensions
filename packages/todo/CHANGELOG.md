@@ -1,3 +1,9 @@
+## [1.0.8]
+
+### Fixed
+
+- **/todo remove clears every task**: removed the ambiguity with /todo clear — `remove` clears the whole todo list (completed, pending, in-progress and cancelled tasks, resetting ids), while `clear` removes completed tasks only. Expanded the full-page browser test to prove remove empties a mixed list containing completed, pending and cancelled tasks.
+
 ## [1.0.7]
 
 ### Added
