@@ -590,3 +590,39 @@ export const AskNextConsent = askNextPlugin.local("consent", {
 		revoke: method(obj({ id: str() }), bool()),
 	},
 });
+
+// ── Target: choosing the machine, folder, branch and handoff session to work with ───────────────────────────────
+
+/** One part of a working target. */
+export const TargetPart = oneOf("machine", "folder", "branch", "session");
+export type TargetPart = Static<typeof TargetPart>;
+
+/** What a target request asks for: which parts to choose and optional branch suggestions. */
+export const TargetInput = obj({
+	title: str({ max: 120 }),
+	body: str({ max: 1000 }),
+	parts: arr(TargetPart, { min: 1, max: 4 }),
+	branches: arr(str({ max: 200 }), { max: 20 }),
+});
+export type TargetInput = Static<typeof TargetInput>;
+
+/** What a target request answers: the chosen target as the message the agent receives. */
+export const TargetAnswer = obj({ text: str({ min: 1, max: 4000 }) });
+export type TargetAnswer = Static<typeof TargetAnswer>;
+
+/**
+ * The agents' target request (`apo.ask-next.target`): the person picks the machine, folder, branch and/or session
+ * the agent should work with or hand off to. v1 returns the target; it does not send a handoff message.
+ */
+export const TargetRequest = askNextPlugin.request("target", {
+	version: 1,
+	input: TargetInput,
+	answer: TargetAnswer,
+	title: messages.message("targetLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 15 * 60 * 1000,
+	describe: ({ title, parts }) => (title !== "" ? title : parts.join(", ")),
+});

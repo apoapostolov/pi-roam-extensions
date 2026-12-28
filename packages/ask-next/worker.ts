@@ -8,7 +8,15 @@ import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ASK_NEXT_SWITCHES, AskNextToolsKind } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, CONSENT_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import {
+	ARTIFACTS_TOOL,
+	ASK_TOOL,
+	CONSENT_TOOL,
+	NEXT_STEPS_TOOL,
+	SECRET_TOOL,
+	TARGET_TOOL,
+	VOTE_TOOL,
+} from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { askNextTools } from "./tools.ts";
 
@@ -80,6 +88,13 @@ export const CONSENT_GUIDANCE =
 	"wants a 24-hour grant for this place; high-risk actions need a typed confirmation `phrase`. Never act on broad " +
 	"prose approval: the card's answer names the decision and scope.";
 
+/** The prompt section's words for `target`, shown while that tool is callable. */
+export const TARGET_GUIDANCE =
+	`When the work needs a machine, folder, branch or handoff session the person should choose, call ` +
+	`\`${TARGET_TOOL}\` (in a \`codemode\` script) with the \`parts\` needed (default machine and folder), an optional ` +
+	"`title`/`body` and branch suggestions. The card lists reachable machines and the person's sessions; it returns " +
+	'the chosen target text (`{ status: "resolved", text }`). No handoff message is sent automatically.';
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(
 	hasAsk: boolean,
@@ -88,6 +103,7 @@ export function guidanceFor(
 	hasVote = false,
 	hasSecret = false,
 	hasConsent = false,
+	hasTarget = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
@@ -96,6 +112,7 @@ export function guidanceFor(
 		hasVote ? VOTE_GUIDANCE : "",
 		hasSecret ? SECRET_GUIDANCE : "",
 		hasConsent ? CONSENT_GUIDANCE : "",
+		hasTarget ? TARGET_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -114,6 +131,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === VOTE_TOOL),
 							agent.callable.some(({ name }) => name === SECRET_TOOL),
 							agent.callable.some(({ name }) => name === CONSENT_TOOL),
+							agent.callable.some(({ name }) => name === TARGET_TOOL),
 						),
 					),
 				],

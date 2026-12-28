@@ -22,13 +22,23 @@ import {
 	type NextStepsInput,
 	NextStepsRequest,
 	SecretRequest,
+	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, CONSENT_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import {
+	ARTIFACTS_TOOL,
+	ASK_TOOL,
+	CONSENT_TOOL,
+	NEXT_STEPS_TOOL,
+	SECRET_TOOL,
+	TARGET_TOOL,
+	VOTE_TOOL,
+} from "./names.ts";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
+import { TargetForm } from "./target-form.tsx";
 import { useAskNextSettings } from "./use-settings.ts";
 import { VoteForm } from "./vote-form.tsx";
 
@@ -118,6 +128,11 @@ export default defineFacet((_host, self) => {
 		title: messages.message("consentLabel"),
 		icon: ForumIcon,
 	});
+	// The agents' target: pick the machine, folder, branch and/or handoff session.
+	requestForm(self, TargetRequest, TargetForm, {
+		title: messages.message("targetLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -156,6 +171,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, CONSENT_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("consentOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("consentOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, TARGET_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("targetOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("targetOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

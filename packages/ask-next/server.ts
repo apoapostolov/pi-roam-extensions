@@ -41,6 +41,7 @@ import {
 	SECRET_STORE_PATH,
 	SecretHolderKind,
 	SecretRequest,
+	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
 import { askNextPlugin } from "./plugin.ts";
@@ -629,6 +630,7 @@ export default defineFacet((host, self) => {
 		VoteRequest,
 		SecretRequest,
 		ConsentRequest,
+		TargetRequest,
 	]);
 	serveTools(host);
 	serveSecrets(host);

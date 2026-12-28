@@ -27,3 +27,6 @@ export const SECRET_TOOL = agentTool(AskNextToolsKind.name, "secret");
 
 /** `consent`: asks a person to allow or deny one exact consequential action. */
 export const CONSENT_TOOL = agentTool(AskNextToolsKind.name, "consent");
+
+/** `target`: lets a person pick the machine, folder, branch and/or handoff session. */
+export const TARGET_TOOL = agentTool(AskNextToolsKind.name, "target");

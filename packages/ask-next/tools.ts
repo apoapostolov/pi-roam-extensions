@@ -39,12 +39,22 @@ import {
 	NextStepsRequest,
 	PROMPTS_MAX,
 	SecretRequest,
+	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
-import { ARTIFACTS_TOOL, ASK_TOOL, CONSENT_TOOL, NEXT_STEPS_TOOL, SECRET_TOOL, VOTE_TOOL } from "./names.ts";
+import {
+	ARTIFACTS_TOOL,
+	ASK_TOOL,
+	CONSENT_TOOL,
+	NEXT_STEPS_TOOL,
+	SECRET_TOOL,
+	TARGET_TOOL,
+	VOTE_TOOL,
+} from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
+import { TARGET_USAGE, toTargetInput } from "./target.ts";
 import { toVoteInput, VOTE_USAGE } from "./vote.ts";
 
 /** What `ask` returns: the outcome, or the usage text for `ask({})`. */
@@ -77,6 +87,7 @@ const ARTIFACTS_ASKED = askNextPlugin.id("artifacts-asked");
 const VOTE_ASKED = askNextPlugin.id("vote-asked");
 const SECRET_ASKED = askNextPlugin.id("secret-asked");
 const CONSENT_ASKED = askNextPlugin.id("consent-asked");
+const TARGET_ASKED = askNextPlugin.id("target-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -92,7 +103,7 @@ const ToolPrompt = obj({
 
 /** The plugin's tools, offered through its tools kind. */
 export function askNextTools() {
-	return [askTool(), nextStepsTool(), artifactsTool(), voteTool(), secretTool(), consentTool()];
+	return [askTool(), nextStepsTool(), artifactsTool(), voteTool(), secretTool(), consentTool(), targetTool()];
 }
 
 /** The outcome of a settled request as the tools answer it: the answer's text, or the status it ended with. */
@@ -386,6 +397,47 @@ function consentTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(CONSENT_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function targetTool() {
+	return defineTool({
+		name: TARGET_TOOL,
+		description:
+			"Asks a person to pick the working target in a card under the reply: the machine, folder, branch and/or " +
+			"session to work with. `parts` is a subset of machine, folder, branch, session (default: machine and " +
+			"folder); `branches` may offer branch suggestions; `title` and `body` explain the task. The card lists " +
+			"reachable machines, browses folders, offers a branch field and lists the person's sessions in the project " +
+			'for a handoff target. Call `target({})` for usage. Waits for the person: returns `{ status: "resolved", ' +
+			"text }` with the chosen target, or the status it ended with. No handoff message is sent automatically.",
+		parameters: obj({
+			title: opt(str({ max: 120 })),
+			body: opt(str({ max: 1000 })),
+			parts: opt(arr(oneOf("machine", "folder", "branch", "session"), { max: 4 })),
+			branches: opt(arr(str({ max: 200 }), { max: 20 })),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(TARGET_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toTargetInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `target: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: TARGET_USAGE });
+			const receipt = await raiseAsAgents(
+				TargetRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(TARGET_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});
