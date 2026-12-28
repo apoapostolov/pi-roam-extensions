@@ -1,4 +1,4 @@
-// The plugin's Settings part: how many hours of runs the line under each routine lists (48 by default). One column,
+// The plugin's Settings part: how many hours of runs an opened routine lists (48 by default). One column,
 // desktop and phone alike; each change writes only its own field.
 
 import { Button, Stack } from "@earendil-works/elanor-react";

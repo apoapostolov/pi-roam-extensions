@@ -1,4 +1,4 @@
-// Full page: a routine run that posts records the message it wrote, and the run in the runs line under the routine
+// Full page: a routine run that posts records the message it wrote, and the run in the opened routine
 // is a link that opens that message in the chat (`~c/<conversation>/~entry/<n>`), closing the routines page.
 
 import assert from "node:assert/strict";
@@ -95,6 +95,8 @@ it("links a posted run to its message in the chat and opens it", async () => {
 	assert.equal(run?.text, "Hello from the routine");
 	assert.ok(run?.conversation !== undefined && run?.entry !== undefined, "the run names its message");
 	await page.browser.open(`http://127.0.0.1:${page.server.port}/w/${pi}/${h.workspace}?modal=apo.routines.page`);
+	await page.browser.wait("document.querySelector('button[aria-label=\"Details of Poster\"]') !== null");
+	await page.browser.click('button[aria-label="Details of Poster"]');
 	await page.browser.wait("document.querySelector('a[data-routines-run]') !== null");
 	const href = String(
 		await page.browser.evaluate("document.querySelector('a[data-routines-run]').getAttribute('href')"),
@@ -105,7 +107,7 @@ it("links a posted run to its message in the chat and opens it", async () => {
 		await page.browser.evaluate(
 			"(document.querySelector('[data-routines-runs]')?.textContent ?? '').includes('Hello from the routine') === true",
 		),
-		"the runs line shows the post's text",
+		"the opened routine shows the post's text",
 	);
 	await page.browser.click("a[data-routines-run]");
 	await page.browser.wait(`location.href.includes("~entry") && location.href.includes("${String(run.entry)}")`);

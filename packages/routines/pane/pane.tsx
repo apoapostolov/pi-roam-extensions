@@ -35,7 +35,7 @@ export function RoutineList({
 	readonly empty: string;
 	readonly session?: SessionId;
 	readonly headers?: boolean;
-	/** How many hours of runs the line under each routine lists (from the plugin's settings). */
+	/** How many hours of runs an opened routine lists (from the plugin's settings). */
 	readonly runsHours: number;
 }) {
 	const { t } = useMessages(messages);

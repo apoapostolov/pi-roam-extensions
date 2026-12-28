@@ -1,3 +1,4 @@
+import { Markdown } from "@earendil-works/elanor-markdown/react";
 import { Button, Stack, Text } from "@earendil-works/elanor-react";
 import type { Static } from "@earendil-works/pi-roam/v1";
 import { type RequestFormProps, useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -20,7 +21,9 @@ export function SuggestionForm({ input, canAnswer, pending, answer, decline }: P
 			{prompt && (
 				<>
 					<Text>{t(script ? "tellsAfter" : "tells")}</Text>
-					<Text className={styles.prompt}>{prompt}</Text>
+					<div className={`${styles.markdown} ${styles.prompt}`}>
+						<Markdown text={prompt} />
+					</div>
 				</>
 			)}
 			{script && (

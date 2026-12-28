@@ -1,5 +1,5 @@
-// Full page: the routines page reads the seeded Routines settings thing live — a run 60 hours old is hidden at the
-// default of 48 hours, shows once the window is set to 72 hours, and hides again at 12.
+// Full page: the routines page reads the seeded Routines settings thing live — a run 60 hours old is hidden in the
+// opened routine at the default of 48 hours, shows once the window is set to 72 hours, and hides again at 12.
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
@@ -84,15 +84,17 @@ it("reads the runs window from the seeded settings thing live", async () => {
 		}, context);
 	await page.browser.open(`http://127.0.0.1:${page.server.port}/w/${pi}/${h.workspace}?modal=apo.routines.page`);
 	await page.browser.wait("document.querySelector('[data-routines-row=\"Old runner\"]') !== null");
+	await page.browser.click('button[aria-label="Details of Old runner"]');
 	await page.browser.wait(
-		"(document.querySelector('[data-routines-runs]')?.textContent ?? '').includes('No runs in the last 48 h')",
+		"document.querySelector('[data-routines-panel]') !== null && !(document.querySelector('[data-routines-panel]').textContent ?? '').includes('Sixty hours old')",
 	);
+	await page.browser.wait("document.querySelector('[data-routines-panel] [data-routines-runs]') === null");
 	await set(72);
 	await page.browser.wait(
-		"(document.querySelector('[data-routines-runs]')?.textContent ?? '').includes('Sixty hours old')",
+		"(document.querySelector('[data-routines-panel]')?.textContent ?? '').includes('Sixty hours old')",
 	);
 	await set(12);
 	await page.browser.wait(
-		"(document.querySelector('[data-routines-runs]')?.textContent ?? '').includes('No runs in the last 12 h')",
+		"!(document.querySelector('[data-routines-panel]')?.textContent ?? '').includes('Sixty hours old') && document.querySelector('[data-routines-panel] [data-routines-runs]') === null",
 	);
 });

@@ -1,4 +1,5 @@
-import { Button, IconButton, Stack } from "@earendil-works/elanor-react";
+import { Markdown } from "@earendil-works/elanor-markdown/react";
+import { Button, IconButton } from "@earendil-works/elanor-react";
 import type { Context, ViewId, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	CalendarMonthIcon,
@@ -33,6 +34,9 @@ const time = (at: number) =>
 		minute: "2-digit",
 		...(new Date(at).toDateString() === today() ? {} : { month: "short", day: "numeric" }),
 	});
+
+/** How many runs an opened routine lists: the newest of those in the window, the rest stay in the routine's history. */
+const MAX_RUNS = 3;
 
 /** Pi Roam's coding app (`pi.coding.app`): it draws a session and its messages, so a link to a message names it. */
 const CODING_APP = "pi.coding.app" as ViewId;
@@ -74,7 +78,7 @@ export function RoutineRow({
 	calls: Calls;
 	/** Which chat it is in, when that isn't obvious. */
 	chat?: ReactNode;
-	/** How many hours of runs the line under the row lists (from the plugin's settings). */
+	/** How many hours of runs the opened routine lists (from the plugin's settings). */
 	runsHours: number;
 }) {
 	const { t } = useMessages(messages);
@@ -87,7 +91,8 @@ export function RoutineRow({
 	const suggested = state === "suggested";
 	const group = groupOf(routine);
 	const Glyph = GLYPHS[group];
-	const shown = runsInWindow(recent, runsHours, Date.now());
+	// Only the newest few runs of the window are shown when the routine is open: the rest are history.
+	const shown = runsInWindow(recent, runsHours, Date.now()).slice(0, MAX_RUNS);
 	const call = (verb: keyof Calls) => void action.run((ctx) => calls[verb]({ session, name }, ctx));
 	const next = suggested ? t("inInbox") : paused ? t("paused") : nextAt === 0 ? t("done") : t("next", time(nextAt));
 	/** A press on the row opens it, unless it was a control or a text selection. */
@@ -146,88 +151,107 @@ export function RoutineRow({
 					{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
 				</IconButton>
 			</div>
-			{/* The line of the routine's runs in the last hours (from the settings), under its row. */}
-			<div className={styles.below} data-routines-below="">
-				{suggested ? (
-					<span className={styles.note}>{why}</span>
-				) : shown.length === 0 ? (
-					<span className={styles.note} data-routines-runs="">
-						{t("noRuns", runsHours)}
-					</span>
-				) : (
-					<div className={styles.runsLine} data-routines-runs="">
-						{shown.map((run) => {
-							const conversation = run.conversation;
-							const entry = run.entry;
-							const inside = (
-								<>
-									<span className={styles.word} data-ending={run.ending}>
-										{t(endingWord(run.ending))}
-									</span>
-									<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
-									{endingText(run) && <span className={styles.runText}>{endingText(run)}</span>}
-								</>
-							);
-							if (run.ending !== "post" || conversation === undefined || entry === undefined)
-								return (
-									<span className={styles.runItem} data-ending={run.ending} data-routines-run="" key={run.at}>
-										{inside}
-									</span>
-								);
-							// A post opens in the chat at the message it was written as.
-							const target = { kind: "workspace", workspace: session as unknown as WorkspaceId } as const;
-							const to = {
-								kind: "app",
-								app: CODING_APP,
-								piece: ["~c", conversation, "~entry", String(entry)],
-							} as const;
-							return (
-								<a
-									className={styles.runItem}
-									data-ending={run.ending}
-									data-routines-run=""
-									href={links.href(target, to)}
-									key={run.at}
-									onClick={(event) => {
-										if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-										event.preventDefault();
-										links.open(target, to);
-									}}
-									title={t("openPost")}
-								>
-									{inside}
-									<span className={styles.go} aria-hidden="true">
-										<ChevronRightIcon />
-									</span>
-								</a>
-							);
-						})}
-					</div>
-				)}
-			</div>
 			{open && (
 				<div className={styles.panel} data-routines-panel="" id={panel}>
 					{action.error !== undefined && <ErrorLine text={action.error} />}
+					{suggested && why && (
+						<div className={styles.field}>
+							<span className={styles.label}>{t("whySuggested")}</span>
+							<div className={styles.markdown} data-routines-why="">
+								<Markdown text={why} />
+							</div>
+						</div>
+					)}
+					{shown.length > 0 && (
+						<div className={styles.field}>
+							<span className={styles.label}>{t("recentRuns")}</span>
+							<div className={styles.runs} data-routines-runs="">
+								{shown.map((run) => {
+									const body = endingText(run);
+									const head = (
+										<span className={styles.runHead}>
+											<span className={styles.word} data-ending={run.ending}>
+												{t(endingWord(run.ending))}
+											</span>
+											<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
+										</span>
+									);
+									const text = body ? (
+										<div className={styles.runText}>
+											<Markdown text={body} />
+										</div>
+									) : null;
+									// A post opens in the chat at the message it was written as; failed, quiet and wake runs stay plain.
+									if (run.ending !== "post" || run.conversation === undefined || run.entry === undefined)
+										return (
+											<div
+												className={styles.runItem}
+												data-ending={run.ending}
+												data-routines-run=""
+												key={run.at}
+											>
+												{head}
+												{text}
+											</div>
+										);
+									const target = { kind: "workspace", workspace: session as unknown as WorkspaceId } as const;
+									const to = {
+										kind: "app",
+										app: CODING_APP,
+										piece: ["~c", run.conversation, "~entry", String(run.entry)],
+									} as const;
+									return (
+										<a
+											className={styles.runItem}
+											data-ending={run.ending}
+											data-routines-run=""
+											href={links.href(target, to)}
+											key={run.at}
+											onClick={(event) => {
+												if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+												event.preventDefault();
+												links.open(target, to);
+											}}
+											title={t("openPost")}
+										>
+											<span className={styles.runHead}>
+												<span className={styles.word} data-ending={run.ending}>
+													{t(endingWord(run.ending))}
+												</span>
+												<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
+												<span className={styles.go} aria-hidden="true">
+													<ChevronRightIcon />
+												</span>
+											</span>
+											{text}
+										</a>
+									);
+								})}
+							</div>
+						</div>
+					)}
 					{prompt && (
-						<section className={styles.section}>
-							<h4>{t(script ? "tellsAfter" : "tells")}</h4>
-							<p className={styles.prompt}>{prompt}</p>
-						</section>
+						<div className={styles.field}>
+							<span className={styles.label}>{t(script ? "tellsAfter" : "tells")}</span>
+							<div className={`${styles.markdown} ${styles.prompt}`} data-routines-prompt="">
+								<Markdown text={prompt} />
+							</div>
+						</div>
 					)}
 					{script && (
-						<section className={styles.section}>
-							<h4>{t("script")}</h4>
-							<pre>{script}</pre>
-						</section>
+						<div className={styles.field}>
+							<span className={styles.label}>{t("script")}</span>
+							<pre className={styles.code}>{script}</pre>
+						</div>
 					)}
 					{memory !== "{}" && (
-						<section className={styles.section}>
-							<h4>{t("memory")}</h4>
-							<pre>{memory}</pre>
-						</section>
+						<div className={styles.field}>
+							<span className={styles.label}>{t("memory")}</span>
+							<pre className={styles.code}>{memory}</pre>
+						</div>
 					)}
 					{!suggested && (
-						<Stack direction="row" gap="small" wrap="wrap">
+						<div className={styles.foot}>
 							<ConfirmPopover
 								act={t("remove")}
 								onConfirm={async (ctx) => {
@@ -241,7 +265,7 @@ export function RoutineRow({
 									</Button>
 								}
 							/>
-						</Stack>
+						</div>
 					)}
 				</div>
 			)}

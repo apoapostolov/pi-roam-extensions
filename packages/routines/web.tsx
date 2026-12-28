@@ -33,7 +33,7 @@ export default defineFacet((_host, self) => {
 		icon: CalendarMonthIcon,
 		description: SuggestionDescription,
 	});
-	// The seeded Routines settings thing: its Settings face edits how many hours of runs the line under each routine
+	// The seeded Routines settings thing: its Settings face edits how many hours of runs an opened routine
 	// lists.
 	thingPage(self, RoutinesSettingsKind, {
 		title: messages.message("title"),

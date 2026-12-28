@@ -39,18 +39,17 @@ agent**, so a check that finds nothing costs nothing.
   fix, suggested, active, paused, done), with column titles **Routine · Schedule · Next** pinned to the top while the
   page scrolls: a status glyph per row (the only colour), the routine's name and its chat, the schedule, the next run
   (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume and run-now icon buttons.
-- **A line of its last runs under each row**: the runs a routine made in the last hours (48 by default, set in the
-  plugin's settings), newest first, each with its word (Posted, Woke the agent, Nothing new, Failed), time and text,
-  or "No runs in the last N h" when there are none (a suggestion shows why it was offered). A **posted run is a link**
-  (a chevron follows it, underlined on hover): it opens the post the run wrote in the chat (that message in the
-  session's conversation); failed and quiet runs stay plain text. A press on a routine opens it in place for its
-  prompt, its script, what it remembers and Delete.
+- **An opened routine** (a press on a row or its toggle): a compact card of its most important material — for a
+  suggestion why it was offered, its newest few runs from the last hours (48 by default, set in the plugin's
+  settings; word, time and text, where a **posted run links to its message** in the chat), what the agent is told,
+  its script and what it remembers, with Delete at the foot. Prompt, run text and suggestion reason render as
+  **Markdown**; long prompt and code blocks scroll in place.
 - **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
-  everywhere (name and actions, schedule and next run together, the runs line under the row), under its group heading
-  (Active, Paused, Needs a fix, Suggested, Done) with the count, with the same opened details and actions.
+  everywhere (name and actions, schedule and next run together), under its group heading (Active, Paused, Needs a
+  fix, Suggested, Done) with the count, with the same opened details and actions.
 - **General Settings page**: a seeded configuration thing (`Routines`) opens its own Settings page with **Runs shown
-  (hours)**, 48 by default (a whole number from 1 to 720): how many hours of a routine's runs the line under its row
-  lists. The page and the pane read it live.
+  **(hours)**, 48 by default (a whole number from 1 to 720): how many hours of runs an opened routine lists. The page
+  and the pane read it live.
 - **Retries and failure.** A failed run retries once after five minutes; a second failure in a row pauses the routine
   and tells the agent why, so a broken routine never just goes quiet.
 - **Storage**: per-session routines with their recent runs and memory, a clock that runs the due ones on the session's
