@@ -43,7 +43,9 @@ it("picks a suggested branch and sends the target text", async () => {
 	page.render(<TargetForm {...makeProps({ answer: async (value) => void sent.push(value) })} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-target-branch-option='dev']") !== null));
 	await page.user.click(document.querySelector("[data-target-branch-option='dev']") ?? document.body);
-	await waitFor(() => assert.equal(document.querySelector<HTMLButtonElement>("[data-target-submit]")?.disabled, false));
+	await waitFor(() =>
+		assert.equal(document.querySelector<HTMLButtonElement>("[data-target-submit]")?.disabled, false),
+	);
 	await page.user.click(document.querySelector("[data-target-submit]") ?? document.body);
 	await waitFor(() => assert.equal(sent.length, 1));
 	assert.equal(sent[0]!.text, "Target: Pick branch\nbranch: dev");

@@ -24,6 +24,7 @@ import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness"
 import { decideConsent, validateConsentAnswer } from "./consent.ts";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { buildRedlineResult, validateRedlineAnswer } from "./redline.ts";
 import { decideVote, validateVoteAnswer } from "./vote.ts";
 
 /** The plugin's message catalog, for translations. */
@@ -625,4 +626,87 @@ export const TargetRequest = askNextPlugin.request("target", {
 	answeredBy: { atLeast: participant },
 	lasts: 15 * 60 * 1000,
 	describe: ({ title, parts }) => (title !== "" ? title : parts.join(", ")),
+});
+
+// ── Redline: block-by-block document or diff review ─────────────────────────────────────────────────────────────
+
+/** One block under review: its optional heading and its markdown or unified diff hunk body. */
+export const RedlineBlock = obj({
+	title: str({ max: 300 }),
+	body: str({ min: 1, max: 20_000 }),
+});
+export type RedlineBlock = Static<typeof RedlineBlock>;
+
+/** What a redline review holds: its title, optional intro, mode (markdown sections or unified diff hunks) and blocks. */
+export const RedlineInput = obj({
+	title: str({ min: 1, max: 200 }),
+	intro: str({ max: 2000 }),
+	mode: oneOf("sections", "diff"),
+	blocks: arr(RedlineBlock, { min: 1, max: 30 }),
+});
+export type RedlineInput = Static<typeof RedlineInput>;
+
+/** One block's decision: accept, reject, or edit with replacement text, and an optional comment. */
+export const RedlineBlockDecision = obj({
+	index: int({ min: 0 }),
+	decision: oneOf("accept", "reject", "edit"),
+	edited: str({ max: 20_000 }),
+	comment: str({ max: 2000 }),
+});
+export type RedlineBlockDecision = Static<typeof RedlineBlockDecision>;
+
+/** What a redline review answers: overall verdict and one decision per block. */
+export const RedlineAnswer = obj({
+	verdict: oneOf("approve", "changes"),
+	blocks: arr(RedlineBlockDecision, { min: 1, max: 30 }),
+});
+export type RedlineAnswer = Static<typeof RedlineAnswer>;
+
+/** How a redline review ended: verdict, reconstructed content, decisions and the agent-facing text. */
+export const RedlineResult = obj({
+	title: str(),
+	verdict: oneOf("approve", "changes"),
+	content: str(),
+	decisions: arr(
+		obj({
+			index: int({ min: 0 }),
+			title: str(),
+			decision: oneOf("accept", "reject", "edit"),
+			edited: str(),
+			comment: str(),
+		}),
+		{ max: 30 },
+	),
+	text: str(),
+});
+export type RedlineResult = Static<typeof RedlineResult>;
+
+/**
+ * The agents' redline review (`apo.ask-next.redline`): markdown sections or unified diff hunks reviewed block by
+ * block, every block decided, returning the verdict, decisions, comments and reconstructed content.
+ */
+export const RedlineRequest = askNextPlugin.request("redline", {
+	version: 1,
+	input: RedlineInput,
+	answer: RedlineAnswer,
+	title: messages.message("redlineLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			if (response?.kind !== "answer") return undefined;
+			const answer = response.answer as RedlineAnswer;
+			try {
+				validateRedlineAnswer(input, answer);
+			} catch {
+				return undefined;
+			}
+			return buildRedlineResult(input, answer);
+		}, RedlineResult),
+	validateAnswer: (input, answer) => validateRedlineAnswer(input, answer),
+	describe: ({ title }) => title,
 });

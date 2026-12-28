@@ -38,6 +38,7 @@ import {
 	ConsentRequest,
 	NextStepsRequest,
 	PROMPTS_MAX,
+	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
 	VoteRequest,
@@ -47,11 +48,13 @@ import {
 	ASK_TOOL,
 	CONSENT_TOOL,
 	NEXT_STEPS_TOOL,
+	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
 } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { REDLINE_USAGE, toRedlineInput } from "./redline.ts";
 import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
 import { TARGET_USAGE, toTargetInput } from "./target.ts";
@@ -88,6 +91,7 @@ const VOTE_ASKED = askNextPlugin.id("vote-asked");
 const SECRET_ASKED = askNextPlugin.id("secret-asked");
 const CONSENT_ASKED = askNextPlugin.id("consent-asked");
 const TARGET_ASKED = askNextPlugin.id("target-asked");
+const REDLINE_ASKED = askNextPlugin.id("redline-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -103,7 +107,16 @@ const ToolPrompt = obj({
 
 /** The plugin's tools, offered through its tools kind. */
 export function askNextTools() {
-	return [askTool(), nextStepsTool(), artifactsTool(), voteTool(), secretTool(), consentTool(), targetTool()];
+	return [
+		askTool(),
+		nextStepsTool(),
+		artifactsTool(),
+		voteTool(),
+		secretTool(),
+		consentTool(),
+		targetTool(),
+		redlineTool(),
+	];
 }
 
 /** The outcome of a settled request as the tools answer it: the answer's text, or the status it ended with. */
@@ -438,6 +451,47 @@ function targetTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(TARGET_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function redlineTool() {
+	return defineTool({
+		name: REDLINE_TOOL,
+		description:
+			"Asks a person to review a document or diff block by block in a card under the reply. Provide `title`, an " +
+			'optional `intro`, `mode` ("sections" for markdown sections or "diff" for unified diff hunks) and 1–30 ' +
+			"`blocks` `{ title?, body }`. The person accepts, rejects or edits each block and may leave a comment; all " +
+			"blocks must be decided before sending; the verdict is approve or request changes (inferred, overridable). " +
+			'Call `redline({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with the ' +
+			"verdict, decisions, comments and reconstructed content, or how the request ended.",
+		parameters: obj({
+			title: opt(str({ min: 1, max: 200 })),
+			intro: opt(str({ max: 2000 })),
+			mode: opt(oneOf("sections", "diff")),
+			blocks: opt(arr(obj({ title: opt(str({ max: 300 })), body: str({ min: 1, max: 20_000 }) }), { max: 30 })),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(REDLINE_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toRedlineInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `redline: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: REDLINE_USAGE });
+			const receipt = await raiseAsAgents(
+				RedlineRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(REDLINE_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});

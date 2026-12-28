@@ -30,3 +30,6 @@ export const CONSENT_TOOL = agentTool(AskNextToolsKind.name, "consent");
 
 /** `target`: lets a person pick the machine, folder, branch and/or handoff session. */
 export const TARGET_TOOL = agentTool(AskNextToolsKind.name, "target");
+
+/** `redline`: block-by-block review of markdown sections or unified diff hunks. */
+export const REDLINE_TOOL = agentTool(AskNextToolsKind.name, "redline");

@@ -21,6 +21,7 @@ import {
 	type NextStepsAnswer,
 	type NextStepsInput,
 	NextStepsRequest,
+	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
 	VoteRequest,
@@ -31,10 +32,12 @@ import {
 	ASK_TOOL,
 	CONSENT_TOOL,
 	NEXT_STEPS_TOOL,
+	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
 } from "./names.ts";
+import { RedlineForm } from "./redline-form.tsx";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
@@ -133,6 +136,11 @@ export default defineFacet((_host, self) => {
 		title: messages.message("targetLabel"),
 		icon: ForumIcon,
 	});
+	// The agents' redline review: markdown sections or diff hunks reviewed block by block.
+	requestForm(self, RedlineRequest, RedlineForm, {
+		title: messages.message("redlineLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -178,6 +186,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, TARGET_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("targetOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("targetOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, REDLINE_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("redlineOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("redlineOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

@@ -38,6 +38,7 @@ import {
 	type ConsentInput,
 	ConsentRequest,
 	NextStepsRequest,
+	RedlineRequest,
 	SECRET_STORE_PATH,
 	SecretHolderKind,
 	SecretRequest,
@@ -631,6 +632,7 @@ export default defineFacet((host, self) => {
 		SecretRequest,
 		ConsentRequest,
 		TargetRequest,
+		RedlineRequest,
 	]);
 	serveTools(host);
 	serveSecrets(host);

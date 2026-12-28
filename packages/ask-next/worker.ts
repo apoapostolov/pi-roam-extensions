@@ -13,6 +13,7 @@ import {
 	ASK_TOOL,
 	CONSENT_TOOL,
 	NEXT_STEPS_TOOL,
+	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
@@ -95,6 +96,13 @@ export const TARGET_GUIDANCE =
 	"`title`/`body` and branch suggestions. The card lists reachable machines and the person's sessions; it returns " +
 	'the chosen target text (`{ status: "resolved", text }`). No handoff message is sent automatically.';
 
+/** The prompt section's words for `redline`, shown while that tool is callable. */
+export const REDLINE_GUIDANCE =
+	`When the person should review a document or diff block by block — accepting, rejecting or editing parts with ` +
+	`comments — call \`${REDLINE_TOOL}\` (in a \`codemode\` script) with \`title\`, optional \`intro\`, \`mode\` ` +
+	'("sections" or "diff") and 1–30 `blocks` `{ title?, body }`. The call waits and returns the verdict, decisions, ' +
+	"comments and reconstructed content.";
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
 export function guidanceFor(
 	hasAsk: boolean,
@@ -104,6 +112,7 @@ export function guidanceFor(
 	hasSecret = false,
 	hasConsent = false,
 	hasTarget = false,
+	hasRedline = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
@@ -113,6 +122,7 @@ export function guidanceFor(
 		hasSecret ? SECRET_GUIDANCE : "",
 		hasConsent ? CONSENT_GUIDANCE : "",
 		hasTarget ? TARGET_GUIDANCE : "",
+		hasRedline ? REDLINE_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -132,6 +142,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === SECRET_TOOL),
 							agent.callable.some(({ name }) => name === CONSENT_TOOL),
 							agent.callable.some(({ name }) => name === TARGET_TOOL),
+							agent.callable.some(({ name }) => name === REDLINE_TOOL),
 						),
 					),
 				],
