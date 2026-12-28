@@ -62,6 +62,7 @@ it("shows the action, requires the typed phrase, picks a scope and posts the dec
 		const allow = document.querySelector<HTMLButtonElement>("[data-consent-allow]");
 		assert.ok(allow !== null);
 		assert.equal(allow.disabled, true);
+		assert.match(document.body.textContent ?? "", /Type "DELETE BUILD" exactly to enable Allow/);
 		await page.user.click(document.querySelector("[data-consent-scope='session']") ?? document.body);
 		await waitFor(() =>
 			assert.equal(document.querySelector("[data-consent-scope='session']")?.getAttribute("aria-checked"), "true"),
@@ -70,6 +71,7 @@ it("shows the action, requires the typed phrase, picks a scope and posts the dec
 		assert.ok(phrase !== null);
 		await page.user.type(phrase, "DELETE BUILD");
 		await waitFor(() => assert.equal(allow.disabled, false));
+		assert.match(document.body.textContent ?? "", /Phrase matches — Allow is enabled/);
 		await page.user.click(allow);
 		await waitFor(() => assert.ok(posted !== undefined));
 		assert.equal(posted?.url, CONSENT_STORE_PATH);

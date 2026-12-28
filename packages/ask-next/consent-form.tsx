@@ -133,22 +133,37 @@ export function ConsentForm({ request, input, status, canAnswer, pending, failed
 				))}
 			</fieldset>
 			{input.risk === "high" ? (
-				<label className={styles.secretField} htmlFor="ask-next-consent-phrase">
-					<span className={styles.secretFieldLabel}>{t("consentPhraseHint", input.phrase)}</span>
-					<Input
-						autoComplete="off"
-						data-consent-phrase=""
-						disabled={disabled}
-						id="ask-next-consent-phrase"
-						onValueChange={(next) => {
-							setTyped(next);
-							if (error !== "") setError("");
-						}}
-						placeholder={t("consentTypedPlaceholder")}
-						spellCheck={false}
-						value={typed}
-					/>
-				</label>
+				<>
+					<label className={styles.secretField} htmlFor="ask-next-consent-phrase">
+						<span className={styles.secretFieldLabel}>{t("consentPhraseHint", input.phrase)}</span>
+						<Input
+							aria-describedby="ask-next-consent-phrase-status"
+							autoComplete="off"
+							data-consent-phrase=""
+							disabled={disabled}
+							id="ask-next-consent-phrase"
+							onValueChange={(next) => {
+								setTyped(next);
+								if (error !== "") setError("");
+							}}
+							placeholder={t("consentTypedPlaceholder")}
+							spellCheck={false}
+							value={typed}
+						/>
+					</label>
+					<span
+						aria-live="polite"
+						className={styles.hint}
+						data-consent-phrase-status=""
+						id="ask-next-consent-phrase-status"
+					>
+						{typed.trim() === ""
+							? t("consentPhraseRequired", input.phrase)
+							: phraseOk
+								? t("consentPhraseReady")
+								: t("consentMismatch")}
+					</span>
+				</>
 			) : null}
 			<TextArea
 				aria-label={t("consentReason")}
