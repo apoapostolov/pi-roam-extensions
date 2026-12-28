@@ -29,6 +29,7 @@ import { askNextPlugin } from "./plugin.ts";
 import { buildPointResult, validatePointAnswer } from "./point.ts";
 import { preferSummary, validatePreferAnswer } from "./prefer.ts";
 import { buildPrioritizeResult, validatePrioritizeAnswer } from "./prioritize.ts";
+import { buildProceedResult, validateProceedAnswer } from "./proceed.ts";
 import { buildRedlineResult, validateRedlineAnswer } from "./redline.ts";
 import { decideVote, validateVoteAnswer } from "./vote.ts";
 
@@ -54,8 +55,11 @@ export const ASK_NEXT_SWITCHES_V5 = [
 	"prefer",
 ] as const;
 
+/** Version 6's switches: prioritize and point (frozen). */
+export const ASK_NEXT_SWITCHES_V6 = [...ASK_NEXT_SWITCHES_V5, "prioritize", "point"] as const;
+
 /** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
-export const ASK_NEXT_SWITCHES = [...ASK_NEXT_SWITCHES_V5, "prioritize", "point"] as const;
+export const ASK_NEXT_SWITCHES = [...ASK_NEXT_SWITCHES_V6, "proceed"] as const;
 
 /** Version 2's five card settings (frozen: they are that version's schemas). */
 const V2_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
@@ -159,13 +163,26 @@ export const AskNextToolsKindV5 = AskNextToolsKindV4.evolve(
 	{ input: obj({ disabled: AskNextDisabledV5 }) },
 );
 
-const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+const { Tool: AskNextSwitchV6, Disabled: AskNextDisabledV6 } = switchSchemas(ASK_NEXT_SWITCHES_V6);
 
 /**
  * Version 6: adds the switches of prioritize and point. Older things keep their stored switches; the new switches
  * start on.
  */
-export const AskNextToolsKind = AskNextToolsKindV5.evolve(
+export const AskNextToolsKindV6 = AskNextToolsKindV5.evolve(
+	(e) =>
+		e
+			.state("disabled", AskNextDisabledV6)
+			.method("switchTool", obj({ tool: AskNextSwitchV6, on: bool() }), AskNextDisabledV6),
+	{ input: obj({ disabled: AskNextDisabledV6 }) },
+);
+
+const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+
+/**
+ * Version 7: adds the `proceed` tool switch. Older things keep their stored switches; the new switch starts on.
+ */
+export const AskNextToolsKind = AskNextToolsKindV6.evolve(
 	(e) =>
 		e
 			.state("disabled", AskNextDisabled)
@@ -1182,4 +1199,53 @@ export const PointRequest = askNextPlugin.request("point", {
 		}, PointResult),
 	validateAnswer: (input, answer) => validatePointAnswer(input, answer),
 	describe: ({ title, question }) => (question === "" ? title : question),
+});
+
+// ── Proceed: approve one natural next action ─────────────────────────────────────────────────────────────────────
+
+export const ProceedInput = obj({
+	action: str({ min: 1, max: 300 }),
+	detail: str({ max: 2000 }),
+});
+export type ProceedInput = Static<typeof ProceedInput>;
+
+export const ProceedAnswer = obj({ choice: oneOf("proceed", "alternative") });
+export type ProceedAnswer = Static<typeof ProceedAnswer>;
+
+export const ProceedResult = obj({
+	text: str(),
+	decision: oneOf("proceed", "alternative"),
+	action: str(),
+	detail: str(),
+});
+export type ProceedResult = Static<typeof ProceedResult>;
+
+/**
+ * The agents' proceed request (`apo.ask-next.proceed`): approve one natural next action, with Propose alternative
+ * beside Proceed.
+ */
+export const ProceedRequest = askNextPlugin.request("proceed", {
+	version: 1,
+	input: ProceedInput,
+	answer: ProceedAnswer,
+	title: messages.message("proceedRequestLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			if (response?.kind !== "answer") return undefined;
+			const answer = response.answer as ProceedAnswer;
+			try {
+				validateProceedAnswer(input, answer);
+			} catch {
+				return undefined;
+			}
+			return buildProceedResult(input, answer);
+		}, ProceedResult),
+	validateAnswer: (input, answer) => validateProceedAnswer(input, answer),
+	describe: ({ action }) => action,
 });

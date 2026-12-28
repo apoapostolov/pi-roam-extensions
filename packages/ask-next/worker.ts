@@ -17,6 +17,7 @@ import {
 	POINT_TOOL,
 	PREFER_TOOL,
 	PRIORITIZE_TOOL,
+	PROCEED_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
@@ -118,6 +119,14 @@ export const GRILL_GUIDANCE =
 	"Security), `critical`, `context` for facts you checked, and `probe` for adversarial checks. Resolve facts yourself " +
 	"instead of asking the person; make every question revisitable and never act before Review confirmation.";
 
+/** The prompt section's words for `proceed`, shown while that tool is callable. */
+export const PROCEED_GUIDANCE =
+	`When there is exactly one natural next action to take and no decision or branching for the person to make — only ` +
+	`approval to go ahead — call \`${PROCEED_TOOL}\` (in a \`codemode\` script) with a short \`action\` and optional ` +
+	'`detail` instead of ending with prose like "say the word". Use `next_steps` when there are two or more genuine ' +
+	"options, and `ask` when you need a decision or missing information. The card shows Proceed and Propose " +
+	"alternative; the call waits and returns the approval or the alternative request.";
+
 /** The prompt section's words for `prioritize`, shown while that tool is callable. */
 export const PRIORITIZE_GUIDANCE =
 	`When the person should rank or allocate across 2–12 items, call \`${PRIORITIZE_TOOL}\` (in a \`codemode\` script) ` +
@@ -151,6 +160,7 @@ export function guidanceFor(
 	hasPrefer = false,
 	hasPrioritize = false,
 	hasPoint = false,
+	hasProceed = false,
 ): string | undefined {
 	const parts = [
 		hasAsk ? ASK_GUIDANCE : "",
@@ -165,6 +175,7 @@ export function guidanceFor(
 		hasPrefer ? PREFER_GUIDANCE : "",
 		hasPrioritize ? PRIORITIZE_GUIDANCE : "",
 		hasPoint ? POINT_GUIDANCE : "",
+		hasProceed ? PROCEED_GUIDANCE : "",
 	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
@@ -189,6 +200,7 @@ export default defineFacet((host, self) => {
 							agent.callable.some(({ name }) => name === PREFER_TOOL),
 							agent.callable.some(({ name }) => name === PRIORITIZE_TOOL),
 							agent.callable.some(({ name }) => name === POINT_TOOL),
+							agent.callable.some(({ name }) => name === PROCEED_TOOL),
 						),
 					),
 				],

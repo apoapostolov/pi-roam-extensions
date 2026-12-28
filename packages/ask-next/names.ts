@@ -45,3 +45,6 @@ export const PRIORITIZE_TOOL = agentTool(AskNextToolsKind.name, "prioritize");
 
 /** `point`: mark a point, box, lasso or polygon on an image with optional crops. */
 export const POINT_TOOL = agentTool(AskNextToolsKind.name, "point");
+
+/** `proceed`: asks a person to approve one natural next action, with Propose alternative. */
+export const PROCEED_TOOL = agentTool(AskNextToolsKind.name, "proceed");

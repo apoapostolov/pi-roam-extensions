@@ -18,7 +18,10 @@ import {
 	CONSENT_TOOL,
 	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
+	POINT_TOOL,
 	PREFER_TOOL,
+	PRIORITIZE_TOOL,
+	PROCEED_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
@@ -48,7 +51,18 @@ it("shows one section teaching the split between ask, next steps and artifacts w
 	assert.ok(section.includes(ASK_TOOL), section);
 	assert.ok(section.includes(NEXT_STEPS_TOOL), section);
 	assert.ok(section.includes(ARTIFACTS_TOOL), section);
-	for (const tool of [VOTE_TOOL, SECRET_TOOL, CONSENT_TOOL, TARGET_TOOL, REDLINE_TOOL, GRILL_TOOL, PREFER_TOOL]) {
+	for (const tool of [
+		VOTE_TOOL,
+		SECRET_TOOL,
+		CONSENT_TOOL,
+		TARGET_TOOL,
+		REDLINE_TOOL,
+		GRILL_TOOL,
+		PREFER_TOOL,
+		PRIORITIZE_TOOL,
+		POINT_TOOL,
+		PROCEED_TOOL,
+	]) {
 		assert.ok(section.includes(tool), `guidance names ${tool}`);
 	}
 	assert.ok(section.includes("handoff: true"), section);

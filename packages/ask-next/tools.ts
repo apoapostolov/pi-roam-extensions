@@ -44,6 +44,7 @@ import {
 	PROMPTS_MAX,
 	PreferRequest,
 	PrioritizeRequest,
+	ProceedRequest,
 	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
@@ -59,6 +60,7 @@ import {
 	POINT_TOOL,
 	PREFER_TOOL,
 	PRIORITIZE_TOOL,
+	PROCEED_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
@@ -68,6 +70,7 @@ import { askNextPlugin } from "./plugin.ts";
 import { POINT_USAGE, toPointInput } from "./point.ts";
 import { PREFER_USAGE, toPreferInput } from "./prefer.ts";
 import { PRIORITIZE_USAGE, toPrioritizeInput } from "./prioritize.ts";
+import { PROCEED_USAGE, toProceedInput } from "./proceed.ts";
 import { REDLINE_USAGE, toRedlineInput } from "./redline.ts";
 import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
@@ -110,6 +113,7 @@ const GRILL_ASKED = askNextPlugin.id("grill-asked");
 const PREFER_ASKED = askNextPlugin.id("prefer-asked");
 const PRIORITIZE_ASKED = askNextPlugin.id("prioritize-asked");
 const POINT_ASKED = askNextPlugin.id("point-asked");
+const PROCEED_ASKED = askNextPlugin.id("proceed-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -148,6 +152,7 @@ export function askNextTools() {
 		preferTool(),
 		prioritizeTool(),
 		pointTool(),
+		proceedTool(),
 	];
 }
 
@@ -779,6 +784,45 @@ function pointTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(POINT_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function proceedTool() {
+	return defineTool({
+		name: PROCEED_TOOL,
+		description:
+			"Asks a person to approve one natural next action and start it, with Proceed and Propose alternative " +
+			"beside it. Use it only when there is exactly one obvious continuation and no decision or branching for " +
+			"the person to make; use next_steps for 2+ options, ask for a decision or missing information, and " +
+			"artifacts for a file choice. Provide a short `action` label and optional `detail`. Call `proceed({})` " +
+			'for usage. Waits for the person: returns `{ status: "resolved", text }` with the approval or ' +
+			"alternative request, or the status it ended with.",
+		parameters: obj({
+			action: opt(str({ max: 300 })),
+			detail: opt(str({ max: 2000 })),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(PROCEED_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toProceedInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `proceed: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: PROCEED_USAGE });
+			const receipt = await raiseAsAgents(
+				ProceedRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(PROCEED_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});

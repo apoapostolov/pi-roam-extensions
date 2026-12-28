@@ -314,6 +314,9 @@ export const messages = askNextPlugin.messages({
 		pointSwitch: "Point at images",
 		pointSwitchLine:
 			"Point, box, lasso or outline a region on a screenshot or image, with optional comments and crops.",
+		proceedSwitch: "Proceed",
+		proceedSwitchLine:
+			"Offer one natural next action for approval with Proceed and Propose alternative; agents call it when there is no decision to make.",
 		preferSwitchLine: "Pairwise image and taste comparisons.",
 		preferLabel: "Preference",
 		preferOffering: "Asking for preferences",
@@ -402,6 +405,13 @@ export const messages = askNextPlugin.messages({
 		pointMarkPolygon: "Polygon",
 		pointSelectMark: (number: number) => `Select mark ${number}`,
 		// The Proceed button under a reply that offers one action in words.
+		proceedRequestLabel: "Proceed?",
+		proceedOffered: "Offered one next action",
+		proceedOffering: "Asking to proceed",
+		proceedSettled: "Decision sent",
+		proceedSettledProceed: (action: string) => `Proceed: ${action}`,
+		proceedSettledAlternative: (action: string) => `Propose alternative: ${action}`,
+		proceedFailed: "The decision wasn't sent. Try again.",
 		proceed: "Proceed",
 		proceedAria: "Approve the proposed next step",
 		proceedApproved: "Approved",
@@ -719,6 +729,9 @@ export const messages = askNextPlugin.messages({
 		pointSwitch: "Auf Bilder zeigen",
 		pointSwitchLine:
 			"Punkt, Rahmen, Freihandbereich oder Polygon auf einem Screenshot oder Bild markieren, mit Kommentaren und Zuschnitten.",
+		proceedSwitch: "Fortfahren",
+		proceedSwitchLine:
+			"Eine natürliche nächste Aktion mit Fortfahren und Alternative vorschlagen zur Bestätigung anbieten; Agenten nutzen es, wenn es keine Entscheidung gibt.",
 		preferSwitchLine: "Paarweise Bild- und Geschmacksvergleiche.",
 		preferLabel: "Vorliebe",
 		preferOffering: "Vorlieben erfragen",
@@ -807,6 +820,13 @@ export const messages = askNextPlugin.messages({
 		pointMarkLasso: "Freihand",
 		pointMarkPolygon: "Polygon",
 		pointSelectMark: (number: number) => `Markierung ${number} auswählen`,
+		proceedRequestLabel: "Fortfahren?",
+		proceedOffered: "Eine nächste Aktion angeboten",
+		proceedOffering: "Fragt nach Zustimmung",
+		proceedSettled: "Entscheidung gesendet",
+		proceedSettledProceed: (action: string) => `Fortfahren: ${action}`,
+		proceedSettledAlternative: (action: string) => `Alternative vorschlagen: ${action}`,
+		proceedFailed: "Die Entscheidung wurde nicht gesendet. Bitte erneut versuchen.",
 		proceed: "Fortfahren",
 		proceedAria: "Den vorgeschlagenen nächsten Schritt genehmigen",
 		proceedApproved: "Genehmigt",

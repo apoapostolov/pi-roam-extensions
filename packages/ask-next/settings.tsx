@@ -1,7 +1,6 @@
 // The tools kind's Settings part beyond the switches (shown by `switchesPage` as its `more`): the next-steps card's
-// settings (`recommended`, `risky`), the reply's Proceed button (`proceed`) and the ask card's (`askOther`,
-// `askComments`, `askRephrase`), each a switch row saving one field of the kind's settings value. Read shows them;
-// Edit changes them unless the screen writes elsewhere.
+// settings (`recommended`, `risky`) and the ask card's (`askOther`, `askComments`, `askRephrase`), each a switch row
+// saving one field of the kind's settings value. Read shows them; Edit changes them unless the screen writes elsewhere.
 
 import { Stack } from "@earendil-works/elanor-react";
 import type { Context, Watchable } from "@earendil-works/pi-roam/v1";
@@ -37,8 +36,6 @@ type RowWords =
 	| "settingRecommendedLine"
 	| "settingRisky"
 	| "settingRiskyLine"
-	| "settingProceed"
-	| "settingProceedLine"
 	| "settingAskOther"
 	| "settingAskOtherLine"
 	| "settingAskComments"
@@ -57,7 +54,6 @@ type SettingRow = {
 const STEPS_ROWS: readonly SettingRow[] = [
 	{ name: "recommended", label: "settingRecommended", line: "settingRecommendedLine" },
 	{ name: "risky", label: "settingRisky", line: "settingRiskyLine" },
-	{ name: "proceed", label: "settingProceed", line: "settingProceedLine" },
 ];
 
 /** The ask card's settings, in order. */

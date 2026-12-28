@@ -481,6 +481,7 @@ input.commentField:focus-visible {
 		[data-prefer-form],
 		[data-prioritize-form],
 		[data-point-form],
+		[data-proceed-form],
 		[data-vote-settled],
 		[data-secret-settled],
 		[data-consent-settled],
@@ -489,7 +490,8 @@ input.commentField:focus-visible {
 		[data-grill-settled],
 		[data-prefer-settled],
 		[data-prioritize-settled],
-		[data-point-settled]
+		[data-point-settled],
+		[data-proceed-settled]
 	) {
 	border: 0;
 }

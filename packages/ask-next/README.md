@@ -6,7 +6,7 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
 
 ## New in 1.1.0
 
-Beyond questions, next steps, artifacts and Proceed, the plugin now offers the full interactive asking suite:
+Beyond questions, next steps, artifacts and the Proceed approval card, the plugin now offers the full interactive asking suite:
 
 - **Vote** (`vote`): live-tally questions with ordering, quorum, multi-pick ballots and anonymous counts.
 - **Secret** (`secret`): masked vault-backed entry; the agent only receives a reference and last-four hint.
@@ -17,6 +17,7 @@ Beyond questions, next steps, artifacts and Proceed, the plugin now offers the f
 - **Preference** (`prefer`): pairwise image/style comparisons with A/B/Tie/Neither and comments.
 - **Prioritize** (`prioritize`): rank items, compare pairs, split points or a budget, or set 0–10 weights with live totals and share bars.
 - **Point at images** (`point`): point, box, lasso or polygon on a screenshot or image, with comments, keyboard nudging and optional PNG crops.
+- **Proceed** (`proceed`): a tool for one natural next action with Proceed and Propose alternative, used only when there is no decision or branching to make.
 - **Typed questions and evidence** on Ask: number, range, date, datetime, time, time window and availability grid questions, plus file attachments uploaded through Files.
 
 All tools have their own switch on the Settings page and guidance paragraph shown while callable.
@@ -58,15 +59,14 @@ All tools have their own switch on the Settings page and guidance paragraph show
   low-technical language (pros, cons and risks) and then offer the same next steps again at the end of its reply.
   The options have no outer frame (the fieldset's default border is reset), the card carries the same glyph as the ask
   card, and neither card draws an outer border in the transcript.
-- **Proceed and Propose alternative**: a finished reply that offers one action in words
-  ("say the word and I'll…") gets two unfilled, rounded buttons under it — **Proceed** with a check glyph and the
-  monochrome, smaller **Propose alternative** with a smaller font; the one-action rule reads English, Portuguese and
-  German, and leaves menus, lists, code and
-  two-action paragraphs alone. Proceed sends the approval into the conversation as the agent's task — "The person
-  approved the proposal below and asked you to go ahead…" followed by the proposal paragraph — and turns into a disabled
-  **Approved** state; Propose alternative sends the request to decline that proposal and offer one different solution,
-  ending in a disabled **Alternative proposed** state. The choice is remembered per answer in this browser, and Copy,
-  Quote and the time stay below it.
+- **The `proceed` tool and card** (`apo__ask_next__tools__proceed` / `apo.ask-next.proceed`): when there is exactly
+  one natural next action to take and no decision or branching for the person to make — only approval to go ahead —
+  the agent calls `proceed({ action, detail? })` with a short action label and optional detail. The card shows that
+  action and detail with **Proceed** (check glyph, unfilled) and the quieter **Propose alternative** beside it. Proceed
+  resolves the tool with approval to carry out only that action and bring back the result; Propose alternative tells
+  the agent not to carry it out and to propose one different solution for approval again. The card settles to
+  **Approved** or **Alternative proposed**. The agent is guided to use `next_steps` for two or more options, `ask` for
+  decisions or missing information, and `artifacts` for a file choice — no reply-text pattern matching is used.
 - **The `prioritize` tool and card** (`apo__ask_next__tools__prioritize` / `apo.ask-next.prioritize`): 2–12 items
   `{ id, label, description?, min?, max?, unit? }` with five modes: **rank** (up/down reorder, complete order),
   **pairwise** (A/B/Tie picks over supplied `pairs` or all pairs, win counts and order), **points** (split a total,
@@ -99,17 +99,17 @@ All tools have their own switch on the Settings page and guidance paragraph show
   card itself shows the settled answer, so the transcript shows what you chose, not "Answered".
 - **Tools kind and prompt section**: all asking tools live on one seeded agent-tools thing (`Ask & Next Steps`) with a
   switch per tool (`ask`, `next_steps`, `artifacts`, `vote`, `secret`, `consent`, `target`, `redline`, `grill`,
-  `prefer`, `prioritize`, `point`), switched per place or hidden like Pi Roam's own tools. One guidance section teaches
-  when to call each — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply,
-  `artifacts` for files, and focused cards for voting, secrets, consent, targets, redlines, interviews, preferences,
-  priorities and image pointing — and each paragraph shows only while its tool is callable.
+  `prefer`, `prioritize`, `point`, `proceed`), switched per place or hidden like Pi Roam's own tools. One guidance
+  section teaches when to call each — `ask` when the agent can't go on without your input, `next_steps` to end a
+  finished reply, `artifacts` for files, `proceed` for one obvious next action with no decision, and focused cards
+  for voting, secrets, consent, targets, redlines, interviews, preferences, priorities and image pointing — and each
+  paragraph shows only while its tool is callable.
 - **One Settings page** for the tools, on that same `Ask & Next Steps` thing: each tool's switch, then settings for
   the next-steps card and the ask card, each a switch row that saves on its own:
   - **Recommended options** (on): show the Recommended pill on options the agent marks recommended and start them
     picked. Off leaves every option unmarked and nothing picked.
   - **Mark risky options** (off): show a Risky pill on options the agent marks risky (ones that could damage files, a
     build or money). Off hides the mark.
-  - **Proceed button** (on): show the one-click Proceed button under a reply that offers a single action in words.
   - **Own answers on choice questions** (on): let people answer a question with choices in their own words, under the
     choices. Off makes choice questions pick-from-the-list only (a question with no choices still takes a written
     answer).
@@ -152,8 +152,8 @@ The Pi extension's `/fold` and `/grill` prompt templates can be saved as prompt 
 
 ## What it runs, downloads and connects to
 
-Nothing. It has no network access and runs no programs; its server facet only declares the two request types, the
-tools kind's switches and settings.
+Nothing. It has no network access and runs no programs; its server facet only declares its request types, the tools
+kind's switches and settings.
 
 ## Develop
 
@@ -165,10 +165,9 @@ npm test
 npm run test:page
 ```
 
-`npm test` covers the pure rules of the tools (`test/ask-rules.test.ts`, `test/steps.test.ts`, `test/artifacts.test.ts`), the
-Proceed detector and prompt (`test/proceed.test.ts`), both tools with an agent on a real session worker and a scripted
-faux model
-(`test/harness-ask.test.ts`, `test/harness-steps.test.ts`), the prompt section (`test/guidance.test.ts`), the settings
-(`test/settings.test.ts`) and the Proceed buttons on full pages with a real session (`test/proceed-page.test.ts`);
-`npm run test:page` runs the cards', artifact preview and Proceed button component tests in Chrome or Chromium
+`npm test` covers the pure rules and session flows of the tools (`test/ask-rules.test.ts`, `test/steps.test.ts`,
+`test/artifacts.test.ts`, `test/proceed.test.ts`, and the other tool test files), both base tools with an agent on a
+real session worker and a scripted faux model (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`), the prompt
+section (`test/guidance.test.ts`) and the settings (`test/settings.test.ts`); `npm run test:page` runs the cards'
+component tests, including Proceed and Propose alternative (`test/proceed-form.test.tsx`), in Chrome or Chromium
 (`CHROMIUM_BIN` names a browser it does not find by itself).

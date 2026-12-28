@@ -1,11 +1,45 @@
-// The Proceed row in a browser: unfilled rounded Proceed and Propose alternative buttons, the check glyph on
-// Proceed, each click choosing its side, and the disabled Approved / Alternative proposed state afterwards.
+// The proceed card in a browser: the action and detail, unfilled rounded Proceed and Propose alternative buttons,
+// the check glyph, each click sending its choice, the disabled states, and the settled reply.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import type { RequestFormProps } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import { ProceedActions, type ProceedChoice } from "../answer-foot.tsx";
+import type { ProceedAnswer, ProceedInput } from "../contract.ts";
+import { ProceedActions, type ProceedChoice, ProceedForm } from "../proceed-form.tsx";
+
+type Props = RequestFormProps<ProceedInput, ProceedAnswer>;
+
+const INPUT: ProceedInput = {
+	action: "Restore all six branches",
+	detail: "Each branch gets its own worktree.",
+};
+
+function makeProps(over: Partial<Props> = {}): Props {
+	return {
+		request: "r1",
+		workspace: "w1",
+		place: "Root",
+		openSheet: () => undefined,
+		input: INPUT,
+		why: "",
+		asker: "Agent",
+		mine: undefined,
+		progress: { answered: 0, declined: 0, of: 1 },
+		compact: false,
+		status: "open",
+		canAnswer: true,
+		pending: false,
+		failed: false,
+		refreshing: false,
+		draft: undefined,
+		setDraft: () => undefined,
+		answer: async () => undefined,
+		decline: async () => undefined,
+		...over,
+	} as Props;
+}
 
 it("draws unfilled rounded Proceed and Propose alternative buttons and shows the chosen state", async () => {
 	const page = await componentPage({ as: "editor" });
@@ -59,4 +93,33 @@ it("draws unfilled rounded Proceed and Propose alternative buttons and shows the
 	assert.equal(proposed?.disabled, true);
 	assert.equal(proposed?.dataset.proceedChoice, "alternative");
 	assert.equal(document.querySelector("[data-propose-alternative]"), null);
+});
+
+it("shows the action and detail and sends Proceed or Propose alternative", async () => {
+	const page = await componentPage({ as: "editor" });
+	const sent: ProceedAnswer[] = [];
+	page.render(<ProceedForm {...makeProps({ answer: async (value) => void sent.push(value) })} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-proceed-form]") !== null));
+	assert.match(document.body.textContent ?? "", /Restore all six branches/);
+	assert.match(document.body.textContent ?? "", /Each branch gets its own worktree/);
+	await page.user.click(document.querySelector("[data-proceed-button]") ?? document.body);
+	await waitFor(() => assert.equal(sent.length, 1));
+	assert.deepEqual(sent[0], { choice: "proceed" });
+	assert.equal(document.querySelector("[data-proceed-button]")?.textContent, "Approved");
+
+	page.render(null);
+	await waitFor(() => assert.equal(document.querySelector("[data-proceed-form]"), null));
+	page.render(<ProceedForm {...makeProps({ answer: async (value) => void sent.push(value) })} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-propose-alternative]") !== null));
+	await page.user.click(document.querySelector("[data-propose-alternative]") ?? document.body);
+	await waitFor(() => assert.equal(sent.length, 2));
+	assert.deepEqual(sent[1], { choice: "alternative" });
+	assert.equal(document.querySelector("[data-proceed-button]")?.textContent, "Alternative proposed");
+});
+
+it("shows the settled decision", async () => {
+	const page = await componentPage({ as: "editor" });
+	page.render(<ProceedForm {...makeProps({ status: "resolved", mine: { choice: "proceed" } })} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-proceed-settled]") !== null));
+	assert.match(document.body.textContent ?? "", /Proceed: Restore all six branches/);
 });

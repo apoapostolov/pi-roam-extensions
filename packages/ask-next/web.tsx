@@ -1,12 +1,10 @@
-// The plugin on the page: the tools kind's Settings page (its switches and the cards' and reply's settings), the
-// questions/handoff card and the next-steps card, the Proceed button under a reply offering one action, its texts, and
-// both tools' lines in the transcript.
+// The plugin on the page: the tools kind's Settings page (its switches and the cards' settings), every asking card
+// (including the proceed approval card), its texts, and the tools' lines in the transcript.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { Components, componentOf, ForumIcon, type RequestFormProps, requestForm } from "@earendil-works/pi-roam/v1/web";
+import { ForumIcon, type RequestFormProps, requestForm } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { AnswerFoot, type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
-import { AnswerFootWithProceed } from "./answer-foot.tsx";
+import { type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { ArtifactsForm } from "./artifacts-form.tsx";
 import { AskForm } from "./ask-form.tsx";
 import { ConsentForm } from "./consent-form.tsx";
@@ -25,6 +23,7 @@ import {
 	PointRequest,
 	PreferRequest,
 	PrioritizeRequest,
+	ProceedRequest,
 	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
@@ -41,6 +40,7 @@ import {
 	POINT_TOOL,
 	PREFER_TOOL,
 	PRIORITIZE_TOOL,
+	PROCEED_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
@@ -49,6 +49,7 @@ import {
 import { PointForm } from "./point-form.tsx";
 import { PreferForm } from "./prefer-form.tsx";
 import { PrioritizeForm } from "./prioritize-form.tsx";
+import { ProceedForm } from "./proceed-form.tsx";
 import { RedlineForm } from "./redline-form.tsx";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
@@ -85,8 +86,6 @@ function askLabel(running: boolean, call: CardCall): Label {
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
-	// The whole foot row under a finished answer: our Proceed button (a reply offering one action) above the built-in.
-	self.contribute(Components, [componentOf(AnswerFoot, AnswerFootWithProceed, { replaces: true })]);
 	// The tools kind's one Settings page: the two tool switches, then the next-steps and ask card settings.
 	switchesPage(self, AskNextToolsKind, {
 		title: messages.message("kindTitle"),
@@ -114,6 +113,7 @@ export default defineFacet((_host, self) => {
 				line: messages.message("prioritizeSwitchLine"),
 			},
 			point: { label: messages.message("pointSwitch"), line: messages.message("pointSwitchLine") },
+			proceed: { label: messages.message("proceedSwitch"), line: messages.message("proceedSwitchLine") },
 		},
 		more: AskNextToolsSettings,
 	});
@@ -176,6 +176,11 @@ export default defineFacet((_host, self) => {
 	// The agents' point: mark a point, box, lasso or polygon on an image.
 	requestForm(self, PointRequest, PointForm, {
 		title: messages.message("pointLabel"),
+		icon: ForumIcon,
+	});
+	// The agents' proceed: approve one natural next action or ask for an alternative.
+	requestForm(self, ProceedRequest, ProceedForm, {
+		title: messages.message("proceedRequestLabel"),
 		icon: ForumIcon,
 	});
 	toolCard(self, ASK_TOOL, {
@@ -258,6 +263,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, POINT_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("pointOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("pointOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, PROCEED_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("proceedOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("proceedOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,
