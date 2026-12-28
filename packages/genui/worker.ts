@@ -58,6 +58,7 @@ export default defineFacet((_host, self) => {
 		const disabled = use.disabled.value;
 		const enabled = BLOCK_KINDS.filter((kind) => !disabled.includes(kind));
 		const showOn = !disabled.includes("show");
+		const advancedOn = !disabled.includes("advancedCharts");
 		const photosOn = photosOffered(enabled);
 		// show draws the board; find-photos (with a photo block switched on) finds the photos it shows.
 		/** A tool beside show: offered while show and its own switch are on; refuses at the call if flipped off since. */
@@ -65,7 +66,7 @@ export default defineFacet((_host, self) => {
 		const has = (tool: string) => !(disabled as readonly string[]).includes(tool);
 		const tools: HarnessTool[] = showOn
 			? [
-					guarded(showTool(enabled), nearest, inEffect, GENUI_SHOW, (off) => !off.includes("show")),
+					guarded(showTool(enabled, advancedOn), nearest, inEffect, GENUI_SHOW, (off) => !off.includes("show")),
 					...(has("check_render_capability")
 						? [
 								guarded(
@@ -78,7 +79,15 @@ export default defineFacet((_host, self) => {
 							]
 						: []),
 					...(has("block_guide")
-						? [guarded(blockGuideTool(enabled), nearest, inEffect, GENUI_BLOCK_GUIDE, on("block_guide"))]
+						? [
+								guarded(
+									blockGuideTool(enabled, advancedOn),
+									nearest,
+									inEffect,
+									GENUI_BLOCK_GUIDE,
+									on("block_guide"),
+								),
+							]
 						: []),
 					...(has("market_history")
 						? [guarded(marketTool(), nearest, inEffect, GENUI_MARKET_HISTORY, on("market_history"))]
@@ -92,7 +101,7 @@ export default defineFacet((_host, self) => {
 						: []),
 					...(has("videos") ? [guarded(videosTool(), nearest, inEffect, GENUI_VIDEOS, on("videos"))] : []),
 					...(has("board_page")
-						? [guarded(boardPageTool(enabled), nearest, inEffect, GENUI_BOARD_PAGE, on("board_page"))]
+						? [guarded(boardPageTool(enabled, advancedOn), nearest, inEffect, GENUI_BOARD_PAGE, on("board_page"))]
 						: []),
 					...(has("prompt_ideas")
 						? [guarded(promptIdeasTool(), nearest, inEffect, GENUI_PROMPT_IDEAS, on("prompt_ideas"))]
@@ -101,9 +110,11 @@ export default defineFacet((_host, self) => {
 						? [guarded(assistantTool(), nearest, inEffect, GENUI_ASSISTANT, on("assistant"))]
 						: []),
 					...(has("dashboard")
-						? [guarded(dashboardTool(enabled), nearest, inEffect, GENUI_DASHBOARD, on("dashboard"))]
+						? [guarded(dashboardTool(enabled, advancedOn), nearest, inEffect, GENUI_DASHBOARD, on("dashboard"))]
 						: []),
-					...(has("boards") ? [guarded(boardsTool(enabled), nearest, inEffect, GENUI_BOARDS, on("boards"))] : []),
+					...(has("boards")
+						? [guarded(boardsTool(enabled, advancedOn), nearest, inEffect, GENUI_BOARDS, on("boards"))]
+						: []),
 					...(photosOn && has("find_photos")
 						? [
 								guarded(
@@ -122,7 +133,7 @@ export default defineFacet((_host, self) => {
 			: [];
 		return {
 			description: GENUI_DESCRIPTION,
-			instructions: genuiInstructions(enabled),
+			instructions: genuiInstructions(enabled, advancedOn),
 			tools,
 			prompt: showOn ? [{ key: "genui", render: () => genuiGuidance(photosOn) }] : [],
 			again: againWhen([use.disabled], (off) => GENUI_SWITCHES.filter((name) => off.includes(name)).join(",")),

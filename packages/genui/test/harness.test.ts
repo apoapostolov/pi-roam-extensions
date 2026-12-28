@@ -137,20 +137,31 @@ it("leaves out blocks switched off here, refuses a board that uses one, and drop
 		async (ctx) => {
 			const ref = await ctx.get(GenuiToolsKind.contract, { workspace: things.pi, thing: seeded.thing });
 			assert.ok(ref.switchTool !== undefined && ref.switchGroup !== undefined, "the owner may switch GenUI");
+			// New things are seeded with the standard preset; start this test from everything on (full).
+			await ref.setPreset!({ preset: "full" }, ctx);
 			await ref.switchTool({ tool: "chart", on: false }, ctx);
 			return ref.switchGroup({ group: "interactive", on: false }, ctx);
 		},
 		context,
 		{ principal },
 	);
-	assert.deepEqual(off, ["chart", "checklist", "form", "actions", "suggestions", "button", "calendar_add"]);
+	assert.deepEqual(off, [
+		"chart",
+		"checklist",
+		"form",
+		"actions",
+		"suggestions",
+		"button",
+		"calendar_add",
+		"standin_photos",
+	]);
 
 	// The catalog read on demand lists only the kinds still on.
 	h.respond([
 		fauxAssistantMessage(
 			[
 				fauxToolCall("codemode", {
-					code: 'const ns = await describeNamespace("apo__genui__tools"); const text = ns.instructions ?? ""; return { hasChart: text.includes("chart ("), hasKpis: text.includes("kpis ("), hasChecklist: text.includes("checklist (") };',
+					code: 'const ns = await describeNamespace("apo__genui__tools"); const text = ns.instructions ?? ""; const line = text.split("Block kinds on here")[1] ?? ""; return { hasChart: line.includes("chart"), hasKpis: line.includes("kpis"), hasChecklist: line.includes("checklist") };',
 				}),
 			],
 			{

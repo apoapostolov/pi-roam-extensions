@@ -640,7 +640,7 @@ export const INFO_MAX = 6;
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading helpers
 
-type Ctx = { problems: string[]; depth: number; top?: boolean; inInfo?: boolean };
+type Ctx = { problems: string[]; depth: number; top?: boolean; inInfo?: boolean; allowAdvancedCharts?: boolean };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -918,6 +918,25 @@ function readSource(raw: Record<string, unknown>, path: string, ctx: Ctx): Sourc
 // Chart
 
 /** The chart kinds a model may name, and the canonical kind each becomes. */
+/** The chart kinds the advancedCharts switch controls (the rest are the common ones). */
+export const ADVANCED_CHART_KINDS: readonly ChartKind[] = [
+	"combo",
+	"scatter",
+	"waterfall",
+	"histogram",
+	"range",
+	"gauge",
+	"bullet",
+	"funnel",
+	"pareto",
+	"radar",
+	"control",
+	"bubble",
+	"box",
+	"treemap",
+];
+export const COMMON_CHART_KINDS: readonly ChartKind[] = ["line", "bar", "hbar", "area", "pie", "donut", "stacked"];
+
 const CHART_KINDS: Readonly<Record<string, ChartKind>> = {
 	line: "line",
 	bar: "bar",
@@ -1055,6 +1074,13 @@ function readChart(raw: Record<string, unknown>, path: string, ctx: Ctx): ChartB
 	if (kind === undefined) {
 		const names = Object.keys(CHART_KINDS).filter((k) => k !== "column" && k !== "heatmap");
 		return say(ctx, path, `chart needs a kind: ${names.join(", ")}`);
+	}
+	if (ctx.allowAdvancedCharts === false && ADVANCED_CHART_KINDS.includes(kind)) {
+		return say(
+			ctx,
+			path,
+			`chart kind ${kind} is an advanced chart kind, switched off here: use one of ${COMMON_CHART_KINDS.join(", ")}`,
+		);
 	}
 	const base = {
 		type: "chart" as const,
@@ -3994,7 +4020,10 @@ function withExtras(block: Block, raw: Record<string, unknown>, path: string, ct
 }
 
 /** A board's blocks as read from the model's JSON: the canonical blocks, or the problems to send back. */
-export function readBoard(raw: unknown): { blocks: Block[]; problems: string[] } {
+export function readBoard(
+	raw: unknown,
+	options: { readonly allowAdvancedCharts?: boolean } = {},
+): { blocks: Block[]; problems: string[] } {
 	let list: unknown;
 	if (typeof raw === "string") {
 		try {
@@ -4007,7 +4036,7 @@ export function readBoard(raw: unknown): { blocks: Block[]; problems: string[] }
 	if (!Array.isArray(list)) return { blocks: [], problems: ["blocks: give a list of blocks"] };
 	if (list.length === 0) return { blocks: [], problems: ["blocks: give at least one block"] };
 	if (list.length > MAX_BLOCKS) return { blocks: [], problems: [`blocks: too many blocks (max ${MAX_BLOCKS})`] };
-	const ctx: Ctx = { problems: [], depth: 0, top: true };
+	const ctx: Ctx = { problems: [], depth: 0, top: true, allowAdvancedCharts: options.allowAdvancedCharts !== false };
 	const blocks: Block[] = [];
 	for (const [i, one] of list.entries()) {
 		const block = readBlock(one, String(i), ctx);
@@ -4151,6 +4180,10 @@ export function isBlockKind(name: string): name is BlockKind {
 export function groupKinds(group: string): readonly BlockKind[] {
 	return BLOCK_GROUPS.find((one) => one.id === group)?.kinds ?? [];
 }
+
+/** The switches beside block kinds and tools: drawing boards at all, the ideas chip, and the advanced chart kinds. */
+export const SURFACE_SWITCHES = ["show", "ideas", "advancedCharts"] as const;
+export type SurfaceSwitch = (typeof SURFACE_SWITCHES)[number];
 
 /** The agent tools besides `show`, each a switch of its own under the block kinds. */
 export const TOOL_SWITCHES = [

@@ -124,6 +124,8 @@ function readFollowUps(raw: unknown): { followUps: GenuiFollowUp[]; problems: st
 export type ShowParseOptions = {
 	/** The block kinds switched on here (none left out: every kind). */
 	readonly enabled?: readonly string[];
+	/** Whether the advanced chart kinds (scatter, waterfall, gauge…) are on here; false refuses them with a clear message. */
+	readonly allowAdvancedCharts?: boolean;
 };
 
 /** The refusal for a board that uses kinds switched off here: names them and lists what may be drawn instead. */
@@ -147,7 +149,7 @@ export function toShowInput(args: ShowArgs, options: ShowParseOptions = {}): Sho
 		return { kind: "usage" };
 	}
 	const title = typeof args.title === "string" ? args.title.trim().slice(0, 120) : "";
-	const read = readBoard(rawBlocks);
+	const read = readBoard(rawBlocks, options.allowAdvancedCharts === false ? { allowAdvancedCharts: false } : {});
 	const ups = readFollowUps(args.follow_ups);
 	if (read.problems.length > 0 || ups.problems.length > 0) {
 		const problems = [...read.problems, ...ups.problems];

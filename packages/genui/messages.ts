@@ -84,6 +84,29 @@ export const messages = genuiPlugin.messages({
 		ideasNone: "Nothing saved yet.",
 		ideasPlaceholder: "Save a prompt…",
 		ideasSave: "Save",
+		// Presets: the named profiles of the switches.
+		presetHeading: "Preset",
+		presetOffLabel: "Off",
+		presetOffLine: "Nothing on: no boards, no tools, no ideas chip.",
+		presetMinimalLabel: "Minimal",
+		presetMinimalLine:
+			"The essentials: 11 blocks (text, callout, KPIs, list, table, chart, photos, checklist, actions, suggestions) and four tools.",
+		presetStandardLabel: "Standard",
+		presetStandardLine:
+			"Everyday boards and forms: 41 blocks and six tools (show, photo search, render check, block guide, videos, recipes).",
+		presetInfographicLabel: "Infographic",
+		presetInfographicLine:
+			"Visual storytelling: 35 blocks (story, drawing, flow, layers, notes, no interactive blocks) and the same six tools.",
+		presetFullLabel: "Full",
+		presetFullLine:
+			"53 blocks and 13 tools (all but the testing-only stand-in photos), with the advanced chart kinds on.",
+		presetCustomLabel: "Custom",
+		presetCustomLine: "Some switches were changed by hand; pick a preset to start again.",
+		presetAdvancedShow: (count: number) => `Show all ${count} switches`,
+		presetAdvancedHide: (_count: number) => `Hide the switches`,
+		switchAdvancedChartsLabel: "Advanced charts",
+		switchAdvancedChartsLine:
+			"The 14 advanced chart kinds (combo, scatter, waterfall, histogram, range, gauge, bullet, funnel, pareto, radar, control, bubble, box, treemap). Off keeps the seven common ones.",
 		// Agent tools (the switches beside the block kinds).
 		toolsHeading: "Agent tools",
 		toolGroupLookupTitle: "Lookups and guides",
@@ -318,6 +341,29 @@ export const messages = genuiPlugin.messages({
 		ideasNone: "Noch nichts gespeichert.",
 		ideasPlaceholder: "Prompt speichern…",
 		ideasSave: "Speichern",
+		// Voreinstellungen: die benannten Profile der Schalter.
+		presetHeading: "Voreinstellung",
+		presetOffLabel: "Aus",
+		presetOffLine: "Nichts an: keine Tafeln, keine Werkzeuge, kein Ideen-Knopf.",
+		presetMinimalLabel: "Minimal",
+		presetMinimalLine:
+			"Das Nötigste: 11 Bausteine (Text, Hinweis, Kennzahlen, Liste, Tabelle, Diagramm, Fotos, Checkliste, Aktionen, Vorschläge) und vier Werkzeuge.",
+		presetStandardLabel: "Standard",
+		presetStandardLine:
+			"Alltägliche Tafeln und Formulare: 41 Bausteine und sechs Werkzeuge (show, Fotosuche, Render-Prüfung, Baustein-Führer, Video-Suche, Rezepte).",
+		presetInfographicLabel: "Infografik",
+		presetInfographicLine:
+			"Visuelles Erzählen: 35 Bausteine (Story, Zeichnung, Ablauf, Schichten, Notizen, keine interaktiven) und dieselben sechs Werkzeuge.",
+		presetFullLabel: "Voll",
+		presetFullLine:
+			"53 Bausteine und 13 Werkzeuge (alles außer den reinen Test-Ersatzfotos), mit den erweiterten Diagrammarten.",
+		presetCustomLabel: "Eigene",
+		presetCustomLine: "Einige Schalter wurden von Hand geändert; wähle eine Voreinstellung, um neu zu beginnen.",
+		presetAdvancedShow: (count: number) => `Alle ${count} Schalter zeigen`,
+		presetAdvancedHide: (_count: number) => `Schalter ausblenden`,
+		switchAdvancedChartsLabel: "Erweiterte Diagramme",
+		switchAdvancedChartsLine:
+			"Die 14 erweiterten Diagrammarten (Kombi, Streuung, Wasserfall, Histogramm, Bereich, Messuhr, Zielbalken, Trichter, Pareto, Radar, Regelkarte, Blasen, Box, Treemap). Aus lässt die sieben gängigen.",
 		// Agent-Werkzeuge (die Schalter neben den Bausteinarten).
 		toolsHeading: "Agent-Werkzeuge",
 		toolGroupLookupTitle: "Nachschlagen und Führer",

@@ -3,7 +3,7 @@
 // description in plain words. A flip changes one switch (`switchTool`) or one group (`switchGroup`) so two people's
 // changes hold together; the make form edits a draft and submits it whole.
 
-import { Stack } from "@earendil-works/elanor-react";
+import { Button, Stack } from "@earendil-works/elanor-react";
 import type { ThingId } from "@earendil-works/pi-roam/v1";
 import {
 	CheckRow,
@@ -34,6 +34,7 @@ import {
 } from "./blocks.ts";
 import { type BlockGroupName, type GenuiSwitch, GenuiToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { maskFor, PRESET_NAMES, type PresetName, presetOf, SWITCH_ORDER } from "./presets.ts";
 
 /** What the form and the override read: the switches off. */
 export const GENUI_TOOLS_READ = ["disabled"] as const;
@@ -159,12 +160,19 @@ function order(names: readonly GenuiSwitch[]): GenuiSwitch[] {
 }
 
 /** Every switch the kind knows, in its listed order. */
-const GENUI_ORDER: readonly GenuiSwitch[] = [
-	"show",
-	"ideas",
-	...BLOCK_GROUPS.flatMap((group) => group.kinds),
-	...TOOL_GROUPS.flatMap((group) => group.tools),
-];
+const GENUI_ORDER: readonly GenuiSwitch[] = SWITCH_ORDER as readonly GenuiSwitch[];
+
+/** Each preset's label and line, by its name. */
+const PRESET_WORDS: Record<PresetName, readonly [Key, Key]> = {
+	off: ["presetOffLabel", "presetOffLine"],
+	minimal: ["presetMinimalLabel", "presetMinimalLine"],
+	standard: ["presetStandardLabel", "presetStandardLine"],
+	infographic: ["presetInfographicLabel", "presetInfographicLine"],
+	full: ["presetFullLabel", "presetFullLine"],
+};
+
+/** How many switches the Advanced toggle speaks for. */
+const SWITCH_COUNT = SWITCH_ORDER.length;
 
 /** The Settings part: the show switch, then the four groups; each change saves on its own. */
 export function GenuiToolsSettings({ held, readOnly }: ThingSettingsProps<typeof GenuiToolsKind>) {
@@ -172,6 +180,7 @@ export function GenuiToolsSettings({ held, readOnly }: ThingSettingsProps<typeof
 	const edit = readOnly ? undefined : held.can.edit;
 	const action = useAction(held);
 	const { t } = useMessages(messages);
+	const [advanced, setAdvanced] = useState(false);
 	if (off === undefined) return null;
 	const editing = edit === undefined || action.pending ? undefined : edit;
 	const saveTool =
@@ -182,27 +191,74 @@ export function GenuiToolsSettings({ held, readOnly }: ThingSettingsProps<typeof
 		editing === undefined
 			? undefined
 			: (group: BlockGroupName, on: boolean) => void action.run((ctx) => editing.switchGroup({ group, on }, ctx));
+	const savePreset =
+		editing === undefined
+			? undefined
+			: (preset: PresetName) => void action.run((ctx) => editing.setPreset({ preset }, ctx));
+	const active = presetOf(off);
+	const showSwitches = advanced || active === "custom";
 	return (
 		<div data-genui-settings="">
 			<Stack aria-busy={action.pending} gap="xxSmall">
 				<RowNote>{t("settingsNote")}</RowNote>
+				<RowHeading>{t("presetHeading")}</RowHeading>
 				<RowList>
-					<SwitchRow
-						checked={!off.includes("show")}
-						data={{ "data-genui-switch": "show" }}
-						description={t("switchShowLine")}
-						label={t("switchShowLabel")}
-						onChange={saveTool === undefined ? undefined : (on) => saveTool("show", on)}
-					/>
-					<SwitchRow
-						checked={!off.includes("ideas")}
-						data={{ "data-genui-switch": "ideas" }}
-						description={t("switchIdeasLine")}
-						label={t("switchIdeasLabel")}
-						onChange={saveTool === undefined ? undefined : (on) => saveTool("ideas", on)}
-					/>
+					{PRESET_NAMES.map((preset) => (
+						<SwitchRow
+							key={preset}
+							checked={active === preset}
+							data={{ "data-genui-preset": preset }}
+							description={t(PRESET_WORDS[preset][1])}
+							label={t(PRESET_WORDS[preset][0])}
+							onChange={
+								savePreset === undefined
+									? undefined
+									: (on) => {
+											if (on) savePreset(preset);
+										}
+							}
+						/>
+					))}
 				</RowList>
-				<Sections off={off} onGroup={saveGroup} onSwitch={saveTool} />
+				{active === "custom" ? (
+					<RowNote data-genui-preset-custom="">{`${t("presetCustomLabel")}: ${t("presetCustomLine")}`}</RowNote>
+				) : null}
+				<Button
+					data-genui-advanced-toggle=""
+					hierarchy="tertiary"
+					onClick={() => setAdvanced((was) => !was)}
+					type="button"
+				>
+					{showSwitches ? t("presetAdvancedHide", SWITCH_COUNT) : t("presetAdvancedShow", SWITCH_COUNT)}
+				</Button>
+				{showSwitches ? (
+					<>
+						<RowList>
+							<SwitchRow
+								checked={!off.includes("show")}
+								data={{ "data-genui-switch": "show" }}
+								description={t("switchShowLine")}
+								label={t("switchShowLabel")}
+								onChange={saveTool === undefined ? undefined : (on) => saveTool("show", on)}
+							/>
+							<SwitchRow
+								checked={!off.includes("ideas")}
+								data={{ "data-genui-switch": "ideas" }}
+								description={t("switchIdeasLine")}
+								label={t("switchIdeasLabel")}
+								onChange={saveTool === undefined ? undefined : (on) => saveTool("ideas", on)}
+							/>
+							<SwitchRow
+								checked={!off.includes("advancedCharts")}
+								data={{ "data-genui-switch": "advancedCharts" }}
+								description={t("switchAdvancedChartsLine")}
+								label={t("switchAdvancedChartsLabel")}
+								onChange={saveTool === undefined ? undefined : (on) => saveTool("advancedCharts", on)}
+							/>
+						</RowList>
+						<Sections off={off} onGroup={saveGroup} onSwitch={saveTool} />
+					</>
+				) : null}
 				<ErrorLine text={action.error} />
 			</Stack>
 		</div>
@@ -302,8 +358,8 @@ type Fields = { readonly disabled: readonly GenuiSwitch[] };
 /** What the make form hands over. */
 type Props = MakeProps<{ readonly disabled: GenuiSwitch[] }>;
 
-/** The kind's first values: every switch on. */
-const FIRST: Fields = { disabled: [] };
+/** The kind's first values: the standard preset (new things start Standard). */
+const FIRST: Fields = { disabled: maskFor("standard") as unknown as readonly GenuiSwitch[] };
 
 /**
  * The make form: the switches starting from the thing it overrides when given (Override here: a project turning one
@@ -349,6 +405,22 @@ function MakeForm({
 	return (
 		<div data-genui-override-source={source}>
 			<RowNote>{t("settingsNote")}</RowNote>
+			<RowHeading>{t("presetHeading")}</RowHeading>
+			<RowList>
+				{PRESET_NAMES.map((preset) => (
+					<CheckRow
+						key={preset}
+						checked={presetOf(fields.disabled) === preset}
+						data={{ "data-genui-preset": preset }}
+						description={t(PRESET_WORDS[preset][1])}
+						disabled={blocked}
+						label={t(PRESET_WORDS[preset][0])}
+						onChange={(on) => {
+							if (on) setFields({ disabled: maskFor(preset) as unknown as readonly GenuiSwitch[] });
+						}}
+					/>
+				))}
+			</RowList>
 			<RowList>
 				<CheckRow
 					checked={!fields.disabled.includes("show")}
@@ -365,6 +437,14 @@ function MakeForm({
 					disabled={blocked}
 					label={t("switchIdeasLabel")}
 					onChange={(on) => flip("ideas", on)}
+				/>
+				<CheckRow
+					checked={!fields.disabled.includes("advancedCharts")}
+					data={{ "data-genui-switch": "advancedCharts" }}
+					description={t("switchAdvancedChartsLine")}
+					disabled={blocked}
+					label={t("switchAdvancedChartsLabel")}
+					onChange={(on) => flip("advancedCharts", on)}
 				/>
 			</RowList>
 			<Sections disabled={blocked} off={fields.disabled} onGroup={flipGroup} onSwitch={flip} row={CheckRow} />

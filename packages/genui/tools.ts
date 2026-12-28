@@ -33,7 +33,7 @@ import {
 	saveBoard,
 	summarize,
 } from "./boards.ts";
-import { blockGuideText } from "./catalog.ts";
+import { blockGuideText, specOf } from "./catalog.ts";
 import { FoundPhotos, GenuiAlign, type GenuiInput, GenuiRequest, PhotosSearch } from "./contract.ts";
 import { marketHistory, symbolsIn } from "./market.ts";
 import {
@@ -64,7 +64,7 @@ import { videosAnswer } from "./videos.ts";
 const ShowReceipt = union([SessionRequestReceipt, obj({ usage: str() })]);
 
 /** The show tool, for the block kinds switched on here (every kind when none is left out). */
-export function showTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+export function showTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advancedCharts = true) {
 	return defineTool({
 		name: GENUI_SHOW,
 		description:
@@ -101,7 +101,7 @@ export function showTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 				saved !== null && (called.blocks === undefined || (called.blocks as unknown[]).length === 0)
 					? { ...called, blocks: saved.blocks, title: called.title ?? saved.title }
 					: called;
-			const parsed = toShowInput(asked as ShowArgs, { enabled });
+			const parsed = toShowInput(asked as ShowArgs, { enabled, allowAdvancedCharts: advancedCharts });
 			if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
 			if (parsed.kind === "usage") return answered({ usage: SHOW_USAGE });
 			const included = resolveIncludes(sharedBoards, parsed.input.blocks as unknown as Block[]);
@@ -180,16 +180,22 @@ export function capabilityTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 }
 
 /** The block_guide tool: the compact menu of block kinds on here, one line each (no fields or examples). */
-export function blockGuideTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+export function blockGuideTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advancedCharts = true) {
 	return defineTool({
 		name: GENUI_BLOCK_GUIDE,
 		description:
-			"The menu of block kinds available here, one line each, grouped (basics, data, explainers, interactive). Cheaper " +
-			"than the full catalog: call it to pick a kind, then read its fields with the catalog or specOf before writing it.",
-		parameters: obj({}),
+			"With no arguments: the menu of block kinds available here, one line each, grouped (basics, data, explainers, " +
+			"interactive). With { kind }: that kind's fields and a JSON example, to write it right.",
+		parameters: obj({
+			kind: opt(described(str({ max: 30 }), "One block kind, e.g. chart, for its fields and example.")),
+		}),
 		structuredOutputSchema: obj({ text: str() }),
 		replay: "safe",
-		execute: async () => answered({ text: blockGuideText(enabled) }),
+		execute: async ({ kind }) => {
+			if (kind === undefined || kind === "") return answered({ text: blockGuideText(enabled) });
+			const spec = specOf(kind.trim().toLowerCase(), { advancedCharts });
+			return answered({ text: spec ?? `Unknown block kind: ${kind}. Call block_guide({}) for the kinds on here.` });
+		},
 	});
 }
 
@@ -293,7 +299,7 @@ export function videosTool() {
 }
 
 /** The board_page tool: a board written out as one self-contained HTML page (title, blocks, follow-ups). */
-export function boardPageTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+export function boardPageTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advancedCharts = true) {
 	return defineTool({
 		name: GENUI_BOARD_PAGE,
 		description:
@@ -307,7 +313,7 @@ export function boardPageTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 		structuredOutputSchema: obj({ html: str(), text: str() }),
 		replay: "safe",
 		execute: async (args) => {
-			const parsed = toShowInput(args as ShowArgs, { enabled });
+			const parsed = toShowInput(args as ShowArgs, { enabled, allowAdvancedCharts: advancedCharts });
 			if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
 			if (parsed.kind === "usage") return answered({ html: "", text: SHOW_USAGE });
 			const page: PageBoard = {
@@ -378,7 +384,7 @@ const sharedBoards: BoardStore = emptyBoardStore();
 
 /** The boards tool: saved boards kept by id — list, get, save (a new board, or the same id updates in place),
  *  live (mark for the Today page), remove. */
-export function boardsTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+export function boardsTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advancedCharts = true) {
 	return defineTool({
 		name: GENUI_BOARDS,
 		description:
@@ -398,7 +404,10 @@ export function boardsTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 		execute: async (args) => {
 			let blocks: readonly Block[] | undefined;
 			if (args.action === "save" && Array.isArray(args.blocks)) {
-				const parsed = toShowInput({ blocks: args.blocks as never, title: args.title } as ShowArgs, { enabled });
+				const parsed = toShowInput({ blocks: args.blocks as never, title: args.title } as ShowArgs, {
+					enabled,
+					allowAdvancedCharts: advancedCharts,
+				});
 				if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
 				if (parsed.kind !== "usage") blocks = parsed.input.blocks as unknown as Block[];
 			}
@@ -408,7 +417,7 @@ export function boardsTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 }
 
 /** The dashboard tool: saves a board as a kept (live) dashboard and answers its id and a standalone page. */
-export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
+export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advancedCharts = true) {
 	return defineTool({
 		name: GENUI_DASHBOARD,
 		description:
@@ -465,7 +474,7 @@ export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS) {
 				saved !== null && (called.blocks === undefined || (called.blocks as unknown[]).length === 0)
 					? { ...called, blocks: saved.blocks, title: called.title ?? saved.title }
 					: called;
-			const parsed = toShowInput(asked as ShowArgs, { enabled });
+			const parsed = toShowInput(asked as ShowArgs, { enabled, allowAdvancedCharts: advancedCharts });
 			if (parsed.kind === "refused") throw invalid("args", `genui: ${parsed.problem}`);
 			if (parsed.kind === "usage") return answered({ ok: false, id: "", text: SHOW_USAGE, html: "" });
 			const page: PageBoard = {

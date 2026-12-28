@@ -2,7 +2,6 @@
 // and the short prompt section shown while the tool is callable.
 
 import { BLOCK_KINDS, type BlockKind } from "./blocks.ts";
-import { catalogText } from "./catalog.ts";
 import {
 	GENUI_ASSISTANT,
 	GENUI_BLOCK_GUIDE,
@@ -30,10 +29,12 @@ export const GENUI_DESCRIPTION =
 	"GenUI: draws a board of visual, interactive blocks in the reply (charts, tables, checklists, forms, a calculator) and takes the person's response as a message.";
 
 /**
- * What the model reads on demand (`api("apo__genui__tools")`): how to call show, then the blocks switched on where the
- * session works (every block by default). A kind switched off is left out, so the guide costs what a project uses.
+ * What the model reads on demand (api("apo__genui__tools")): how to call show, the tools callable here, and the block
+ * kinds switched on (names only) — not the full catalog, which cost ~26k characters on every session. The model reads
+ * the menu with block_guide({}) and one kind's fields and example with block_guide({ kind }). A kind switched off is
+ * left out, and with the advanced charts switch off it says which chart kinds may be used.
  */
-export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS): string {
+export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS, advancedCharts = true): string {
 	const head =
 		`show draws one board under the reply. ${SHOW_USAGE.replace(/\n/g, " ")}` +
 		` ${GENUI_CHECK_RENDER}({}) says whether this surface draws boards and which kinds are on.`;
@@ -42,7 +43,7 @@ export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS): 
 		? `\n\nPHOTOS\n${GENUI_FIND_PHOTOS}({ query, limit? }) searches real photos (Wikimedia Commons and Openverse; Unsplash when an access key is set in Settings) and answers { photos: [{ url, caption, source, licence }], text }. Each photo is checked to load. Put the urls in an images or image block, with the caption and the credit. Never guess a photo url.`
 		: "";
 	const tools = [
-		`- ${GENUI_BLOCK_GUIDE}({}) — the compact menu of block kinds, one line each, before reading the full catalog`,
+		`- ${GENUI_BLOCK_GUIDE}({ kind? }) — no arguments: the menu of block kinds, one line each; { kind }: that kind's fields and a JSON example`,
 		`- ${GENUI_MARKET_HISTORY}({ symbols, range? }) — real prices for up to four tickers (Yahoo Finance), as text to chart or quote`,
 		`- ${GENUI_VIDEOS}({ urls }) — a YouTube/Vimeo video's own facts (name, by, ratio, poster) through oEmbed`,
 		`- ${GENUI_RECIPES}({}) — the recipe layouts that ship (trip planner, compare, what-if, report, explainer, monthly review)`,
@@ -54,16 +55,20 @@ export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS): 
 		`- ${GENUI_STANDIN_PHOTOS}({ case }) — testing only: a stand-in image answer (https, local, broken, failed)`,
 		`- ${GENUI_DASHBOARD}({ blocks, title?, id?, live? }) — saves a board as a kept dashboard (live; an id updates in place) and answers its id and page`,
 	].join("\n");
-	const all = enabled.length === BLOCK_KINDS.length;
-	const guide = all ? catalogText() : catalogText(enabled);
-	return `${head}${find}\n\nTOOLS\n${tools}\n\nBLOCKS\n${guide}`;
+	const chartNote = advancedCharts
+		? ""
+		: " Advanced chart kinds (combo, scatter, waterfall, histogram, range, gauge, bullet, funnel, pareto, radar, control, bubble, box, treemap) are switched off here: chart takes line, bar, hbar, area, pie, donut or stacked.";
+	const blocks =
+		`Block kinds on here (${enabled.length}): ${enabled.join(", ")}.${chartNote}\n` +
+		`Before writing a block, call ${GENUI_BLOCK_GUIDE}({ kind }) for its fields and a JSON example (or ${GENUI_BLOCK_GUIDE}({}) for the whole menu).`;
+	return `${head}${find}\n\nTOOLS\n${tools}\n\nBLOCKS\n${blocks}`;
 }
 
 /** The prompt section, shown while the show tool is callable. */
 export const GENUI_GUIDANCE =
 	"When a reply reads better drawn than written — a plan, a comparison, a trend, headline numbers, a checklist to " +
 	"tick, a small form to fill in, a what-if calculator, or choices to offer — call `apo__genui__tools__show` (in a " +
-	'`codemode` script) with the blocks instead of prose. Read the block catalog first with api("apo__genui__tools"). ' +
+	"`codemode` script) with the blocks instead of prose. Call block_guide for the menu, then block_guide({ kind }) for the fields and example of that kind. " +
 	"The board is drawn as a card under the reply; what the person sends from it arrives as their next message, so do " +
 	"not also ask the same questions in prose. Keep the words around the board short.";
 

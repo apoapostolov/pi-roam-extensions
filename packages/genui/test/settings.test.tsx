@@ -9,6 +9,7 @@ import { waitFor } from "@testing-library/dom";
 import type { ReactNode } from "react";
 import { BLOCK_GROUPS, BLOCK_KINDS, TOOL_GROUPS, TOOL_SWITCHES } from "../blocks.ts";
 import type { GenuiSwitch } from "../contract.ts";
+import { maskFor, normalizeDisabled } from "../presets.ts";
 import { GenuiToolsMake, GenuiToolsSettings } from "../settings.tsx";
 
 /** A stand-in for a held value's member: reads `get()` once and never changes on its own. */
@@ -21,7 +22,7 @@ function watchable<T>(get: () => T) {
 	};
 }
 
-type Call = { readonly tool?: [GenuiSwitch, boolean]; readonly group?: [string, boolean] };
+type Call = { readonly tool?: [GenuiSwitch, boolean]; readonly group?: [string, boolean]; readonly preset?: string };
 
 /** A `held` of the settings part with `off` switched off, recording each write it is asked to make. */
 function fakeHeld(off: readonly GenuiSwitch[]) {
@@ -37,6 +38,10 @@ function fakeHeld(off: readonly GenuiSwitch[]) {
 				},
 				switchGroup: async (args: { group: string; on: boolean }) => {
 					calls.push({ group: [args.group, args.on] });
+					return [...off];
+				},
+				setPreset: async (args: { preset: string }) => {
+					calls.push({ preset: args.preset });
 					return [...off];
 				},
 			},
@@ -177,15 +182,19 @@ it("stages the switches in the make form and reports the switches off ready", as
 	await waitFor(() => {
 		const last = states.at(-1) as { kind: string; input?: { disabled: string[] } };
 		assert.equal(last.kind, "ready");
-		assert.deepEqual(last.input?.disabled, [
-			"chart",
-			"checklist",
-			"form",
-			"actions",
-			"suggestions",
-			"button",
-			"calendar_add",
-		]);
+		assert.deepEqual(
+			last.input?.disabled,
+			normalizeDisabled([
+				...maskFor("standard"),
+				"chart",
+				"checklist",
+				"form",
+				"actions",
+				"suggestions",
+				"button",
+				"calendar_add",
+			]),
+		);
 	});
 });
 
@@ -200,4 +209,32 @@ it("saves a tool switch and a tool group switch through the kind's methods", asy
 	await page.user.click(find("[data-genui-group-switch='lookup']"));
 	await waitFor(() => assert.equal(calls.length, 2));
 	assert.deepEqual(calls[1], { group: ["lookup", false] });
+});
+
+it("shows the preset picker: active preset on, switches folded away, Custom named, and setPreset called", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held, calls } = fakeHeld(maskFor("standard") as GenuiSwitch[]);
+	page.render(<Settings held={held} readOnly={false} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-preset='standard']") !== null));
+	assert.equal(find("[data-genui-preset='standard']").getAttribute("aria-checked"), "true");
+	assert.equal(find("[data-genui-preset='full']").getAttribute("aria-checked"), "false");
+	assert.equal(document.querySelector("[data-genui-preset-custom]"), null);
+	// Under a preset the 65 switches stay folded until asked for.
+	assert.equal(document.querySelector("[data-genui-block]"), null);
+	assert.equal(document.querySelector("[data-genui-switch='advancedCharts']"), null);
+	await page.user.click(find("[data-genui-advanced-toggle]"));
+	await waitFor(() => assert.ok(document.querySelector("[data-genui-block]") !== null));
+	assert.ok(document.querySelector("[data-genui-switch='advancedCharts']") !== null);
+	await page.user.click(find("[data-genui-preset='minimal']"));
+	await waitFor(() => assert.equal(calls.length, 1));
+	assert.deepEqual(calls[0], { preset: "minimal" });
+});
+
+it("names Custom for hand-tuned switches and shows the switches at once", async () => {
+	const page = await componentPage({ as: "editor" });
+	const { held } = fakeHeld(["chart"]);
+	page.render(<Settings held={held} readOnly={false} />);
+	await waitFor(() => assert.match(document.body.textContent ?? "", /Custom: Some switches were changed by hand/));
+	assert.equal(document.querySelector("[data-genui-preset='full']")?.getAttribute("aria-checked") ?? "false", "false");
+	assert.ok(document.querySelector("[data-genui-block='checklist']") !== null);
 });

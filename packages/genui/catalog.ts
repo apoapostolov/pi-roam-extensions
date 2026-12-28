@@ -718,10 +718,14 @@ export const CATALOG: readonly CatalogEntry[] = [
 ];
 
 /** One block's spec as the refusal beside a wrong block gives it: its fields and example. */
-export function specOf(kind: string): string | undefined {
+export function specOf(kind: string, options: { readonly advancedCharts?: boolean } = {}): string | undefined {
 	const entry = CATALOG.find((one) => one.kind === kind);
 	if (entry === undefined) return undefined;
-	return `${entry.kind}: write {"type": "${entry.kind}", ...}. ${entry.about} Fields: ${entry.fields}\nExample: ${JSON.stringify(entry.example)}`;
+	const note =
+		kind === "chart" && options.advancedCharts === false
+			? " Advanced chart kinds are switched off here: use line, bar, hbar, area, pie, donut or stacked."
+			: "";
+	return `${entry.kind}: write {"type": "${entry.kind}", ...}. ${entry.about}${note} Fields: ${entry.fields}\nExample: ${JSON.stringify(entry.example)}`;
 }
 
 /** Every catalog kind, in catalog order. */

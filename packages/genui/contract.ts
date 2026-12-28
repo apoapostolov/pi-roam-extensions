@@ -30,11 +30,13 @@ import {
 	describeBoard,
 	FOLLOW_UPS_MAX,
 	MAX_BLOCKS,
+	SURFACE_SWITCHES,
 	TOOL_GROUP_IDS,
 	TOOL_SWITCHES,
 } from "./blocks.ts";
 import { messages } from "./messages.ts";
 import { genuiPlugin } from "./plugin.ts";
+import { maskFor, PRESET_NAMES } from "./presets.ts";
 
 /** The plugin's message catalog, for translations. */
 export { messages } from "./messages.ts";
@@ -45,11 +47,11 @@ export const GenuiBlock = oneOf(...BLOCK_KINDS);
 export type GenuiBlock = Static<typeof GenuiBlock>;
 
 /**
- * The genui switches, in the order Settings lists them: `show` (the agent draws boards here at all), `ideas` (the
- * ✦ prompt ideas chip in the composer), then every block kind (the kinds a board may use here), then every agent
- * tool beside show. A switch absent is on.
+ * The genui switches, in the order Settings lists them: the surface switches (`show` — the agent draws boards here at
+ * all; `ideas` — the ✦ prompt ideas chip in the composer; `advancedCharts` — the 14 advanced chart kinds), then every
+ * block kind (the kinds a board may use here), then every agent tool beside show. A switch absent is on.
  */
-export const GENUI_SWITCHES = ["show", "ideas", ...BLOCK_KINDS, ...TOOL_SWITCHES] as const;
+export const GENUI_SWITCHES = [...SURFACE_SWITCHES, ...BLOCK_KINDS, ...TOOL_SWITCHES] as const;
 
 /** One genui switch's name: `show` or a block kind. */
 export const GenuiSwitch = oneOf(...GENUI_SWITCHES);
@@ -74,7 +76,7 @@ export type BlockGroupName = Static<typeof BlockGroupName>;
  */
 export const GenuiToolsKind = genuiPlugin.thing("tools", {
 	implements: AgentTools,
-	version: 4,
+	version: 5,
 	make: { atLeast: { people: editor, agents: admin } },
 	override: true,
 	state: { disabled: Disabled },
@@ -83,18 +85,20 @@ export const GenuiToolsKind = genuiPlugin.thing("tools", {
 		switchTool: method(obj({ tool: GenuiSwitch, on: bool() }), Disabled),
 		/** Switches a whole group (of block kinds, or of agent tools) on or off; the rest stay. Answers `disabled` then. */
 		switchGroup: method(obj({ group: BlockGroupName, on: bool() }), Disabled),
+		/** Sets the switches to exactly one preset (off, minimal, standard, infographic, full); answers `disabled` then. */
+		setPreset: method(obj({ preset: oneOf(...PRESET_NAMES) }), Disabled),
 	},
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["disabled"], atLeast: viewer },
 		use: { label: messages.message("tickUse"), for: "agents", gives: ["read"], atLeast: viewer },
 		edit: {
 			label: messages.message("tickEdit"),
-			gives: ["read", "switchTool", "switchGroup"],
+			gives: ["read", "switchTool", "switchGroup", "setPreset"],
 			atLeast: { people: editor, agents: admin },
 		},
 	},
 	input: obj({ disabled: Disabled }),
-	seed: { name: "GenUI", input: { disabled: [] } },
+	seed: { name: "GenUI", input: { disabled: maskFor("standard") as Disabled } },
 });
 
 /** A genui tools thing's id. */

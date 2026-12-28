@@ -30,7 +30,8 @@ it("puts every block kind in one of four groups", () => {
 it("lists show first, then the block kinds, each once", () => {
 	assert.equal(GENUI_SWITCHES[0], "show");
 	assert.equal(GENUI_SWITCHES[1], "ideas");
-	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 2 + TOOL_SWITCHES.length);
+	assert.equal(GENUI_SWITCHES[2], "advancedCharts");
+	assert.equal(GENUI_SWITCHES.length, BLOCK_KINDS.length + 3 + TOOL_SWITCHES.length);
 	assert.equal(new Set(GENUI_SWITCHES).size, GENUI_SWITCHES.length);
 });
 
@@ -79,7 +80,8 @@ it("migrates the old one-switch value to the block switches", () => {
 	assert.deepEqual(migrateSwitches(["chart", "boards"], 5), ["chart", "boards"]);
 	assert.deepEqual(migrateSwitches(["chart", "dashboard"], 6), ["chart", "dashboard"]);
 	assert.deepEqual(migrateSwitches(["chart", "ideas"], 7), ["ideas", "chart"]);
-	assert.deepEqual(migrateSwitches(["chart"], 8), []);
+	assert.deepEqual(migrateSwitches(["chart", "advancedCharts"], 8), ["advancedCharts", "chart"]);
+	assert.deepEqual(migrateSwitches(["chart"], 9), []);
 });
 
 it("lists only the block kinds switched on in the catalog and the guide", () => {
@@ -88,9 +90,15 @@ it("lists only the block kinds switched on in the catalog and the guide", () => 
 	assert.match(small, /table \(/);
 	assert.doesNotMatch(small, /checklist \(/);
 	const guide = genuiInstructions(["heading", "text"]);
-	assert.match(guide, /heading \(/);
-	assert.doesNotMatch(guide, /chart \(/);
+	assert.match(guide, /Block kinds on here \(2\): heading, text\./);
+	assert.match(guide, /block_guide\(\{ kind \}\)/);
+	assert.doesNotMatch(guide.split("Block kinds on here")[1] ?? "", /chart/);
 	assert.match(genuiInstructions([]), /No block kinds are switched on here/);
+	// With the advanced charts switch off the kinds on here say which chart kinds may be used.
+	const basic = genuiInstructions(["chart"], false);
+	assert.match(basic, /Advanced chart kinds \(combo, scatter/);
+	assert.match(basic, /chart takes line, bar, hbar, area, pie, donut or stacked/);
+	assert.doesNotMatch(genuiInstructions(["chart"], true), /Advanced chart kinds/);
 });
 
 it("refuses a board that uses a block switched off here, naming what may be drawn", () => {
