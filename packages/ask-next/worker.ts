@@ -1,19 +1,20 @@
-// The plugin on a session's worker: the `ask` and `next_steps` tools through the ask & next steps tools kind (each
-// switch in effect decides whether the agents get it), and one prompt section that teaches the split between them:
-// `ask` before the agent can go on (questions, approvals, handoffs), `next_steps` to end a finished reply with choices.
-// Both tools wait for the person and return their answer.
+// The plugin on a session's worker: the `ask`, `next_steps` and `artifacts` tools through the ask & next steps tools
+// kind (each switch in effect decides whether the agents get it), and one prompt section that teaches the split
+// between them: `ask` before the agent can go on (questions, approvals, handoffs), `next_steps` to end a finished reply
+// with choices and `artifacts` to let a person choose among 2 to 6 files. Every tool waits for the person and returns
+// their answer.
 
 import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
 import { defineExtension, section } from "@earendil-works/pi-roam/v1/worker";
 import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ASK_NEXT_SWITCHES, AskNextToolsKind } from "./contract.ts";
-import { ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { askNextTools } from "./tools.ts";
 
 /** The namespace's one line in every request's code-mode section. */
 export const ASK_NEXT_DESCRIPTION =
-	"Ask & next steps: questions, choices, comments and handoffs, or next-step options under a reply, answered in a card.";
+	"Ask & next steps: questions, choices, comments, handoffs and artifact choices, or next-step options under a reply, answered in a card.";
 
 /** What the model reads on demand (`api("apo__ask_next__tools")`). */
 export const ASK_NEXT_INSTRUCTIONS =
@@ -21,9 +22,11 @@ export const ASK_NEXT_INSTRUCTIONS =
 	"1 to 10; a prompt with no choices is answered in the person's own words. `handoff: true` asks for a manual step " +
 	"only they can do, with the prompts as its steps. `next_steps({ options, title?, multi?, rec?, risky?, " +
 	"subtitles?, tags?, alternates?, other? })`: options are 2–8 short labels; rec and risky are 1-based indexes; " +
-	'alternates groups mutually exclusive options as "1,3|2"; other adds a free-text row. Both wait for the person and ' +
-	'return `{ status: "resolved", text }` — the message they sent — or `{ status: "declined" | "closed" | ' +
-	'"expired" }` when nobody answered.';
+	'alternates groups mutually exclusive options as "1,3|2"; other adds a free-text row. `artifacts({ artifacts, title?, ' +
+	'mode?, max? })`: artifacts are 2–6 `{ path, title?, description? }` full paths on the session\'s machine; mode "one" ' +
+	'(default) picks a primary and keeps the rest as backups, "ranked" ranks up to max (2–6, default 3). All wait for ' +
+	'the person and return `{ status: "resolved", text }` — the message they sent — or `{ status: "declined" | "closed" ' +
+	'| "expired" }` when nobody answered.';
 
 /** The prompt section's words for `ask`, shown while that tool is callable. */
 export const ASK_GUIDANCE =
@@ -44,9 +47,23 @@ export const NEXT_STEPS_GUIDANCE =
 	"steps again at the end of your reply. Use `ask` instead when you need answers before you can go on; " +
 	"`next_steps` only ends a finished reply.";
 
+/** The prompt section's words for `artifacts`, shown while that tool is callable. */
+export const ARTIFACTS_GUIDANCE =
+	`When the person should choose between 2 to 6 files — documents, images, videos or other files — call ` +
+	`\`${ARTIFACTS_TOOL}\` (in a \`codemode\` script) with their full paths on the session's machine and instead of ` +
+	`describing them in prose: each artifact has \`path\`, and optional \`title\` and \`description\`. The card shows ` +
+	"images as thumbnails, plays videos, previews text documents and lets every artifact be downloaded or copied. " +
+	'With `mode: "one"` (the default) the person picks one primary artifact and the rest stay as backups; with ' +
+	'`mode: "ranked"` and `max` they rank up to that many (rank 1 is primary). The call waits for the person and ' +
+	'returns the primary and backups (`{ status: "resolved", text }`).';
+
 /** The one prompt section, each tool's paragraph only while that tool is callable. */
-export function guidanceFor(hasAsk: boolean, hasSteps: boolean): string | undefined {
-	const parts = [hasAsk ? ASK_GUIDANCE : "", hasSteps ? NEXT_STEPS_GUIDANCE : ""].filter((part) => part !== "");
+export function guidanceFor(hasAsk: boolean, hasSteps: boolean, hasArtifacts = false): string | undefined {
+	const parts = [
+		hasAsk ? ASK_GUIDANCE : "",
+		hasSteps ? NEXT_STEPS_GUIDANCE : "",
+		hasArtifacts ? ARTIFACTS_GUIDANCE : "",
+	].filter((part) => part !== "");
 	return parts.length === 0 ? undefined : parts.join("\n\n");
 }
 
@@ -60,6 +77,7 @@ export default defineFacet((host, self) => {
 						guidanceFor(
 							agent.callable.some(({ name }) => name === ASK_TOOL),
 							agent.callable.some(({ name }) => name === NEXT_STEPS_TOOL),
+							agent.callable.some(({ name }) => name === ARTIFACTS_TOOL),
 						),
 					),
 				],

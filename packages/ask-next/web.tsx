@@ -7,8 +7,10 @@ import { Components, componentOf, ForumIcon, type RequestFormProps, requestForm 
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { AnswerFoot, type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { AnswerFootWithProceed } from "./answer-foot.tsx";
+import { ArtifactsForm } from "./artifacts-form.tsx";
 import { AskForm } from "./ask-form.tsx";
 import {
+	ArtifactsRequest,
 	ASK_NEXT_SWITCHES,
 	type AskAnswer,
 	type AskInput,
@@ -19,7 +21,7 @@ import {
 	NextStepsRequest,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
 import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
 import { useAskNextSettings } from "./use-settings.ts";
@@ -68,6 +70,7 @@ export default defineFacet((_host, self) => {
 				line: messages.message("askSwitchLine"),
 			},
 			next_steps: { label: messages.message("stepsSwitch"), line: messages.message("stepsSwitchLine") },
+			artifacts: { label: messages.message("artifactsSwitch"), line: messages.message("artifactsSwitchLine") },
 		},
 		more: AskNextToolsSettings,
 	});
@@ -82,6 +85,11 @@ export default defineFacet((_host, self) => {
 		// Same glyph as ask: one plugin, one look for both cards.
 		icon: ForumIcon,
 	});
+	// The agents' artifact choice: 2 to 6 artifacts in a card at the end of a reply.
+	requestForm(self, ArtifactsRequest, ArtifactsForm, {
+		title: messages.message("artifactsLabel"),
+		icon: ForumIcon,
+	});
 	toolCard(self, ASK_TOOL, {
 		describe: (call) => askLabel(false, call),
 		running: (call) => askLabel(true, call),
@@ -92,6 +100,13 @@ export default defineFacet((_host, self) => {
 	toolCard(self, NEXT_STEPS_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("stepsOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("stepsOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, ARTIFACTS_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("artifactsOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("artifactsOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

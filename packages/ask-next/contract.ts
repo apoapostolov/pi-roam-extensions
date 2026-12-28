@@ -15,18 +15,19 @@ import {
 	str,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
 
 /** The plugin's message catalog, for translations. */
 export { messages } from "./messages.ts";
 
-/** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
-export const ASK_NEXT_SWITCHES = ["ask", "next_steps"] as const;
-
 /** The tools kind's first version: only the two switches. */
-export const AskNextToolsKindV1 = askNextPlugin.thing("tools", toolSwitches(ASK_NEXT_SWITCHES, "Ask & Next Steps"));
+export const ASK_NEXT_SWITCHES_V1 = ["ask", "next_steps"] as const;
+export const AskNextToolsKindV1 = askNextPlugin.thing("tools", toolSwitches(ASK_NEXT_SWITCHES_V1, "Ask & Next Steps"));
+
+/** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
+export const ASK_NEXT_SWITCHES = ["ask", "next_steps", "artifacts"] as const;
 
 /** Version 2's five card settings (frozen: they are that version's schemas). */
 const V2_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
@@ -94,12 +95,26 @@ export const ASK_NEXT_SETTINGS_READ = ASK_NEXT_SETTING_NAMES;
  * one-click Proceed button under it, set by `setProceed` (a new method, so the version 2 `setSetting` stays as it
  * was); Read gives it too.
  */
-export const AskNextToolsKind = AskNextToolsKindV2.evolve((e) =>
+export const AskNextToolsKindV3 = AskNextToolsKindV2.evolve((e) =>
 	e
 		.addState("proceed", bool())
 		.addMethod("setProceed", obj({ on: bool() }), bool())
 		.changeTick("read", { gives: ["disabled", ...ASK_NEXT_SETTING_NAMES] })
 		.changeTick("edit", { gives: ["read", "switchTool", "setSetting", "setProceed"] }),
+);
+
+const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+
+/**
+ * Version 4: a third switch, `artifacts`, for the artifact choice tool. A version 3 thing keeps its stored switches;
+ * the new switch starts on.
+ */
+export const AskNextToolsKind = AskNextToolsKindV3.evolve(
+	(e) =>
+		e
+			.state("disabled", AskNextDisabled)
+			.method("switchTool", obj({ tool: AskNextSwitch, on: bool() }), AskNextDisabled),
+	{ input: obj({ disabled: AskNextDisabled }) },
 );
 
 /** The tools: one switch per tool, plus the cards' settings; Use gives the agents the tools switched on. Seeded in Pi. */
@@ -219,4 +234,54 @@ export const NextStepsRequest = askNextPlugin.request("options", {
 	notice: false,
 	answeredBy: { atLeast: participant },
 	describe: ({ title }) => (title !== "" ? title : "Pick the next step"),
+});
+
+// ── Artifacts: choosing among 2 to 6 files ───────────────────────────────────────────────────────────────────────
+
+/** The fewest and most artifacts one choice offers. */
+export const ARTIFACTS_MIN = 2;
+export const ARTIFACTS_MAX = 6;
+
+/** One artifact to choose from: its path on the session's machine, a shown title and a one-line description. */
+export const Artifact = obj({
+	path: str({ min: 1, max: 2048 }),
+	title: str({ max: 200 }),
+	description: str({ max: 600 }),
+});
+export type Artifact = Static<typeof Artifact>;
+
+/** How a choice is made: one of all (the primary, the rest backups), or several ranked (rank 1 highest). */
+export const ArtifactMode = oneOf("one", "ranked");
+export type ArtifactMode = Static<typeof ArtifactMode>;
+
+/** What an artifact choice holds: its title, its artifacts, the mode and the most ranks in ranked mode. */
+export const ArtifactsInput = obj({
+	title: str({ max: 120 }),
+	artifacts: arr(Artifact, { min: ARTIFACTS_MIN, max: ARTIFACTS_MAX }),
+	mode: ArtifactMode,
+	max: int({ min: 1, max: ARTIFACTS_MAX }),
+});
+export type ArtifactsInput = Static<typeof ArtifactsInput>;
+
+/**
+ * What an artifact choice answers: the message it sends, naming the primary artifact and the backups kept (ranked when
+ * the choice is ranked). `{ text }` alone so Pi Roam's settlement row draws it as the person's message.
+ */
+export const ArtifactsAnswer = obj({ text: str({ min: 1, max: 12000 }) });
+export type ArtifactsAnswer = Static<typeof ArtifactsAnswer>;
+
+/**
+ * The agents' artifact choice (`apo.ask-next.artifacts`): a card at the end of the reply with 2 to 6 artifacts to choose
+ * from. The first answer settles it; the parked tool call wakes with the outcome and its text (the person's message).
+ */
+export const ArtifactsRequest = askNextPlugin.request("artifacts", {
+	version: 1,
+	input: ArtifactsInput,
+	answer: ArtifactsAnswer,
+	title: messages.message("artifactsLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	describe: ({ artifacts }) => `${artifacts.length} artifacts`,
 });

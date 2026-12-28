@@ -7,6 +7,7 @@ import { defineFacet, type FacetHost, type PiRoamPrincipal } from "@earendil-wor
 import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { serveRequestTypes, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
+	ArtifactsRequest,
 	ASK_NEXT_SETTINGS_DEFAULTS,
 	ASK_NEXT_SWITCHES,
 	type AskNextSettingName,
@@ -18,8 +19,20 @@ import {
 } from "./contract.ts";
 import { askNextPlugin } from "./plugin.ts";
 
-/** The tools' switches, a value per thing: none off until written. */
-const Switches = askNextPlugin.thingValue(AskNextToolsKind, "switches", switchesValue(ASK_NEXT_SWITCHES));
+/** A stored value of an older version as the switches: known names kept, unknown ones dropped. */
+export function migrateSwitches(old: unknown): string[] {
+	if (!Array.isArray(old)) return [];
+	const known = new Set<string>([...ASK_NEXT_SWITCHES, MANAGE]);
+	const kept = old.filter((name): name is string => typeof name === "string" && known.has(name));
+	return [...new Set(kept)];
+}
+
+/** The tools' switches, a value per thing: none off until written; version 2 adds the `artifacts` switch. */
+const Switches = askNextPlugin.thingValue(AskNextToolsKind, "switches", {
+	...switchesValue(ASK_NEXT_SWITCHES),
+	version: 2,
+	migrate: migrateSwitches,
+});
 
 /**
  * The cards' and the reply's settings, a value per thing: `ASK_NEXT_SETTINGS_DEFAULTS` until written. Version 2 adds
@@ -125,6 +138,6 @@ function serveTools(host: FacetHost<PiRoamPrincipal>): void {
 }
 
 export default defineFacet((host, self) => {
-	serveRequestTypes(self, [AskRequest, NextStepsRequest]);
+	serveRequestTypes(self, [AskRequest, NextStepsRequest, ArtifactsRequest]);
 	serveTools(host);
 });

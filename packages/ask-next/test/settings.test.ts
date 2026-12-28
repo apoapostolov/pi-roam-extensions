@@ -90,14 +90,16 @@ it("changes one setting at a time with Edit, keeping the others and the switches
 			assert.deepEqual(after, { ...fiveDefaults, risky: true });
 			await edit.setSetting({ name: "askComments", on: false }, ctx);
 			assert.equal(await edit.setProceed({ on: false }, ctx), false);
-			const off = await edit.switchTool({ tool: "ask", on: false }, ctx);
-			assert.deepEqual(off, ["ask"]);
+			const off = await edit.switchTool({ tool: "artifacts", on: false }, ctx);
+			assert.deepEqual(off, ["artifacts"]);
+			const alsoAsk = await edit.switchTool({ tool: "ask", on: false }, ctx);
+			assert.deepEqual(alsoAsk, ["ask", "artifacts"]);
 		},
 		context,
 		{ principal: own },
 	);
 	assert.deepEqual(await shownAs(own), {
-		disabled: ["ask"],
+		disabled: ["ask", "artifacts"],
 		...ASK_NEXT_SETTINGS_DEFAULTS,
 		risky: true,
 		askComments: false,

@@ -7,14 +7,19 @@ export const messages = askNextPlugin.messages({
 		kindTitle: "Ask & Next Steps",
 		// The tools kind's Settings page.
 		toolsNote:
-			"Ask and Next Steps give the agents two tools in the conversation: questions or a handoff in a card, and " +
-			"next-step options under a reply. A place may override these settings for the places below it.",
-		toolsHidden: "Ask & Next Steps is off here: agents here and below get neither tool.",
+			"Ask and Next Steps give the agents three tools in the conversation: questions or a handoff in a card, " +
+			"next-step options under a reply, and an artifact choice between 2 to 6 files. A place may override these " +
+			"settings for the places below it.",
+		toolsHidden: "Ask & Next Steps is off here: agents here and below get none of its tools.",
 		settingsHeadTools: "Tools",
 		askSwitch: "Ask",
 		askSwitchLine: "Questions with choices, own words, comments, rephrase, and handoffs for manual steps.",
 		stepsSwitch: "Next steps",
 		stepsSwitchLine: "Selectable options under a reply, sent back as the next message.",
+		artifactsSwitch: "Artifacts",
+		artifactsSwitchLine:
+			"Choose between 2 to 6 artifacts (documents, images, videos or files) under a reply; images show as " +
+			"thumbnails, videos play, documents preview and files open.",
 		settingsHeadSteps: "Next steps",
 		settingRecommended: "Recommended options",
 		settingRecommendedLine:
@@ -87,6 +92,37 @@ export const messages = askNextPlugin.messages({
 			`${label}${recommended ? " (recommended)" : ""}${risky ? " (risky)" : ""}`,
 		stepsOffering: "Offering next steps",
 		stepsOffered: "Offered next steps",
+		// The artifact choice card and tool.
+		artifactsLabel: "Artifacts",
+		artifactsTitle: "Which artifact should I work with?",
+		artifactsHintOne: "Pick one as the primary — the others stay as backups.",
+		artifactsHintRanked: (max: number) => `Pick up to ${max} in order — rank 1 is primary, the rest stay as backups.`,
+		artifactsKindImage: "Image",
+		artifactsKindVideo: "Video",
+		artifactsKindText: "Text",
+		artifactsKindPdf: "PDF",
+		artifactsKindFile: "File",
+		artifactsOpen: "Open",
+		artifactsPlay: "Play",
+		artifactsDownload: "Download",
+		artifactsCopyImage: "Copy image",
+		artifactsCopyText: "Copy text",
+		artifactsCopied: "Copied",
+		artifactsCopyFailed: "Couldn't copy.",
+		artifactsDownloadFailed: "Couldn't download.",
+		artifactsOpenInFiles: "Open in Files",
+		artifactsPrimary: "Primary",
+		artifactsBackup: "Backup",
+		artifactsRank: (rank: number) => `Rank ${rank}`,
+		artifactsUse: "Use artifact",
+		artifactsUseRanked: "Use ranked",
+		artifactsUseCount: (count: number) => (count <= 1 ? "Use artifact" : `Use ${count} artifacts`),
+		artifactsOffering: "Offering artifacts",
+		artifactsOffered: "Offered artifacts",
+		artifactsLoading: "Loading preview…",
+		artifactsUnavailable: "Preview unavailable",
+		artifactsTextEmpty: "This file is empty.",
+		artifactsTextTooBig: "This file is too large to preview.",
 		// The Proceed button under a reply that offers one action in words.
 		proceed: "Proceed",
 		proceedAria: "Approve the proposed next step",
@@ -98,16 +134,20 @@ export const messages = askNextPlugin.messages({
 	de: {
 		kindTitle: "Fragen & nächste Schritte",
 		toolsNote:
-			"Fragen & nächste Schritte geben den Agenten zwei Werkzeuge im Gespräch: Fragen oder eine Übergabe in " +
-			"einer Karte und nächste Schritte unter einer Antwort. Ein Ort kann diese Einstellungen für sich überschreiben.",
-		toolsHidden:
-			"Fragen & nächste Schritte ist hier aus: Agenten hier und darunter bekommen keines der beiden Werkzeuge.",
+			"Fragen & nächste Schritte geben den Agenten drei Werkzeuge im Gespräch: Fragen oder eine Übergabe in " +
+			"einer Karte, nächste Schritte unter einer Antwort und eine Artefaktwahl zwischen 2 bis 6 Dateien. Ein Ort " +
+			"kann diese Einstellungen für sich überschreiben.",
+		toolsHidden: "Fragen & nächste Schritte ist hier aus: Agenten hier und darunter bekommen keines der Werkzeuge.",
 		settingsHeadTools: "Werkzeuge",
 		askSwitch: "Fragen",
 		askSwitchLine:
 			"Fragen mit Auswahl, eigenen Worten, Kommentaren, Neu formulieren und Übergaben für manuelle Schritte.",
 		stepsSwitch: "Nächste Schritte",
 		stepsSwitchLine: "Wählbare Optionen unter einer Antwort, als nächste Nachricht zurückgesendet.",
+		artifactsSwitch: "Artefakte",
+		artifactsSwitchLine:
+			"Zwischen 2 bis 6 Artefakten (Dokumente, Bilder, Videos oder Dateien) unter einer Antwort wählen; Bilder " +
+			"zeigen Vorschauen, Videos laufen, Dokumente zeigen ihren Inhalt und Dateien öffnen sich.",
 		settingsHeadSteps: "Nächste Schritte",
 		settingRecommended: "Empfohlene Optionen",
 		settingRecommendedLine:
@@ -178,6 +218,37 @@ export const messages = askNextPlugin.messages({
 			`${label}${recommended ? " (empfohlen)" : ""}${risky ? " (riskant)" : ""}`,
 		stepsOffering: "Nächste Schritte anbieten",
 		stepsOffered: "Nächste Schritte angeboten",
+		artifactsLabel: "Artefakte",
+		artifactsTitle: "Mit welchem Artefakt soll ich arbeiten?",
+		artifactsHintOne: "Wähle eines als primäres Artefakt — die übrigen bleiben als Sicherung.",
+		artifactsHintRanked: (max: number) =>
+			`Wähle bis zu ${max} der Reihe nach — Rang 1 ist primär, der Rest bleibt als Sicherung.`,
+		artifactsKindImage: "Bild",
+		artifactsKindVideo: "Video",
+		artifactsKindText: "Text",
+		artifactsKindPdf: "PDF",
+		artifactsKindFile: "Datei",
+		artifactsOpen: "Öffnen",
+		artifactsPlay: "Abspielen",
+		artifactsDownload: "Herunterladen",
+		artifactsCopyImage: "Bild kopieren",
+		artifactsCopyText: "Text kopieren",
+		artifactsCopied: "Kopiert",
+		artifactsCopyFailed: "Kopieren hat nicht geklappt.",
+		artifactsDownloadFailed: "Herunterladen hat nicht geklappt.",
+		artifactsOpenInFiles: "In „Dateien“ öffnen",
+		artifactsPrimary: "Primär",
+		artifactsBackup: "Sicherung",
+		artifactsRank: (rank: number) => `Rang ${rank}`,
+		artifactsUse: "Artefakt verwenden",
+		artifactsUseRanked: "Rangliste verwenden",
+		artifactsUseCount: (count: number) => (count <= 1 ? "Artefakt verwenden" : `${count} Artefakte verwenden`),
+		artifactsOffering: "Artefakte anbieten",
+		artifactsOffered: "Artefakte angeboten",
+		artifactsLoading: "Vorschau wird geladen…",
+		artifactsUnavailable: "Vorschau nicht verfügbar",
+		artifactsTextEmpty: "Diese Datei ist leer.",
+		artifactsTextTooBig: "Diese Datei ist zu groß für die Vorschau.",
 		proceed: "Fortfahren",
 		proceedAria: "Den vorgeschlagenen nächsten Schritt genehmigen",
 		proceedApproved: "Genehmigt",

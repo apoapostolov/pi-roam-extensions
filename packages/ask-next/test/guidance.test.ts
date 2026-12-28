@@ -12,7 +12,7 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-roam/v1/worker";
-import { ASK_TOOL, NEXT_STEPS_TOOL } from "../names.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "../names.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -30,12 +30,14 @@ afterEach(async () => {
 	}
 });
 
-it("shows one section teaching the split between ask and next steps while both are callable", async () => {
+it("shows one section teaching the split between ask, next steps and artifacts while all are callable", async () => {
 	h.respond([fauxAssistantMessage([fauxText("Hi.")])]);
 	await h.ask("Hello", context);
 	const section = h.sections().get("ask-next") ?? "";
 	assert.ok(section.includes(ASK_TOOL), section);
 	assert.ok(section.includes(NEXT_STEPS_TOOL), section);
+	assert.ok(section.includes(ARTIFACTS_TOOL), section);
 	assert.ok(section.includes("handoff: true"), section);
+	assert.ok(section.includes('mode: "ranked"'), section);
 	assert.ok(section.includes('status: "resolved"'), section);
 });

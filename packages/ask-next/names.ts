@@ -15,3 +15,6 @@ export const ASK_TOOL = agentTool(AskNextToolsKind.name, "ask");
 
 /** `next_steps`: offers selectable next steps at the end of a reply. */
 export const NEXT_STEPS_TOOL = agentTool(AskNextToolsKind.name, "next-steps");
+
+/** `artifacts`: asks a person to pick 2 to 6 artifacts (or rank several) at the end of a reply. */
+export const ARTIFACTS_TOOL = agentTool(AskNextToolsKind.name, "artifacts");

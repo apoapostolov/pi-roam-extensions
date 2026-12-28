@@ -1,4 +1,4 @@
-// The tools kind's one Settings page in a page of a real browser on a real Pi: the two tool switches, the next-steps
+// The tools kind's one Settings page in a page of a real browser on a real Pi: the three tool switches, the next-steps
 // card's settings and the ask card's settings under their headings, each a switch row; toggling one saves it, and it
 // stays saved after the page draws again.
 
@@ -19,7 +19,7 @@ it("draws the tools kind's one settings page and saves a changed setting", async
 	const draw = () => page.render(<ThingPart part="Settings" thing={seeded.thing} workspace={page.pi} />);
 	draw();
 	await waitFor(() => assert.ok(document.querySelector('[data-switch="ask"]') !== null));
-	for (const name of ["ask", "next_steps"]) {
+	for (const name of ["ask", "next_steps", "artifacts"]) {
 		assert.ok(document.querySelector(`[data-switch="${name}"]`) !== null, `the ${name} switch is drawn`);
 	}
 	for (const name of SETTING_NAMES) {

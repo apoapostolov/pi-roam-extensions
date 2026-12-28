@@ -1,9 +1,9 @@
-// The agents' tools (`apo__ask_next__tools__ask` and `__next_steps`): each raises its request from its own call and
-// parks the call on that request's settlement (`RequestSettled`); the person's answer wakes it, and the tool returns
-// the outcome — `{ status: "resolved", text }` with the message the card sent (the person's answer), or how the
-// request ended when nobody answered. `ask({})` answers the usage text instead of asking.
+// The agents' tools (`apo__ask_next__tools__ask`, `__next_steps` and `__artifacts`): each raises its request from its
+// own call and parks the call on that request's settlement (`RequestSettled`); the person's answer wakes it, and the
+// tool returns the outcome — `{ status: "resolved", text }` with the message the card sent (the person's answer), or
+// how the request ended when nobody answered. `ask({})` and `artifacts({})` answer the usage text instead of asking.
 
-import { arr, bool, invalid, obj, oneOf, opt, type RequestId, str, union } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, invalid, obj, oneOf, opt, type RequestId, str, union } from "@earendil-works/pi-roam/v1";
 import {
 	RequestSettled,
 	type RequestSettledValue,
@@ -12,9 +12,19 @@ import {
 	withRequestInvocation,
 } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
+import { ARTIFACTS_USAGE, toArtifactsInput } from "./artifacts.ts";
 import { ASK_USAGE, toAskInput } from "./ask-input.ts";
-import { type AskNextOutcome, AskRequest, CHOICES_MAX, NextStepsRequest, PROMPTS_MAX } from "./contract.ts";
-import { ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
+import {
+	ARTIFACTS_MAX,
+	ARTIFACTS_MIN,
+	ArtifactsRequest,
+	type AskNextOutcome,
+	AskRequest,
+	CHOICES_MAX,
+	NextStepsRequest,
+	PROMPTS_MAX,
+} from "./contract.ts";
+import { ARTIFACTS_TOOL, ASK_TOOL, NEXT_STEPS_TOOL } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
 
@@ -31,12 +41,20 @@ const NextStepsToolResult = union([
 	obj({ status: oneOf("declined", "closed", "expired") }),
 ]);
 
+/** What `artifacts` returns: the outcome, or the usage text for `artifacts({})`. */
+const ArtifactsToolResult = union([
+	obj({ status: oneOf("resolved"), text: str() }),
+	obj({ status: oneOf("declined", "closed", "expired") }),
+	obj({ usage: str() }),
+]);
+
 /** The request a parked call asked about, kept in the call's task across its park. */
 type Asked = { readonly request: RequestId };
 
-/** The memo names of the two tools' asked requests. */
+/** The memo names of the three tools' asked requests. */
 const ASK_ASKED = askNextPlugin.id("ask-asked");
 const STEPS_ASKED = askNextPlugin.id("steps-asked");
+const ARTIFACTS_ASKED = askNextPlugin.id("artifacts-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -52,7 +70,7 @@ const ToolPrompt = obj({
 
 /** The plugin's tools, offered through its tools kind. */
 export function askNextTools() {
-	return [askTool(), nextStepsTool()];
+	return [askTool(), nextStepsTool(), artifactsTool()];
 }
 
 /** The outcome of a settled request as the tools answer it: the answer's text, or the status it ended with. */
@@ -150,6 +168,55 @@ function nextStepsTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(STEPS_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+/** One artifact argument: a full path, an optional shown title and description. */
+const ToolArtifact = obj({
+	path: str({ min: 1, max: 2048 }),
+	title: opt(str({ max: 200 })),
+	description: opt(str({ max: 600 })),
+});
+
+function artifactsTool() {
+	return defineTool({
+		name: ARTIFACTS_TOOL,
+		description:
+			"Asks a person to choose between 2 to 6 artifacts (documents, images, videos or any files) in a card at the " +
+			"end of the reply: images show as thumbnails, videos play, text documents preview, and every artifact can be " +
+			'downloaded or copied (images and text); files open in the File pane. With `mode: "one"` (the default) one ' +
+			'artifact is picked as the primary to work with and the rest stay as backups; `mode: "ranked"` lets up to ' +
+			"`max` (2 to 6, default 3) be chosen in order, rank 1 first. Call `artifacts({})` for usage. Waits for the " +
+			'person: returns `{ status: "resolved", text }` naming the primary and backups, or `{ status: "declined" | ' +
+			'"closed" | "expired" }` when nobody chose.',
+		parameters: obj({
+			artifacts: opt(arr(ToolArtifact, { min: ARTIFACTS_MIN, max: ARTIFACTS_MAX })),
+			title: opt(str({ max: 120 })),
+			mode: opt(oneOf("one", "ranked")),
+			max: opt(int({ min: 2, max: ARTIFACTS_MAX })),
+		}),
+		structuredOutputSchema: ArtifactsToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(ARTIFACTS_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			if (args.artifacts === undefined) return answered({ usage: ARTIFACTS_USAGE });
+			const parsed = toArtifactsInput(args as Parameters<typeof toArtifactsInput>[0]);
+			if (parsed.kind === "refused") throw invalid("args", `artifacts: ${parsed.problem}`);
+			const receipt = await raiseAsAgents(
+				ArtifactsRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(ARTIFACTS_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});
