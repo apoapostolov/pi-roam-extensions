@@ -61,8 +61,12 @@ it("shows the action, requires the typed phrase, picks a scope and posts the dec
 		assert.equal(document.querySelector("[data-consent-details]")?.textContent, "rm -rf build");
 		const allow = document.querySelector<HTMLButtonElement>("[data-consent-allow]");
 		assert.ok(allow !== null);
-		assert.equal(allow.disabled, true);
-		assert.match(document.body.textContent ?? "", /Type "DELETE BUILD" exactly to enable Allow/);
+		assert.equal(allow.disabled, false);
+		assert.match(document.body.textContent ?? "", /Type "DELETE BUILD" exactly, then click Allow/);
+		// Without the typed phrase, Allow is clickable but refuses to send and shows the mismatch.
+		await page.user.click(allow);
+		await waitFor(() => assert.match(document.body.textContent ?? "", /The typed phrase does not match/));
+		assert.equal(posted === undefined, true);
 		await page.user.click(document.querySelector("[data-consent-scope='session']") ?? document.body);
 		await waitFor(() =>
 			assert.equal(document.querySelector("[data-consent-scope='session']")?.getAttribute("aria-checked"), "true"),
@@ -70,8 +74,7 @@ it("shows the action, requires the typed phrase, picks a scope and posts the dec
 		const phrase = document.querySelector<HTMLInputElement>("[data-consent-phrase]");
 		assert.ok(phrase !== null);
 		await page.user.type(phrase, "DELETE BUILD");
-		await waitFor(() => assert.equal(allow.disabled, false));
-		assert.match(document.body.textContent ?? "", /Phrase matches — Allow is enabled/);
+		await waitFor(() => assert.match(document.body.textContent ?? "", /Phrase matches\./));
 		await page.user.click(allow);
 		await waitFor(() => assert.ok(posted !== undefined));
 		assert.equal(posted?.url, CONSENT_STORE_PATH);

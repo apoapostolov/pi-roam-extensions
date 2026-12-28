@@ -191,7 +191,7 @@ export function ConsentForm({ request, input, status, canAnswer, pending, failed
 					</Button>
 					<Button
 						data-consent-allow=""
-						disabled={disabled || !phraseOk}
+						disabled={disabled}
 						onClick={() => void send("allow")}
 						pending={busy === "allow"}
 						type="button"
