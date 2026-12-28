@@ -18,6 +18,7 @@ import {
 import { type MouseEvent, type ReactNode, useId, useState } from "react";
 import type { Routine, Run } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { runsInWindow } from "../runs.ts";
 import styles from "./pane.module.css";
 
 type Call = (args: Pick<Routine, "session" | "name">, ctx: Context) => Promise<null>;
@@ -62,22 +63,25 @@ export function RoutineRow({
 	routine,
 	calls,
 	chat,
+	runsHours,
 }: {
 	routine: Routine;
 	calls: Calls;
 	/** Which chat it is in, when that isn't obvious. */
 	chat?: ReactNode;
+	/** How many hours of runs the line under the row lists (from the plugin's settings). */
+	runsHours: number;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction();
 	const [open, setOpen] = useState(false);
 	const panel = useId();
-	const { memory, name, nextAt, paused, quiet, recent, script, session } = routine;
+	const { memory, name, nextAt, paused, recent, script, session } = routine;
 	const { prompt, state, why } = routine;
 	const suggested = state === "suggested";
 	const group = groupOf(routine);
 	const Glyph = GLYPHS[group];
-	const [last] = recent;
+	const shown = runsInWindow(recent, runsHours, Date.now());
 	const call = (verb: keyof Calls) => void action.run((ctx) => calls[verb]({ session, name }, ctx));
 	const next = suggested ? t("inInbox") : paused ? t("paused") : nextAt === 0 ? t("done") : t("next", time(nextAt));
 	/** A press on the row opens it, unless it was a control or a text selection. */
@@ -106,22 +110,6 @@ export function RoutineRow({
 					)}
 				</span>
 				<span className={styles.schedule}>{routine.schedule}</span>
-				<span className={styles.last} data-routines-last="">
-					{suggested ? (
-						<span className={styles.text}>{why}</span>
-					) : quiet > 1 ? (
-						<span className={styles.text}>{t("quietRuns", quiet)}</span>
-					) : last ? (
-						<>
-							<span className={styles.word} data-ending={last.ending}>
-								{t(endingWord(last.ending))}
-							</span>
-							{endingText(last) && <span className={styles.text}>{endingText(last)}</span>}
-						</>
-					) : (
-						<span className={styles.text}>{t("never")}</span>
-					)}
-				</span>
 				<span className={styles.next} data-routines-next="">
 					{next}
 				</span>
@@ -152,6 +140,28 @@ export function RoutineRow({
 					{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
 				</IconButton>
 			</div>
+			{/* The line of the routine's runs in the last hours (from the settings), under its row. */}
+			<div className={styles.below} data-routines-below="">
+				{suggested ? (
+					<span className={styles.note}>{why}</span>
+				) : shown.length === 0 ? (
+					<span className={styles.note} data-routines-runs="">
+						{t("noRuns", runsHours)}
+					</span>
+				) : (
+					<div className={styles.runsLine} data-routines-runs="">
+						{shown.map((run) => (
+							<span className={styles.runItem} data-ending={run.ending} data-routines-run="" key={run.at}>
+								<span className={styles.word} data-ending={run.ending}>
+									{t(endingWord(run.ending))}
+								</span>
+								<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
+								{endingText(run) && <span className={styles.runText}>{endingText(run)}</span>}
+							</span>
+						))}
+					</div>
+				)}
+			</div>
 			{open && (
 				<div className={styles.panel} data-routines-panel="" id={panel}>
 					{action.error !== undefined && <ErrorLine text={action.error} />}
@@ -159,25 +169,6 @@ export function RoutineRow({
 						<section className={styles.section}>
 							<h4>{t(script ? "tellsAfter" : "tells")}</h4>
 							<p className={styles.prompt}>{prompt}</p>
-						</section>
-					)}
-					{recent.length > 0 && (
-						<section className={styles.section}>
-							<h4>{t("runs")}</h4>
-							<ol className={styles.runs}>
-								{recent.map((run) => (
-									<li data-ending={run.ending} key={run.at}>
-										<span className={styles.word} data-ending={run.ending}>
-											{t(endingWord(run.ending))}
-										</span>
-										<span className={styles.runText}>{endingText(run) || t("quiet")}</span>
-										<span className={styles.runWhen}>
-											<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
-											{run.cost ? <span>{t("cost", run.cost.toFixed(run.cost < 0.01 ? 4 : 2))}</span> : null}
-										</span>
-									</li>
-								))}
-							</ol>
 						</section>
 					)}
 					{script && (

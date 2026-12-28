@@ -11,6 +11,7 @@ import {
 import { useState } from "react";
 import { type Routine, RoutinesPage } from "../contract.ts";
 import { messages } from "../messages.ts";
+import { useRoutinesSettings } from "../use-routines-settings.ts";
 import styles from "./pane.module.css";
 import { type Calls, GROUPS, groupOf, RoutineRow } from "./routine-row.tsx";
 
@@ -27,12 +28,15 @@ export function RoutineList({
 	empty,
 	session,
 	headers = false,
+	runsHours,
 }: {
 	readonly routines: readonly Routine[];
 	readonly calls: Calls;
 	readonly empty: string;
 	readonly session?: SessionId;
 	readonly headers?: boolean;
+	/** How many hours of runs the line under each routine lists (from the plugin's settings). */
+	readonly runsHours: number;
 }) {
 	const { t } = useMessages(messages);
 	if (routines.length === 0)
@@ -51,7 +55,6 @@ export function RoutineList({
 				<div className={styles.head} aria-hidden="true">
 					<span>{t("routineColumn")}</span>
 					<span>{t("scheduleColumn")}</span>
-					<span>{t("lastColumn")}</span>
 					<span>{t("nextColumn")}</span>
 				</div>
 			)}
@@ -73,6 +76,7 @@ export function RoutineList({
 										chat={routine.session === session ? undefined : <Chat session={routine.session} />}
 										key={routine.id}
 										routine={routine}
+										runsHours={runsHours}
 									/>
 								))}
 							</div>
@@ -87,9 +91,11 @@ export function RoutineList({
 export function RoutinesPane({ session }: { session: SessionId }) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(RoutinesPage, {}, READ);
+	// A session is a workspace with the same id: its place's settings are in effect here.
+	const runsHours = useRoutinesSettings(session as unknown as WorkspaceId);
 	const [everywhere, setEverywhere] = useState(false);
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
-	if (hold.kind === "loading") return null;
+	if (hold.kind === "loading" || runsHours === undefined) return null;
 	if (hold.kind !== "ready") return <NotAvailable />;
 	const all = hold.held.data.routines;
 	const here = all.filter((routine) => routine.session === session);
@@ -112,6 +118,7 @@ export function RoutinesPane({ session }: { session: SessionId }) {
 				calls={hold.held.plain as Calls}
 				empty={t(everywhere ? "emptyAnywhere" : "empty")}
 				routines={shown}
+				runsHours={runsHours}
 				session={session}
 			/>
 		</div>

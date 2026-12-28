@@ -36,15 +36,19 @@ agent**, so a check that finds nothing costs nothing.
   5 minutes, words alone at most every 15.
 - **The Routines row in the sidebar**, below Search, opens the routines page (`?modal=apo.routines.page`) drawn in
   the coding app's content area beside the rail: every routine of this Pi as one **table** ordered by state (needs a
-  fix, suggested, active, paused, done), with column titles **Routine · Schedule · Last run · Next** pinned to the top
-  while the page scrolls: a status glyph per row (the only colour), the routine's name and its chat, the schedule, the
-  last run's word and text (Posted, Woke the agent, Nothing new, Failed), the next run (a time, Paused, Done or
-  Waiting in your Inbox) and compact pause/resume and run-now icon buttons. A press on a routine opens it in place
-  for its prompt, its recent runs with times, its script, what it remembers and Delete.
+  fix, suggested, active, paused, done), with column titles **Routine · Schedule · Next** pinned to the top while the
+  page scrolls: a status glyph per row (the only colour), the routine's name and its chat, the schedule, the next run
+  (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume and run-now icon buttons.
+- **A line of its last runs under each row**: the runs a routine made in the last hours (48 by default, set in the
+  plugin's settings), newest first, each with its word (Posted, Woke the agent, Nothing new, Failed), time and text,
+  or "No runs in the last N h" when there are none (a suggestion shows why it was offered). A press on a routine opens
+  it in place for its prompt, its script, what it remembers and Delete.
 - **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
-  everywhere (name and actions, schedule and next run together; the runs are listed under the row when it is opened),
-  under its group heading (Active, Paused, Needs a fix, Suggested, Done) with the count, with the same opened details
-  and actions.
+  everywhere (name and actions, schedule and next run together, the runs line under the row), under its group heading
+  (Active, Paused, Needs a fix, Suggested, Done) with the count, with the same opened details and actions.
+- **General Settings page**: a seeded configuration thing (`Routines`) opens its own Settings page with **Runs shown
+  (hours)**, 48 by default (a whole number from 1 to 720): how many hours of a routine's runs the line under its row
+  lists. The page and the pane read it live.
 - **Retries and failure.** A failed run retries once after five minutes; a second failure in a row pauses the routine
   and tells the agent why, so a broken routine never just goes quiet.
 - **Storage**: per-session routines with their recent runs and memory, a clock that runs the due ones on the session's
@@ -76,8 +80,9 @@ Requires Pi Roam `^1.12.0` (1.12.0 or newer).
 ## Setup
 
 Install the extension (see [Install](#install)). It needs Code Mode (and works with or without PCC). To keep routines
-away from agents somewhere, turn off **Routines** under Agent tools there. Routines belong to their conversation:
-removing it removes them, and while it is archived they don't run.
+away from agents somewhere, turn off **Routines** under Agent tools there. The runs window is set on the seeded
+**Routines** Settings page (Settings → Things → Routines): **Runs shown (hours)**, 48 by default. Routines belong to
+their conversation: removing it removes them, and while it is archived they don't run.
 
 ## What it runs, downloads and connects to
 
@@ -91,7 +96,8 @@ also while the person is away.
   deleted until the person answers it in the Inbox.
 - A script runs at most every 5 minutes; a prompt without a script at most every 15. A run times out after 5 minutes
   and a routine's memory holds at most 64 KB.
-- A routine keeps its last 10 runs, each text cut at 4,000 characters. A failed run's error is cut at 4,000.
+- A routine keeps its last 10 runs, each text cut at 4,000 characters; the line under its row lists those within the
+  configured hours (48 by default, at most 720), so never more than the last 10. A failed run's error is cut at 4,000.
 - If Roam was off at a due time, a routine runs once when it is back. An interval counts from when the routine was
   saved.
 

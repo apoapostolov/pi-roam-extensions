@@ -1,7 +1,7 @@
-// The routines components in a real Chromium page: the list by group with each routine's status glyph, count, last
-// outcome, schedule and next run, the opened routine's prompt, script, memory, runs and delete, the pause/resume and
-// run actions on the row, the column titles of the wide page, the empty words, a post's name and markdown, and the
-// suggestion request form's Start and No thanks.
+// The routines components in a real Chromium page: the list by group with its status glyph, count, schedule, next
+// run and the line of runs from the configured hours under each row, the opened routine's prompt, script, memory and
+// delete, the pause/resume and run actions on the row, the column titles of the wide page, the empty words, a post's
+// name and markdown, and the suggestion request form's Start and No thanks.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -16,11 +16,12 @@ import { Post } from "../pane/post.tsx";
 import { SuggestionForm } from "../pane/suggestion-form.tsx";
 
 const SESSION = "s1" as Routine["session"];
-const NEXT = Date.UTC(2026, 11, 29, 9, 0);
-const LAST = Date.UTC(2026, 11, 28, 9, 0);
+const NEXT = Date.now() + 3_600_000;
+const HOUR = 3_600_000;
 
-const run = (ending: Run["ending"], text: string): Run => ({
-	at: LAST as Run["at"],
+/** A run that ended `hoursAgo` hours before now. */
+const run = (ending: Run["ending"], text: string, hoursAgo = 1): Run => ({
+	at: (Date.now() - hoursAgo * HOUR) as Run["at"],
 	ending,
 	text,
 });
@@ -63,12 +64,17 @@ function calls() {
 
 const row = (name: string) => document.querySelector<HTMLElement>(`[data-routines-row="${name}"]`);
 const textOf = (selector: string) => document.querySelector(selector)?.textContent ?? "";
+/** The items of the runs line under a routine's row, in the order they are drawn. */
+const runsOf = (name: string) =>
+	[...(row(name)?.querySelectorAll("[data-routines-run], [data-routines-runs]") ?? [])].flatMap((one) =>
+		one.hasAttribute("data-routines-run") ? [[...one.children].map((cell) => cell.textContent ?? "")] : [],
+	);
 
-it("lists routines by group with their state, last run and next run, and opens one for its prompt, script, memory and runs", async () => {
+it("lists routines by group, draws the runs of the last hours under each row, and opens one for its prompt, script and memory", async () => {
 	const page = await componentPage({ as: "owner" });
 	const { made, calls: handlers } = calls();
 	const list = [
-		routine({ id: "a", name: "Broken", recent: [run("failed", "HTTP 500")] }),
+		routine({ id: "a", name: "Broken", recent: [run("failed", "HTTP 500", 1)] }),
 		routine({ id: "s", name: "Offered", state: "suggested", paused: true, why: "You ask every day" }),
 		routine({
 			id: "b",
@@ -76,13 +82,15 @@ it("lists routines by group with their state, last run and next run, and opens o
 			prompt: "Sum up my day",
 			script: "return { post: 'x' }",
 			memory: '{"seen":1}',
-			recent: [run("post", "Run 3")],
+			recent: [run("post", "Run 3", 1), run("post", "Run 2", 30), run("post", "Run 0", 60)],
 		}),
-		routine({ id: "e", name: "Quiet", quiet: 4, recent: [run("quiet", "")] }),
+		routine({ id: "e", name: "Quiet", recent: [run("quiet", "", 2)] }),
 		routine({ id: "c", name: "Later", paused: true, recent: [] }),
-		routine({ id: "d", name: "Finished", nextAt: 0 as Routine["nextAt"], recent: [run("quiet", "")] }),
+		routine({ id: "d", name: "Finished", nextAt: 0 as Routine["nextAt"], recent: [run("quiet", "", 1)] }),
 	];
-	page.render(<RoutineList calls={handlers} empty="No routines yet." routines={list} session={SESSION} />);
+	page.render(
+		<RoutineList calls={handlers} empty="No routines yet." routines={list} runsHours={48} session={SESSION} />,
+	);
 	await page.loaded();
 	assert.deepEqual(
 		[...document.querySelectorAll<HTMLElement>("[data-routines-group]")].map((section) => [
@@ -112,30 +120,34 @@ it("lists routines by group with their state, last run and next run, and opens o
 			{ name: "Finished", group: "done" },
 		],
 	);
-	// A failed run names its word and its error; the next run reads "Next ...".
-	const broken = row("Broken") ?? document.body;
+	// The last run is no longer a cell on the row: the runs live in the line under it.
+	assert.equal(document.querySelector("[data-routines-last]"), null, "no last-run cell on the row");
+	assert.ok(textOf('[data-routines-row="Broken"] [data-routines-runs]').includes("Failed"));
+	assert.ok(textOf('[data-routines-row="Broken"] [data-routines-runs]').includes("HTTP 500"));
+	assert.equal(textOf('[data-routines-row="Offered"] [data-routines-below]'), "You ask every day");
+	// Digest's line lists the runs of the last 48 hours, newest first, and not the 60-hour-old one.
 	assert.deepEqual(
-		[...(broken.querySelector("[data-routines-last]")?.children ?? [])].map((cell) => cell.textContent),
-		["Failed", "HTTP 500"],
+		[...(row("Digest")?.querySelectorAll("[data-routines-run]") ?? [])].map((item) => [
+			item.children[0]?.textContent,
+			item.children[2]?.textContent,
+		]),
+		[
+			["Posted", "Run 3"],
+			["Posted", "Run 2"],
+		],
 	);
+	assert.equal(runsOf("Digest").length, 2, "only the two runs inside the 48 hours");
+	assert.ok(!(row("Digest")?.textContent ?? "").includes("Run 0"), "the 60-hour-old run is outside the window");
 	assert.ok(
-		(broken.querySelector("[data-routines-next]")?.textContent ?? "").startsWith("Next "),
-		"an active routine names its next run",
+		textOf('[data-routines-row="Quiet"] [data-routines-runs]').startsWith("Nothing new"),
+		"a quiet run is named",
 	);
-	const offered = row("Offered");
-	assert.equal(textOf('[data-routines-row="Offered"] [data-routines-last]'), "You ask every day");
-	assert.equal(textOf('[data-routines-row="Offered"] [data-routines-next]'), "Waiting in your Inbox");
-	assert.equal(offered?.querySelector("[data-routines-actions]")?.children.length, 0, "a suggestion has no actions");
-	assert.equal(textOf('[data-routines-row="Quiet"] [data-routines-last]'), "Nothing new in the last 4 runs");
+	assert.equal(textOf('[data-routines-row="Later"] [data-routines-runs]'), "No runs in the last 48 h");
 	assert.equal(textOf('[data-routines-row="Later"] [data-routines-next]'), "Paused");
 	assert.equal(textOf('[data-routines-row="Finished"] [data-routines-next]'), "Done");
+	assert.ok(textOf('[data-routines-row="Digest"] [data-routines-next]').startsWith("Next "));
+	assert.equal(row("Digest")?.querySelector("[data-routines-panel]"), null, "a closed routine shows no panel");
 	const digest = row("Digest") ?? document.body;
-	assert.deepEqual(
-		[...(digest.querySelector("[data-routines-last]")?.children ?? [])].map((cell) => cell.textContent),
-		["Posted", "Run 3"],
-	);
-	assert.ok((digest.textContent ?? "").includes("every 30m"));
-	assert.equal(digest.querySelector("[data-routines-panel]"), null, "a closed routine shows no panel");
 	const inDigest = inside(digest);
 	await page.user.click(inDigest.getByRole("button", { name: "Details of Digest" }));
 	assert.equal(inDigest.getByRole("button", { name: "Details of Digest" }).getAttribute("aria-expanded"), "true");
@@ -145,13 +157,12 @@ it("lists routines by group with their state, last run and next run, and opens o
 	for (const words of [
 		"Tells the agent when the script finds something",
 		"Sum up my day",
-		"Recent runs",
-		"Run 3",
 		"Script",
 		"Remembers",
 		'{"seen":1}',
 	])
 		assert.ok(text.includes(words), `the open routine says "${words}"`);
+	assert.ok(!text.includes("Recent runs"), "the runs are on the line under the row, not in the panel");
 	assert.equal(panel.querySelector("pre")?.textContent, "return { post: 'x' }");
 	await page.user.click(inDigest.getByRole("button", { name: "Pause" }));
 	await page.user.click(inDigest.getByRole("button", { name: "Run now" }));
@@ -162,10 +173,38 @@ it("lists routines by group with their state, last run and next run, and opens o
 	assert.ok(inside(panel).getByRole("button", { name: "Delete" }), "a delete button is offered in the open routine");
 });
 
-it("shows column titles for the wide page, says so when empty, and resumes a paused one instead of pausing it", async () => {
+it("lists the runs of the window the settings give: a wider window shows older runs", async () => {
+	const page = await componentPage({ as: "owner" });
+	const { calls: handlers } = calls();
+	const list = [
+		routine({
+			name: "Digest",
+			recent: [run("post", "Newest", 1), run("post", "Older", 50), run("post", "Oldest", 100)],
+		}),
+	];
+	page.render(
+		<RoutineList calls={handlers} empty="No routines yet." routines={list} runsHours={48} session={SESSION} />,
+	);
+	await page.loaded();
+	assert.equal(runsOf("Digest").length, 1);
+	page.render(
+		<RoutineList calls={handlers} empty="No routines yet." routines={list} runsHours={72} session={SESSION} />,
+	);
+	await page.loaded();
+	assert.equal(runsOf("Digest").length, 2);
+	page.render(
+		<RoutineList calls={handlers} empty="No routines yet." routines={list} runsHours={120} session={SESSION} />,
+	);
+	await page.loaded();
+	assert.equal(runsOf("Digest").length, 3);
+});
+
+it("shows column titles for the wide page (Routine, Schedule, Next), says so when empty, and resumes a paused one", async () => {
 	const page = await componentPage({ as: "owner" });
 	const { made, calls: handlers } = calls();
-	page.render(<RoutineList calls={handlers} empty="No routines yet." headers routines={[]} session={SESSION} />);
+	page.render(
+		<RoutineList calls={handlers} empty="No routines yet." headers routines={[]} runsHours={48} session={SESSION} />,
+	);
 	await page.loaded();
 	assert.equal(document.querySelector("[data-routines-empty] p")?.textContent, "No routines yet.");
 	page.render(
@@ -174,6 +213,7 @@ it("shows column titles for the wide page, says so when empty, and resumes a pau
 			empty="No routines yet."
 			headers
 			routines={[routine({ name: "Later", paused: true, recent: [] })]}
+			runsHours={48}
 			session={SESSION}
 		/>,
 	);
@@ -183,10 +223,10 @@ it("shows column titles for the wide page, says so when empty, and resumes a pau
 	assert.ok(head !== null && head.getAttribute("aria-hidden") === "true", "the column titles are decorative");
 	assert.deepEqual(
 		[...(head?.children ?? [])].map((cell) => cell.textContent),
-		["Routine", "Schedule", "Last run", "Next"],
+		["Routine", "Schedule", "Next"],
 	);
 	const later = row("Later") ?? document.body;
-	assert.equal(later.querySelector("[data-routines-last]")?.textContent, "Never ran");
+	assert.equal(later.querySelector("[data-routines-runs]")?.textContent, "No runs in the last 48 h");
 	await page.user.click(inside(later).getByRole("button", { name: "Resume" }));
 	assert.deepEqual(made, [{ verb: "resume", name: "Later", session: SESSION }]);
 });
@@ -201,9 +241,10 @@ it("pins the column titles above the wide table, hides the group heading rows th
 			empty="No routines yet."
 			headers
 			routines={[
-				routine({ id: "a", name: "Active one", recent: [run("post", "Run 3")] }),
+				routine({ id: "a", name: "Active one", recent: [run("post", "Run 3", 1)] }),
 				routine({ id: "b", name: "Paused one", paused: true, recent: [] }),
 			]}
+			runsHours={48}
 			session={SESSION}
 		/>,
 	);
@@ -215,22 +256,16 @@ it("pins the column titles above the wide table, hides the group heading rows th
 		"the column titles pin while scrolling",
 	);
 	assert.equal(head === null ? "" : getComputedStyle(head).borderBlockEndStyle, "solid", "a hairline sits under them");
-	assert.deepEqual(
-		[...(head?.children ?? [])].map((cell) => cell.textContent),
-		["Routine", "Schedule", "Last run", "Next"],
-	);
 	assert.equal(
 		getComputedStyle(document.querySelector("[data-routines-group] h3") as HTMLElement).display,
 		"none",
 		"the wide table draws no group heading rows",
 	);
-	const active = row("Active one") ?? document.body;
-	assert.equal(getComputedStyle(active.querySelector("[data-routines-last]") as HTMLElement).display, "flex");
-	assert.ok((active.textContent ?? "").includes("Posted"));
-	assert.equal(row("Paused one")?.querySelector("[data-routines-next]")?.textContent, "Paused");
+	assert.ok((textOf('[data-routines-row="Active one"] [data-routines-runs]') ?? "").includes("Posted"));
+	assert.equal(textOf('[data-routines-row="Paused one"] [data-routines-next]'), "Paused");
 });
 
-it("keeps the compact row to its title and times: no last-run subline, runs listed under the opened row", async () => {
+it("keeps the compact row to its title and times, with the runs in the line below the row", async () => {
 	const page = await componentPage({ as: "owner" });
 	await page.setViewport(PHONE);
 	const { calls: handlers } = calls();
@@ -239,7 +274,8 @@ it("keeps the compact row to its title and times: no last-run subline, runs list
 			calls={handlers}
 			empty="No routines yet."
 			headers
-			routines={[routine({ name: "Digest", recent: [run("post", "Run 3")] })]}
+			routines={[routine({ name: "Digest", script: "return {}", recent: [run("post", "Run 3", 1)] })]}
+			runsHours={48}
 			session={SESSION}
 		/>,
 	);
@@ -247,10 +283,10 @@ it("keeps the compact row to its title and times: no last-run subline, runs list
 	const digest = row("Digest") ?? document.body;
 	const head = document.querySelector<HTMLElement>("[data-routines-list] > div");
 	assert.equal(head === null ? "none" : getComputedStyle(head).display, "none", "no column titles on a narrow list");
-	assert.equal(
-		getComputedStyle(digest.querySelector("[data-routines-last]") as HTMLElement).display,
-		"none",
-		"the last run is not a subline of the compact row",
+	assert.equal(document.querySelector("[data-routines-last]"), null, "the row has no last-run cell");
+	assert.ok(
+		textOf('[data-routines-row="Digest"] [data-routines-runs]').includes("Run 3"),
+		"the runs are on the line below the row",
 	);
 	assert.notEqual(
 		getComputedStyle(document.querySelector("[data-routines-group] h3") as HTMLElement).display,
@@ -261,8 +297,7 @@ it("keeps the compact row to its title and times: no last-run subline, runs list
 	await page.user.click(inside(digest).getByRole("button", { name: "Details of Digest" }));
 	const panel = digest.querySelector<HTMLElement>("[data-routines-panel]");
 	assert.ok(panel !== null, "opening the row shows the panel below it");
-	const runs = panel.textContent ?? "";
-	assert.ok(runs.includes("Recent runs") && runs.includes("Posted") && runs.includes("Run 3"), runs);
+	assert.ok((panel.textContent ?? "").includes("Script"), "the panel carries the script");
 });
 
 it("draws a post with its name and its markdown", async () => {

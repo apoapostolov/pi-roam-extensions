@@ -7,6 +7,7 @@
 // holds the same `RoutinesPage`, so only the owners of the Pi see it; anyone else is told it isn't theirs.
 
 import { Heading, Text } from "@earendil-works/elanor-react";
+import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	CalendarMonthIcon,
 	createPortal,
@@ -22,6 +23,7 @@ import { messages } from "./messages.ts";
 import styles from "./page.module.css";
 import { RoutineList } from "./pane/pane.tsx";
 import type { Calls } from "./pane/routine-row.tsx";
+import { useRoutinesSettings } from "./use-routines-settings.ts";
 
 const READ = ["routines"] as const;
 
@@ -55,6 +57,8 @@ export function RoutinesPageView({ close }: ModalRouteProps) {
 	useCoverContentArea(overApp);
 	const { t } = useMessages(messages);
 	const hold = useHeld(RoutinesPage, {}, READ);
+	// The seeded settings thing sits in Pi itself, where it applies to every place below it.
+	const runsHours = useRoutinesSettings(PI_WORKSPACE as unknown as WorkspaceId);
 	return createPortal(
 		<section
 			aria-label={t("title")}
@@ -75,7 +79,7 @@ export function RoutinesPageView({ close }: ModalRouteProps) {
 				</div>
 				{hold.kind === "failed" ? (
 					<ErrorLine text={hold.error} />
-				) : hold.kind === "loading" ? null : hold.kind !== "ready" ? (
+				) : hold.kind === "loading" || runsHours === undefined ? null : hold.kind !== "ready" ? (
 					<NotAvailable />
 				) : (
 					<div className={styles.list}>
@@ -84,6 +88,7 @@ export function RoutinesPageView({ close }: ModalRouteProps) {
 							empty={t("emptyAnywhere")}
 							headers
 							routines={hold.held.data.routines}
+							runsHours={runsHours}
 						/>
 					</div>
 				)}

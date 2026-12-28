@@ -193,22 +193,55 @@
 	white-space: nowrap;
 }
 
-/* The last run (wide table only; the compact row keeps its runs in the list under the opened routine): its word
- * and its text on one line, the text ellipsizing to the column. */
-.last {
-	display: none;
-	flex: 0 1 auto;
-	align-items: baseline;
-	gap: var(--semantic-dimension-space-gap-x-small);
+/* The line under a routine's row: its runs from the last hours (from the settings), newest first, each with its
+ * word, time and (when there is one) its text, wrapping onto a second line only when the list is too narrow. */
+.below {
 	min-inline-size: 0;
+	padding-block-end: var(--semantic-dimension-space-padding-small);
+	padding-inline-start: var(--routines-indent);
+	padding-inline-end: var(--semantic-dimension-space-padding-x-small);
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 }
-.text {
+.note {
+	display: block;
 	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.runsLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: var(--semantic-dimension-space-gap-small);
+	row-gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+.runItem {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	max-inline-size: 100%;
+	white-space: nowrap;
+}
+.runItem + .runItem::before {
+	content: "·";
+	margin-inline-end: var(--semantic-dimension-space-gap-xx-small);
+	color: var(--semantic-color-text-secondary);
+}
+.runItem time {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.runText {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	max-inline-size: 24rem;
 }
 
 /* The word a run ended by: read, not only coloured; only a failure takes a hue. */
@@ -278,43 +311,6 @@
 	white-space: pre-wrap;
 }
 
-/* Recent runs: the word in one column, the text beside it, the time and cost at the end on one line. */
-.runs {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-.runs li {
-	display: grid;
-	grid-template-areas:
-		"word when"
-		"text text";
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: baseline;
-	column-gap: var(--semantic-dimension-space-gap-small);
-	row-gap: var(--semantic-dimension-space-gap-xx-small);
-	font: var(--semantic-typography-ui-tertiary);
-}
-.runs .word {
-	grid-area: word;
-}
-.runText {
-	grid-area: text;
-	color: var(--semantic-color-text-primary);
-	white-space: pre-wrap;
-}
-.runWhen {
-	grid-area: when;
-	display: flex;
-	justify-self: end;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	color: var(--semantic-color-text-secondary);
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
 .panel pre {
 	margin: 0;
 	max-block-size: 20rem;
@@ -343,16 +339,14 @@
 	}
 	.row {
 		grid-template-columns:
-			var(--routines-glyph) minmax(0, 3fr) 7.5rem minmax(0, 1.2fr) 8.5rem
-			var(--routines-actions) var(--routines-toggle);
-		grid-template-areas: "glyph who schedule last next actions toggle";
+			var(--routines-glyph) minmax(0, 1fr) 7.5rem 8.5rem var(--routines-actions)
+			var(--routines-toggle);
+		grid-template-areas: "glyph who schedule next actions toggle";
 		align-items: center;
 		column-gap: var(--semantic-dimension-space-gap-medium);
 		row-gap: 0;
-	}
-	.last {
-		grid-area: last;
-		display: flex;
+		/* The runs line under the row closes the row's bottom padding; the row keeps only its top. */
+		padding-block-end: var(--semantic-dimension-space-padding-x-small);
 	}
 	/* The wide table names the state in each row (the failure word, Paused, Done, Waiting in your Inbox): no group
 	 * heading rows between the column titles and the routines. The compact list keeps them. */
@@ -369,8 +363,8 @@
 		z-index: 1;
 		display: grid;
 		grid-template-columns:
-			var(--routines-glyph) minmax(0, 3fr) 7.5rem minmax(0, 1.2fr) 8.5rem
-			var(--routines-actions) var(--routines-toggle);
+			var(--routines-glyph) minmax(0, 1fr) 7.5rem 8.5rem var(--routines-actions)
+			var(--routines-toggle);
 		align-items: center;
 		column-gap: var(--semantic-dimension-space-gap-medium);
 		padding-block: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-x-small);
@@ -389,9 +383,6 @@
 	}
 	.head > span:nth-child(3) {
 		grid-column: 4;
-	}
-	.head > span:nth-child(4) {
-		grid-column: 5;
 		justify-self: end;
 	}
 	.head + section {
@@ -407,10 +398,5 @@
 	}
 	.list > section:last-child .routine:last-child {
 		border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
-	}
-	.runs li {
-		grid-template-areas: "word text when";
-		grid-template-columns: 6rem minmax(0, 1fr) auto;
-		row-gap: 0;
 	}
 }

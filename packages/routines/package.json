@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-routines",
-	"version": "1.0.3",
+	"version": "1.1.0",
 	"description": "Scripts your agent runs on a schedule. They stay quiet until there is something to tell you.",
 	"keywords": [
 		"pi-roam-plugin",

@@ -3,6 +3,7 @@ import {
 	bool,
 	EpochMs,
 	editor,
+	type IdOf,
 	int,
 	method,
 	nul,
@@ -15,6 +16,7 @@ import {
 	SessionId,
 	type Static,
 	str,
+	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -25,6 +27,44 @@ export const RoutinesKind = routinesPlugin.thing("tools", toolSwitches(SWITCHES,
 
 /** The routines page: a modal route drawn in the coding app's content area, which the rail's Routines row opens. */
 export const RoutinesRoute = routinesPlugin.modalRoute("page");
+
+/** How many hours of a routine's runs the runs line under its row lists by default: the last two days. */
+export const DEFAULT_RUNS_HOURS = 48;
+export const RUNS_HOURS_MIN = 1;
+export const RUNS_HOURS_MAX = 720;
+/** A whole number of hours of runs shown under a routine (1 to 720). */
+export const RunsHours = int({ min: RUNS_HOURS_MIN, max: RUNS_HOURS_MAX });
+
+/**
+ * The plugin's settings (`apo.routines.settings`), one seeded configuration thing in Pi: how many hours of a routine's
+ * runs the line under its row lists (48 by default). Read by people; edited with Edit.
+ */
+export const RoutinesSettingsKind = routinesPlugin.thing("settings", {
+	version: 1,
+	state: { runsHours: int() },
+	methods: {
+		/** Sets the hours of runs listed under each routine (1–720); answers the value now. */
+		setRunsHours: method(obj({ hours: RunsHours }), RunsHours),
+	},
+	ticks: {
+		read: {
+			label: messages.message("tickRead"),
+			gives: ["runsHours"],
+			atLeast: viewer,
+		},
+		edit: {
+			label: messages.message("tickEdit"),
+			for: "people",
+			gives: ["read", "setRunsHours"],
+			atLeast: editor,
+		},
+	},
+	input: obj({ runsHours: opt(RunsHours) }),
+	seed: { name: "Routines", input: {} },
+});
+
+/** A routines settings thing's id. */
+export type RoutinesSettingsId = IdOf<typeof RoutinesSettingsKind>;
 
 export const EndingKind = oneOf("quiet", "post", "wake", "failed");
 const CellTool = oneOf("exec", "codemode");

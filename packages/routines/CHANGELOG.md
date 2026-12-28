@@ -1,3 +1,21 @@
+## [1.1.0]
+
+### Added
+
+- **A line of the last runs under each routine**: the runs of the last hours are listed below the row (word, time
+  and text, newest first, or "No runs in the last N h"; a suggestion shows why it was offered). The table's "Last run"
+  column is gone — the runs no longer sit on the row.
+- **Runs window setting**: a seeded configuration thing (`apo.routines.settings`, "Routines") with its own Settings
+  page and **Runs shown (hours)**: a whole number from 1 to 720, 48 by default, read live by the routines page and
+  the side pane.
+
+### Changed
+
+- The wide table's columns are **Routine · Schedule · Next** plus the row actions; the runs line sits under the row,
+  indented to the routine's name, on both the wide table and the compact pane rows.
+- The opened routine no longer repeats the runs as a list: it holds its prompt, its script, what it remembers and
+  Delete.
+
 ## [1.0.3]
 
 ### Changed

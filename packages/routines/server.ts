@@ -1,14 +1,33 @@
-import { allow, constant, defineFacet, deny, type SessionId } from "@earendil-works/pi-roam/v1";
+import { allow, constant, defineFacet, deny, obj, type SessionId } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { admitOwner, serveRequestTypes } from "@earendil-works/pi-roam/v1/server";
+import { admitOwner, serveRequestTypes, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { OwnRoutines, type Routine, RoutinesKind, RoutinesPage, type Run, Suggestion, SWITCHES } from "./contract.ts";
+import {
+	DEFAULT_RUNS_HOURS,
+	OwnRoutines,
+	type Routine,
+	RoutinesKind,
+	RoutinesPage,
+	type RoutinesSettingsId,
+	RoutinesSettingsKind,
+	type Run,
+	RunsHours,
+	Suggestion,
+	SWITCHES,
+} from "./contract.ts";
 import { routinesPlugin } from "./plugin.ts";
 import { RoutineStore, serveStore } from "./server/store.ts";
 import { followSuggestions } from "./server/suggestions.ts";
 
 const Switches = routinesPlugin.thingValue(RoutinesKind, "switches", switchesValue(SWITCHES));
+
+/** The settings thing's stored values: 48 hours of runs under each routine until written. */
+const SettingsValues = routinesPlugin.thingValue(RoutinesSettingsKind, "values", {
+	version: 1,
+	schema: obj({ runsHours: RunsHours }),
+	empty: { runsHours: DEFAULT_RUNS_HOURS },
+});
 
 type Draft = Omit<Routine, "id" | "session" | "state" | "why" | "paused" | "nextAt" | "runs" | "quiet" | "recent"> & {
 	said?: Run | undefined;
@@ -33,6 +52,27 @@ function made(session: SessionId, { said, ...draft }: Draft, why: string): Routi
 
 export default defineFacet((host, self) => {
 	serveToolSwitches(host, RoutinesKind, SWITCHES, Switches);
+	thingServer(host, RoutinesSettingsKind, {
+		values: [SettingsValues],
+		implement: ({ thing, self }) => {
+			const settings = SettingsValues.at(self, thing as RoutinesSettingsId);
+			return {
+				runsHours: () => self.derive([settings.value], ([{ runsHours }]) => runsHours),
+				setRunsHours: async ({ hours }, ctx) => {
+					let written = hours;
+					await settings.update((current) => {
+						current.runsHours = hours;
+						written = current.runsHours;
+						return current;
+					}, ctx);
+					return written;
+				},
+			};
+		},
+		making: async ({ thing, input }, ctx) => {
+			await SettingsValues.start(thing, { runsHours: input.runsHours ?? DEFAULT_RUNS_HOURS }, ctx);
+		},
+	});
 	serveRequestTypes(self, [Suggestion]);
 	serveStore(host);
 	followSuggestions(host);
