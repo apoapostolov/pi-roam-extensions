@@ -10,7 +10,7 @@ import { messages } from "./messages.ts";
 import { GENUI_SHOW } from "./names.ts";
 import { GenuiPhotosSettings, PHOTOS_READ } from "./photos-settings.tsx";
 import { genuiPlugin } from "./plugin.ts";
-import { ChoosePreset, PresetCommand } from "./preset-command.tsx";
+import { ChoosePreset, GenuiCommandSource, PresetCommand } from "./preset-command.tsx";
 import { PromptIdeasButton } from "./prompt-button.tsx";
 import { GenuiToolsMake, GenuiToolsSettings } from "./settings.tsx";
 
@@ -19,6 +19,13 @@ export default defineFacet((_host, self) => {
 	// GenUI: Choose preset… in the command menu (⌘K), handled while a composer is mounted.
 	command(self, ChoosePreset);
 	composerPart(self, { slot: "below", part: genuiPlugin.id("preset-command"), component: PresetCommand });
+	// /genui in the "/" completion list, beside the prompt templates and /compact.
+	composerPart(self, {
+		slot: "suggestions",
+		part: genuiPlugin.id("commands"),
+		trigger: { character: "/", position: "start" },
+		completes: { kind: "text", title: messages.message("commandsTitle"), source: GenuiCommandSource },
+	});
 	// The ✦ prompt ideas button in the row of chips under the composer.
 	composerPart(self, { slot: "below", part: genuiPlugin.id("prompt-ideas"), component: PromptIdeasButton });
 	// The genui tools kind: its Settings face (the show switch and the four groups of blocks) and its make form

@@ -1,4 +1,4 @@
-## [1.2.0]
+## [1.1.1]
 
 Presets replace tuning 68 switches by hand: pick a named preset, with one command in the command menu to set it for
 this session or the project. Plus an `advancedCharts` switch and a much shorter guide for the model.
@@ -25,7 +25,7 @@ this session or the project. Plus an `advancedCharts` switch and a much shorter 
   with a message naming the 7 common ones (line, bar, hbar, area, pie, donut, stacked), and the guide and
   `block_guide` say the same.
 
-### Command menu: GenUI: Choose preset…
+### Command menu: GenUI: Choose preset… and typed /genui
 - A command in ⌘K (handled while a composer is mounted): its page lists the five presets with block and tool counts
   and the one in effect checked.
 - **This session** writes an override at the session's place (made there from the picked mask when the session only
@@ -34,13 +34,14 @@ this session or the project. Plus an `advancedCharts` switch and a much shorter 
   inherits Pi's seed (Pi's seed is never edited by the command).
 - When the reader cannot change the preset at a place the choices are shown disabled with a note (or a read-only
   line naming where a project's preset comes from).
+- **Typed /genui**: offered in the composer's / completion list (beside prompt templates and /compact), inserting '/genui '. On Enter, a message that is exactly '/genui' (optionally a preset and 'project' or 'session', in any order) is not sent: the composer part clears the field and opens the same preset page in the command menu, the named preset listed first in each group. Anything else is sent as typed.
 
 ### Leaner guide
 - `genuiInstructions` no longer embeds the ~26 kB catalog: it lists the tools callable here, the names of the block
   kinds on here (with the advanced-charts note when off), and points to `block_guide({})` for the menu and
   `block_guide({ kind })` for a kind's fields and JSON example (both now offered while block_guide is on).
 
-## [1.1.1]
+### Earlier in 1.1.1
 
 Follow-up release after 1.1.0: the prompt ideas chip and the Today page, plus the setting to turn the chip off.
 

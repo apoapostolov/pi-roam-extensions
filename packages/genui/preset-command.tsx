@@ -1,9 +1,14 @@
-// The command menu's GenUI preset command: "GenUI: Choose preset…" opens a page of the five presets for this
-// session (an override at the session's leaf place, removed by Use project setting) and for the project (its own
-// GenUI tools thing, made there if the project only inherits Pi's). Never edits Pi's seed: a project that inherits
-// it gets its own copy, and a session its own.
+// The command menu's GenUI preset command and the typed /genui command:
+// - "GenUI: Choose preset…" (⌘K) opens a page of the five presets for this session (an override at the session's
+//   leaf place, removed by Use project setting) and for the project (its own GenUI tools thing, made there if the
+//   project only inherits Pi's). Never edits Pi's seed: a project that inherits it gets its own copy, and a session
+//   its own.
+// - Typed "/genui" (with an optional preset and scope word) is offered in the "/" completion list; the composer part
+//   intercepts the send (Enter), clears the field and opens the same preset page in the command menu. The words
+//   themselves are read by genuiCommandOf (typed-command.ts).
 
 import { idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { rankLabel } from "@earendil-works/pi-roam/v1/mentions";
 import {
 	AutoAwesomeIcon,
 	CheckIcon,
@@ -17,12 +22,19 @@ import {
 	useWatch,
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
-import { CommandGroup, CommandItem, useCommandMenuQuery } from "@earendil-works/pi-roam/v1/web/commands";
-import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	CommandGroup,
+	CommandItem,
+	useCommandMenuQuery,
+	useOpenCommandMenu,
+} from "@earendil-works/pi-roam/v1/web/commands";
+import type { ComposerButtonProps, TextSourceProps } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useEffect } from "react";
 import { GenuiToolsKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { genuiPlugin } from "./plugin.ts";
 import { maskFor, PRESET_NAMES, type PresetName, presetCounts, presetOf } from "./presets.ts";
+import { genuiCommandOf } from "./typed-command.ts";
 
 /** GenUI: Choose preset…: the command menu's page of the presets for this session and the project. */
 export const ChoosePreset: Command = {
@@ -31,26 +43,115 @@ export const ChoosePreset: Command = {
 	icon: AutoAwesomeIcon,
 };
 
-/** The composer part that handles Choose preset… while its composer is mounted: nothing drawn, only the handler. */
+/** The composer part that handles Choose preset… and the typed /genui while its composer is mounted. */
 export function PresetCommand(props: ComposerButtonProps) {
+	const { t } = useMessages(messages);
 	const workspace = props.where?.workspace;
 	const session = props.where?.session;
 	const ready = workspace !== undefined && workspace !== null && workspace !== "";
+	const open = useOpenCommandMenu();
 	useCommand(
 		ChoosePreset,
 		ready ? () => ({ page: <PresetPage session={session} workspace={workspace} /> }) : undefined,
 	);
+	useEffect(() => {
+		if (!ready || open === undefined) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== "Enter" || event.isComposing) return;
+			if (event.shiftKey || event.metaKey || event.ctrlKey) return;
+			const field = editableOf(document.activeElement);
+			if (field === null) return;
+			const asked = genuiCommandOf(fieldText(field));
+			if (asked === undefined) return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			clearField(field);
+			open({
+				title: t("presetMenuTitle"),
+				page: <PresetPage initial={asked.preset} session={session} workspace={workspace} />,
+			});
+		};
+		document.addEventListener("keydown", onKey, true);
+		return () => document.removeEventListener("keydown", onKey, true);
+	}, [ready, open, workspace, session, t]);
+	return null;
+}
+
+/** The composer's editable field around `active`, or null. */
+function editableOf(active: Element | null): HTMLTextAreaElement | HTMLInputElement | HTMLElement | null {
+	if (!(active instanceof HTMLElement)) return null;
+	if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return active;
+	const editable = active.closest('[contenteditable="true"], [contenteditable=""]');
+	return editable instanceof HTMLElement ? editable : null;
+}
+
+/** The text of the composer's field. */
+function fieldText(field: HTMLTextAreaElement | HTMLInputElement | HTMLElement): string {
+	if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) return field.value;
+	return field.innerText ?? field.textContent ?? "";
+}
+
+/** Empties the composer's field through its own input events, as a person selecting all and deleting would. */
+function clearField(field: HTMLTextAreaElement | HTMLInputElement | HTMLElement): void {
+	field.focus();
+	if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+		const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+		const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+		setter?.call(field, "");
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+		return;
+	}
+	try {
+		const range = document.createRange();
+		range.selectNodeContents(field);
+		const selection = window.getSelection();
+		selection?.removeAllRanges();
+		selection?.addRange(range);
+		document.execCommand("delete");
+		field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+	} catch {
+		field.textContent = "";
+		field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+	}
+}
+
+/** The "/" completion list's /genui entry: what it is for. */
+export function GenuiCommandSource({ query, report }: TextSourceProps) {
+	const { t } = useMessages(messages);
+	const hint = t("genuiCommandHint");
+	useEffect(() => {
+		const score = rankLabel(query, "genui");
+		const items = score > 0 ? [{ key: "genui", label: "genui", hint, score, insert: "/genui " }] : [];
+		report({ query, items, done: true });
+	}, [query, report, hint]);
 	return null;
 }
 
 /** The command's page: this session's own preset (in a session) and the project's. */
-function PresetPage({ workspace, session }: { readonly workspace: WorkspaceId; readonly session?: string }) {
+function PresetPage({
+	workspace,
+	session,
+	initial,
+}: {
+	readonly workspace: WorkspaceId;
+	readonly session?: string;
+	readonly initial?: PresetName;
+}) {
+	if (session === undefined) return <PresetScope initial={initial} place={workspace} sessionScope={false} />;
 	return (
 		<>
-			{session === undefined ? null : <PresetScope place={session as unknown as WorkspaceId} sessionScope />}
-			<PresetScope place={workspace} sessionScope={false} />
+			<PresetScope initial={initial} place={session as unknown as WorkspaceId} sessionScope />
+			<ParentScope initial={initial} session={session} />
 		</>
 	);
+}
+
+/** The project's preset: where the session works, the workspace above the session's leaf place. */
+function ParentScope({ session, initial }: { readonly session: string; readonly initial?: PresetName }) {
+	const ws = useWorkspace(session as unknown as WorkspaceId, ["info"]);
+	const parent = ws.kind === "ready" ? ws.held.data.info.parent : undefined;
+	if (parent === undefined || parent === null) return null;
+	return <PresetScope initial={initial} place={parent} sessionScope={false} />;
 }
 
 /** What a scope reads for: the switches off. */
@@ -67,7 +168,15 @@ const LABEL_KEYS = {
 } as const;
 
 /** The presets of one place: a session's own (an override there) or the project's own thing. */
-function PresetScope({ place, sessionScope }: { readonly place: WorkspaceId; readonly sessionScope: boolean }) {
+function PresetScope({
+	place,
+	sessionScope,
+	initial,
+}: {
+	readonly place: WorkspaceId;
+	readonly sessionScope: boolean;
+	readonly initial?: PresetName;
+}) {
 	const { t } = useMessages(messages);
 	const labelOf = (preset: PresetName) => t(LABEL_KEYS[preset]);
 	const query = useCommandMenuQuery().trim().toLowerCase();
@@ -105,7 +214,9 @@ function PresetScope({ place, sessionScope }: { readonly place: WorkspaceId; rea
 			: undefined;
 	const writable = canWriteOwn || canMake;
 	const matches = (label: string) => query === "" || label.toLowerCase().includes(query);
-	const presets = PRESET_NAMES.filter((preset) => matches(labelOf(preset)));
+	const presets = PRESET_NAMES.filter((preset) => matches(labelOf(preset))).sort((a, b) =>
+		a === initial ? -1 : b === initial ? 1 : 0,
+	);
 	return (
 		<CommandGroup title={messages.message(sessionScope ? "presetSessionGroup" : "presetProjectGroup")}>
 			{presets.map((preset) => {

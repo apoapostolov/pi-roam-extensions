@@ -115,6 +115,10 @@ export const messages = genuiPlugin.messages({
 		presetNoOverride: "Following the project's preset",
 		presetReadOnly: "Not yours to change here",
 		presetFromAbove: "This preset comes from above; an editor here can change it.",
+		// The typed /genui command and its "/" completion.
+		commandsTitle: "GenUI command",
+		genuiCommandHint: "Choose a GenUI preset for this session or the project",
+		presetMenuTitle: "GenUI preset",
 		switchAdvancedChartsLabel: "Advanced charts",
 		switchAdvancedChartsLine:
 			"The 14 advanced chart kinds (combo, scatter, waterfall, histogram, range, gauge, bullet, funnel, pareto, radar, control, bubble, box, treemap). Off keeps the seven common ones.",
@@ -383,6 +387,10 @@ export const messages = genuiPlugin.messages({
 		presetNoOverride: "Folgt der Voreinstellung des Projekts",
 		presetReadOnly: "Hier nicht änderbar",
 		presetFromAbove: "Diese Voreinstellung kommt von oben; eine Bearbeitung hier kann sie ändern.",
+		// Der getippte Befehl /genui und seine "/"-Vervollständigung.
+		commandsTitle: "GenUI-Befehl",
+		genuiCommandHint: "GenUI-Voreinstellung für diese Sitzung oder das Projekt wählen",
+		presetMenuTitle: "GenUI-Voreinstellung",
 		switchAdvancedChartsLabel: "Erweiterte Diagramme",
 		switchAdvancedChartsLine:
 			"Die 14 erweiterten Diagrammarten (Kombi, Streuung, Wasserfall, Histogramm, Bereich, Messuhr, Zielbalken, Trichter, Pareto, Radar, Regelkarte, Blasen, Box, Treemap). Aus lässt die sieben gängigen.",
