@@ -463,7 +463,25 @@ input.commentField:focus-visible {
 }
 
 /* The cards sit flush in their transcript entry: drop the built-in request card's outer border around our forms. */
-[data-reveal-border]:has([data-ask-form], [data-next-steps-form], [data-artifacts-form]) {
+[data-reveal-border]:has(
+	[data-ask-form],
+	[data-next-steps-form],
+	[data-artifacts-form],
+	[data-vote-form],
+	[data-secret-form],
+	[data-consent-form],
+	[data-target-form],
+	[data-redline-form],
+	[data-grill-form],
+	[data-prefer-form],
+	[data-vote-settled],
+	[data-secret-settled],
+	[data-consent-settled],
+	[data-target-settled],
+	[data-redline-settled],
+	[data-grill-settled],
+	[data-prefer-settled]
+) {
 	border: 0;
 }
 
