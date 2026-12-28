@@ -498,12 +498,32 @@ input.commentField:focus-visible {
 
 /* The Proceed buttons under a reply that offers one action in words: unfilled, rounded buttons on their own row above
    the foot. */
+.proceedFieldset {
+	display: block;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
 .proceed {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
-	margin-block-start: var(--semantic-dimension-space-gap-small);
+	margin: 0;
+}
+
+/* Proceed is just the button row in the transcript: hide the host request card's header, summary and padding. */
+[data-reveal-border]:has([data-proceed-form]),
+[data-reveal-border]:has([data-proceed-settled]) {
+	gap: 0;
+	padding: 0;
+}
+
+[data-reveal-border]:has([data-proceed-form]) > :not([data-proceed-form]),
+[data-reveal-border]:has([data-proceed-settled]) > :not([data-proceed-settled]) {
+	display: none;
 }
 
 .proceed .proceedButton {

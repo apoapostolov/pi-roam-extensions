@@ -8,7 +8,6 @@ import { useState } from "react";
 import styles from "./ask-next.module.css";
 import type { ProceedAnswer, ProceedInput } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { SettledAnswer } from "./ui.tsx";
 
 type Props = RequestFormProps<ProceedInput, ProceedAnswer>;
 export type ProceedChoice = "proceed" | "alternative";
@@ -92,16 +91,13 @@ export function ProceedForm({ input, status, canAnswer, pending, failed, answer,
 
 	if (status !== "open") {
 		const selected =
-			typeof mine === "object" && mine !== null && !Array.isArray(mine) ? (mine as ProceedAnswer).choice : undefined;
-		const text =
-			selected === "proceed"
-				? t("proceedSettledProceed", input.action)
-				: selected === "alternative"
-					? t("proceedSettledAlternative", input.action)
-					: "";
-		return <SettledAnswer attrs={{ "data-proceed-settled": "" }} label={t("proceedSettled")} text={text} />;
+			typeof mine === "object" && mine !== null && !Array.isArray(mine) ? (mine as ProceedAnswer).choice : "proceed";
+		return (
+			<fieldset className={styles.proceedFieldset} data-proceed-settled="" aria-label={input.action}>
+				<ProceedActions choice={selected} onChoose={() => undefined} />
+			</fieldset>
+		);
 	}
-
 	const disabled = !canAnswer || pending;
 	const choose = (chosen: ProceedChoice) => {
 		if (disabled || choice !== null) return;
@@ -114,9 +110,7 @@ export function ProceedForm({ input, status, canAnswer, pending, failed, answer,
 	};
 
 	return (
-		<fieldset className={styles.root} data-proceed-form="" aria-label={input.action} tabIndex={-1}>
-			<legend className={styles.legend}>{input.action}</legend>
-			{input.detail === "" ? null : <p className={styles.hint}>{input.detail}</p>}
+		<fieldset className={styles.proceedFieldset} data-proceed-form="" aria-label={input.action}>
 			<ProceedActions
 				choice={choice}
 				disabled={disabled}

@@ -100,8 +100,9 @@ it("shows the action and detail and sends Proceed or Propose alternative", async
 	const sent: ProceedAnswer[] = [];
 	page.render(<ProceedForm {...makeProps({ answer: async (value) => void sent.push(value) })} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-proceed-form]") !== null));
-	assert.match(document.body.textContent ?? "", /Restore all six branches/);
-	assert.match(document.body.textContent ?? "", /Each branch gets its own worktree/);
+	assert.equal(document.querySelector("[data-proceed-form]")?.getAttribute("aria-label"), "Restore all six branches");
+	assert.equal(document.body.textContent?.includes("Each branch gets its own worktree"), false);
+	assert.equal(document.querySelector("[data-proceed-form] legend"), null);
 	await page.user.click(document.querySelector("[data-proceed-button]") ?? document.body);
 	await waitFor(() => assert.equal(sent.length, 1));
 	assert.deepEqual(sent[0], { choice: "proceed" });
@@ -117,9 +118,11 @@ it("shows the action and detail and sends Proceed or Propose alternative", async
 	assert.equal(document.querySelector("[data-proceed-button]")?.textContent, "Alternative proposed");
 });
 
-it("shows the settled decision", async () => {
+it("shows only the disabled chosen button once settled", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(<ProceedForm {...makeProps({ status: "resolved", mine: { choice: "proceed" } })} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-proceed-settled]") !== null));
-	assert.match(document.body.textContent ?? "", /Proceed: Restore all six branches/);
+	assert.equal(document.querySelector("[data-proceed-button]")?.textContent, "Approved");
+	assert.equal(document.body.textContent?.includes("Decision sent"), false);
+	assert.equal(document.querySelector("[data-propose-alternative]"), null);
 });
