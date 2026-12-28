@@ -50,17 +50,27 @@ visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next St
   **Approved** state; Propose alternative sends the request to decline that proposal and offer one different solution,
   ending in a disabled **Alternative proposed** state. The choice is remembered per answer in this browser, and Copy,
   Quote and the time stay below it.
+- **The `artifacts` tool and card** (`apo__ask_next__tools__artifacts` / `apo.ask-next.artifacts`, behind code mode):
+  at the end of a reply, offers 2 to 6 files as `{ path, title?, description? }` to choose between. `mode: "one"` (the
+  default) picks one **Primary** artifact and keeps the rest as **Backups**; `mode: "ranked"` with `max` (2 to 6, default
+  3) ranks picks in click order (rank 1 highest), the rest staying as unranked backups. Previews are tiles: images show
+  their thumbnail, videos their first frame with a Play pill and duration, text documents a tilted paper sheet with their
+  top lines, PDFs a paper sheet with soft ruled lines, ZIP archives the centred archive glyph over their top files
+  (name, size, `+N more`), audio the centred waveform with an in-place Play/Pause button, and other files an
+  extension card. Every preview has **Download** at its bottom right and images/text documents **Copy** beside it
+  (bare glyphs: image to the clipboard, text as text); PDFs, audio and other files open in the File pane, archives
+  list all entries inline. The footer names the primary and backups kept, and the settled card shows the answer sent.
 - **The answer comes back to the agent as the tool's result**: both requests are `notice: false`, so settling one
   wakes the parked tool call (`RequestSettled`) instead of posting a separate message. The tool returns
   `{ status: "resolved", text }` and `text` is a proper prompt — for next steps the offer's title on its own line,
   then the picked labels (one alone, several as a list) and anything written in the other row, e.g.
   `Ship it?\n- Push the branch\n- Write the release note`; for ask the question lines with answers and comments. The
   card itself shows the settled answer, so the transcript shows what you chose, not "Answered".
-- **Tools kind and prompt section**: both tools live on one seeded agent-tools thing (`Ask & Next Steps`) with two
-  switches (`ask`, `next_steps`), switched per place or hidden like Pi Roam's own tools. One guidance section teaches
-  the split — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply — and each
-  paragraph shows only while its tool is callable.
-- **One Settings page** for both tools, on that same `Ask & Next Steps` thing: the two tool switches, then settings for
+- **Tools kind and prompt section**: the three tools live on one seeded agent-tools thing (`Ask & Next Steps`) with
+  three switches (`ask`, `next_steps`, `artifacts`), switched per place or hidden like Pi Roam's own tools. One guidance
+  section teaches the split — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply,
+  `artifacts` when the person should choose among files — and each paragraph shows only while its tool is callable.
+- **One Settings page** for the tools, on that same `Ask & Next Steps` thing: the three tool switches, then settings for
   the next-steps card and the ask card, each a switch row that saves on its own:
   - **Recommended options** (on): show the Recommended pill on options the agent marks recommended and start them
     picked. Off leaves every option unmarked and nothing picked.
@@ -122,9 +132,10 @@ npm test
 npm run test:page
 ```
 
-`npm test` covers the pure rules of both tools (`test/ask-rules.test.ts`, `test/steps.test.ts`), the Proceed detector
-and prompt (`test/proceed.test.ts`), both tools with an agent on a real session worker and a scripted faux model
+`npm test` covers the pure rules of the tools (`test/ask-rules.test.ts`, `test/steps.test.ts`, `test/artifacts.test.ts`), the
+Proceed detector and prompt (`test/proceed.test.ts`), both tools with an agent on a real session worker and a scripted
+faux model
 (`test/harness-ask.test.ts`, `test/harness-steps.test.ts`), the prompt section (`test/guidance.test.ts`), the settings
 (`test/settings.test.ts`) and the Proceed buttons on full pages with a real session (`test/proceed-page.test.ts`);
-`npm run test:page` runs both cards' and the Proceed button's component tests in Chrome or Chromium (`CHROMIUM_BIN`
-names a browser it does not find by itself).
+`npm run test:page` runs the cards', artifact preview and Proceed button component tests in Chrome or Chromium
+(`CHROMIUM_BIN` names a browser it does not find by itself).

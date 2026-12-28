@@ -1,3 +1,39 @@
+## [1.0.2]
+
+The artifact choice tool and its card: pick between 2 to 6 documents, images, videos or files.
+
+### Added
+
+- **The `artifacts` tool** (`apo__ask_next__tools__artifacts`, behind code mode): offers 2 to 6 artifacts as `{ path,
+  title?, description? }` (full paths on the session's machine) under a reply. `mode: "one"` (the default) asks for one
+  primary artifact and keeps the rest as backups; `mode: "ranked"` with `max` (2 to 6, default 3) ranks picks in click
+  order — rank 1 is the primary, lower ranks follow, the rest stay as unranked backups. It waits for the person and
+  returns `{ status: "resolved", text }` naming the primary and every backup kept, or the status it ended with.
+- **The artifact card** (`apo.ask-next.artifacts`, a session request): 2 to 6 preview tiles in a responsive grid under
+  the reply, with no outer card border like Ask and Next steps. Each preview shows the file's kind:
+  - **Images** as their real thumbnail; **videos** by their first frame with a centred Play pill and duration (the
+    inline viewer plays them); **text documents** as a tilted paper sheet carrying their top lines; **PDFs** as the
+    paper sheet with title and soft ruled lines; **ZIP archives** with the centred archive glyph and the top files
+    listed (name and size, `+N more`); **audio** with the centred waveform and a Play/Pause button that plays it in
+    place; **other files** as an extension card. PDFs, audio and other files open in the File pane; archives list all
+    entries inline.
+  - Every preview carries **Download** (a signed one-use download) and, for images and text documents, **Copy**
+    beside it (image to the clipboard, text document's text), as bare glyphs over the preview's bottom-right corner.
+  - Picking marks the chosen tile **Primary** (or its **Rank** in ranked mode) and the rest **Backup**; the footer
+    names the primary and the backups kept, and the settled card shows the answer sent. `1`–`6` pick a tile and Enter
+    sends.
+- **The `artifacts` switch** (on by default) under **Tools** on the Ask & Next Steps Settings page; the tools kind is
+  version 4 and its switches value version 2 (older things keep their switches, the new switch starts on).
+
+### Tests
+
+- The artifact rules (`test/artifacts.test.ts`): preview kinds and flavours, path/mode/max checks, one and ranked
+  picks, answer texts, text excerpts, byte labels and ZIP central-directory parsing.
+- The artifact card in a browser (`test/artifacts-form.test.tsx`): Download on every preview, Copy only on images and
+  text documents, centred action glyphs, one primary with backups, ranked picks up to max and their answers.
+- `test/settings.test.ts`, `test/settings-page.test.tsx` and `test/guidance.test.ts` cover the `artifacts` switch and
+  prompt guidance.
+
 ## [1.0.1]
 
 The Proceed buttons under a finished reply.

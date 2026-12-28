@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-ask-next",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Questions with choices, free-text answers, comments and handoffs; and clickable next steps under a reply, picked and sent as the next message.",
 	"keywords": [
 		"pi-roam-plugin",
