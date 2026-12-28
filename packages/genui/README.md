@@ -6,6 +6,11 @@ buttons, suggestions and follow-up prompts. What the person sends from the board
 next message.
 
 
+
+## What's new in 1.1.1
+
+The ideas chip floats in the composer's upper right with its menu portaled above chips, a Prompt ideas button switch in the GenUI settings (on by default) turns it off, and dashboard({ today: true }) builds the Today page. See CHANGELOG.md.
+
 ## What's new in 1.1.0
 
 Hermes-genui 0.6 parity: **53 block kinds** (37 new: calendar, person, streak, heatmap, flow, layers, tiles, cards, tasks, result, upnext, weather, simulate, widget, story, notes, motion, drawing, video, briefing, include, plus all 21 chart kinds) and **13 tools** (show, find_photos, check_render_capability, block_guide, market_history, videos, recipes, save_recipe, boards, board_page, prompt_ideas, assistant, standin_photos). Saved boards with versions and state, live feeds for Today, a phone layout under 560px, and an audit test over the catalog, settings, messages and tools. See [CHANGELOG.md](CHANGELOG.md).
