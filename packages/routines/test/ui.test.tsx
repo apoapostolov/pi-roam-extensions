@@ -67,7 +67,7 @@ const row = (name: string) => document.querySelector<HTMLElement>(`[data-routine
 const textOf = (selector: string) => document.querySelector(selector)?.textContent ?? "";
 const panelOf = (name: string) => row(name)?.querySelector<HTMLElement>("[data-routines-panel]") ?? null;
 /** The runs the opened routine shows, in the order they are drawn. */
-const runsOf = (name: string) => [...(panelOf(name)?.querySelectorAll("[data-routines-run]") ?? [])];
+const runsOf = (name: string) => [...(panelOf(name)?.querySelectorAll("[data-routines-card]") ?? [])];
 
 it("lists routines by group, draws the runs of the last hours under each row, and opens one for its prompt, script and memory", async () => {
 	const page = await componentPage({ as: "owner" });
@@ -139,7 +139,7 @@ it("lists routines by group, draws the runs of the last hours under each row, an
 	assert.ok(offeredPanel !== null);
 	assert.equal(offeredPanel.querySelector("[data-routines-why] strong")?.textContent, "You ask");
 	assert.ok(!(offeredPanel.textContent ?? "").includes("**"), "the why renders as Markdown, not markers");
-	assert.equal(offeredPanel.querySelector("[data-routines-runs]"), null, "a suggestion has no runs yet");
+	assert.equal(offeredPanel.querySelector("[data-routines-runs]")?.textContent, "No runs in the last 48 h");
 	assert.equal(inside(offeredPanel).queryByRole("button", { name: "Delete" }), null);
 
 	// Digest opens to its newest runs inside the 48 hours, newest first; a post run links to its message.
@@ -151,12 +151,21 @@ it("lists routines by group, draws the runs of the last hours under each row, an
 	assert.ok(panel !== null, "a press opens the routine");
 	assert.equal(runsOf("Digest").length, 2, "only the two runs inside the 48 hours");
 	assert.ok(!(panel.textContent ?? "").includes("Run 0"), "the 60-hour-old run is outside the window");
-	const runWords = runsOf("Digest").map((item) => item.textContent ?? "");
-	assert.ok(runWords[0].includes("Posted") && runWords[0].includes("Run 3"));
-	assert.ok(runWords[1].includes("Posted") && runWords[1].includes("Run 2"));
-	assert.equal(runsOf("Digest")[0]?.querySelector("strong")?.textContent, "Run 3", "a run's text renders as Markdown");
-	// A post run is a link that opens its message in the chat (the coding app's `~c/<conversation>/~entry/<n>`).
-	const postLink = panel.querySelector<HTMLAnchorElement>("a[data-routines-run]");
+	// Each run is a card: its status word and dot, then the date of the run; the text preview is gone for now.
+	assert.deepEqual(
+		runsOf("Digest").map((item) => item.querySelector("[class*=status]")?.textContent),
+		["Posted", "Posted"],
+	);
+	assert.deepEqual(
+		runsOf("Digest").map((item) => item.querySelector("time")?.getAttribute("datetime") !== null),
+		[true, true],
+	);
+	assert.ok(!(panel.textContent ?? "").includes("Run 3"), "the run's text is no longer previewed in the card");
+	assert.ok(!(panel.textContent ?? "").includes("Run 2"), "the run's text is no longer previewed in the card");
+	assert.equal(runsOf("Digest")[0]?.getAttribute("data-ending"), "post");
+	assert.equal(runsOf("Digest")[1]?.getAttribute("data-ending"), "post");
+	// A post run is a whole-card link that opens its message in the chat (`~c/<conversation>/~entry/<n>`).
+	const postLink = panel.querySelector<HTMLAnchorElement>("a[data-routines-card]");
 	const href = postLink?.getAttribute("href") ?? "";
 	assert.ok(
 		href.includes("12") && href.includes("~entry") && href.includes("34"),
@@ -164,7 +173,20 @@ it("lists routines by group, draws the runs of the last hours under each row, an
 	);
 	assert.ok(href.includes(SESSION), "the link goes to the routine's chat");
 	assert.equal(postLink?.getAttribute("title"), "Open the post in the chat");
-	assert.equal(panel.querySelectorAll("a[data-routines-run]").length, 2);
+	assert.equal(panel.querySelectorAll("a[data-routines-card]").length, 2);
+	assert.equal(panel.querySelectorAll("[data-routines-card]").length, 2);
+
+	// The section headers are readable headings (14px, the secondary UI size), not tiny labels.
+	const headers = [...panel.querySelectorAll("h4")];
+	assert.deepEqual(
+		headers.map((heading) => heading.textContent),
+		["Recent runs", "Tells the agent when the script finds something", "Script", "Remembers"],
+	);
+	for (const heading of headers)
+		assert.ok(
+			parseFloat(getComputedStyle(heading).fontSize) >= 14,
+			`"${heading.textContent}" is at least 14px: ${getComputedStyle(heading).fontSize}`,
+		);
 
 	const text = panel.textContent ?? "";
 	for (const words of [
@@ -198,15 +220,16 @@ it("lists routines by group, draws the runs of the last hours under each row, an
 		assert.ok(runPanel !== null);
 		assert.equal(runsOf(name).length, 1);
 		assert.ok((runPanel.textContent ?? "").includes(word), `${name} names its run`);
-		assert.equal(runPanel.querySelector("a[data-routines-run]"), null, `${name} runs are not links`);
+		assert.equal(runPanel.querySelector("a[data-routines-card]"), null, `${name} runs are not links`);
 	}
-	assert.ok((panelOf("Broken")?.textContent ?? "").includes("HTTP 500"));
+	assert.equal(runsOf("Broken")[0]?.getAttribute("data-ending"), "failed");
+	assert.equal(runsOf("Quiet")[0]?.getAttribute("data-ending"), "quiet");
 	const later = row("Later") ?? document.body;
 	await page.user.click(inside(later).getByRole("button", { name: "Details of Later" }));
 	assert.equal(
-		panelOf("Later")?.querySelector("[data-routines-runs]"),
-		null,
-		"no runs section when the window has none",
+		panelOf("Later")?.querySelector("[data-routines-runs]")?.textContent,
+		"No runs in the last 48 h",
+		"an empty window says so under Recent runs",
 	);
 });
 
@@ -336,8 +359,8 @@ it("keeps the compact row to its title and times; opening it shows the runs and 
 	await page.user.click(inside(digest).getByRole("button", { name: "Details of Digest" }));
 	const panel = digest.querySelector<HTMLElement>("[data-routines-panel]");
 	assert.ok(panel !== null, "opening the row shows the panel below it");
-	assert.equal(panel.querySelectorAll("[data-routines-run]").length, 1);
-	assert.ok((panel.textContent ?? "").includes("Run 3"), "the opened routine carries its runs");
+	assert.equal(panel.querySelectorAll("[data-routines-card]").length, 1);
+	assert.ok((panel.textContent ?? "").includes("Posted"), "the opened routine carries its runs as cards");
 	assert.ok((panel.textContent ?? "").includes("Script"), "the panel carries the script");
 });
 

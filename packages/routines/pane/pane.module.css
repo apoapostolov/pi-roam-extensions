@@ -193,95 +193,105 @@
 	white-space: nowrap;
 }
 
-/* The opened routine's runs: the newest few of the window from the settings, each with its word, time and (when
- * there is one) its Markdown text clamped to two lines; a post run is a link to its message in the chat. */
+/* The opened routine's runs: one card each, the run's status (a coloured dot and its word) at the start and the
+ * date of the run (and what it cost) at the end; a post run is a link, the whole card, to its message in the chat. */
 .runs {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
 	min-inline-size: 0;
 }
-.runItem {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-xx-small);
+.runs li {
 	min-inline-size: 0;
+}
+.card {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-small);
+	padding-inline: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-surface);
 	color: inherit;
 	text-decoration: none;
-}
-.runItem + .runItem {
-	padding-block-start: var(--semantic-dimension-space-padding-x-small);
-	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
-}
-.runHead {
-	display: flex;
-	align-items: baseline;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	min-inline-size: 0;
-}
-.runHead time {
-	flex: none;
-	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
 }
-/* The word a run ended by: read, not only coloured; only a failure takes a hue. */
-.word {
-	flex: none;
-	color: var(--semantic-color-text-secondary);
-	font-weight: var(--semantic-font-weight-ui-selected);
-	white-space: nowrap;
-}
-.word[data-ending="failed"] {
-	color: var(--semantic-color-text-negative);
-}
-
-/* A post run opens its message in the chat: a chevron at the end of its line, underlined on hover. */
 .go {
 	display: inline-flex;
 	align-self: center;
+	justify-content: center;
 	flex: none;
-	margin-inline-start: auto;
+	inline-size: calc(var(--semantic-dimension-size-icon) * 0.6);
 	color: var(--semantic-color-icon-secondary);
 }
 .go svg {
 	inline-size: calc(var(--semantic-dimension-size-icon) * 0.6);
 	block-size: calc(var(--semantic-dimension-size-icon) * 0.6);
 }
-a.runItem:hover .word {
+/* The status of a run: the dot and the word take one semantic hue each; the date stays quiet beside them. */
+.status {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	white-space: nowrap;
+}
+.status[data-ending="post"] {
+	color: var(--semantic-color-text-positive);
+}
+.status[data-ending="wake"] {
+	color: var(--semantic-color-text-information);
+}
+.status[data-ending="failed"] {
+	color: var(--semantic-color-text-negative);
+}
+.status[data-ending="quiet"] {
+	color: var(--semantic-color-text-secondary);
+}
+.dot {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-xx-small);
+	block-size: var(--semantic-dimension-size-xx-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: currentColor;
+}
+a.card {
+	cursor: pointer;
+}
+a.card:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	border-color: var(--semantic-color-border-primary);
+}
+a.card:hover .status {
 	text-decoration: underline;
 	text-underline-offset: var(--semantic-dimension-space-gap-xx-small);
 }
-a.runItem:hover .go {
+a.card:hover .go {
 	color: var(--semantic-color-icon-primary);
 }
-a.runItem:focus-visible {
+a.card:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-halo);
 	outline-offset: var(--semantic-dimension-border-width-small);
-	border-radius: var(--semantic-dimension-radius-small);
 }
-/* The run's text is Markdown: compact type, at most two lines here; the full text is on its post. */
-.runText {
-	min-inline-size: 0;
+.when {
+	display: inline-flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin-inline-start: auto;
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.none {
+	margin: 0;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
-	overflow: hidden;
-}
-.runText :is(p, ul, ol) {
-	margin: 0;
-}
-.runText :is(ul, ol) {
-	padding-inline-start: var(--semantic-dimension-space-padding-medium);
-}
-.runText :is(h1, h2, h3, h4) {
-	margin: 0;
-	font: var(--semantic-typography-ui-tertiary);
-	font-weight: var(--semantic-font-weight-ui-emphasis);
 }
 
 .next {
@@ -333,9 +343,10 @@ a.runItem:focus-visible {
 	min-inline-size: 0;
 }
 .label {
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
-	font-weight: var(--semantic-font-weight-ui-selected);
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
 }
 /* Markdown (the prompt, a run's text, why it was suggested) reads as compact UI prose, not the reading serif. */
 .markdown {

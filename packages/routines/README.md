@@ -39,11 +39,14 @@ agent**, so a check that finds nothing costs nothing.
   fix, suggested, active, paused, done), with column titles **Routine · Schedule · Next** pinned to the top while the
   page scrolls: a status glyph per row (the only colour), the routine's name and its chat, the schedule, the next run
   (a time, Paused, Done or Waiting in your Inbox) and compact pause/resume and run-now icon buttons.
-- **An opened routine** (a press on a row or its toggle): a compact card of its most important material — for a
-  suggestion why it was offered, its newest few runs from the last hours (48 by default, set in the plugin's
-  settings; word, time and text, where a **posted run links to its message** in the chat), what the agent is told,
-  its script and what it remembers, with Delete at the foot. Prompt, run text and suggestion reason render as
-  **Markdown**; long prompt and code blocks scroll in place.
+- **An opened routine** (a press on a row or its toggle): a compact card of its most important material, in sections
+  with clear headings — **Recent runs**, what the agent is told, **Script** and **Remembers** (and, for a suggestion,
+  **Why it was suggested**), with Delete at the foot. Each run is a **card**: a coloured dot and status word (Posted
+  green, Woke the agent blue, Failed red, Nothing new grey), the date and time of the run and what it cost; a posted
+  run's whole card is a **link to the message it wrote** in the chat (a chevron says so), other runs are plain cards.
+  The runs are those of the last hours (48 by default, set in the plugin's settings; the section says "No runs in the
+  last N h" when there are none); run text is not previewed. Prompt and suggestion reason render as **Markdown**; long
+  prompt and code blocks scroll in place.
 - **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
   everywhere (name and actions, schedule and next run together), under its group heading (Active, Paused, Needs a
   fix, Suggested, Done) with the count, with the same opened details and actions.
@@ -57,7 +60,7 @@ agent**, so a check that finds nothing costs nothing.
 
 ## Screenshots
 
-![The routines page as a table: column titles Routine, Schedule, Last run and Next, grouped by needs a fix, suggested, active and paused, each row with its status glyph and pause and run actions](docs/screenshot-routines.png)
+![The routines page as a table: column titles Routine, Schedule and Next, grouped by needs a fix, suggested, active and paused, each row with its status glyph and pause and run actions](docs/screenshot-routines.png)
 
 ## Install
 

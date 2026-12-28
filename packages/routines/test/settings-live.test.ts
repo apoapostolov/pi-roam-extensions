@@ -86,15 +86,15 @@ it("reads the runs window from the seeded settings thing live", async () => {
 	await page.browser.wait("document.querySelector('[data-routines-row=\"Old runner\"]') !== null");
 	await page.browser.click('button[aria-label="Details of Old runner"]');
 	await page.browser.wait(
-		"document.querySelector('[data-routines-panel]') !== null && !(document.querySelector('[data-routines-panel]').textContent ?? '').includes('Sixty hours old')",
+		"document.querySelector('[data-routines-panel]') !== null && document.querySelectorAll('[data-routines-panel] [data-routines-card]').length === 0",
 	);
-	await page.browser.wait("document.querySelector('[data-routines-panel] [data-routines-runs]') === null");
-	await set(72);
 	await page.browser.wait(
-		"(document.querySelector('[data-routines-panel]')?.textContent ?? '').includes('Sixty hours old')",
+		"(document.querySelector('[data-routines-panel]')?.textContent ?? '').includes('No runs in the last 48 h')",
 	);
+	await set(72);
+	await page.browser.wait("document.querySelectorAll('[data-routines-panel] [data-routines-card]').length === 1");
 	await set(12);
 	await page.browser.wait(
-		"!(document.querySelector('[data-routines-panel]')?.textContent ?? '').includes('Sixty hours old') && document.querySelector('[data-routines-panel] [data-routines-runs]') === null",
+		"document.querySelectorAll('[data-routines-panel] [data-routines-card]').length === 0 && (document.querySelector('[data-routines-panel]')?.textContent ?? '').includes('No runs in the last 12 h')",
 	);
 });

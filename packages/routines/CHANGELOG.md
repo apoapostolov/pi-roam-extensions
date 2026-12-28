@@ -1,3 +1,23 @@
+## [1.3.0]
+
+### Added
+
+- **Recent runs as cards in the opened routine**: each run is a card with a coloured dot and its status word (Posted
+  green, Woke the agent blue, Failed red, Nothing new grey), the date and time of the run and its cost; a posted run's
+  whole card is a link (chevron at the end) to the message it wrote in the chat, other runs are plain cards. The
+  Recent runs section is always shown, with "No runs in the last N h" when the window has none, and lists every run of
+  the window from the settings (not three).
+- **Opened routine card**: the opened routine is one card with Markdown-rendered prompt and suggestion reason, code
+  blocks for script and memory, and Delete at its foot.
+- **Bigger section headings**: Recent runs, Tells the agent, Script, Remembers and Why it was suggested are h4 headings
+  at the secondary UI size (14 px, emphasis, primary ink) instead of 12 px muted labels.
+
+### Changed
+
+- The run's text preview is removed for now: the cards carry status, date and cost, and a click opens the post.
+- Closed rows carry only their line (glyph, name and chat, schedule, next run, actions, toggle); everything else is in
+  the opened card.
+
 ## [1.2.0]
 
 ### Added

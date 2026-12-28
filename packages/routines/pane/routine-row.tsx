@@ -34,9 +34,14 @@ const time = (at: number) =>
 		minute: "2-digit",
 		...(new Date(at).toDateString() === today() ? {} : { month: "short", day: "numeric" }),
 	});
-
-/** How many runs an opened routine lists: the newest of those in the window, the rest stay in the routine's history. */
-const MAX_RUNS = 3;
+/** The date and time of a run, as its card shows it. */
+const date = (at: number) =>
+	new Date(at).toLocaleString(undefined, {
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
 
 /** Pi Roam's coding app (`pi.coding.app`): it draws a session and its messages, so a link to a message names it. */
 const CODING_APP = "pi.coding.app" as ViewId;
@@ -65,9 +70,6 @@ const GLYPHS = {
 export const endingWord = (ending: Run["ending"]) =>
 	ending === "post" ? "posted" : ending === "wake" ? "woke" : ending === "failed" ? "failed" : "quiet";
 
-/** The text of a run after its word: the message, the error, or nothing for a quiet one. */
-export const endingText = ({ ending, text }: Run) => (ending === "quiet" ? "" : text);
-
 export function RoutineRow({
 	routine,
 	calls,
@@ -91,8 +93,8 @@ export function RoutineRow({
 	const suggested = state === "suggested";
 	const group = groupOf(routine);
 	const Glyph = GLYPHS[group];
-	// Only the newest few runs of the window are shown when the routine is open: the rest are history.
-	const shown = runsInWindow(recent, runsHours, Date.now()).slice(0, MAX_RUNS);
+	// The runs of the window from the settings, newest first (the routine keeps its last ten).
+	const shown = runsInWindow(recent, runsHours, Date.now());
 	const call = (verb: keyof Calls) => void action.run((ctx) => calls[verb]({ session, name }, ctx));
 	const next = suggested ? t("inInbox") : paused ? t("paused") : nextAt === 0 ? t("done") : t("next", time(nextAt));
 	/** A press on the row opens it, unless it was a control or a text selection. */
@@ -156,83 +158,82 @@ export function RoutineRow({
 					{action.error !== undefined && <ErrorLine text={action.error} />}
 					{suggested && why && (
 						<div className={styles.field}>
-							<span className={styles.label}>{t("whySuggested")}</span>
+							<h4 className={styles.label}>{t("whySuggested")}</h4>
 							<div className={styles.markdown} data-routines-why="">
 								<Markdown text={why} />
 							</div>
 						</div>
 					)}
-					{shown.length > 0 && (
-						<div className={styles.field}>
-							<span className={styles.label}>{t("recentRuns")}</span>
-							<div className={styles.runs} data-routines-runs="">
+					<div className={styles.field}>
+						<h4 className={styles.label}>{t("recentRuns")}</h4>
+						{shown.length === 0 ? (
+							<p className={styles.none} data-routines-runs="">
+								{t("noRuns", runsHours)}
+							</p>
+						) : (
+							<ol className={styles.runs} data-routines-runs="">
 								{shown.map((run) => {
-									const body = endingText(run);
-									const head = (
-										<span className={styles.runHead}>
-											<span className={styles.word} data-ending={run.ending}>
+									const conversation = run.conversation;
+									const entry = run.entry;
+									const card = (
+										<>
+											<span className={styles.status} data-ending={run.ending}>
+												<span className={styles.dot} aria-hidden="true" />
 												{t(endingWord(run.ending))}
 											</span>
-											<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
-										</span>
+											<span className={styles.when}>
+												<time dateTime={new Date(run.at).toISOString()}>{date(run.at)}</time>
+												{run.cost ? (
+													<span>{t("cost", run.cost.toFixed(run.cost < 0.01 ? 4 : 2))}</span>
+												) : null}
+											</span>
+										</>
 									);
-									const text = body ? (
-										<div className={styles.runText}>
-											<Markdown text={body} />
-										</div>
-									) : null;
 									// A post opens in the chat at the message it was written as; failed, quiet and wake runs stay plain.
-									if (run.ending !== "post" || run.conversation === undefined || run.entry === undefined)
+									if (run.ending !== "post" || conversation === undefined || entry === undefined)
 										return (
-											<div
-												className={styles.runItem}
-												data-ending={run.ending}
-												data-routines-run=""
-												key={run.at}
-											>
-												{head}
-												{text}
-											</div>
+											<li key={run.at}>
+												<div className={styles.card} data-ending={run.ending} data-routines-card="">
+													{card}
+													{/* The chevron's room stays, so the dates line up down the list. */}
+													<span className={styles.go} aria-hidden="true" />
+												</div>
+											</li>
 										);
 									const target = { kind: "workspace", workspace: session as unknown as WorkspaceId } as const;
 									const to = {
 										kind: "app",
 										app: CODING_APP,
-										piece: ["~c", run.conversation, "~entry", String(run.entry)],
+										piece: ["~c", conversation, "~entry", String(entry)],
 									} as const;
 									return (
-										<a
-											className={styles.runItem}
-											data-ending={run.ending}
-											data-routines-run=""
-											href={links.href(target, to)}
-											key={run.at}
-											onClick={(event) => {
-												if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-												event.preventDefault();
-												links.open(target, to);
-											}}
-											title={t("openPost")}
-										>
-											<span className={styles.runHead}>
-												<span className={styles.word} data-ending={run.ending}>
-													{t(endingWord(run.ending))}
-												</span>
-												<time dateTime={new Date(run.at).toISOString()}>{time(run.at)}</time>
+										<li key={run.at}>
+											<a
+												className={styles.card}
+												data-ending={run.ending}
+												data-routines-card=""
+												href={links.href(target, to)}
+												onClick={(event) => {
+													if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+													event.preventDefault();
+													links.open(target, to);
+												}}
+												title={t("openPost")}
+											>
+												{card}
 												<span className={styles.go} aria-hidden="true">
 													<ChevronRightIcon />
 												</span>
-											</span>
-											{text}
-										</a>
+											</a>
+										</li>
 									);
 								})}
-							</div>
-						</div>
-					)}
+							</ol>
+						)}
+					</div>
 					{prompt && (
 						<div className={styles.field}>
-							<span className={styles.label}>{t(script ? "tellsAfter" : "tells")}</span>
+							<h4 className={styles.label}>{t(script ? "tellsAfter" : "tells")}</h4>
 							<div className={`${styles.markdown} ${styles.prompt}`} data-routines-prompt="">
 								<Markdown text={prompt} />
 							</div>
@@ -240,13 +241,13 @@ export function RoutineRow({
 					)}
 					{script && (
 						<div className={styles.field}>
-							<span className={styles.label}>{t("script")}</span>
+							<h4 className={styles.label}>{t("script")}</h4>
 							<pre className={styles.code}>{script}</pre>
 						</div>
 					)}
 					{memory !== "{}" && (
 						<div className={styles.field}>
-							<span className={styles.label}>{t("memory")}</span>
+							<h4 className={styles.label}>{t("memory")}</h4>
 							<pre className={styles.code}>{memory}</pre>
 						</div>
 					)}

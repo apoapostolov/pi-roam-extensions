@@ -97,19 +97,15 @@ it("links a posted run to its message in the chat and opens it", async () => {
 	await page.browser.open(`http://127.0.0.1:${page.server.port}/w/${pi}/${h.workspace}?modal=apo.routines.page`);
 	await page.browser.wait("document.querySelector('button[aria-label=\"Details of Poster\"]') !== null");
 	await page.browser.click('button[aria-label="Details of Poster"]');
-	await page.browser.wait("document.querySelector('a[data-routines-run]') !== null");
+	await page.browser.wait("document.querySelector('a[data-routines-card]') !== null");
+	const card = String(await page.browser.evaluate("document.querySelector('a[data-routines-card]').textContent"));
+	assert.ok(card.includes("Posted"), `the card names the run's status: ${card}`);
 	const href = String(
-		await page.browser.evaluate("document.querySelector('a[data-routines-run]').getAttribute('href')"),
+		await page.browser.evaluate("document.querySelector('a[data-routines-card]').getAttribute('href')"),
 	);
 	assert.ok(href.includes("~c") && href.includes(run.conversation), `the link names the conversation: ${href}`);
 	assert.ok(href.includes("~entry") && href.includes(String(run.entry)), `the link names the entry: ${href}`);
-	assert.ok(
-		await page.browser.evaluate(
-			"(document.querySelector('[data-routines-runs]')?.textContent ?? '').includes('Hello from the routine') === true",
-		),
-		"the opened routine shows the post's text",
-	);
-	await page.browser.click("a[data-routines-run]");
+	await page.browser.click("a[data-routines-card]");
 	await page.browser.wait(`location.href.includes("~entry") && location.href.includes("${String(run.entry)}")`);
 	await page.browser.wait("document.querySelector('[data-routines-page]') === null");
 	await page.browser.wait("(document.body.textContent ?? '').includes('Hello from the routine')");
