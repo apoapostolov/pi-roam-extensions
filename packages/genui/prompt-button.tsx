@@ -135,9 +135,9 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 						{saved.length === 0 ? (
 							<span className={styles.promptIdeasNone}>{t("ideasNone")}</span>
 						) : (
-							saved.map((prompt, i) => (
+							saved.map((prompt) => (
 								<button
-									key={i}
+									key={prompt}
 									className={styles.promptIdeaRow}
 									onClick={() => pick(prompt)}
 									title={prompt}

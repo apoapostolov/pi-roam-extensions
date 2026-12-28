@@ -73,7 +73,7 @@ export type BlockGroupName = Static<typeof BlockGroupName>;
  */
 export const GenuiToolsKind = genuiPlugin.thing("tools", {
 	implements: AgentTools,
-	version: 2,
+	version: 3,
 	make: { atLeast: { people: editor, agents: admin } },
 	override: true,
 	state: { disabled: Disabled },

@@ -76,7 +76,8 @@ it("migrates the old one-switch value to the block switches", () => {
 	assert.deepEqual(migrateSwitches([], 3), []);
 	assert.deepEqual(migrateSwitches(["chart"], 4), ["chart"]);
 	assert.deepEqual(migrateSwitches(["chart", "boards"], 5), ["chart", "boards"]);
-	assert.deepEqual(migrateSwitches(["chart"], 6), []);
+	assert.deepEqual(migrateSwitches(["chart", "dashboard"], 6), ["chart", "dashboard"]);
+	assert.deepEqual(migrateSwitches(["chart"], 7), []);
 });
 
 it("lists only the block kinds switched on in the catalog and the guide", () => {

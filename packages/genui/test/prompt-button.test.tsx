@@ -14,7 +14,9 @@ it("the ✦ button opens the ideas panel, inserts a template's text at the caret
 	const props = {
 		where: {},
 		insert: (value: string | readonly unknown[]) => void inserted.push(String(value)),
-		focus: () => void (focuses += 1),
+		focus: () => {
+			focuses += 1;
+		},
 	} as unknown as ComposerButtonProps;
 	page.render(<PromptIdeasButton {...props} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-prompt-ideas]") !== null));
