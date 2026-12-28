@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "apo.decision",
+	"version": "1.0.0",
+	"title": "Decision API",
+	"description": "Decision API: adds classifier (decision) providers, selects the classifier model other plugins use, and gives plugins one API to call them.",
+	"icon": "call_split",
+	"requires": ["pi.secrets"]
+}

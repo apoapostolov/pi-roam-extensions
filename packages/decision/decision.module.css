@@ -1,0 +1,33 @@
+/* Provider Settings layout aids and trimming Pi's built-in Manage chrome on our settings faces (the style sheet is
+ * served from the page's own origin, so Pi's `style-src 'self'` allows it; inline <style> tags do not apply). */
+
+.end {
+	display: flex;
+	justify-content: flex-end;
+	align-self: stretch;
+}
+
+.modelsHead {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	align-self: stretch;
+}
+
+.modelsText {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+/* Hide the Manage heading above Rename/Move/Delete and the delete hint below them, only on our own settings faces. */
+[data-things-thing-settings]:has([data-decision-settings]) h3:has(+ [data-things-manage]),
+[data-things-thing-settings]:has([data-decision-settings]) h3:has(+ [data-things-manage-note]),
+[data-things-thing-settings]:has([data-decision-settings]) [data-things-manage-note],
+[data-things-thing-settings]:has([data-decision-provider-settings]) h3:has(+ [data-things-manage]),
+[data-things-thing-settings]:has([data-decision-provider-settings]) h3:has(+ [data-things-manage-note]),
+[data-things-thing-settings]:has([data-decision-provider-settings]) [data-things-manage-note] {
+	display: none;
+}
