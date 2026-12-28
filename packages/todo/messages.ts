@@ -25,18 +25,20 @@ export const messages = todoPlugin.messages({
 			"Let the AI tag tasks and set story-point tag weights (for example epic ×5) that drive the weighted progress bar; off by default.",
 		// The tools kind's Settings page.
 		toolsNote:
-			"Todo gives the agents a task list for each session: ten tools, the todo pill above the chat and the panel its " +
-			"hover opens. A place may override these switches for the places below it.",
+			"Todo gives the agents a task list for each conversation: the session's list in the main conversation and a " +
+			"list of its own for each subagent, ten tools, the todo pill above the chat and the panel its hover opens. A " +
+			"place may override these switches for the places below it.",
 		toolsHidden: "Todo is off here: agents here and below get no todo tools.",
 		settingsHeadTools: "Tools",
 		createSwitch: "Create tasks",
-		createSwitchLine: "Add one task or a batch of independent tasks to the session's list.",
+		createSwitchLine:
+			"Add one task or a batch of independent tasks to the conversation's list (the session's in the main conversation).",
 		updateSwitch: "Update tasks",
 		updateSwitchLine: "Change a task's status, fields or dependencies; invalid transitions and cycles are refused.",
 		reorderSwitch: "Reorder tasks",
 		reorderSwitchLine: "Set the order of every non-deleted task atomically.",
 		listSwitch: "List tasks",
-		listSwitchLine: "Read the session's tasks in list order, with optional status and deleted-task filters.",
+		listSwitchLine: "Read the conversation's tasks in list order, with optional status and deleted-task filters.",
 		nextSwitch: "Read next task",
 		nextSwitchLine:
 			"Read the first unblocked task, important first then list order; cancelled and deleted are skipped.",
@@ -49,7 +51,7 @@ export const messages = todoPlugin.messages({
 		deleteSwitch: "Delete a task",
 		deleteSwitchLine: "Keep a task as a hidden tombstone so historic blockedBy references still resolve.",
 		clearSwitch: "Clear the list",
-		clearSwitchLine: "Empty the session's list; ids start again at 1.",
+		clearSwitchLine: "Empty the conversation's list; ids start again at 1.",
 		panelTitle: "Todos",
 		heading: (done: number, total: number) => `Todos (${done}/${total})`,
 		empty: "No todos yet. Ask the agent to add some.",
@@ -123,12 +125,14 @@ export const messages = todoPlugin.messages({
 		projectManagementDescription:
 			"Die KI darf Aufgaben mit Schlagworten und Story-Point-Gewichten (z. B. epic ×5) versehen, die den gewichteten Fortschrittsbalken steuern; standardmäßig aus.",
 		toolsNote:
-			"Todo gibt den Agenten eine Aufgabenliste je Sitzung: zehn Werkzeuge, die Aufgaben-Pille über dem Chat und das " +
-			"Panel, das beim Überfahren aufgeht. Ein Ort kann diese Schalter für die Orte darunter überschreiben.",
+			"Todo gibt den Agenten eine Aufgabenliste je Gespräch: die Liste der Sitzung im Hauptgespräch und eine eigene " +
+			"Liste für jeden Subagenten, zehn Werkzeuge, die Aufgaben-Pille über dem Chat und das Panel, das beim " +
+			"Überfahren aufgeht. Ein Ort kann diese Schalter für die Orte darunter überschreiben.",
 		toolsHidden: "Todo ist hier aus: Agenten hier und darunter bekommen keine Todo-Werkzeuge.",
 		settingsHeadTools: "Werkzeuge",
 		createSwitch: "Aufgaben anlegen",
-		createSwitchLine: "Eine Aufgabe oder mehrere unabhängige Aufgaben zur Liste der Sitzung hinzufügen.",
+		createSwitchLine:
+			"Eine Aufgabe oder mehrere unabhängige Aufgaben zur Liste des Gesprächs hinzufügen (im Hauptgespräch die der Sitzung).",
 		updateSwitch: "Aufgaben aktualisieren",
 		updateSwitchLine:
 			"Status, Felder oder Abhängigkeiten einer Aufgabe ändern; ungültige Übergänge und Zyklen werden abgelehnt.",
@@ -136,7 +140,7 @@ export const messages = todoPlugin.messages({
 		reorderSwitchLine: "Die Reihenfolge aller nicht gelöschten Aufgaben atomar setzen.",
 		listSwitch: "Aufgaben auflisten",
 		listSwitchLine:
-			"Die Aufgaben der Sitzung in Listenreihenfolge lesen, wahlweise nach Status und gelöschten Aufgaben gefiltert.",
+			"Die Aufgaben des Gesprächs in Listenreihenfolge lesen, wahlweise nach Status und gelöschten Aufgaben gefiltert.",
 		nextSwitch: "Nächste Aufgabe lesen",
 		nextSwitchLine:
 			"Die erste freie Aufgabe lesen, Wichtiges zuerst, dann Listenreihenfolge; Abgebrochenes und Gelöschtes wird übersprungen.",
@@ -151,7 +155,7 @@ export const messages = todoPlugin.messages({
 		deleteSwitchLine:
 			"Eine Aufgabe als versteckten Grabstein behalten, damit ältere blockedBy-Verweise gültig bleiben.",
 		clearSwitch: "Liste leeren",
-		clearSwitchLine: "Die Liste der Sitzung leeren; IDs beginnen wieder bei 1.",
+		clearSwitchLine: "Die Liste des Gesprächs leeren; IDs beginnen wieder bei 1.",
 		panelTitle: "Aufgaben",
 		heading: (done: number, total: number) => `Aufgaben (${done}/${total})`,
 		empty: "Noch keine Aufgaben. Bitte den Agenten, welche anzulegen.",

@@ -4,12 +4,12 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { PHONE } from "@earendil-works/pi-roam/v1/testing";
+import { ids, PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { waitFor } from "@testing-library/dom";
 import type { ReactNode } from "react";
 import type { TodoItem } from "../contract.ts";
-import { TodoPillView } from "../todo-pill.tsx";
+import { pillList, TodoPillView } from "../todo-pill.tsx";
 import { TodoTasks } from "../todo-tasks.tsx";
 
 const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoItem => ({
@@ -647,4 +647,30 @@ it("shows the completed cleanup action in the heading when there is something to
 	assert.equal(document.querySelector("[data-todo-heading]")?.textContent, "Todos (2/3)");
 	await page.user.click(button);
 	assert.equal(cleaned, 1);
+});
+
+it("picks the session's list for the main conversation's composer and a conversation's own list for a thread's", () => {
+	const main = ids.conversation("1");
+	const thread = ids.conversation("2");
+	assert.deepEqual(
+		pillList(main, main),
+		{ kind: "main" },
+		"the main conversation's composer shows the session's list",
+	);
+	assert.deepEqual(
+		pillList(thread, main),
+		{ kind: "thread", conversation: thread },
+		"a subagent composer shows its own conversation's list",
+	);
+	assert.equal(
+		pillList(thread, undefined),
+		undefined,
+		"a thread's composer shows no list until the session's main conversation is known, never the main one's",
+	);
+	assert.deepEqual(
+		pillList(undefined, main),
+		{ kind: "main" },
+		"a composer naming no conversation keeps showing the session's list",
+	);
+	assert.deepEqual(pillList(undefined, undefined), { kind: "main" });
 });

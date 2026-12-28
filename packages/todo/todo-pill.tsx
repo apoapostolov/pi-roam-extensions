@@ -1,15 +1,18 @@
 // The todo pill, over the composer: a small Elanor chip centered above the field the person types in (declared from
-// the session's composer, so it exists only while a session shows). Hovering or focusing it expands the pill into a
-// panel above it, as wide as the composer; a click pins it for touch and keyboard, Escape or a press outside closes it.
+// the session's composer, so it exists only while a session shows). It shows the list of the composer's conversation:
+// the session's own list in the main conversation, and a subagent conversation's own list in its composer. Hovering or
+// focusing it expands the pill into a panel above it, as wide as the composer; a click pins it for touch and keyboard,
+// Escape or a press outside closes it.
 
 import { Chip } from "@earendil-works/elanor-react";
 import { type SessionId, uuidv7, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { createPortal, TaskAltIcon, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { TodoBoard, type TodoItem, type TodoStatus } from "./contract.ts";
+import { TodoBoard, type TodoItem, type TodoStatus, TodoThreadBoard } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
 import { todoProgress } from "./todo.ts";
@@ -291,21 +294,55 @@ export function TodoPillView({
 }
 
 /**
- * The session's todo pill: nothing until the board is held or while it has no tasks. A press of a task's important
- * button marks it important and sends the session's agent a priority message (steered in if it is working).
+ * Which list a composer's pill shows: the session's own list (`main`: the composer is the main conversation's, or no
+ * conversation is named), a conversation's own thread list (`thread`), or none yet (`undefined`: the composer is in a
+ * conversation and the session's main conversation is not known yet).
+ */
+export type PillList = { readonly kind: "main" } | { readonly kind: "thread"; readonly conversation: ConversationKey };
+
+export function pillList(
+	conversation: ConversationKey | undefined,
+	main: ConversationKey | undefined,
+): PillList | undefined {
+	if (conversation === undefined) return { kind: "main" };
+	if (main === undefined) return undefined;
+	return conversation === main ? { kind: "main" } : { kind: "thread", conversation };
+}
+
+/**
+ * The composer's todo pill: nothing until the board is held or while it has no tasks. It shows the list of the
+ * composer's conversation: the session's own in the main conversation, a subagent conversation's own in its composer.
+ * A press of a task's important button marks it important and sends that conversation's agent a priority message
+ * (steered in if it is working).
  */
 export function TodoPill({
 	session,
+	conversation,
 	marker,
 }: {
 	readonly session: SessionId;
+	/** The composer's conversation (`where.conversation`): its own list when it is not the session's main one. */
+	readonly conversation?: ConversationKey | undefined;
 	readonly marker?: RefObject<HTMLElement | null>;
 }) {
-	const hold = useHeld(TodoBoard, { session }, READ);
-	const settings = useTodoSettings(session as unknown as WorkspaceId);
 	const mainHold = useMainConversation(session);
 	const main = mainHold.kind === "ready" ? mainHold.main : undefined;
-	const feed = useHeld(AgentConversation, main === undefined ? undefined : { session, conversation: main }, NO_READ);
+	const list = pillList(conversation, main);
+	const mainList = list?.kind === "main";
+	const thread = list?.kind === "thread" ? list.conversation : undefined;
+	// Both holds are asked for; only the one of the list this composer shows is read (no list while either is loading).
+	const mainBoard = useHeld(TodoBoard, mainList ? { session } : undefined, READ);
+	const threadBoard = useHeld(
+		TodoThreadBoard,
+		thread === undefined ? undefined : { session, conversation: thread },
+		READ,
+	);
+	// The list this composer shows: the thread's own when it has one, else the session's (loading until known).
+	const hold = thread === undefined ? mainBoard : threadBoard;
+	// The priority message goes to the conversation the person is writing in: the composer's, else the session's main.
+	const agent = conversation ?? main;
+	const feed = useHeld(AgentConversation, agent === undefined ? undefined : { session, conversation: agent }, NO_READ);
+	const settings = useTodoSettings(session as unknown as WorkspaceId);
 	const action = useAction();
 	const { t } = useMessages(messages);
 	const edit = hold.kind === "ready" ? hold.held.can.edit : undefined;
@@ -374,7 +411,7 @@ export function TodoPillMount({ where }: ComposerButtonProps) {
 	return (
 		<>
 			<span ref={marker} data-todo-mount="" hidden />
-			<TodoPill session={session} marker={marker} />
+			<TodoPill session={session} conversation={where.conversation} marker={marker} />
 		</>
 	);
 }

@@ -1,5 +1,6 @@
-// The todo tools kind (`apo.todo.tools`, one switch per tool, seeded in Pi), the session's todo list shape and the
-// board object the agents' tools and the page hold (`apo.todo.board`). Data only: every facet imports it.
+// The todo tools kind (`apo.todo.tools`, one switch per tool, seeded in Pi), a todo list's shape and the two board
+// objects the agents' tools and the page hold: the session's main list (`apo.todo.board`) and a conversation's own list
+// (`apo.todo.thread-board`). Data only: every facet imports it.
 
 import {
 	arr,
@@ -20,7 +21,7 @@ import {
 	union,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
-import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { todoPlugin } from "./plugin.ts";
 
@@ -298,30 +299,70 @@ export const TodoNext = obj({ task: union([TodoItem, nul()]) });
 export type TodoNext = Static<typeof TodoNext>;
 
 /**
- * A session's todo list (`apo.todo.board`): its tasks live, for whoever is present in the session, and the methods
- * the agents' tools call. Its worker and server edit it; people at Participant or above may edit it, others read it.
+ * What both todo boards hold and offer: one list's tasks live (`items`), and the methods the agents' tools and the page
+ * call. Its worker and server edit it; people at Participant or above may edit it, others read it.
+ */
+const BoardState = { items: arr(TodoItem) };
+
+/** The methods both todo boards answer: the same ones, on the session's own list or on a conversation's thread list. */
+const BoardMethods = {
+	create: method(CreateArgs, TodoCreated),
+	update: method(UpdateArgs, TodoUpdated),
+	remove: method(TaskIdArgs, TodoRemoved),
+	clear: method(obj({}), TodoCleared),
+	list: method(ListArgs, TodoListed),
+	get: method(TaskIdArgs, TodoGot),
+	reorder: method(ReorderArgs, TodoReordered),
+	bulk: method(BulkArgs, TodoBulkEdited),
+	cleanup: method(CleanupArgs, TodoCleared),
+	next: method(NextArgs, TodoNext),
+};
+
+/** What both todo boards' `edit` tick gives: every method of theirs. */
+const BOARD_EDIT_GIVES = [
+	"create",
+	"update",
+	"remove",
+	"clear",
+	"list",
+	"get",
+	"reorder",
+	"bulk",
+	"cleanup",
+	"next",
+] as const;
+
+/** The ticks both todo boards declare. */
+const BoardTicks = { edit: { gives: BOARD_EDIT_GIVES } };
+
+/**
+ * A session's todo list (`apo.todo.board`): its tasks live, for whoever is present in the session, and the methods the
+ * agents' tools and the page call. Its worker and server edit it; people at Participant or above may edit it, others
+ * read it. This is the main conversation's list: the one the session's pages, the `/todo` command and the `TODO.md`
+ * handoff keep.
  */
 export const TodoBoard = todoPlugin.remote("board", {
 	version: 4,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { items: arr(TodoItem) },
-	methods: {
-		create: method(CreateArgs, TodoCreated),
-		update: method(UpdateArgs, TodoUpdated),
-		remove: method(TaskIdArgs, TodoRemoved),
-		clear: method(obj({}), TodoCleared),
-		list: method(ListArgs, TodoListed),
-		get: method(TaskIdArgs, TodoGot),
-		reorder: method(ReorderArgs, TodoReordered),
-		bulk: method(BulkArgs, TodoBulkEdited),
-		cleanup: method(CleanupArgs, TodoCleared),
-		next: method(NextArgs, TodoNext),
-	},
-	ticks: {
-		edit: {
-			gives: ["create", "update", "remove", "clear", "list", "get", "reorder", "bulk", "cleanup", "next"],
-		},
-	},
+	state: BoardState,
+	methods: BoardMethods,
+	ticks: BoardTicks,
+});
+
+/**
+ * A conversation's own todo list (`apo.todo.thread-board`): one list per conversation of a session beside the main one
+ * (a subagent's), with the same state, the same methods and the same `edit` tick as `TodoBoard`, admitted the same
+ * way. The agents' todo tools hold it for a call made in that conversation, and the todo pill above its composer shows
+ * it; the session's pages, the `/todo` command and the `TODO.md` handoff stay on `TodoBoard`.
+ */
+export const TodoThreadBoard = todoPlugin.remote("thread-board", {
+	version: 1,
+	params: { session: SessionId, conversation: ConversationKey },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: BoardState,
+	methods: BoardMethods,
+	ticks: BoardTicks,
 });

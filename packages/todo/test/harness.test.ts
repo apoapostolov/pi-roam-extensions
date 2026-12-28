@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
@@ -14,6 +15,7 @@ import {
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { TodoBoard, TodoThreadBoard } from "../contract.ts";
 import {
 	TODO_BULK,
 	TODO_CLEANUP,
@@ -142,6 +144,8 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 	assert.ok(section.includes(TODO_LIST), section);
 	assert.ok(section.includes(TODO_GET), section);
 	assert.ok(section.includes("three or more steps"), section);
+	assert.ok(section.includes("a subagent conversation has a list of its own"), section);
+	assert.ok(section.includes("never writes TODO.md"), section);
 	assert.ok(section.includes("single lookup or one mechanical edit needs no task list"), section);
 	assert.ok(section.includes("blockedBy"), section);
 	assert.ok(section.includes("do not leave a stale list behind"), section);
@@ -278,4 +282,96 @@ it("keeps the list across a worker restart", async () => {
 		value.tasks.map((task) => task.subject),
 		["Survives"],
 	);
+});
+
+it("gives the main conversation's list and each other conversation a list of its own", async () => {
+	answer(`return await tools.${TODO_CREATE}({ subject: "Main work" });`);
+	assert.equal((await h.ask("Track the main work.", context)).status, "done");
+
+	const { durable } = await h.harness(context);
+	/** A conversation of the session that is not the main one (what a subagent's own is), running `code`. */
+	const elsewhere = async (code: string) => {
+		const conversation = await durable.createConversation({ ownership: { kind: "ownerless" } }, context);
+		h.respond([
+			fauxAssistantMessage([fauxToolCall("codemode", { code: `return await (async () => { ${code} })();` })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage([fauxText("Done.")]),
+		]);
+		const submission = await conversation.submit({ type: "input", content: "Track the thread work." }, context);
+		assert.equal((await submission.wait(context)).status, "done");
+		const view = await conversation.context(context);
+		const result = view.messages.findLast(
+			(message) => message.role === "toolResult" && message.toolName === "codemode",
+		);
+		assert.ok(result !== undefined && result.role === "toolResult", "the script answered");
+		const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		return { conversation: conversation.id, key: conversationKey(conversation.id), value: jsonValue(text) };
+	};
+
+	const first = await elsewhere(`
+		const made = await tools.${TODO_CREATE}({ subject: "First thread work" });
+		const listed = await tools.${TODO_LIST}({});
+		return { made, listed };
+	`);
+	const second = await elsewhere(`
+		const made = await tools.${TODO_CREATE}({ subject: "Second thread work" });
+		const listed = await tools.${TODO_LIST}({});
+		return { made, listed };
+	`);
+	type ThreadValue = {
+		made: { tasks: { id: number; subject: string }[] };
+		listed: { tasks: { id: number; subject: string }[] };
+	};
+	for (const [thread, subject] of [
+		[first, "First thread work"],
+		[second, "Second thread work"],
+	] as const) {
+		const value = thread.value as ThreadValue;
+		// The thread's list starts at id 1: the main conversation's task is not in it.
+		assert.deepEqual(
+			value.made.tasks.map((task) => [task.id, task.subject]),
+			[[1, subject]],
+		);
+		assert.deepEqual(
+			value.listed.tasks.map((task) => task.subject),
+			[subject],
+		);
+	}
+	assert.notEqual(first.key, second.key);
+	assert.notEqual(first.conversation, second.conversation);
+
+	// The server's boards hold each list apart: the session's own has the main task, each thread board its one task.
+	await t.host.root(async (ctx) => {
+		const main = await ctx.get(TodoBoard, { session: h.session });
+		const threads = await Promise.all(
+			[first.key, second.key].map(async (key) => {
+				const board = await ctx.get(TodoThreadBoard, { session: h.session, conversation: key });
+				return (await board.list!({}, ctx)).tasks.map((task) => task.subject);
+			}),
+		);
+		assert.deepEqual(
+			(await main.list!({}, ctx)).tasks.map((task) => task.subject),
+			["Main work"],
+		);
+		assert.deepEqual(threads, [["First thread work"], ["Second thread work"]]);
+	}, context);
+
+	// The main conversation still edits the session's own list: its tools never reach a thread's list.
+	answer(`
+		const made = await tools.${TODO_CREATE}({ subject: "More main work" });
+		const listed = await tools.${TODO_LIST}({});
+		return { made, listed };
+	`);
+	assert.equal((await h.ask("Add more main work.", context)).status, "done");
+	const value = jsonValue(h.results().at(-1)!.text) as {
+		made: { tasks: { id: number }[] };
+		listed: { tasks: { subject: string }[] };
+	};
+	assert.deepEqual(
+		value.made.tasks.map((task) => task.id),
+		[2],
+		"the main list keeps counting from its own tasks",
+	);
+	assert.ok(!value.listed.tasks.some((task) => task.subject.includes("thread")), JSON.stringify(value.listed));
 });

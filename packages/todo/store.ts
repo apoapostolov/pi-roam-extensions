@@ -1,8 +1,11 @@
-// The todo list's server store: one row per session (`lists`, keyed by the session id), holding the tasks as JSON and
-// the next id. The rules are `todo.ts`'s; every write runs in its own transaction on the row as stored, so two calls
-// at once both hold. Rows go with their session (`forget`, a `SessionRemoved` cleanup).
+// The todo lists' server store: one row per session (`lists`, keyed by the session id) for the main conversation's
+// list, and one row per conversation of a session (`threads`, keyed by the session id and the conversation key) for a
+// subagent conversation's own list; each holds the tasks as JSON and the next id. The rules are `todo.ts`'s; every
+// write runs in its own transaction on the row as stored, so two calls at once both hold. Rows go with their session
+// (`forget`, a `SessionRemoved` cleanup).
 
 import {
+	and,
 	arr,
 	bool,
 	type Ctx,
@@ -18,6 +21,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -27,6 +31,7 @@ import {
 	type Tx,
 	union,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	BATCH_MAX,
 	type BulkArgs,
@@ -199,42 +204,73 @@ export const Lists = evolveTable(ListsV3, (t) =>
 	),
 );
 
-/** The store's local contract: the live query a session's list is read through, and every write by the session id. */
+/**
+ * One row per conversation of a session with tasks of its own: a subagent conversation's todo list, holding its tasks
+ * as `Lists` does (tombstones kept as JSON) and its next id. The key: the session and the conversation key. The table
+ * starts empty with its version 1, so its cells are stored in the latest task shape (`TodoItem`) at that version and
+ * have no earlier store to migrate from. The conversation column carries no pattern or bounds, as every column does
+ * not: `ConversationKey`'s are the wire's.
+ */
+export const Threads = todoPlugin.table("threads", {
+	version: 1,
+	columns: {
+		session: SessionId,
+		conversation: str<ConversationKey>(),
+		items: json(arr(TodoItem), { version: 1 }),
+		nextId: int(),
+	},
+	key: ["session", "conversation"],
+});
+
+/** Which list a store call names: the session's own (`conversation` none) or a conversation's thread list. */
+const ListWhereFields = { session: SessionId, conversation: opt(ConversationKey) };
+
+/**
+ * The store's local contract: the live queries each list is read through, and every write by the session id and, for a
+ * conversation's own list, its conversation key. Version 5 adds the thread lists (`threads`, and every write's
+ * optional `conversation`); the session's own list is unchanged.
+ */
 export const TodoStore = todoPlugin.local("store", {
-	version: 4,
+	version: 5,
 	params: {},
 	members: {
-		/** The list rows by session (`ofSession`: the key, one row or none). */
+		/** The session's own list rows by session (`ofSession`: the key, one row or none). */
 		lists: queries(TodoListData, { ofSession: obj({ session: SessionId }) }),
+		/** Thread lists by [session, conversation] (`ofConversation`: the key, one row or none). */
+		threads: queries(TodoListData, { ofConversation: obj({ session: SessionId, conversation: ConversationKey }) }),
 		/** Creates one task or a batch, optionally inserted after/before another (`createTasks`). */
-		create: method(obj({ session: SessionId, ...CreateFields }), TodoCreated),
+		create: method(obj({ ...ListWhereFields, ...CreateFields }), TodoCreated),
 		/** Updates a task's fields, status, cancellation reason or dependencies (`updateTask`). */
-		update: method(obj({ session: SessionId, ...UpdateFields }), TodoUpdated),
+		update: method(obj({ ...ListWhereFields, ...UpdateFields }), TodoUpdated),
 		/** Tombstones a task (`deleteTask`); answers it. */
-		remove: method(obj({ session: SessionId, id: TodoId }), TodoRemoved),
+		remove: method(obj({ ...ListWhereFields, id: TodoId }), TodoRemoved),
 		/** Empties the list and answers how many tasks it held (tombstones left out). */
-		clear: method(obj({ session: SessionId }), TodoCleared),
+		clear: method(obj(ListWhereFields), TodoCleared),
 		/** The tasks the filter asks for (`listTasks`), in list order. */
-		list: method(obj({ session: SessionId, ...ListFields }), TodoListed),
+		list: method(obj({ ...ListWhereFields, ...ListFields }), TodoListed),
 		/** One task and the ids of the tasks it blocks (`getTask`). */
-		get: method(obj({ session: SessionId, id: TodoId }), TodoGot),
+		get: method(obj({ ...ListWhereFields, id: TodoId }), TodoGot),
 		/** Reorders every non-deleted task (`reorderTasks`); answers them and whether anything changed. */
-		reorder: method(obj({ session: SessionId, ...ReorderFields }), TodoReordered),
+		reorder: method(obj({ ...ListWhereFields, ...ReorderFields }), TodoReordered),
 		/** Applies status, reason, importance, delete or move to a batch (`bulkTasks`). */
-		bulk: method(obj({ session: SessionId, ...BulkFields }), TodoBulkEdited),
+		bulk: method(obj({ ...ListWhereFields, ...BulkFields }), TodoBulkEdited),
 		/** Removes completed (or named closed) tasks (`cleanupTasks`). */
-		cleanup: method(obj({ session: SessionId, ...CleanupFields }), TodoCleared),
+		cleanup: method(obj({ ...ListWhereFields, ...CleanupFields }), TodoCleared),
 		/** The first ready task, important first then list order (`nextTask`). */
-		next: method(obj({ session: SessionId }), TodoNext),
-		/** Removes the session's row; safe to repeat. */
+		next: method(obj(ListWhereFields), TodoNext),
+		/** Removes the session's own row and every thread list of the session; safe to repeat. */
 		forget: method(obj({ session: SessionId }), nul()),
 	},
 });
 
-type Row = { readonly session: SessionId; readonly items: TodoItem[]; readonly nextId: number };
+/** One stored list's row, whichever table holds it. */
+type RowShape = { readonly items: TodoItem[]; readonly nextId: number };
+
+/** Which list a call names: the session's own (`conversation` none) or a conversation's thread list. */
+type ListWhere = { readonly session: SessionId; readonly conversation?: ConversationKey | undefined };
 
 /** The data one row holds, or the empty list for no row. */
-function dataOf(row: Row | undefined): TodoListData {
+function dataOf(row: RowShape | undefined): TodoListData {
 	return row === undefined ? EMPTY_LIST : { items: row.items, nextId: row.nextId };
 }
 
@@ -242,7 +278,22 @@ function dataOf(row: Row | undefined): TodoListData {
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(TodoStore, (_params, self) => {
 		const lists = self.table(Lists);
-		const read = (tx: Tx, session: SessionId): Promise<Row | undefined> => tx.get(lists, { session });
+		const threads = self.table(Threads);
+		/** The row a call reads and writes: the session's own list, or a thread conversation's list of the session. */
+		const cell = (tx: Tx, { session, conversation }: ListWhere) => {
+			if (conversation === undefined) {
+				return {
+					read: () => tx.get(lists, { session }),
+					write: ({ items, nextId }: TodoListData) => tx.put(lists, { session, items, nextId }),
+					drop: () => tx.delete(lists, { session }),
+				};
+			}
+			return {
+				read: () => tx.get(threads, { session, conversation }),
+				write: ({ items, nextId }: TodoListData) => tx.put(threads, { session, conversation, items, nextId }),
+				drop: () => tx.delete(threads, { session, conversation }),
+			};
+		};
 		return {
 			lists: self.queries(
 				lists,
@@ -253,71 +304,93 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						query(Lists).where((row) => eq(row.session, session)),
 				},
 			),
-			create: ({ session, ...args }, ctx) =>
+			threads: self.queries(
+				threads,
+				{ map: ({ items, nextId }) => ({ items, nextId }), reads: ["items", "nextId"] },
+				{
+					// The key: the session and the conversation fixed, one row or none.
+					ofConversation: ({ session, conversation }: { session: SessionId; conversation: ConversationKey }) =>
+						query(Threads).where((row) => and(eq(row.session, session), eq(row.conversation, conversation))),
+				},
+			),
+			create: ({ session, conversation, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const result = createTasks(dataOf(await read(tx, session)), args as CreateArgs, epochNow());
+					const row = cell(tx, { session, conversation });
+					const result = createTasks(dataOf(await row.read()), args as CreateArgs, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
-					tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					row.write(result.data);
 					return { tasks: result.created };
 				}, ctx),
-			update: ({ session, ...args }, ctx) =>
+			update: ({ session, conversation, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const result = updateTask(dataOf(await read(tx, session)), args as UpdateArgs, epochNow());
+					const row = cell(tx, { session, conversation });
+					const result = updateTask(dataOf(await row.read()), args as UpdateArgs, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
-					if (result.changed) tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					if (result.changed) row.write(result.data);
 					return { task: result.task, changed: result.changed };
 				}, ctx),
-			remove: ({ session, id }, ctx) =>
+			remove: ({ session, conversation, id }, ctx) =>
 				self.tx(async (tx) => {
-					const result = deleteTask(dataOf(await read(tx, session)), id, epochNow());
+					const row = cell(tx, { session, conversation });
+					const result = deleteTask(dataOf(await row.read()), id, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
-					tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					row.write(result.data);
 					return { task: result.task };
 				}, ctx),
-			clear: ({ session }, ctx) =>
+			clear: ({ session, conversation }, ctx) =>
 				self.tx(async (tx) => {
-					const row = await read(tx, session);
-					if (row === undefined) return { cleared: 0 };
-					const result = clearTasks(dataOf(row));
-					tx.delete(lists, { session });
+					const row = cell(tx, { session, conversation });
+					const stored = await row.read();
+					if (stored === undefined) return { cleared: 0 };
+					const result = clearTasks(dataOf(stored));
+					row.drop();
 					return { cleared: result.cleared };
 				}, ctx),
-			list: ({ session, ...args }, ctx) =>
-				self.tx(async (tx) => ({ tasks: listTasks(dataOf(await read(tx, session)), args as ListArgs) }), ctx),
-			get: ({ session, id }, ctx) =>
+			list: ({ session, conversation, ...args }, ctx) =>
+				self.tx(
+					async (tx) => ({
+						tasks: listTasks(dataOf(await cell(tx, { session, conversation }).read()), args as ListArgs),
+					}),
+					ctx,
+				),
+			get: ({ session, conversation, id }, ctx) =>
 				self.tx(async (tx) => {
-					const result = getTask(dataOf(await read(tx, session)), id);
+					const result = getTask(dataOf(await cell(tx, { session, conversation }).read()), id);
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
 					return { task: result.task, blocks: result.blocks };
 				}, ctx),
-			reorder: ({ session, ...args }, ctx) =>
+			reorder: ({ session, conversation, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const result = reorderTasks(dataOf(await read(tx, session)), args.ids, epochNow());
+					const row = cell(tx, { session, conversation });
+					const result = reorderTasks(dataOf(await row.read()), args.ids, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
-					if (result.changed) tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					if (result.changed) row.write(result.data);
 					return { tasks: result.tasks, changed: result.changed };
 				}, ctx),
-			bulk: ({ session, ...args }, ctx) =>
+			bulk: ({ session, conversation, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const result = bulkTasks(dataOf(await read(tx, session)), args as BulkArgs, epochNow());
+					const row = cell(tx, { session, conversation });
+					const result = bulkTasks(dataOf(await row.read()), args as BulkArgs, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
-					if (result.changed) tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
+					if (result.changed) row.write(result.data);
 					return { tasks: result.tasks, changed: result.changed };
 				}, ctx),
-			cleanup: ({ session, ...args }, ctx) =>
+			cleanup: ({ session, conversation, ...args }, ctx) =>
 				self.tx(async (tx) => {
-					const row = await read(tx, session);
-					const result = cleanupTasks(dataOf(row), args as CleanupArgs, epochNow());
+					const row = cell(tx, { session, conversation });
+					const stored = await row.read();
+					const result = cleanupTasks(dataOf(stored), args as CleanupArgs, epochNow());
 					if (!result.ok) throw invalid("args", `todo: ${result.message}`);
-					if (row !== undefined && result.cleared > 0) {
-						tx.put(lists, { session, items: result.data.items, nextId: result.data.nextId });
-					}
+					if (stored !== undefined && result.cleared > 0) row.write(result.data);
 					return { cleared: result.cleared };
 				}, ctx),
-			next: ({ session }, ctx) => self.tx(async (tx) => nextTask(dataOf(await read(tx, session))), ctx),
+			next: ({ session, conversation }, ctx) =>
+				self.tx(async (tx) => nextTask(dataOf(await cell(tx, { session, conversation }).read())), ctx),
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
-					if ((await read(tx, session)) !== undefined) tx.delete(lists, { session });
+					if ((await tx.get(lists, { session })) !== undefined) tx.delete(lists, { session });
+					// The conversation keys' prefix: every thread list of the session in one statement.
+					tx.deleteWhere(threads, (row) => eq(row.session, session));
 					return null;
 				}, ctx),
 		};
