@@ -18,7 +18,11 @@ it("the ✦ button opens the ideas panel, inserts a template's text at the caret
 			focuses += 1;
 		},
 	} as unknown as ComposerButtonProps;
-	page.render(<PromptIdeasButton {...props} />);
+	page.render(
+		<div style={{ position: "absolute", right: 40, top: 400 }}>
+			<PromptIdeasButton {...props} />
+		</div>,
+	);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-prompt-ideas]") !== null));
 	const root = document.querySelector("[data-genui-prompt-ideas]") as HTMLElement;
 	assert.match(root.textContent ?? "", /Ideas/);
@@ -51,12 +55,21 @@ it("the ✦ button opens the ideas panel, inserts a template's text at the caret
 	localStorage.removeItem(PROMPTS_KEY);
 });
 
-it("opens its panel in the upper right corner inside the composer container", async () => {
+it("floats the pill inside the composer's upper right corner and opens its panel upward", async () => {
 	const page = await componentPage({ as: "editor" });
 	page.render(
-		<div data-test-composer="" style={{ position: "absolute", left: 160, top: 120, width: 480, height: 240 }}>
-			<textarea aria-label="Message" style={{ width: "100%", height: 120 }} />
-			<div style={{ display: "flex", justifyContent: "flex-end" }}>
+		<div>
+			<div
+				data-test-composer=""
+				style={{ position: "absolute", left: 160, top: 120, width: 480, height: 170, background: "#eef" }}
+			>
+				<textarea aria-label="Message" style={{ position: "absolute", left: 8, top: 8, width: 440, height: 110 }} />
+				<button style={{ position: "absolute", right: 8, bottom: 8 }} type="button">
+					Send
+				</button>
+			</div>
+			{/* The composer slot draws the pill in its own row under the frame. */}
+			<div data-test-below="" style={{ position: "absolute", left: 160, top: 300 }}>
 				<PromptIdeasButton
 					{...({
 						where: {},
@@ -69,15 +82,24 @@ it("opens its panel in the upper right corner inside the composer container", as
 	);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-prompt-ideas]") !== null));
 	const composer = document.querySelector("[data-test-composer]") as HTMLElement;
-	const pill = document.querySelector("[data-genui-prompt-ideas] button") as HTMLElement;
+	const wrapper = document.querySelector("[data-genui-prompt-ideas]") as HTMLElement;
+	const pill = wrapper.querySelector("button") as HTMLElement;
+	await waitFor(() => assert.equal(getComputedStyle(wrapper).position, "fixed"));
+	const c = composer.getBoundingClientRect();
+	const w = wrapper.getBoundingClientRect();
+	// The pill floats over the composer box, 8px in from its top and right edges (not in the row below it).
+	assert.ok(Math.abs(w.top - (c.top + 8)) <= 2, `pill top ${w.top} vs ${c.top + 8}`);
+	assert.ok(Math.abs(c.right - w.right + 1) <= 2, `pill right gap ${c.right - w.right}`);
+	assert.ok(w.bottom <= c.bottom, "pill inside the composer box");
+	const rowTop = (document.querySelector("[data-test-below]") as HTMLElement).getBoundingClientRect().top;
+	assert.ok(w.bottom < rowTop, "pill not left in the row below");
 	await page.user.click(pill);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-prompt-panel]") !== null));
 	const panel = document.querySelector("[data-genui-prompt-panel]") as HTMLElement;
-	const c = composer.getBoundingClientRect();
 	const p = panel.getBoundingClientRect();
-	// Upper right corner inside the container: 8px in from the top and the right edge.
-	assert.ok(Math.abs(p.top - (c.top + 8)) <= 2, `top ${p.top} vs ${c.top + 8}`);
-	assert.ok(Math.abs(c.right - p.right - 8) <= 2, `right gap ${c.right - p.right}`);
-	assert.ok(p.left >= c.left && p.bottom <= c.bottom + 1, "panel inside the container");
-	assert.equal(getComputedStyle(panel).position, "fixed");
+	// The panel opens upward, never downward: its bottom sits just above the pill, right-aligned with it.
+	assert.ok(Math.abs(p.right - w.right) <= 1, `panel right ${p.right} vs ${w.right}`);
+	assert.ok(p.bottom <= w.top + 0.5, `panel above the pill (${p.bottom} vs ${w.top})`);
+	assert.ok(p.bottom >= w.top - 10, "panel close to the pill");
+	assert.ok(p.top >= 0, "panel on screen");
 });

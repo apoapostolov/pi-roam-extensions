@@ -1,6 +1,6 @@
-// The ✦ prompt ideas button: a composer part (the chips row under the field) that opens the shipped templates and
-// the prompts the person saved; picking a template writes its text into the message at the caret, blanks as [word].
-// Its panel hangs in the upper right corner inside the composer container, not as a dropup from the pill.
+// The ✦ prompt ideas pill: a composer part that floats over the composer's upper right corner (the slot's row
+// stays empty — the pill is placed over the composer box, not under its footer). Its panel opens under the pill,
+// inside the composer too. Picking a template writes its text into the message at the caret, blanks as [word].
 
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -9,88 +9,135 @@ import styles from "./genui.module.css";
 import { messages } from "./messages.ts";
 import { addMine, fillPrompt, loadMine, SHIPPED_PROMPTS } from "./prompts.ts";
 
-/** The composer container around the pill: the nearest ancestor that also holds the composer's text field (a
- *  textarea, a contenteditable, a text input that is not ours), whatever its class names; when no field is found
- *  (a test page, a stub), the nearest ancestor wide and tall enough to be the whole composer. */
-function composerOf(pill: HTMLElement): HTMLElement | null {
-	const selector =
-		'textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], input:not([type]), input[type="text"]';
-	const fieldIn = (node: HTMLElement): boolean => {
-		for (const field of node.querySelectorAll(selector)) {
-			if (!pill.contains(field)) return true;
-		}
-		return false;
-	};
-	let node: HTMLElement | null = pill.parentElement;
-	while (node !== null && node !== document.body && node !== document.documentElement) {
-		if (fieldIn(node)) return node;
-		node = node.parentElement;
+const FIELD_SELECTOR =
+	'textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], input:not([type]), input[type="text"]';
+
+/** The composer's text field not inside the pill, or null. */
+function fieldsOutside(pill: HTMLElement): HTMLElement[] {
+	const out: HTMLElement[] = [];
+	for (const field of document.querySelectorAll<HTMLElement>(FIELD_SELECTOR)) {
+		if (pill.contains(field)) continue;
+		const rect = field.getBoundingClientRect();
+		if (rect.width > 0 && rect.height > 0) out.push(field);
 	}
-	// No text field around (a skeleton page): the biggest nearby ancestor that is clearly a container, not a row.
-	let up: HTMLElement | null = pill.parentElement;
-	let chosen: HTMLElement | null = null;
-	for (let depth = 0; up !== null && up !== document.body && depth < 6; depth += 1) {
+	return out;
+}
+
+/** The composer element around the pill. When the slot drew the pill under the composer, it is the highest ancestor
+ *  of the text field that holds another button (send, attach…) and ends at or above the pill; when the pill sits
+ *  inside the composer, it is the smallest ancestor of the pill that holds the field. */
+export function composerElementOf(pill: HTMLElement): HTMLElement | null {
+	const fields = fieldsOutside(pill);
+	if (fields.length === 0) return null;
+	const pillRect = pill.getBoundingClientRect();
+	const pillMid = (pillRect.top + pillRect.bottom) / 2;
+	const field = fields.slice().sort((a, b) => {
+		const ra = a.getBoundingClientRect();
+		const rb = b.getBoundingClientRect();
+		return Math.abs((ra.top + ra.bottom) / 2 - pillMid) - Math.abs((rb.top + rb.bottom) / 2 - pillMid);
+	})[0] as HTMLElement;
+	const buttons = [...document.querySelectorAll<HTMLElement>("button")].filter((button) => !pill.contains(button));
+	// Under the composer: the highest ancestor of the field that has another button, is sized like a card, and ends
+	// at or just above the pill.
+	let up: HTMLElement | null = field.parentElement;
+	let above: HTMLElement | null = null;
+	while (up !== null && up !== document.body && up !== document.documentElement) {
 		const rect = up.getBoundingClientRect();
-		if (rect.width >= 240 && rect.height >= 64) chosen = up;
+		if (rect.bottom > pillRect.top + 12) break;
+		const hasButton = buttons.some((button) => up?.contains(button) === true);
+		if (hasButton && rect.width >= 200 && rect.height >= 48) above = up;
 		up = up.parentElement;
 	}
-	return chosen;
+	if (above !== null) return above;
+	// Inside the composer: the nearest ancestor of the pill that also holds the field.
+	let node: HTMLElement | null = pill.parentElement;
+	while (node !== null && node !== document.body && node !== document.documentElement) {
+		if (node.contains(field)) return node;
+		node = node.parentElement;
+	}
+	return null;
 }
 
-type Placed = { top: number; left: number; width: number; maxHeight: number };
+type Spot = { top: number; right: number; maxPanel: number; width: number };
 
-/** Where the panel sits: the upper right corner inside the composer container (fixed to the viewport, so the
- *  composer's own overflow never clips it), or over the pill when no container can be found. */
-function placePanel(pill: HTMLElement | null): Placed | null {
-	if (pill === null) return null;
-	const container = composerOf(pill);
-	const view = { w: window.innerWidth, h: window.innerHeight };
-	if (container !== null) {
-		const rect = container.getBoundingClientRect();
-		const width = Math.min(340, Math.max(220, rect.width - 16));
-		return {
-			top: Math.round(rect.top + 8),
-			left: Math.round(rect.right - width - 8),
-			width,
-			maxHeight: Math.max(160, Math.round(rect.height - 16)),
-		};
+/** Where the pill and its panel go: over the composer's upper right corner, 8px in; the panel hangs under the pill
+ *  inside the composer (its height capped to the box), or over the pill when no composer box can be found. */
+export function spotFor(pill: HTMLElement, element: HTMLElement | null = null): Spot {
+	const found = element ?? composerElementOf(pill);
+	const box = found === null ? null : found.getBoundingClientRect();
+	const viewW = window.innerWidth;
+	if (box !== null) {
+		const width = Math.min(340, Math.max(220, Math.round(box.width - 16)));
+		const top = Math.round(box.top + 8);
+		const right = Math.round(viewW - box.right - 1);
+		return { top, right, maxPanel: Math.max(48, Math.min(360, top - 10)), width };
 	}
 	const rect = pill.getBoundingClientRect();
-	const width = Math.min(340, view.w - 16);
+	const width = Math.min(340, viewW - 16);
+	const top = Math.round(rect.top);
 	return {
-		top: Math.round(rect.top - 8),
-		left: Math.round(Math.max(8, rect.right - width)),
+		top,
+		right: Math.round(Math.max(8, Math.min(viewW - rect.right, viewW - width - 8))),
+		maxPanel: Math.max(48, Math.min(360, top - 10)),
 		width,
-		maxHeight: Math.min(360, Math.max(160, Math.round(rect.top - 16))),
 	};
 }
 
-/** The ✦ button beside the composer: template titles on one side, the person's own saved prompts on the other. */
+/** The ✦ pill floating in the composer's upper right corner: template titles and the person's saved prompts. */
 export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const [open, setOpen] = useState(false);
 	const [saved, setSaved] = useState<string[]>(() => loadMine());
 	const [typing, setTyping] = useState("");
-	const [placed, setPlaced] = useState<Placed | null>(null);
+	const [spot, setSpot] = useState<Spot | null>(null);
 	const pillRef = useRef<HTMLSpanElement | null>(null);
-	const replace = useCallback(() => {
-		const next = placePanel(pillRef.current);
-		setPlaced(next);
+	const boxRef = useRef<HTMLElement | null>(null);
+	const place = useCallback(() => {
+		if (pillRef.current === null) return;
+		const pill = pillRef.current;
+		if (boxRef.current !== null && !boxRef.current.isConnected) boxRef.current = null;
+		if (boxRef.current === null) boxRef.current = composerElementOf(pill);
+		const next = spotFor(pill, boxRef.current);
+		setSpot((was) =>
+			was !== null &&
+			was.top === next.top &&
+			was.right === next.right &&
+			was.width === next.width &&
+			was.maxPanel === next.maxPanel
+				? was
+				: next,
+		);
 	}, []);
 	useLayoutEffect(() => {
-		if (!open) return;
-		replace();
-	}, [open, replace]);
+		place();
+	}, [place]);
+	useEffect(() => {
+		const onMove = () => place();
+		window.addEventListener("resize", onMove);
+		window.addEventListener("scroll", onMove, true);
+		return () => {
+			window.removeEventListener("resize", onMove);
+			window.removeEventListener("scroll", onMove, true);
+		};
+	}, [place]);
 	useEffect(() => {
 		if (!open) return;
-		const onScroll = () => replace();
-		window.addEventListener("resize", onScroll);
-		window.addEventListener("scroll", onScroll, true);
-		return () => {
-			window.removeEventListener("resize", onScroll);
-			window.removeEventListener("scroll", onScroll, true);
+		const onDown = (event: MouseEvent | TouchEvent) => {
+			const pill = pillRef.current;
+			if (pill !== null && event.target instanceof Node && !pill.contains(event.target)) setOpen(false);
 		};
-	}, [open, replace]);
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setOpen(false);
+		};
+		document.addEventListener("mousedown", onDown, true);
+		document.addEventListener("touchstart", onDown, true);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("mousedown", onDown, true);
+			document.removeEventListener("touchstart", onDown, true);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [open]);
 	const pick = (text: string) => {
 		insert(fillPrompt(text));
 		setOpen(false);
@@ -104,11 +151,19 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 		}
 	};
 	return (
-		<span className={styles.promptIdeas} data-genui-prompt-ideas="" ref={pillRef}>
+		<span
+			className={styles.promptIdeas}
+			data-genui-prompt-ideas=""
+			ref={pillRef}
+			style={spot === null ? undefined : { position: "fixed", top: spot.top, right: spot.right, zIndex: 120 }}
+		>
 			<button
 				aria-expanded={open}
 				className={styles.promptIdeasButton}
-				onClick={() => setOpen((was) => !was)}
+				onClick={() => {
+					place();
+					setOpen((was) => !was);
+				}}
 				type="button"
 			>
 				✦ {t("ideasButton")}
@@ -117,19 +172,15 @@ export function PromptIdeasButton({ insert, focus }: ComposerButtonProps) {
 				<div
 					className={styles.promptIdeasPanel}
 					data-genui-prompt-panel=""
-					style={
-						placed === null
-							? { visibility: "hidden" }
-							: {
-									position: "fixed",
-									insetBlockEnd: "auto",
-									insetInlineStart: "auto",
-									top: placed.top,
-									left: placed.left,
-									width: placed.width,
-									maxHeight: placed.maxHeight,
-								}
-					}
+					style={{
+						position: "absolute",
+						top: "auto",
+						bottom: "calc(100% + 6px)",
+						left: "auto",
+						right: 0,
+						width: spot?.width ?? 340,
+						maxHeight: spot?.maxPanel ?? 320,
+					}}
 				>
 					<div className={styles.promptIdeasHead}>{t("ideasTitle")}</div>
 					<div className={styles.promptIdeasList}>
