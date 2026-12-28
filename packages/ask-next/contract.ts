@@ -26,7 +26,9 @@ import { decideConsent, validateConsentAnswer } from "./consent.ts";
 import { buildGrillResult, validateGrillAnswer } from "./grill.ts";
 import { messages } from "./messages.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { buildPointResult, validatePointAnswer } from "./point.ts";
 import { preferSummary, validatePreferAnswer } from "./prefer.ts";
+import { buildPrioritizeResult, validatePrioritizeAnswer } from "./prioritize.ts";
 import { buildRedlineResult, validateRedlineAnswer } from "./redline.ts";
 import { decideVote, validateVoteAnswer } from "./vote.ts";
 
@@ -40,8 +42,8 @@ export const AskNextToolsKindV1 = askNextPlugin.thing("tools", toolSwitches(ASK_
 /** The plugin's tool switches at version 4: the three tools before vote, secret, consent, target, redline, grill and prefer. */
 export const ASK_NEXT_SWITCHES_V4 = ["ask", "next_steps", "artifacts"] as const;
 
-/** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
-export const ASK_NEXT_SWITCHES = [
+/** Version 5's switches: vote, secret, consent, target, redline, grill and prefer (frozen). */
+export const ASK_NEXT_SWITCHES_V5 = [
 	...ASK_NEXT_SWITCHES_V4,
 	"vote",
 	"secret",
@@ -51,6 +53,9 @@ export const ASK_NEXT_SWITCHES = [
 	"grill",
 	"prefer",
 ] as const;
+
+/** The plugin's tool switches, in the order Settings shows them: the last part of each tool's name. */
+export const ASK_NEXT_SWITCHES = [...ASK_NEXT_SWITCHES_V5, "prioritize", "point"] as const;
 
 /** Version 2's five card settings (frozen: they are that version's schemas). */
 const V2_SETTING_NAMES = ["recommended", "risky", "askOther", "askComments", "askRephrase"] as const;
@@ -140,13 +145,27 @@ export const AskNextToolsKindV4 = AskNextToolsKindV3.evolve(
 	{ input: obj({ disabled: AskNextDisabledV4 }) },
 );
 
-const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+const { Tool: AskNextSwitchV5, Disabled: AskNextDisabledV5 } = switchSchemas(ASK_NEXT_SWITCHES_V5);
 
 /**
  * Version 5: the switches of vote, secret, consent, target, redline, grill and prefer. Older things keep their stored
  * switches; the new switches start on.
  */
-export const AskNextToolsKind = AskNextToolsKindV4.evolve(
+export const AskNextToolsKindV5 = AskNextToolsKindV4.evolve(
+	(e) =>
+		e
+			.state("disabled", AskNextDisabledV5)
+			.method("switchTool", obj({ tool: AskNextSwitchV5, on: bool() }), AskNextDisabledV5),
+	{ input: obj({ disabled: AskNextDisabledV5 }) },
+);
+
+const { Tool: AskNextSwitch, Disabled: AskNextDisabled } = switchSchemas(ASK_NEXT_SWITCHES);
+
+/**
+ * Version 6: adds the switches of prioritize and point. Older things keep their stored switches; the new switches
+ * start on.
+ */
+export const AskNextToolsKind = AskNextToolsKindV5.evolve(
 	(e) =>
 		e
 			.state("disabled", AskNextDisabled)
@@ -985,4 +1004,182 @@ export const PreferRequest = askNextPlugin.request("prefer", {
 		}, PreferResult),
 	validateAnswer: (input, answer) => validatePreferAnswer(input, answer),
 	describe: ({ title }) => title,
+});
+
+// ── Prioritize: ranking, pairwise, points, budget and weights ───────────────────────────────────────────────────
+
+export const PrioritizeItem = obj({
+	id: str({ min: 1, max: 80 }),
+	label: str({ min: 1, max: 200 }),
+	description: str({ max: 600 }),
+	unit: str({ max: 40 }),
+	min: opt(num()),
+	max: opt(num()),
+});
+export type PrioritizeItem = Static<typeof PrioritizeItem>;
+
+export const PrioritizePair = obj({
+	a: str({ min: 1, max: 80 }),
+	b: str({ min: 1, max: 80 }),
+});
+export type PrioritizePair = Static<typeof PrioritizePair>;
+
+export const PrioritizeScore = obj({
+	id: str({ min: 1, max: 80 }),
+	value: num(),
+});
+export type PrioritizeScore = Static<typeof PrioritizeScore>;
+
+export const PrioritizePick = obj({
+	index: int({ min: 0 }),
+	choice: oneOf("a", "b", "tie"),
+});
+export type PrioritizePick = Static<typeof PrioritizePick>;
+
+export const PrioritizeInput = obj({
+	title: str({ min: 1, max: 200 }),
+	body: str({ max: 2000 }),
+	mode: oneOf("rank", "pairwise", "points", "budget", "weights"),
+	items: arr(PrioritizeItem, { min: 2, max: 12 }),
+	total: num(),
+	pairs: arr(PrioritizePair, { max: 66 }),
+	allowTies: bool(),
+});
+export type PrioritizeInput = Static<typeof PrioritizeInput>;
+
+export const PrioritizeAnswer = obj({
+	order: arr(str({ max: 80 }), { max: 12 }),
+	scores: arr(PrioritizeScore, { max: 12 }),
+	picks: arr(PrioritizePick, { max: 66 }),
+	notes: str({ max: 2000 }),
+});
+export type PrioritizeAnswer = Static<typeof PrioritizeAnswer>;
+
+export const PrioritizeResult = obj({
+	text: str(),
+	order: arr(str()),
+	scores: arr(PrioritizeScore),
+	normalized: arr(PrioritizeScore),
+	picks: arr(PrioritizePick),
+	notes: str(),
+});
+export type PrioritizeResult = Static<typeof PrioritizeResult>;
+
+/**
+ * The agents' prioritize request (`apo.ask-next.prioritize`): ranking, pairwise tournament, point or budget
+ * allocation, or 0–10 weights across 2–12 items.
+ */
+export const PrioritizeRequest = askNextPlugin.request("prioritize", {
+	version: 1,
+	input: PrioritizeInput,
+	answer: PrioritizeAnswer,
+	title: messages.message("prioritizeLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			if (response?.kind !== "answer") return undefined;
+			const answer = response.answer as PrioritizeAnswer;
+			try {
+				validatePrioritizeAnswer(input, answer);
+			} catch {
+				return undefined;
+			}
+			return buildPrioritizeResult(input, answer);
+		}, PrioritizeResult),
+	validateAnswer: (input, answer) => validatePrioritizeAnswer(input, answer),
+	describe: ({ title }) => title,
+});
+
+// ── Point: visual pointing and region annotation ────────────────────────────────────────────────────────────────
+
+export const PointImage = obj({
+	path: str({ min: 1, max: 2048 }),
+	label: str({ max: 200 }),
+});
+export type PointImage = Static<typeof PointImage>;
+
+export const PointCoord = obj({ x: num(), y: num() });
+export type PointCoord = Static<typeof PointCoord>;
+
+export const PointBox = obj({ x: num(), y: num(), width: num(), height: num() });
+export type PointBox = Static<typeof PointBox>;
+
+export const PointMark = obj({
+	kind: oneOf("point", "box", "lasso", "polygon"),
+	points: arr(PointCoord, { max: 200 }),
+	box: opt(PointBox),
+	comment: str({ max: 600 }),
+});
+export type PointMark = Static<typeof PointMark>;
+
+export const PointCrop = obj({
+	mark: int({ min: 0 }),
+	path: str({ min: 1, max: 2048 }),
+	width: int({ min: 1 }),
+	height: int({ min: 1 }),
+});
+export type PointCrop = Static<typeof PointCrop>;
+
+export const PointInput = obj({
+	title: str({ min: 1, max: 200 }),
+	question: str({ max: 1000 }),
+	image: PointImage,
+	mode: oneOf("point", "box", "lasso", "polygon"),
+	maxMarks: int({ min: 1, max: 20 }),
+	multiple: bool(),
+	crop: bool(),
+});
+export type PointInput = Static<typeof PointInput>;
+
+export const PointAnswer = obj({
+	marks: arr(PointMark, { min: 1, max: 20 }),
+	crops: arr(PointCrop, { max: 20 }),
+	naturalWidth: opt(int({ min: 1 })),
+	naturalHeight: opt(int({ min: 1 })),
+});
+export type PointAnswer = Static<typeof PointAnswer>;
+
+export const PointResult = obj({
+	text: str(),
+	image: PointImage,
+	marks: arr(PointMark, { max: 20 }),
+	crops: arr(PointCrop, { max: 20 }),
+	naturalWidth: opt(int({ min: 1 })),
+	naturalHeight: opt(int({ min: 1 })),
+});
+export type PointResult = Static<typeof PointResult>;
+
+/**
+ * The agents' pointing request (`apo.ask-next.point`): mark a point, box, lasso or polygon on an image, with
+ * optional per-mark comments and cropped PNG outputs.
+ */
+export const PointRequest = askNextPlugin.request("point", {
+	version: 1,
+	input: PointInput,
+	answer: PointAnswer,
+	title: messages.message("pointLabel"),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 60 * 1000,
+	resolve: (input) =>
+		custom((tally) => {
+			const response = tally.responses.find((entry) => entry.kind === "answer");
+			if (response?.kind !== "answer") return undefined;
+			const answer = response.answer as PointAnswer;
+			try {
+				validatePointAnswer(input, answer);
+			} catch {
+				return undefined;
+			}
+			return buildPointResult(input, answer);
+		}, PointResult),
+	validateAnswer: (input, answer) => validatePointAnswer(input, answer),
+	describe: ({ title, question }) => (question === "" ? title : question),
 });

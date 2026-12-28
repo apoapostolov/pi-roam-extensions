@@ -15,6 +15,8 @@ Beyond questions, next steps, artifacts and Proceed, the plugin now offers the f
 - **Redline review** (`redline`): block-by-block accept/reject/edit with comments and a verdict.
 - **Grill** (`grill`): adaptive branching interview with a one-question wizard and review.
 - **Preference** (`prefer`): pairwise image/style comparisons with A/B/Tie/Neither and comments.
+- **Prioritize** (`prioritize`): rank items, compare pairs, split points or a budget, or set 0–10 weights with live totals and share bars.
+- **Point at images** (`point`): point, box, lasso or polygon on a screenshot or image, with comments, keyboard nudging and optional PNG crops.
 - **Typed questions and evidence** on Ask: number, range, date, datetime, time, time window and availability grid questions, plus file attachments uploaded through Files.
 
 All tools have their own switch on the Settings page and guidance paragraph shown while callable.
@@ -65,6 +67,20 @@ All tools have their own switch on the Settings page and guidance paragraph show
   **Approved** state; Propose alternative sends the request to decline that proposal and offer one different solution,
   ending in a disabled **Alternative proposed** state. The choice is remembered per answer in this browser, and Copy,
   Quote and the time stay below it.
+- **The `prioritize` tool and card** (`apo__ask_next__tools__prioritize` / `apo.ask-next.prioritize`): 2–12 items
+  `{ id, label, description?, min?, max?, unit? }` with five modes: **rank** (up/down reorder, complete order),
+  **pairwise** (A/B/Tie picks over supplied `pairs` or all pairs, win counts and order), **points** (split a total,
+  default 100), **budget** (split a total respecting per-item min/max) and **weights** (0–10 per item). The card
+  shows live remaining/total and per-item share bars, keeps optional notes, validates bounds and exact totals, and
+  sends `{ order, scores, picks, notes }`; the result carries the order, scores, normalized shares and a text
+  summary with item labels and units.
+- **The `point` tool and card** (`apo__ask_next__tools__point` / `apo.ask-next.point`): an image on the session's
+  machine (`path`, PNG/JPEG/WebP/SVG) with mode `point`, `box`, `lasso` or `polygon`, optional `question`,
+  `multiple`/`maxMarks` (1–20) and `crop: true`. The card overlays an SVG on the image: click to place a point, drag
+  a box or lasso, click corners then finish a polygon; marks carry optional comments, arrow keys nudge a selected
+  point (Shift moves faster), and undo/clear controls sit beside the mark list. Crops are drawn on canvas and saved
+  as PNG files through Files `attach`; the answer returns normalized 0–1 coordinates, comments, natural pixel
+  dimensions and crop paths.
 - **The `artifacts` tool and card** (`apo__ask_next__tools__artifacts` / `apo.ask-next.artifacts`, behind code mode):
   at the end of a reply, offers 2 to 6 files as `{ path, title?, description? }` to choose between. `mode: "one"` (the
   default) picks one **Primary** artifact and keeps the rest as **Backups**; `mode: "ranked"` with `max` (2 to 6, default
@@ -81,11 +97,13 @@ All tools have their own switch on the Settings page and guidance paragraph show
   then the picked labels (one alone, several as a list) and anything written in the other row, e.g.
   `Ship it?\n- Push the branch\n- Write the release note`; for ask the question lines with answers and comments. The
   card itself shows the settled answer, so the transcript shows what you chose, not "Answered".
-- **Tools kind and prompt section**: the three tools live on one seeded agent-tools thing (`Ask & Next Steps`) with
-  three switches (`ask`, `next_steps`, `artifacts`), switched per place or hidden like Pi Roam's own tools. One guidance
-  section teaches the split — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply,
-  `artifacts` when the person should choose among files — and each paragraph shows only while its tool is callable.
-- **One Settings page** for the tools, on that same `Ask & Next Steps` thing: the three tool switches, then settings for
+- **Tools kind and prompt section**: all asking tools live on one seeded agent-tools thing (`Ask & Next Steps`) with a
+  switch per tool (`ask`, `next_steps`, `artifacts`, `vote`, `secret`, `consent`, `target`, `redline`, `grill`,
+  `prefer`, `prioritize`, `point`), switched per place or hidden like Pi Roam's own tools. One guidance section teaches
+  when to call each — `ask` when the agent can't go on without your input, `next_steps` to end a finished reply,
+  `artifacts` for files, and focused cards for voting, secrets, consent, targets, redlines, interviews, preferences,
+  priorities and image pointing — and each paragraph shows only while its tool is callable.
+- **One Settings page** for the tools, on that same `Ask & Next Steps` thing: each tool's switch, then settings for
   the next-steps card and the ask card, each a switch row that saves on its own:
   - **Recommended options** (on): show the Recommended pill on options the agent marks recommended and start them
     picked. Off leaves every option unmarked and nothing picked.
@@ -121,7 +139,7 @@ After updating the source, run Apply on the Plugins page (or call `pi__control__
 ## Setup
 
 Install the extension (see [Install](#install)). Nothing else is needed: the tools
-kind is seeded in Pi with both switches on and the default settings, and the cards are drawn wherever a session's
+kind is seeded in Pi with every tool switch on and the default settings, and the cards are drawn wherever a session's
 transcript is.
 
 To turn a tool off at a place or change what the cards offer there, hide or override the `Ask & Next Steps` tools

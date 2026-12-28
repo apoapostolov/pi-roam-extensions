@@ -39,7 +39,9 @@ import {
 	ConsentRequest,
 	GrillRequest,
 	NextStepsRequest,
+	PointRequest,
 	PreferRequest,
+	PrioritizeRequest,
 	RedlineRequest,
 	SECRET_STORE_PATH,
 	SecretHolderKind,
@@ -57,10 +59,10 @@ export function migrateSwitches(old: unknown): string[] {
 	return [...new Set(kept)];
 }
 
-/** The tools' switches, a value per thing: none off until written; version 2 adds `artifacts`, version 3 the new tools. */
+/** The tools' switches, a value per thing: none off until written; version 2 adds `artifacts`, version 3 the plugin tools, version 4 prioritize and point. */
 const Switches = askNextPlugin.thingValue(AskNextToolsKind, "switches", {
 	...switchesValue(ASK_NEXT_SWITCHES),
-	version: 3,
+	version: 4,
 	migrate: migrateSwitches,
 });
 
@@ -637,6 +639,8 @@ export default defineFacet((host, self) => {
 		RedlineRequest,
 		GrillRequest,
 		PreferRequest,
+		PrioritizeRequest,
+		PointRequest,
 	]);
 	serveTools(host);
 	serveSecrets(host);

@@ -34,8 +34,14 @@ export const TARGET_TOOL = agentTool(AskNextToolsKind.name, "target");
 /** `redline`: block-by-block review of markdown sections or unified diff hunks. */
 export const REDLINE_TOOL = agentTool(AskNextToolsKind.name, "redline");
 
-/** `grill`: adaptive branching interview with 2–25 questions. */
+/** `grill`: adaptive branching interview with 2–100 questions. */
 export const GRILL_TOOL = agentTool(AskNextToolsKind.name, "grill");
 
 /** `prefer`: pairwise image or style preference comparisons. */
 export const PREFER_TOOL = agentTool(AskNextToolsKind.name, "prefer");
+
+/** `prioritize`: rank, compare pairwise, allocate points/budget or set weights across items. */
+export const PRIORITIZE_TOOL = agentTool(AskNextToolsKind.name, "prioritize");
+
+/** `point`: mark a point, box, lasso or polygon on an image with optional crops. */
+export const POINT_TOOL = agentTool(AskNextToolsKind.name, "point");

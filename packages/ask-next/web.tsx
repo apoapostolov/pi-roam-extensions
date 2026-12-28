@@ -22,7 +22,9 @@ import {
 	type NextStepsAnswer,
 	type NextStepsInput,
 	NextStepsRequest,
+	PointRequest,
 	PreferRequest,
+	PrioritizeRequest,
 	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
@@ -36,13 +38,17 @@ import {
 	CONSENT_TOOL,
 	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
+	POINT_TOOL,
 	PREFER_TOOL,
+	PRIORITIZE_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
 } from "./names.ts";
+import { PointForm } from "./point-form.tsx";
 import { PreferForm } from "./prefer-form.tsx";
+import { PrioritizeForm } from "./prioritize-form.tsx";
 import { RedlineForm } from "./redline-form.tsx";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
@@ -103,6 +109,11 @@ export default defineFacet((_host, self) => {
 			redline: { label: messages.message("redlineSwitch"), line: messages.message("redlineSwitchLine") },
 			grill: { label: messages.message("grillSwitch"), line: messages.message("grillSwitchLine") },
 			prefer: { label: messages.message("preferSwitch"), line: messages.message("preferSwitchLine") },
+			prioritize: {
+				label: messages.message("prioritizeSwitch"),
+				line: messages.message("prioritizeSwitchLine"),
+			},
+			point: { label: messages.message("pointSwitch"), line: messages.message("pointSwitchLine") },
 		},
 		more: AskNextToolsSettings,
 	});
@@ -155,6 +166,16 @@ export default defineFacet((_host, self) => {
 	// The agents' pairwise preference: images or taste cards compared one pair at a time.
 	requestForm(self, PreferRequest, PreferForm, {
 		title: messages.message("preferLabel"),
+		icon: ForumIcon,
+	});
+	// The agents' prioritize: rank, pairwise, points, budget or weights across items.
+	requestForm(self, PrioritizeRequest, PrioritizeForm, {
+		title: messages.message("prioritizeLabel"),
+		icon: ForumIcon,
+	});
+	// The agents' point: mark a point, box, lasso or polygon on an image.
+	requestForm(self, PointRequest, PointForm, {
+		title: messages.message("pointLabel"),
 		icon: ForumIcon,
 	});
 	toolCard(self, ASK_TOOL, {
@@ -223,6 +244,20 @@ export default defineFacet((_host, self) => {
 	toolCard(self, PREFER_TOOL, {
 		describe: () => ({ kind: "tool", verb: messages.message("preferOffered") }),
 		running: () => ({ kind: "tool", verb: messages.message("preferOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, PRIORITIZE_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("prioritizeOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("prioritizeOffering") }),
+		input: () => null,
+		detail: () => null,
+		callDetail: () => null,
+	});
+	toolCard(self, POINT_TOOL, {
+		describe: () => ({ kind: "tool", verb: messages.message("pointOffered") }),
+		running: () => ({ kind: "tool", verb: messages.message("pointOffering") }),
 		input: () => null,
 		detail: () => null,
 		callDetail: () => null,

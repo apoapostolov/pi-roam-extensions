@@ -40,8 +40,10 @@ import {
 	GrillRequest,
 	GrillShowIf,
 	NextStepsRequest,
+	PointRequest,
 	PROMPTS_MAX,
 	PreferRequest,
+	PrioritizeRequest,
 	RedlineRequest,
 	SecretRequest,
 	TargetRequest,
@@ -54,14 +56,18 @@ import {
 	CONSENT_TOOL,
 	GRILL_TOOL,
 	NEXT_STEPS_TOOL,
+	POINT_TOOL,
 	PREFER_TOOL,
+	PRIORITIZE_TOOL,
 	REDLINE_TOOL,
 	SECRET_TOOL,
 	TARGET_TOOL,
 	VOTE_TOOL,
 } from "./names.ts";
 import { askNextPlugin } from "./plugin.ts";
+import { POINT_USAGE, toPointInput } from "./point.ts";
 import { PREFER_USAGE, toPreferInput } from "./prefer.ts";
+import { PRIORITIZE_USAGE, toPrioritizeInput } from "./prioritize.ts";
 import { REDLINE_USAGE, toRedlineInput } from "./redline.ts";
 import { SECRET_USAGE, toSecretInput } from "./secret.ts";
 import { OPTIONS_MAX, OPTIONS_MIN, toNextStepsInput } from "./steps.ts";
@@ -102,6 +108,8 @@ const TARGET_ASKED = askNextPlugin.id("target-asked");
 const REDLINE_ASKED = askNextPlugin.id("redline-asked");
 const GRILL_ASKED = askNextPlugin.id("grill-asked");
 const PREFER_ASKED = askNextPlugin.id("prefer-asked");
+const PRIORITIZE_ASKED = askNextPlugin.id("prioritize-asked");
+const POINT_ASKED = askNextPlugin.id("point-asked");
 
 const ToolChoice = obj({
 	label: str({ min: 1, max: 200 }),
@@ -138,6 +146,8 @@ export function askNextTools() {
 		redlineTool(),
 		grillTool(),
 		preferTool(),
+		prioritizeTool(),
+		pointTool(),
 	];
 }
 
@@ -662,6 +672,113 @@ function preferTool() {
 				return answered({ status: receipt.status });
 			}
 			await api.memo(PREFER_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function prioritizeTool() {
+	return defineTool({
+		name: PRIORITIZE_TOOL,
+		description:
+			"Asks a person to prioritize or allocate across 2–12 items and returns the order, scores and normalized " +
+			'shares. Modes: "rank" (order all items), "pairwise" (A/B or tie picks over pairs, returns wins and ' +
+			'order), "points" (split a total, default 100), "budget" (split a total with per-item min/max) and ' +
+			'"weights" (0–10 per item). Provide `title`, optional `body`, `items` `{ id, label, description?, min?, ' +
+			"max?, unit? }`, optional `total`, `pairs` and `allowTies`. Call `prioritize({})` for usage. Waits for the " +
+			'person: returns `{ status: "resolved", text }` with the result, or the status it ended with.',
+		parameters: obj({
+			title: opt(str({ max: 200 })),
+			body: opt(str({ max: 2000 })),
+			mode: opt(oneOf("rank", "pairwise", "points", "budget", "weights")),
+			items: opt(
+				arr(
+					obj({
+						id: str({ min: 1, max: 80 }),
+						label: str({ min: 1, max: 200 }),
+						description: opt(str({ max: 600 })),
+						min: opt(num()),
+						max: opt(num()),
+						unit: opt(str({ max: 40 })),
+					}),
+					{ max: 12 },
+				),
+			),
+			total: opt(num()),
+			pairs: opt(
+				arr(
+					obj({
+						a: str({ min: 1, max: 80 }),
+						b: str({ min: 1, max: 80 }),
+					}),
+					{ max: 66 },
+				),
+			),
+			allowTies: opt(bool()),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(PRIORITIZE_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toPrioritizeInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `prioritize: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: PRIORITIZE_USAGE });
+			const receipt = await raiseAsAgents(
+				PrioritizeRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(PRIORITIZE_ASKED, { request: receipt.request }, context);
+			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
+		},
+	});
+}
+
+function pointTool() {
+	return defineTool({
+		name: POINT_TOOL,
+		description:
+			"Asks a person to point at, box, lasso or outline a polygon on an image or screenshot on the session's " +
+			"machine, with optional comments and cropped PNG outputs. Provide `image` `{ path, label? }`, optional " +
+			'`title`, `question`, `mode` ("point"|"box"|"lasso"|"polygon"), `multiple`, `maxMarks` and `crop`. Call ' +
+			'`point({})` for usage. Waits for the person: returns `{ status: "resolved", text }` with normalized ' +
+			"coordinates, natural dimensions and crop paths, or the status it ended with.",
+		parameters: obj({
+			title: opt(str({ max: 200 })),
+			question: opt(str({ max: 1000 })),
+			image: opt(obj({ path: str({ max: 2048 }), label: opt(str({ max: 200 })) })),
+			mode: opt(oneOf("point", "box", "lasso", "polygon")),
+			maxMarks: opt(int({ min: 1, max: 20 })),
+			multiple: opt(bool()),
+			crop: opt(bool()),
+		}),
+		structuredOutputSchema: AskToolResult,
+		execute: async (args, api, context) => {
+			const asked = await api.memo<Asked>(POINT_ASKED, context);
+			if (asked !== undefined) {
+				const settled = await api.readSignal(RequestSettled, asked.request, context);
+				if (settled === undefined) return { kind: "sleep", signals: [RequestSettled.key(asked.request)] };
+				return answered(settledOutcome(settled));
+			}
+			const parsed = toPointInput(args);
+			if (parsed.kind === "refused") throw invalid("args", `point: ${parsed.problem}`);
+			if (parsed.kind === "usage") return answered({ usage: POINT_USAGE });
+			const receipt = await raiseAsAgents(
+				PointRequest,
+				{ input: parsed.input, why: "" },
+				withRequestInvocation(api, context),
+			);
+			if (receipt.status === "declined" || receipt.status === "closed" || receipt.status === "expired") {
+				return answered({ status: receipt.status });
+			}
+			await api.memo(POINT_ASKED, { request: receipt.request }, context);
 			return { kind: "sleep", signals: [RequestSettled.key(receipt.request)] };
 		},
 	});

@@ -479,13 +479,17 @@ input.commentField:focus-visible {
 		[data-redline-form],
 		[data-grill-form],
 		[data-prefer-form],
+		[data-prioritize-form],
+		[data-point-form],
 		[data-vote-settled],
 		[data-secret-settled],
 		[data-consent-settled],
 		[data-target-settled],
 		[data-redline-settled],
 		[data-grill-settled],
-		[data-prefer-settled]
+		[data-prefer-settled],
+		[data-prioritize-settled],
+		[data-point-settled]
 	) {
 	border: 0;
 }
@@ -2785,4 +2789,280 @@ input.commentField:focus-visible {
 		background: var(--semantic-color-background-surface);
 		border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 	}
+}
+
+/* Prioritize: rank rows, pairwise cards and allocation/weight rows with live share bars. */
+.prioritizeRank,
+.prioritizeList,
+.prioritizePairwise {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.prioritizeRankRow,
+.prioritizeItem {
+	display: flex;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	box-sizing: border-box;
+}
+
+.prioritizeRankRow {
+	align-items: center;
+}
+
+.prioritizeRankNumber {
+	flex: none;
+	min-inline-size: var(--semantic-dimension-size-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.prioritizeRankBody,
+.prioritizeItem {
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.prioritizeRankBody {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+
+.prioritizeRankButtons {
+	display: flex;
+	flex: none;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.prioritizeLabel {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	overflow-wrap: anywhere;
+}
+
+.prioritizeDescription {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.prioritizeItem {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.prioritizeItemHead {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.prioritizeShare {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.prioritizeValueRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.prioritizeBar {
+	flex: 1;
+	min-inline-size: 2rem;
+	block-size: var(--semantic-dimension-border-width-small);
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-primary);
+}
+
+.prioritizeBarFill {
+	display: block;
+	block-size: 100%;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary-information);
+}
+
+.prioritizeStatus {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Point: the image surface, the annotation overlay, draft shapes and the per-mark list. */
+.pointSurface {
+	position: relative;
+	display: block;
+	inline-size: 100%;
+	max-inline-size: 100%;
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-primary);
+	line-height: 0;
+}
+
+.pointImage {
+	display: block;
+	inline-size: 100%;
+	max-inline-size: 100%;
+	block-size: auto;
+	user-select: none;
+	-webkit-user-drag: none;
+}
+
+.pointPlaceholder {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 8rem;
+	padding: var(--semantic-dimension-space-padding-medium);
+	border: var(--semantic-dimension-border-width-small) dashed var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-primary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-align: center;
+}
+
+.pointOverlayWrap {
+	position: absolute;
+	inset: 0;
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: crosshair;
+	touch-action: none;
+	box-sizing: border-box;
+}
+
+.pointOverlayWrap:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.pointOverlay {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	pointer-events: none;
+}
+
+.pointShape {
+	fill: var(--semantic-color-background-fill-secondary-information);
+	stroke: var(--semantic-color-border-information);
+	stroke-width: 2px;
+}
+
+g[data-selected] .pointShape {
+	stroke: var(--semantic-color-border-primary);
+	stroke-width: 3px;
+}
+
+.pointDraftShape {
+	fill: none;
+	stroke: var(--semantic-color-border-information);
+	stroke-width: 2px;
+	stroke-dasharray: 4 3;
+}
+
+.pointToolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.pointMarkList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.pointMarkRow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.pointMarkRow[data-selected] {
+	border-color: var(--semantic-color-border-information);
+}
+
+.pointMarkHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.pointMarkSelect {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	cursor: pointer;
+}
+
+.pointMarkNumber {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: var(--semantic-dimension-size-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary-information);
+	color: var(--semantic-color-text-information);
+	font-variant-numeric: tabular-nums;
+}
+
+.pointMarkMeta {
+	flex: 1;
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
 }

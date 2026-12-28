@@ -1,6 +1,6 @@
 ## [1.1.0]
 
-The interactive asking suite: vote, secret, consent, target/handoff picker, redline review, grill interview, pairwise preference, typed questions and evidence answers.
+The interactive asking suite: vote, secret, consent, target/handoff picker, redline review, grill interview, pairwise preference, prioritize, image pointing, typed questions and evidence answers.
 
 ### Added
 
@@ -10,9 +10,11 @@ The interactive asking suite: vote, secret, consent, target/handoff picker, redl
 - **Target** (`apo__ask_next__tools__target` / `apo.ask-next.target`): pick machine, folder, branch and/or handoff session; reachable machines, inline Files FolderPicker, branch suggestions + text, searchable project session picker; returns the chosen target text without sending a handoff automatically.
 - **Redline review** (`apo__ask_next__tools__redline` / `apo.ask-next.redline`): markdown sections or unified diff hunks reviewed block by block with accept/reject/edit, optional comments, inferred or overridden verdict (approve/request changes), all-blocks-required validation, reconstructed content and summary.
 - **Grill 2.0** (`apo__ask_next__tools__grill` / `apo.ask-next.grill`): 2–100 question adaptive plan interview with a clickable all-question rail grouped by section, segmented progress, amber missing marks, always-available Back/Next, typed answers (number/range/date/datetime/time/window/availability/evidence), `showIf` conditions (`id/equals`, `all`, `any`), frontier rounds (`rounds: "auto"` + explicit `round`), recommendations with pinned top-right **Use recommendation** (auto-advances after a short beat) and dim `why`, coverage/critical/probe tags, facts context, Map search and filters, kept hidden-branch answers, Not sure/Ask later, Review with coverage, human confirmation choices and section collapse in Map, and structured synthesis (decisions/open items/hidden kept/rounds); `GrillRequest` version 2.
+- **Prioritize** (`apo__ask_next__tools__prioritize` / `apo.ask-next.prioritize`): 2–12 items with modes **rank** (accessible up/down reorder), **pairwise** (A/B/Tie tournament over supplied or all pairs, win counts and order), **points** (split a total, default 100), **budget** (split a total with per-item min/max and units) and **weights** (0–10 per item); live remaining total and share bars, optional notes, strict sum/bounds validation, and a result with order, scores, normalized shares and text summary.
+- **Point at images** (`apo__ask_next__tools__point` / `apo.ask-next.point`): image or screenshot via Files with **point**, **box**, **lasso** and **polygon** overlays, multiple marks up to `maxMarks`, per-mark comments, arrow-key nudging, undo/clear, natural pixel dimensions, normalized 0–1 coordinates, and optional PNG crops saved through Files `attach` (capped at 2048 px).
 - **Prefer** (`apo__ask_next__tools__prefer` / `apo.ask-next.prefer`): 1–12 image or style pairs compared one at a time with A/B/Tie/Neither (keys 1–4), optional comments, image previews via Files, and a preference profile with tally.
 - **Typed ask questions**: `kind` on ask prompts for number, range (min/max/step/unit), date, datetime, time, time window and availability grid; `AskRequest` versioned with migrations. **Evidence answers**: `evidence: true` prompts accept picked/dropped/pasted files uploaded through Files `attach`, returning paths and an `Evidence:` summary in the answer; `AskAnswer` carries the evidence array (`AskRequest` version 3).
-- **Settings, guidance and tests** for all new switches (`vote`, `secret`, `consent`, `target`, `redline`, `grill`, `prefer`), tool card labels, en/de messages, and the full suite of pure, harness, component and page tests.
+- **Settings, guidance and tests** for all new switches (`vote`, `secret`, `consent`, `target`, `redline`, `grill`, `prefer`, `prioritize`, `point`), tools kind version 6 and switches value version 4, tool card labels, en/de messages, and the full suite of pure, harness, component and page tests.
 
 ## [1.0.2]
 
