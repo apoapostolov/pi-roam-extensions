@@ -134,7 +134,7 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	// What the worker was given: role, offered backup actually used, advisory tools, guidance-only skill names.
 	const dispatch = text('[data-projects-receipt-section="dispatch"]');
 	assert.match(dispatch, /coding/);
-	assert.match(dispatch, /Role named on spawn/);
+	assert.match(dispatch, /Explicitly named role/, "the role reason is neutral about spawn or update");
 	assert.match(dispatch, /prov\/m-old · high/, "the model the role asked for");
 	assert.match(dispatch, /prov\/m-new · low · backup 2/, "the offered backup actually used");
 	assert.match(dispatch, /Advisory only: read, bash/, "tools are advisory, not an enforced sandbox");
@@ -244,6 +244,16 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	assert.match(text("[data-projects-receipt-actor]"), /Unknown — Pi cannot prove which person caused this dispatch/);
 	assert.match(text("[data-projects-receipt-reviewer]"), /Ann/, "the reviewer stays separate from the update actor");
 	const updateDispatch = text('[data-projects-receipt-section="dispatch"]');
+	assert.match(
+		updateDispatch,
+		/Explicitly named role/,
+		"an update's named role is not described as a spawn-only choice",
+	);
+	assert.equal(
+		updateDispatch.includes("Role named on spawn"),
+		false,
+		"an update receipt never says the role was named on spawn",
+	);
 	assert.match(updateDispatch, /Not sent on this update — role tools are advisory text on spawn only/);
 	assert.match(updateDispatch, /Not sent on this update — role skill guidance, if any, follows on later turns/);
 	assert.match(updateDispatch, /Not appended on update/);

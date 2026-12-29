@@ -164,7 +164,7 @@ export const messages = projectsPlugin.messages({
 		receiptActNeedsReview:
 			"Needs review — press Review to nudge the orchestrator, or have another conversation verify it",
 		receiptActIdle: "Nothing needs you now",
-		receiptViaExplicitRole: "Role named on spawn",
+		receiptViaExplicitRole: "Explicitly named role",
 		receiptViaClassifiedRole: "Classifier picked a role",
 		receiptViaDefaultRole: "Default role",
 		receiptViaCheaperModel: "Cheaper offered model",
