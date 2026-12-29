@@ -1,8 +1,18 @@
 // A thread's worktree in a real repository: canonical identity for repositories and branches, resumable create and
 // adopt, conflict refusals, and removal that keeps uncommitted work and other folders safe.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
@@ -20,7 +30,7 @@ import {
 let base: string;
 let origin: string;
 let repo: string;
-/** Extra environment for the next commands, as the lock's test overrides its wait and TTL. */
+/** Extra environment for the next commands, as the lock's test overrides its wait. */
 let extraEnv: Record<string, string> = {};
 const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" }).trim();
@@ -38,21 +48,45 @@ const env = {
 	},
 } as unknown as Parameters<typeof makeWorktree>[0];
 
-/** The APPLY lock's folder for `branch`, named as the script hashes the repository's common dir and the branch. */
-function lockOf(branch: string): string {
+/** An environment running commands asynchronously, so two worktree operations really race. */
+const asyncEnv = {
+	exec: (argv: readonly string[], options: { env?: object; onOutput?: (...args: unknown[]) => void }) =>
+		new Promise((resolve) => {
+			const [program, ...args] = argv;
+			const child = spawn(program!, args, {
+				env: { ...process.env, ...options.env, HOME: join(base, "home"), ...extraEnv },
+			});
+			child.stdout.on("data", (data) => options.onOutput?.(String(data), context, { stream: "stdout" }));
+			child.stderr.on("data", (data) => options.onOutput?.(String(data), context, { stream: "stderr" }));
+			child.on("close", (code) => resolve({ ok: true, value: { exitCode: code } }));
+		}),
+} as unknown as Parameters<typeof makeWorktree>[0];
+
+/** The APPLY lock's name for `branch`: a hash of the repository's common dir and the branch. */
+function lockName(branch: string): string {
 	const common = join(repo, ".git");
-	const hash = spawnSync("git", ["hash-object", "--stdin"], {
+	return spawnSync("git", ["hash-object", "--stdin"], {
 		input: `${common}\n${branch}`,
 		encoding: "utf8",
-	}).stdout.trim();
-	return join(base, "home/.pi-projects/.locks", hash.slice(0, 16));
+	})
+		.stdout.trim()
+		.slice(0, 16);
 }
 
-/** Leaves a lock behind as a hard-killed operation would: the folder and, when given, its owner file. */
-function staleLock(branch: string, owner?: { readonly pid: number; readonly at: number }): string {
+/** The APPLY lock's folder for `branch`, named as the script hashes the repository's common dir and the branch. */
+function lockOf(branch: string): string {
+	return join(base, "home/.pi-projects/.locks", lockName(branch));
+}
+
+/** Leaves a lock behind as another operation would: the folder and, when given, its owner file (pid, token, at). */
+function staleLock(
+	branch: string,
+	owner?: { readonly pid: number; readonly at: number; readonly token?: string },
+): string {
 	const lock = lockOf(branch);
 	mkdirSync(lock, { recursive: true });
-	if (owner !== undefined) writeFileSync(join(lock, "owner"), `pid=${owner.pid}\nat=${owner.at}\n`);
+	if (owner !== undefined)
+		writeFileSync(join(lock, "owner"), `pid=${owner.pid}\ntoken=${owner.token ?? "someone.1"}\nat=${owner.at}\n`);
 	return lock;
 }
 
@@ -203,7 +237,7 @@ it("clones a repository named by its address, once per machine, from either spel
 		assert.doesNotMatch(bad, new RegExp(REPO_PATTERN));
 });
 
-it("takes over a stale APPLY lock whose owner died or held it too long, and refuses while a live owner holds it", async () => {
+it("takes over a dead or ownerless APPLY lock, never a live owner's, and never removes another owner's lock", async () => {
 	const now = Math.floor(Date.now() / 1000);
 	// A dead owner's lock (SIGKILL between mkdir and the trap) is taken over at once.
 	const dead = deadPid();
@@ -211,12 +245,6 @@ it("takes over a stale APPLY lock whose owner died or held it too long, and refu
 	const made = await makeWorktree(env, repo, "dead-owner", context);
 	assert.equal(existsSync(deadLock), false, "the stale lock is gone after the operation");
 	assert.equal(git(made.folder, "branch", "--show-current"), "dead-owner");
-
-	// A live-looking owner past the TTL is taken over too.
-	const oldLock = staleLock("held-too-long", { pid: process.pid, at: now - 1_000 });
-	const long = await makeWorktree(env, repo, "held-too-long", context);
-	assert.equal(existsSync(oldLock), false);
-	assert.equal(git(long.folder, "branch", "--show-current"), "held-too-long");
 
 	// A lock whose owner file was never written is waited out a moment, then taken over once it is past the grace.
 	const bareLock = staleLock("no-owner");
@@ -226,9 +254,11 @@ it("takes over a stale APPLY lock whose owner died or held it too long, and refu
 	assert.equal(existsSync(bareLock), false);
 	assert.equal(git(bare.folder, "branch", "--show-current"), "no-owner");
 
-	// A live owner's lock is left alone: the waiter gives up naming the owner and the lock stays as it was.
-	const live = staleLock("live-owner", { pid: process.pid, at: now });
-	extraEnv = { PI_WORKTREE_LOCK_TRIES: "4" };
+	// A live owner's lock is never reclaimed, however old its owner file looks: the waiter refuses naming the pid and
+	// leaves the owner file exactly as it was, also as its own exit trap runs.
+	const live = staleLock("live-owner", { pid: process.pid, at: now - 5_000, token: "theirs.42" });
+	const before = readFileSync(join(live, "owner"), "utf8");
+	extraEnv = { PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES: "4" };
 	try {
 		await assert.rejects(
 			makeWorktree(env, repo, "live-owner", context),
@@ -237,12 +267,38 @@ it("takes over a stale APPLY lock whose owner died or held it too long, and refu
 	} finally {
 		extraEnv = {};
 	}
-	assert.equal(existsSync(join(live, "owner")), true, "the live owner's lock is not taken over");
-	assert.match(git(repo, "worktree", "list"), /films/, "no worktree was made while the lock was held");
+	assert.equal(existsSync(live), true, "the live owner's lock is not taken over");
+	assert.equal(
+		readFileSync(join(live, "owner"), "utf8"),
+		before,
+		"a waiter's exit does not remove another owner's lock",
+	);
+	assert.equal(git(repo, "branch", "--list", "live-owner"), "", "nothing was created while the lock was held");
 	rmSync(live, { recursive: true, force: true });
 
-	// Now that the owner is gone the same branch is free again; the lock left behind is not.
-	assert.equal(git(repo, "branch", "--list", "live-owner"), "", "nothing was created while the lock was held");
+	// Concurrent waiters race for one stale lock: the takeover is atomic, so both operations finish (one makes the
+	// worktree, the other adopts it) and neither removes the other's lock nor leaves a gate or tombstone behind.
+	for (let round = 0; round < 3; round++) {
+		const branch = `raced-${round}`;
+		const raced = staleLock(branch, { pid: dead, at: now });
+		const [first, second] = await Promise.all([
+			makeWorktree(asyncEnv, repo, branch, context),
+			makeWorktree(asyncEnv, repo, branch, context),
+		]);
+		assert.equal(first.id, second.id);
+		assert.equal(first.folder, second.folder);
+		assert.deepEqual(
+			[first.adopted, second.adopted].sort(),
+			[false, true],
+			"one operation created the worktree, the other adopted it",
+		);
+		assert.equal(existsSync(raced), false, "no lock is left after the race");
+		assert.equal(git(first.folder, "branch", "--show-current"), branch);
+		const leftovers = readdirSync(join(base, "home/.pi-projects/.locks")).filter((name) =>
+			name.startsWith(lockName(branch)),
+		);
+		assert.deepEqual(leftovers, [], `no lock, gate or tombstone left for ${branch}`);
+	}
 });
 
 it("takes no branch git or a shell would read as something else", () => {

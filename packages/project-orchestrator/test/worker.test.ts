@@ -1792,6 +1792,169 @@ return await spawn({ name: "Alpha", task: "Start.", location: { machine: ${JSON.
 	}
 });
 
+it("lets the orchestrator bind a worktree a thread provisioned, and refuses a forged main", async () => {
+	const thing = await makeProject();
+	const machine = await machineHere();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Wait." });'),
+		fauxAssistantMessage([fauxText("Waiting.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const cut = lastOutput<{ readonly conversation: string }>().conversation as ConversationKey;
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Trim it", task: "Wait." });'),
+		fauxAssistantMessage([fauxText("Waiting.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Another.", context)).status, "done");
+	const trim = lastOutput<{ readonly conversation: string }>().conversation as ConversationKey;
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "pi-projects-pair-")));
+	try {
+		const record: Worktree = {
+			id: "wt-pair",
+			machine: machine as never,
+			repo: "/tmp/films/.git",
+			root: "/tmp/films",
+			branch: "pair",
+			folder,
+			base: "main",
+			baseSha: "a".repeat(40),
+			state: "reserved",
+			by: cut,
+			at: Date.now() as EpochMs,
+		};
+		// Provisioned by "Cut it", unowned: only the orchestrator may bind it to another thread.
+		await seedWorktree(thing, record);
+		await eventually(
+			async () => (await agentSettingsRows()).find((one) => one.conversation === trim)?.name,
+			(name) => name === "Trim it",
+		);
+		await eventually(
+			async () => (await agentSettingsRows()).find((one) => one.conversation === cut)?.name,
+			(name) => name === "Cut it",
+		);
+		// A caller naming a thread as `main` is refused: the server verifies `main` against the session's agent thing.
+		await writeProject(thing, (write, ctx) =>
+			assert.rejects(
+				write.bindWorktree!({ id: record.id, owner: trim, by: cut, main: cut }, ctx),
+				/`main` is not this session's orchestrator conversation/,
+			),
+		);
+		assert.equal((await projectValue(thing, "worktrees"))[0]?.owner, undefined, "the forged bind bound nothing");
+		h.respond([
+			script(`const bind = tools.apo__project_orchestrator__project__bind_worktree;
+const folder = ${JSON.stringify(folder)};
+try { await bind({ folder, thread: "Trim it" }); return { bound: true }; } catch (error) { return { error: String(error) }; }`),
+			fauxAssistantMessage([fauxText("Bound.")]),
+		]);
+		assert.equal((await h.ask("Bind it.", context)).status, "done");
+		const out = lastOutput<{ bound?: boolean; error?: string }>();
+		assert.equal(out.error, undefined, out.error);
+		assert.equal(out.bound, true);
+		const works = await worktreeHeld(thing, record.id, (one) => one.state === "bound");
+		assert.equal(works?.owner, trim, "the orchestrator bound the thread-provisioned worktree to the named thread");
+		// The orchestrator releases it again through the server's verified `main` (the thread owns it now).
+		await writeProject(thing, (write, ctx) =>
+			write.releasedWorktree!({ id: record.id, by: "1" as never, main: "1" as never }, ctx),
+		);
+		assert.equal((await worktreeHeld(thing, record.id, (one) => one.state === "released"))?.state, "released");
+		assert.deepEqual(h.errors, []);
+	} finally {
+		await rm(folder, { recursive: true, force: true });
+	}
+});
+
+it("refuses a spawn into a worktree being removed and a removal while a spawn holds its claim", async () => {
+	const thing = await makeProject();
+	const machine = await machineHere();
+	await placeMachine(thing, machine, "This device");
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "pi-projects-removal-")));
+	try {
+		const record: Worktree = {
+			id: "wt-removal",
+			machine: machine as never,
+			repo: "/tmp/films/.git",
+			root: "/tmp/films",
+			branch: "removal",
+			folder,
+			base: "main",
+			baseSha: "a".repeat(40),
+			state: "reserved",
+			by: "1" as never,
+			at: Date.now() as EpochMs,
+		};
+		await seedWorktree(thing, record);
+		// A live spawn claim refuses a removal before git is touched.
+		await writeProject(thing, (write, ctx) =>
+			write.claimWorktree!({ id: record.id, claim: "spawn-live", by: "1" as never }, ctx),
+		);
+		h.respond([
+			script(`const remove = tools.apo__project_orchestrator__project__remove_worktree;
+const folder = ${JSON.stringify(folder)};
+try { await remove({ folder }); return { removed: true }; } catch (error) { return { error: String(error) }; }`),
+			fauxAssistantMessage([fauxText("Refused.")]),
+		]);
+		assert.equal((await h.ask("Remove it.", context)).status, "done");
+		const refused = lastOutput<{ removed?: boolean; error?: string }>();
+		assert.equal(refused.removed, undefined);
+		assert.match(refused.error ?? "", /is being claimed by a starting thread; remove it after that spawn settles/);
+		assert.equal(
+			(await worktreeHeld(thing, record.id, (one) => one.claim?.call === "spawn-live"))?.claim?.call,
+			"spawn-live",
+			"the refused removal left the claim as it was",
+		);
+		// Drop the claim and take the server's removal hold, the orchestrator's `main` verified in a real session.
+		await writeProject(thing, async (write, ctx) => {
+			await write.releaseWorktreeClaim!({ id: record.id, claim: "spawn-live", by: "1" as never }, ctx);
+			await write.beginWorktreeRemoval!({ id: record.id, by: "1" as never, main: "1" as never }, ctx);
+		});
+		assert.equal((await worktreeHeld(thing, record.id, (one) => one.removal !== undefined))?.removal?.by, "1");
+		// While the removal hold is live a spawn into that folder is refused before any thread starts.
+		h.respond([
+			script(`const spawn = tools.pi__subagents__tools__spawn;
+try { await spawn({ name: "Alpha", task: "Start.", location: { machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(folder)} } }); return { started: true }; } catch (error) { return { error: String(error) }; }`),
+			fauxAssistantMessage([fauxText("Refused.")]),
+		]);
+		assert.equal((await h.ask("Start Alpha.", context)).status, "done");
+		const blocked = lastOutput<{ started?: boolean; error?: string }>();
+		assert.equal(blocked.started, undefined);
+		assert.match(
+			blocked.error ?? "",
+			/is being removed by another conversation; make a new worktree for this thread/,
+		);
+		assert.equal((await agentRows()).open.length, 0, "no thread started into the worktree being removed");
+		// The server's atomic claim refuses it too while the hold is live.
+		await writeProject(thing, (write, ctx) =>
+			assert.rejects(
+				write.claimWorktree!({ id: record.id, claim: "spawn-after", by: "1" as never }, ctx),
+				/being removed by another conversation/,
+			),
+		);
+		// Dropping the hold frees the worktree for the next spawn.
+		await writeProject(thing, (write, ctx) => write.cancelWorktreeRemoval!({ id: record.id, by: "1" as never }, ctx));
+		await worktreeHeld(thing, record.id, (one) => one.removal === undefined);
+		h.respond([
+			script(`const spawn = tools.pi__subagents__tools__spawn;
+return await spawn({ name: "Alpha", task: "Start.", location: { machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(folder)} } });`),
+			fauxAssistantMessage([fauxText("On it.")]),
+			fauxAssistantMessage([fauxText("Started.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		assert.equal((await h.ask("Start Alpha.", context)).status, "done");
+		const started = lastOutput<{ conversation?: string }>();
+		const bound = await worktreeHeld(thing, record.id, (one) => one.state === "bound");
+		assert.equal(bound?.owner, started.conversation);
+		assert.equal(bound?.removal, undefined);
+		assert.equal((await agentRows()).open.length, 1);
+		assert.deepEqual(h.errors, []);
+	} finally {
+		await rm(folder, { recursive: true, force: true });
+	}
+});
+
 it("tells the orchestrator and every thread the project's curated skills, escaped and live, with no section when empty", async () => {
 	const thing = await makeProject();
 	const open = await h.harness(context);

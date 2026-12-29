@@ -387,6 +387,9 @@ export const WORKTREE_CLAIM_TTL_MS = 5 * 60_000;
 /** The longest a spawn's claim id (its call id, clamped) may be. */
 export const WORKTREE_CLAIM_MAX = 120;
 
+/** How long a conversation's removal hold on a worktree stays live: the git removal and the release happen well before. */
+export const WORKTREE_REMOVAL_TTL_MS = 5 * 60_000;
+
 /** A worktree's recorded lifecycle: reserved before provisioning, provisioned once git made it, bound to a thread, released when removed. */
 export const WorktreeState = oneOf("reserved", "provisioned", "bound", "released");
 export type WorktreeState = Static<typeof WorktreeState>;
@@ -404,6 +407,18 @@ export const WorktreeClaim = obj({
 	at: int<EpochMs>({ min: 0 }),
 });
 export type WorktreeClaim = Static<typeof WorktreeClaim>;
+
+/**
+ * A conversation's removal hold on a worktree: while it is live no spawn may claim or bind the worktree and no other
+ * conversation may remove it, so a folder cannot be deleted under a thread starting in it. Taken atomically with
+ * `beginWorktreeRemoval`, dropped with `cancelWorktreeRemoval` when git refused (uncommitted work) or with
+ * `releasedWorktree`, and expired on its own after `worktreeRemovalTtlMs()` so a crash never leaves it stuck.
+ */
+export const WorktreeRemoval = obj({
+	by: ConversationKey,
+	at: int<EpochMs>({ min: 0 }),
+});
+export type WorktreeRemoval = Static<typeof WorktreeRemoval>;
 
 /**
  * One worktree as versions 1 to 3 recorded it: the same fields as `Worktree` without the spawn claim version 4 added.
@@ -429,7 +444,7 @@ const WorktreeRecord = obj({
 export type WorktreeRecord = Static<typeof WorktreeRecord>;
 
 /** The worktrees a project records in versions 1 to 3 (see `WorktreeRecord`). */
-const WorktreesBeforeClaim = arr(WorktreeRecord, { max: WORKTREES_KEPT });
+export const WorktreesV3 = arr(WorktreeRecord, { max: WORKTREES_KEPT });
 
 /**
  * One worktree a project provisioned (version 4): its stable id (one per canonical repository and branch), the
@@ -449,6 +464,7 @@ export const Worktree = obj({
 	state: WorktreeState,
 	owner: opt(ConversationKey),
 	claim: opt(WorktreeClaim),
+	removal: opt(WorktreeRemoval),
 	by: ConversationKey,
 	at: int<EpochMs>({ min: 0 }),
 	boundAt: opt(int<EpochMs>({ min: 0 })),
@@ -529,7 +545,7 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		verified: VerifiedMap,
 		knowledge: arr(KnowledgeEntry, { max: KNOWLEDGE_ACTIVE_KEPT + KNOWLEDGE_ARCHIVED_KEPT }),
 		notices: arr(Notice, { max: 50 }),
-		worktrees: WorktreesBeforeClaim,
+		worktrees: WorktreesV3,
 	},
 	methods: {
 		setGoal: method(obj({ goal: str({ max: GOAL_MAX }) })),
@@ -1058,12 +1074,25 @@ export const ReleasedWorktreeArgsV4 = obj({
 	main: opt(ConversationKey),
 });
 
-/** A spawn's claim on a provisioned, unowned worktree: the worktree's `id`, the spawn call's id (`claim`) and its caller (`by`, with the orchestrator's key `main` allowed). */
+/** The arguments of `claimWorktree`: the worktree's `id`, the spawn call's id (`claim`) and its caller (`by`, with the orchestrator's key `main` allowed when it is the session's orchestrator). */
 export const ClaimWorktreeArgs = obj({
 	id: str({ min: 1, max: 32 }),
 	claim: str({ min: 1, max: WORKTREE_CLAIM_MAX }),
 	by: ConversationKey,
 	main: opt(ConversationKey),
+});
+
+/** The arguments of `beginWorktreeRemoval`: the worktree's `id` and the calling conversation (`by`, with the orchestrator's key `main` when it is the session's orchestrator). */
+export const BeginWorktreeRemovalArgs = obj({
+	id: str({ min: 1, max: 32 }),
+	by: ConversationKey,
+	main: opt(ConversationKey),
+});
+
+/** Dropping a conversation's own removal hold when git refused to remove the worktree. */
+export const CancelWorktreeRemovalArgs = obj({
+	id: str({ min: 1, max: 32 }),
+	by: ConversationKey,
 });
 
 /** Dropping a spawn's claim when the spawn failed or was refused: the worktree's `id`, the claim's call id (`claim`) and its caller (`by`). */
@@ -1094,6 +1123,8 @@ export const ProjectKind = ProjectKindV3.evolve((e) =>
 		.args("releasedWorktree", ReleasedWorktreeArgsV4)
 		.addMethod("claimWorktree", ClaimWorktreeArgs, Worktree)
 		.addMethod("releaseWorktreeClaim", ReleaseWorktreeClaimArgs, nul())
+		.addMethod("beginWorktreeRemoval", BeginWorktreeRemovalArgs, Worktree)
+		.addMethod("cancelWorktreeRemoval", CancelWorktreeRemovalArgs, nul())
 		.changeTick("write", {
 			gives: [
 				"read",
@@ -1134,6 +1165,8 @@ export const ProjectKind = ProjectKindV3.evolve((e) =>
 				"releasedWorktree",
 				"claimWorktree",
 				"releaseWorktreeClaim",
+				"beginWorktreeRemoval",
+				"cancelWorktreeRemoval",
 			],
 		}),
 );

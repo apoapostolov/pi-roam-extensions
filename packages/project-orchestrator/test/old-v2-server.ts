@@ -91,7 +91,7 @@ import {
 	Watch,
 	WORKTREES_KEPT,
 	type Worktree,
-	Worktrees,
+	WorktreesV3,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { projectsPlugin } from "../plugin.ts";
@@ -513,14 +513,14 @@ const Notices = projectsPlugin.thingValue(ProjectKind, "notices", {
 	migrate: migrateNotices,
 });
 /**
- * The worktrees a project provisioned, with their ownership and base for resumable recovery. The store's worktrees
- * value moved to version 2 in the version 4 code (the spawn claim joined the record); a store refuses to go back to a
- * lower version, so this fixture declares the value at the version the store already has, while its contract and
- * methods stay the version 2 code's.
+ * The worktrees a project provisioned, with their ownership and base for resumable recovery, as the version 2 code
+ * declared it: version 1, the record without the spawn claim or removal hold. The upgrade tests start a host on this
+ * facet, write records through it, then reload the current server so the stored version 1 value is migrated to
+ * version 2 for real.
  */
 const StoredWorktrees = projectsPlugin.thingValue(ProjectKind, "worktrees", {
-	version: 2,
-	schema: Worktrees,
+	version: 1,
+	schema: WorktreesV3,
 	empty: [],
 });
 /** The curated skills a project recommends to its agents, by exact Pi skill name: version 1 entries `{ name, delivery }`. Absent means none (follow Pi). */

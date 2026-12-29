@@ -31,6 +31,7 @@ import {
 	str,
 	ThingsList,
 	until,
+	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -92,11 +93,12 @@ import {
 	WORKTREES_KEPT,
 	type Worktree,
 	type WorktreeClaim,
+	type WorktreeRemoval,
 	Worktrees,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
-import { worktreeClaimTtlMs } from "./src/agents/worktrees.ts";
+import { worktreeClaimTtlMs, worktreeRemovalTtlMs } from "./src/agents/worktrees.ts";
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
@@ -258,15 +260,16 @@ export function migrateWorktrees(old: JsonValue, from: number): Worktree[] {
 	return kept.slice(-WORKTREES_KEPT);
 }
 
-/** A worktree record as older versions knew it: the same fields, without the spawn claim version 4 added. */
-function worktreeBeforeClaim(record: Worktree): Omit<Worktree, "claim"> {
-	const { claim: _claim, ...rest } = record;
+/** A worktree record as older versions knew it: the same fields, without the spawn claim and removal hold version 4 added. */
+function worktreeBeforeClaim(record: Worktree): Omit<Worktree, "claim" | "removal"> {
+	const { claim: _claim, removal: _removal, ...rest } = record;
 	return rest;
 }
 
 /**
- * How versions 1, 2 and 3 holders see the worktree members after version 4: records and results lose the spawn claim,
- * arguments without the new optional fields (and a release without `by`, which the server refuses) pass as given.
+ * How versions 1, 2 and 3 holders see the worktree members after version 4: records and results lose the spawn claim
+ * and the removal hold, arguments without the new optional fields (and a release without `by`, which the server
+ * refuses) pass as given.
  */
 const worktreeAccepts = {
 	state: { worktrees: (current: readonly Worktree[]) => current.map(worktreeBeforeClaim) },
@@ -293,18 +296,74 @@ function liveClaim(record: Worktree, now: number): WorktreeClaim | undefined {
 	return claim !== undefined && now - claim.at <= worktreeClaimTtlMs() ? claim : undefined;
 }
 
+/** Whether a record's removal hold is still live: a hold older than the TTL is treated as gone. */
+function liveRemoval(record: Worktree, now: number): WorktreeRemoval | undefined {
+	const removal = record.removal;
+	return removal !== undefined && now - removal.at <= worktreeRemovalTtlMs() ? removal : undefined;
+}
+
 /**
- * Whether conversation `by` may bind or release `record`: the conversation that provisioned it, the thread that owns
- * it, the conversation that started the spawn holding its claim, or the session's orchestrator (`main`).
+ * Whether conversation `by` may bind, release or begin removing `record`: the conversation that provisioned it, the
+ * thread that owns it, the conversation that started the spawn holding its claim, or the session's orchestrator (as
+ * `orchestratorOf` verified it).
  */
 function mayManageWorktree(
 	record: Worktree,
 	by: ConversationKey | undefined,
-	main: ConversationKey | undefined,
+	orchestrator: ConversationKey | undefined,
 ): boolean {
 	if (by === undefined || by === "") return false;
-	if (main !== undefined && by === main) return true;
+	if (orchestrator !== undefined && by === orchestrator) return true;
 	return by === record.by || by === record.owner || by === record.claim?.by;
+}
+
+/**
+ * The session's main conversation key as the server's own state holds it: the `main` member of the latest agent thing
+ * of the session (`workspace` is the session's workspace). None when there is no agent thing here (a project outside a
+ * session) or it could not be read.
+ */
+async function sessionMainOf(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>): Promise<ConversationKey | undefined> {
+	try {
+		const things = await ctx.get(ThingsList, { workspace, kind: AgentKind.name, from: "" });
+		try {
+			const listed = await things.list.watch(ctx);
+			try {
+				const row = listed.value.rows.findLast((one) => !one.hidden);
+				if (row === undefined) return undefined;
+				const agentThing = idOf(AgentKind, row);
+				if (agentThing === undefined) return undefined;
+				const agent = await ctx.get(AgentKind.contract, { workspace, thing: agentThing });
+				try {
+					const main = await until(agent.main, (value) => value !== undefined && value !== null, ctx);
+					return main === undefined || main === null ? undefined : (main as ConversationKey);
+				} finally {
+					agent.release();
+				}
+			} finally {
+				await listed.stop();
+			}
+		} finally {
+			things.release();
+		}
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The orchestrator conversation a worktree method may be called as: a `claimed` key must be the session's main
+ * conversation as `sessionMainOf` reads it from the session's agent thing — the caller's word alone is refused.
+ */
+async function orchestratorOf(
+	workspace: WorkspaceId,
+	claimed: ConversationKey | undefined,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<ConversationKey | undefined> {
+	if (claimed === undefined) return undefined;
+	const actual = await sessionMainOf(workspace, ctx);
+	if (actual === undefined || actual !== claimed)
+		throw forbidden("projects: `main` is not this session's orchestrator conversation");
+	return claimed;
 }
 
 /**
@@ -1671,6 +1730,7 @@ export default defineFacet((host, facet) => {
 					return result;
 				},
 				provisionedWorktree: async ({ id, by }, ctx) => {
+					const now = Date.now() as EpochMs;
 					let result!: Worktree;
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
@@ -1679,6 +1739,11 @@ export default defineFacet((host, facet) => {
 						if (record.by !== by)
 							throw forbidden(
 								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
+							);
+						if (liveRemoval(record, now) !== undefined)
+							throw invalid(
+								"args",
+								`projects: the worktree at ${record.folder} is being removed by another conversation`,
 							);
 						if (record.state === "bound") {
 							result = cloneWorktree(record);
@@ -1691,13 +1756,14 @@ export default defineFacet((host, facet) => {
 					return result;
 				},
 				claimWorktree: async ({ id, claim, by, main }, ctx) => {
+					const orchestrator = await orchestratorOf(workspace, main, ctx);
 					const now = Date.now() as EpochMs;
 					let result!: Worktree;
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
 						if (at === -1) throw invalid("args", `projects: no worktree ${id} to claim`);
 						const record = before[at]!;
-						if (!mayManageWorktree(record, by, main))
+						if (!mayManageWorktree(record, by, orchestrator))
 							throw forbidden(
 								`projects: the worktree at ${record.folder} was provisioned by another conversation; ask the orchestrator for one`,
 							);
@@ -1705,6 +1771,11 @@ export default defineFacet((host, facet) => {
 							throw invalid(
 								"args",
 								`projects: the worktree at ${record.folder} is still being provisioned; call make_worktree again`,
+							);
+						if (liveRemoval(record, now) !== undefined)
+							throw invalid(
+								"args",
+								`projects: the worktree at ${record.folder} is being removed by another conversation; make a new worktree for this thread`,
 							);
 						if (record.state === "bound" || record.owner !== undefined)
 							throw forbidden(
@@ -1725,6 +1796,7 @@ export default defineFacet((host, facet) => {
 							state: "provisioned",
 							claim: { call: claim, by, at: now },
 						});
+						delete next.removal;
 						result = next;
 						return before.with(at, next);
 					}, ctx);
@@ -1743,14 +1815,15 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
-				bindWorktree: async ({ id, owner, by, claim, main }, ctx) => {
+				beginWorktreeRemoval: async ({ id, by, main }, ctx) => {
+					const orchestrator = await orchestratorOf(workspace, main, ctx);
 					const now = Date.now() as EpochMs;
 					let result!: Worktree;
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
-						if (at === -1) throw invalid("args", `projects: no worktree ${id} to bind`);
+						if (at === -1) throw invalid("args", `projects: no worktree ${id} to remove`);
 						const record = before[at]!;
-						if (!mayManageWorktree(record, by, main))
+						if (!mayManageWorktree(record, by, orchestrator))
 							throw forbidden(
 								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
 							);
@@ -1758,6 +1831,67 @@ export default defineFacet((host, facet) => {
 							throw invalid(
 								"args",
 								`projects: the worktree at ${record.folder} is not provisioned yet; call make_worktree again`,
+							);
+						const live = liveClaim(record, now);
+						if (live !== undefined)
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is being claimed by a starting thread; remove it after that spawn settles`,
+							);
+						const held = liveRemoval(record, now);
+						if (held !== undefined) {
+							if (held.by === by) {
+								result = cloneWorktree(record);
+								return before;
+							}
+							if (!(orchestrator && by === orchestrator))
+								throw forbidden(
+									`projects: the worktree at ${record.folder} is already being removed by another conversation`,
+								);
+						}
+						if (record.owner !== undefined && record.owner !== by && !(orchestrator && by === orchestrator))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} belongs to another thread; only the orchestrator or its thread can remove it`,
+							);
+						const next: Worktree = cloneWorktree({ ...record, removal: { by, at: now } });
+						delete next.claim;
+						result = next;
+						return before.with(at, next);
+					}, ctx);
+					return result;
+				},
+				cancelWorktreeRemoval: async ({ id, by }, ctx) => {
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) return before;
+						const record = before[at]!;
+						if (record.removal === undefined || record.removal.by !== by) return before;
+						const next: Worktree = cloneWorktree(record);
+						delete next.removal;
+						return before.with(at, next);
+					}, ctx);
+					return null;
+				},
+				bindWorktree: async ({ id, owner, by, claim, main }, ctx) => {
+					const orchestrator = await orchestratorOf(workspace, main, ctx);
+					const now = Date.now() as EpochMs;
+					let result!: Worktree;
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) throw invalid("args", `projects: no worktree ${id} to bind`);
+						const record = before[at]!;
+						if (!mayManageWorktree(record, by, orchestrator))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
+							);
+						if (record.state === "reserved")
+							throw invalid(
+								"args",
+								`projects: the worktree at ${record.folder} is not provisioned yet; call make_worktree again`,
+							);
+						if (liveRemoval(record, now) !== undefined)
+							throw invalid(
+								"args",
+								`projects: the worktree at ${record.folder} is being removed by another conversation; make a new worktree for this thread`,
 							);
 						const live = liveClaim(record, now);
 						if (live !== undefined && (claim === undefined || live.call !== claim || live.by !== by))
@@ -1789,21 +1923,28 @@ export default defineFacet((host, facet) => {
 				releasedWorktree: async ({ id, by, main }, ctx) => {
 					if (by === undefined || by === "")
 						throw forbidden("projects: releasing a worktree needs the calling conversation (`by`)");
+					const orchestrator = await orchestratorOf(workspace, main, ctx);
 					const now = Date.now() as EpochMs;
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
 						if (at === -1) return before;
 						const record = before[at]!;
-						if (!mayManageWorktree(record, by, main))
+						if (!mayManageWorktree(record, by, orchestrator))
 							throw forbidden(
 								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
 							);
-						if (record.owner !== undefined && record.owner !== by && !(main !== undefined && by === main))
+						const held = liveRemoval(record, now);
+						if (held !== undefined && held.by !== by && !(orchestrator && by === orchestrator))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is being removed by another conversation`,
+							);
+						if (record.owner !== undefined && record.owner !== by && !(orchestrator && by === orchestrator))
 							throw forbidden(
 								`projects: the worktree at ${record.folder} belongs to another thread; only the orchestrator or its thread can release it`,
 							);
 						const next: Worktree = cloneWorktree({ ...record, state: "released", releasedAt: now });
 						delete next.claim;
+						delete next.removal;
 						return before.with(at, next);
 					}, ctx);
 					return null;
@@ -1938,6 +2079,7 @@ function cloneWorktree(record: Worktree): Worktree {
 		...(record.claim === undefined
 			? {}
 			: { claim: { call: record.claim.call, by: record.claim.by, at: record.claim.at } }),
+		...(record.removal === undefined ? {} : { removal: { by: record.removal.by, at: record.removal.at } }),
 		by: record.by,
 		at: record.at,
 		...(record.boundAt === undefined ? {} : { boundAt: record.boundAt }),

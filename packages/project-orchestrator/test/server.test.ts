@@ -8,6 +8,7 @@ import {
 	type SessionId,
 	type ThingId,
 	until,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
@@ -1032,7 +1033,7 @@ it("claims a provisioned worktree atomically for one spawn at a time, and binds 
 	});
 });
 
-it("releases a failed spawn's claim, expires stale claims, and lets the orchestrator manage a thread's worktree", async () => {
+it("releases a failed spawn's claim, expires stale claims, and refuses forged or unrelated callers", async () => {
 	const session = "01999999-0000-7000-8000-000000000109";
 	const { principal, where } = await agentOf(session);
 	const project = await k.thingIn(where);
@@ -1069,30 +1070,178 @@ it("releases a failed spawn's claim, expires stale claims, and lets the orchestr
 			assert.equal(taken.claim?.call, "spawn-c", "an expired claim no longer holds the worktree");
 			await assert.rejects(
 				ref.bindWorktree!({ id: base.id, owner: "32" as never, by: base.by, claim: "spawn-b" }, ctx),
-				/already being claimed by another spawn/,
+				/already being claimed by another spawn|not claimed by that spawn/,
 			);
 		} finally {
 			if (previous === undefined) delete process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS;
 			else process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS = previous;
 		}
-		// The orchestrator (the session's `main`) may bind or release a worktree its thread provisioned; another
-		// conversation claiming to be unrelated may not.
+		// A conversation with no part in the worktree, and a forged `main` (the server checks it against the session's
+		// agent thing; there is none here), are both refused.
 		await assert.rejects(
 			ref.bindWorktree!({ id: base.id, owner: "32" as never, by: "1" as never }, ctx),
 			/provisioned by another conversation/,
 		);
-		await ref.releaseWorktreeClaim!({ id: base.id, claim: "spawn-c", by: base.by }, ctx);
-		const bound = await ref.bindWorktree!(
-			{ id: base.id, owner: "32" as never, by: "1" as never, main: "1" as never },
-			ctx,
-		);
-		assert.equal(bound.owner, "32");
 		await assert.rejects(
-			ref.releasedWorktree!({ id: base.id, by: "30" as never }, ctx),
-			/belongs to another thread|provisioned by another conversation/,
+			ref.bindWorktree!({ id: base.id, owner: "32" as never, by: "1" as never, main: "1" as never }, ctx),
+			/`main` is not this session's orchestrator conversation/,
 		);
-		await ref.releasedWorktree!({ id: base.id, by: "1" as never, main: "1" as never }, ctx);
-		await until(ref.worktrees!, (all) => all[0]?.state === "released", within("the orchestrator's release", ctx));
+		await ref.releaseWorktreeClaim!({ id: base.id, claim: "spawn-c", by: base.by }, ctx);
+		const bound = await ref.bindWorktree!({ id: base.id, owner: "32" as never, by: base.by }, ctx);
+		assert.equal(bound.owner, "32");
+		await assert.rejects(ref.releasedWorktree!({ id: base.id, by: "30" as never }, ctx), /belongs to another thread/);
+		await assert.rejects(
+			ref.releasedWorktree!({ id: base.id, by: "32" as never, main: "32" as never }, ctx),
+			/`main` is not this session's orchestrator conversation/,
+		);
+		await ref.releasedWorktree!({ id: base.id, by: "32" as never }, ctx);
+		await until(ref.worktrees!, (all) => all[0]?.state === "released", within("the owner's release", ctx));
+	});
+});
+
+it("reserves removal atomically so no spawn claims or binds the worktree while the hold is live", async () => {
+	const session = "01999999-0000-7000-8000-000000000110";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const base: Worktree = {
+		id: "wt-removal",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "removal-it",
+		folder: "/home/p/.pi-projects/films-abc/removal-it",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "30" as never,
+		at: 100 as EpochMs,
+	};
+	const owned: Worktree = {
+		...base,
+		id: "wt-removal-owned",
+		branch: "removal-owned",
+		folder: "/home/p/.pi-projects/films-abc/removal-owned",
+	};
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.reserveWorktree!({ worktree: base }, ctx);
+		await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
+		await assert.rejects(
+			ref.beginWorktreeRemoval!({ id: base.id, by: "1" as never, main: "1" as never }, ctx),
+			/`main` is not this session's orchestrator conversation/,
+		);
+		const held = await ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
+		assert.deepEqual(held.removal, { by: base.by, at: held.removal?.at });
+		// Beginning again by the same conversation resumes; a live hold refuses any claim, bind or other release.
+		assert.equal((await ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx)).removal?.by, base.by);
+		await assert.rejects(
+			ref.claimWorktree!({ id: base.id, claim: "spawn-r", by: base.by }, ctx),
+			/being removed by another conversation/,
+		);
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "31" as never, by: base.by }, ctx),
+			/being removed by another conversation/,
+		);
+		// Another conversation's cancel changes nothing; the holder's own drops the hold.
+		await ref.cancelWorktreeRemoval!({ id: base.id, by: "31" as never }, ctx);
+		assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.by, base.by);
+		await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
+		await until(
+			ref.worktrees!,
+			(all) => all.find((one) => one.id === base.id)?.removal === undefined,
+			within("the cancelled removal", ctx),
+		);
+		// A worktree whose thread owns it: the owner's removal resumes only for the owner, and no other conversation
+		// with authority may begin another or release it meanwhile.
+		await ref.reserveWorktree!({ worktree: owned }, ctx);
+		await ref.provisionedWorktree!({ id: owned.id, by: owned.by }, ctx);
+		await ref.bindWorktree!({ id: owned.id, owner: "31" as never, by: owned.by }, ctx);
+		await ref.beginWorktreeRemoval!({ id: owned.id, by: "31" as never }, ctx);
+		await assert.rejects(
+			ref.beginWorktreeRemoval!({ id: owned.id, by: owned.by }, ctx),
+			/already being removed by another conversation/,
+		);
+		await assert.rejects(
+			ref.releasedWorktree!({ id: owned.id, by: owned.by }, ctx),
+			/being removed by another conversation/,
+		);
+		await ref.releasedWorktree!({ id: owned.id, by: "31" as never }, ctx);
+		await until(
+			ref.worktrees!,
+			(all) => all.find((one) => one.id === owned.id)?.state === "released",
+			within("the owner's release", ctx),
+		);
+		assert.equal(
+			ref.worktrees!.value.find((one) => one.id === owned.id)?.removal,
+			undefined,
+			"a release clears the removal hold",
+		);
+	});
+});
+
+it("lets a spawn claim and a removal reservation race: exactly one wins, and an expired removal hold frees the worktree", async () => {
+	const session = "01999999-0000-7000-8000-000000000111";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const base: Worktree = {
+		id: "wt-race-removal",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "race-removal",
+		folder: "/home/p/.pi-projects/films-abc/race-removal",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "30" as never,
+		at: 100 as EpochMs,
+	};
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.reserveWorktree!({ worktree: base }, ctx);
+		await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
+		for (let round = 0; round < 6; round++) {
+			const [claimed, began] = await Promise.allSettled([
+				ref.claimWorktree!({ id: base.id, claim: `spawn-${round}`, by: base.by }, ctx),
+				ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx),
+			]);
+			assert.notEqual(
+				claimed.status === "fulfilled",
+				began.status === "fulfilled",
+				`round ${round}: exactly one of the claim and the removal wins`,
+			);
+			const record = ref.worktrees!.value.find((one) => one.id === base.id)!;
+			if (claimed.status === "fulfilled") {
+				assert.equal(record.claim?.call, `spawn-${round}`);
+				assert.equal(record.removal, undefined);
+				assert.match(String((began as PromiseRejectedResult).reason), /being claimed by a starting thread/);
+				await ref.releaseWorktreeClaim!({ id: base.id, claim: `spawn-${round}`, by: base.by }, ctx);
+				await until(
+					ref.worktrees!,
+					(all) => all.find((one) => one.id === base.id)?.claim === undefined,
+					within("the released claim", ctx),
+				);
+			} else {
+				assert.equal(record.removal?.by, base.by);
+				assert.equal(record.claim, undefined);
+				assert.match(String((claimed as PromiseRejectedResult).reason), /being removed by another conversation/);
+				await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
+				await until(
+					ref.worktrees!,
+					(all) => all.find((one) => one.id === base.id)?.removal === undefined,
+					within("the cancelled removal", ctx),
+				);
+			}
+		}
+		// An abandoned removal hold expires (short TTL for tests), freeing the worktree for a spawn claim that clears it.
+		const previous = process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS;
+		process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS = "5";
+		try {
+			await ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			const claimed = await ref.claimWorktree!({ id: base.id, claim: "spawn-late", by: base.by }, ctx);
+			assert.equal(claimed.claim?.call, "spawn-late");
+			assert.equal(claimed.removal, undefined, "an expired removal hold is cleared by the claim");
+		} finally {
+			if (previous === undefined) delete process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS;
+			else process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS = previous;
+		}
 	});
 });
 
@@ -1259,7 +1408,7 @@ it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep wor
 	assert.equal(ProjectKindV3.contract.version, 3);
 	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.contract.version, 4);
-	assert.equal(ProjectKind.contract.fingerprint, "df184b79b98a5642");
+	assert.equal(ProjectKind.contract.fingerprint, "33566cdaeb5a73b9");
 	assert.equal(ProjectKind.info.versions.length, 4);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
@@ -1398,7 +1547,7 @@ it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep wor
 	});
 });
 
-it("upgrades a live version 2 server to the current version while a version 2 holder stays alive", async () => {
+it("upgrades a persisted version 1 worktrees store from the version 2 server to the current one while a version 2 holder stays alive", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -1413,27 +1562,56 @@ it("upgrades a live version 2 server to the current version while a version 2 ho
 			}
 		}
 	};
-	// The host first runs the version 2 server facet (ProjectKindV2, its own goal and skills values), as the skills
-	// release did; then it hot-swaps in the current server while a version 2 holder stays open.
-	await settled(() => k.world.reload(projectsPlugin.name, context, oldV2Server));
-	{
-		const ann = await settled(() => k.person("Ann"));
-		const project = await settled(() => k.thingIn(k.pi));
-		await settled(() => k.role(k.pi, project, { kind: "person", person: ann.person }, "editor"));
-		// The v2 code writes its own state, and has none of the version 3 members or methods.
+	// The host starts on the version 2 server facet (ProjectKindV2 contract, its worktrees value at version 1 with the
+	// record shape of that time), writes its state and a worktree record through that code, then hot-swaps the current
+	// server in while a version 2 holder stays open: the stored version 1 worktrees value is migrated to version 2 as
+	// a real persisted upgrade, not through a fixture that already declares version 2.
+	const old = await kindServer({ name: projectsPlugin.name, root: ROOT, server: oldV2Server }, ProjectKindV2, context);
+	try {
+		const ann = await settled(() => old.person("Ann"));
+		const project = await settled(() => old.thingIn(old.pi));
+		await settled(() => old.role(old.pi, project, { kind: "person", person: ann.person }, "editor"));
+		// A session workspace's agent writes a worktree through the version 2 code: the store holds it at version 1.
+		const session = "01999999-0000-7000-8000-0000000000aa";
+		const where = await settled(() => old.workspace(session as SessionId));
+		const worker = { kind: "worker", session: session as SessionId } as const;
+		const agentProject = await settled(() => old.thingIn(where));
+		const v1Record = {
+			id: "wt-v1",
+			repo: "/repos/films/.git",
+			root: "/repos/films",
+			branch: "v1-branch",
+			folder: "/home/p/.pi-projects/films-abc/v1-branch",
+			base: "origin/main",
+			baseSha: "a".repeat(40),
+			state: "reserved" as const,
+			by: "1",
+			at: 100 as EpochMs,
+		};
 		await settled(() =>
-			k.host.root(
+			old.holding(worker, where, agentProject, async (ref, ctx) => {
+				await ref.reserveWorktree!({ worktree: v1Record as never }, ctx);
+				const provisioned = await ref.provisionedWorktree!({ id: v1Record.id, by: v1Record.by as never }, ctx);
+				assert.equal(provisioned.state, "provisioned");
+				assert.equal((provisioned as { claim?: unknown }).claim, undefined, "version 1 has no claim");
+			}),
+		);
+		// The v2 code writes its own state, and has none of the later versions' members or methods.
+		await settled(() =>
+			old.host.root(
 				async (ctx) => {
-					const holder = await ctx.get(ProjectKindV2.contract, { workspace: k.pi, thing: project as never });
+					const holder = await ctx.get(ProjectKindV2.contract, { workspace: old.pi, thing: project as never });
 					try {
 						await holder.setGoal!({ goal: "Set by v2 code" }, ctx);
 						await holder.setProjectSkill!({ name: "v2-skill", delivery: "worker-start" }, ctx);
 						const loose = holder as unknown as {
 							readonly setExecutingLimit?: unknown;
 							readonly maxExecuting?: unknown;
+							readonly claimWorktree?: unknown;
 						};
 						assert.equal(loose.setExecutingLimit, undefined, "the v2 code has no v3 method");
 						assert.equal(loose.maxExecuting, undefined, "the v2 code has no v3 member");
+						assert.equal(loose.claimWorktree, undefined, "the v2 code has no v4 method");
 					} finally {
 						holder.release();
 					}
@@ -1442,15 +1620,15 @@ it("upgrades a live version 2 server to the current version while a version 2 ho
 				{ principal: ann },
 			),
 		);
-		// A holder built against version 2 stays open across the v2→v3 server swap; after the swap the same holder
-		// keeps writing with its version 2 contract.
+		// A holder built against version 2 stays open across the server swap; after the swap the same holder keeps
+		// writing with its version 2 contract.
 		const reached = Promise.withResolvers<void>();
 		const proceed = Promise.withResolvers<void>();
 		let held: Promise<void> = Promise.resolve();
 		for (;;) {
-			held = k.host.root(
+			held = old.host.root(
 				async (ctx) => {
-					const holder = await ctx.get(ProjectKindV2.contract, { workspace: k.pi, thing: project as never });
+					const holder = await ctx.get(ProjectKindV2.contract, { workspace: old.pi, thing: project as never });
 					try {
 						reached.resolve();
 						await proceed.promise;
@@ -1474,36 +1652,92 @@ it("upgrades a live version 2 server to the current version while a version 2 ho
 			}
 		}
 		try {
-			await settled(() => k.world.reload(projectsPlugin.name, context, server));
+			await settled(() => old.world.reload(projectsPlugin.name, context, server));
 			proceed.resolve();
 			await held;
 		} finally {
 			proceed.resolve();
 		}
-		// The current holder reads what the v2 code and the alive v2 holder wrote, and the new v3/v4 members.
+		// The current holder reads what the v2 code and the alive v2 holder wrote, and the current members.
 		await settled(() =>
-			k.holding(ann, k.pi, project, async (ref, ctx) => {
-				await until(
-					ref.goal!,
-					(goal) => goal === "Set by the held v2 holder after the upgrade",
-					within("the v2 holder's goal after the upgrade", ctx),
+			old.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectKind.contract, { workspace: old.pi, thing: project as never });
+					try {
+						await until(
+							ref.goal!,
+							(goal) => goal === "Set by the held v2 holder after the upgrade",
+							within("the v2 holder's goal after the upgrade", ctx),
+						);
+						assert.deepEqual(ref.skills!.value, [
+							{ name: "v2-after-upgrade", delivery: "suggested" },
+							{ name: "v2-skill", delivery: "worker-start" },
+						]);
+						assert.equal(ref.maxExecuting!.value, 0);
+						assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
+						await ref.setExecutingLimit!({ limit: 2 }, ctx);
+						await until(ref.maxExecuting!, (limit) => limit === 2, within("the v3 executing limit", ctx));
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		// The persisted version 1 worktrees value was migrated when the current server opened the store: the record
+		// is there at version 2 (no claim, no removal hold), and the new methods work on it.
+		await settled(() =>
+			old.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectKind.contract, { workspace: where, thing: agentProject as never });
+					try {
+						const write = withTicks(ref, "write");
+						assert.ok(write !== undefined, "the session's agent writes its project");
+						const list = await until(
+							ref.worktrees!,
+							(all) => all.some((one) => one.id === v1Record.id),
+							within("the migrated worktree", ctx),
+						);
+						const migrated = list.find((one) => one.id === v1Record.id)!;
+						assert.equal(migrated.state, "provisioned");
+						assert.equal(migrated.branch, "v1-branch");
+						assert.equal(migrated.folder, v1Record.folder);
+						assert.equal(migrated.claim, undefined);
+						assert.equal(migrated.removal, undefined);
+						const claimed = await write.claimWorktree!(
+							{ id: v1Record.id, claim: "spawn-after-upgrade", by: "1" as never },
+							ctx,
+						);
+						assert.equal(claimed.claim?.call, "spawn-after-upgrade");
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: worker },
+			),
+		);
+		// A version 2 holder still reads the migrated record with its own contract: the claim is mapped out of it.
+		await settled(() =>
+			old.holding(worker, where, agentProject, async (ref, ctx) => {
+				const many = await until(
+					ref.worktrees!,
+					(all) => all.some((one) => one.id === v1Record.id),
+					within("the v2 holder's worktree", ctx),
 				);
-				assert.deepEqual(ref.skills!.value, [
-					{ name: "v2-after-upgrade", delivery: "suggested" },
-					{ name: "v2-skill", delivery: "worker-start" },
-				]);
-				assert.equal(ref.maxExecuting!.value, 0);
-				assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
-				await ref.setExecutingLimit!({ limit: 2 }, ctx);
-				await until(ref.maxExecuting!, (limit) => limit === 2, within("the v3 executing limit", ctx));
+				const seen = many.find((one) => one.id === v1Record.id) as { readonly claim?: unknown } | undefined;
+				assert.equal(seen?.claim, undefined, "the version 2 holder's mapped record holds no claim");
 			}),
 		);
 		// The sessions plugin is not part of this host, so its SessionRemoved registry is reported undeclared; nothing
-		// else failed during the downgrade or the upgrade.
+		// else failed during the upgrade.
 		assert.deepEqual(
-			k.world.errors.filter((error) => error.kind !== "registry_undeclared"),
+			old.world.errors.filter((error) => error.kind !== "registry_undeclared"),
 			[],
 		);
+	} finally {
+		await old.close();
 	}
 });
 

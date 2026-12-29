@@ -9,7 +9,7 @@
 
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Context, invalid } from "@earendil-works/pi-roam/v1";
-import { WORKTREE_CLAIM_TTL_MS } from "../../contract.ts";
+import { WORKTREE_CLAIM_TTL_MS, WORKTREE_REMOVAL_TTL_MS } from "../../contract.ts";
 
 /** What a branch may be called: nothing git, a shell or a path would read as something else. */
 export const BRANCH_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$";
@@ -22,6 +22,12 @@ const OUTPUT_MAX = 8_000;
 export function worktreeClaimTtlMs(): number {
 	const given = Number(process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS);
 	return Number.isFinite(given) && given > 0 ? given : WORKTREE_CLAIM_TTL_MS;
+}
+
+/** How long a conversation's removal hold on a worktree stays live; `PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS` for tests. */
+export function worktreeRemovalTtlMs(): number {
+	const given = Number(process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS);
+	return Number.isFinite(given) && given > 0 ? given : WORKTREE_REMOVAL_TTL_MS;
 }
 
 /** A repository's address, for one that isn't on the machine yet: GitHub's, by https or ssh. */
@@ -127,8 +133,10 @@ printf '%s\\n' \\
  * Creates or adopts the inspected worktree under a lock on the same repository and branch. `$1` canonical common
  * directory, `$2` repository root, `$3` branch, `$4` folder, `$5` expected base SHA, `$6` allow ahead (yes/no).
  * Refuses any mismatch; never overwrites a folder or branch. Prints result=created|adopted, head, folder, branch.
- * The lock records its owner's process id and start time: a live owner is waited for and, past the wait, refused by
- * name; a lock whose owner is gone or has held it past the TTL is taken over, so a hard kill never wedges the branch.
+ * The lock's owner file records its process id, a unique token and when it was taken: a live owner is waited for (past
+ * the wait it is refused by name) and never reclaimed; a lock whose owner is gone, or whose owner file was never
+ * written past a short grace (a kill between mkdir and the write), is taken over by one waiter at a time; only the
+ * owner holding the lock's token removes it.
  */
 const APPLY = `set -e
 die() { printf '%s\\n' "$1" >&2; exit 1; }
@@ -146,33 +154,35 @@ case "$repo_part" in ""|.*) die "not a worktree made here" ;; esac
 case "$branch_part" in ""|.*|*/*) die "not a worktree made here" ;; esac
 lock="$HOME/.pi-projects/.locks/$(printf '%s\\n%s' "$common" "$branch" | git hash-object --stdin | cut -c1-16)"
 owner_file="$lock/owner"
-lock_ttl=\${PI_WORKTREE_LOCK_TTL:-900}
-lock_tries=\${PI_WORKTREE_LOCK_TRIES:-100}
-case "$lock_ttl" in ''|*[!0-9]*) lock_ttl=900 ;; esac
+lock_tries=\${PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES:-100}
 case "$lock_tries" in ''|*[!0-9]*) lock_tries=100 ;; esac
+lock_rand=$(od -A n -N 4 -t u4 /dev/urandom 2>/dev/null | tr -d ' \\t\\n' || true)
+[ -n "$lock_rand" ] || lock_rand=0
+owner_token="$$.$lock_rand"
+lock_stamp() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'; }
+owner_field() { sed -n "s/^$2=//p" "$1/owner" 2>/dev/null | head -n 1; }
 release_lock() {
 	[ -d "$lock" ] || return 0
-	held=$(cat "$owner_file" 2>/dev/null || true)
-	case "$held" in
-		"pid=$$"*) rm -rf "$lock" 2>/dev/null || true ;;
-	esac
+	[ "$(owner_field "$lock" token)" = "$owner_token" ] || return 0
+	# Move our lock aside and check it is still ours before removing it: a lock that changed hands is put back.
+	tomb="$lock.released.$$.$lock_rand"
+	if mv "$lock" "$tomb" 2>/dev/null; then
+		if [ "$(owner_field "$tomb" token)" = "$owner_token" ]; then rm -rf "$tomb" 2>/dev/null || true
+		else mv "$tomb" "$lock" 2>/dev/null || true; fi
+	fi
 }
-lock_stamp() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'; }
 lock_is_stale() {
-	holder=$(sed -n 's/^pid=//p' "$owner_file" 2>/dev/null | head -n 1)
-	started=$(sed -n 's/^at=//p' "$owner_file" 2>/dev/null | head -n 1)
-	now=$(date +%s)
+	holder=$(owner_field "$lock" pid)
 	case "$holder" in ''|*[!0-9]*) holder=0 ;; esac
-	case "$started" in ''|*[!0-9]*) started=0 ;; esac
 	if [ "$holder" -gt 0 ]; then
-		if [ "$started" -gt 0 ] && [ $((now - started)) -gt "$lock_ttl" ]; then return 0; fi
+		# A live owner is never reclaimed, however long it holds the lock; a dead owner's lock is stale at once.
 		kill -0 "$holder" 2>/dev/null && return 1
 		return 0
 	fi
-	# A lock whose owner never recorded itself is only waited out a moment: mkdir and the owner write are back to back.
+	# No owner recorded yet (mkdir and the owner write are back to back): only a short grace, then it is stale.
 	mtime=$(lock_stamp "$lock")
 	case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
-	[ "$mtime" -gt 0 ] && [ $((now - mtime)) -ge 2 ] && return 0
+	[ "$mtime" -gt 0 ] && [ $(($(date +%s) - mtime)) -ge 2 ] && return 0
 	return 1
 }
 take_over() {
@@ -184,25 +194,30 @@ take_over() {
 		return 0
 	fi
 	if [ -d "$lock" ] && lock_is_stale; then
-		tomb="$lock.stale.$$"
+		tomb="$lock.stale.$$.$lock_rand"
 		if mv "$lock" "$tomb" 2>/dev/null; then rm -rf "$tomb" 2>/dev/null || true; fi
 	fi
 	rmdir "$lock.gate" 2>/dev/null || true
 }
 mkdir -p "$(dirname "$lock")"
 tries=0
+stale_tries=0
 while ! mkdir "$lock" 2>/dev/null; do
-	holder=$(sed -n 's/^pid=//p' "$owner_file" 2>/dev/null | head -n 1)
 	if lock_is_stale; then
+		stale_tries=$((stale_tries + 1))
+		if [ "$stale_tries" -ge 200 ]; then die "another worktree operation is in progress for $branch (a stale lock could not be removed)"; fi
 		take_over
 		sleep 0.05
 		continue
 	fi
 	tries=$((tries + 1))
-	if [ "$tries" -ge "$lock_tries" ]; then die "another worktree operation is in progress for $branch (held by pid \${holder:-unknown})"; fi
+	holder=$(owner_field "$lock" pid)
+	case "$holder" in ''|*[!0-9]*) holder=unknown ;; esac
+	if [ "$tries" -ge "$lock_tries" ]; then die "another worktree operation is in progress for $branch (held by pid $holder)"; fi
 	sleep 0.1
 done
-printf 'pid=%s\\nat=%s\\n' "$$" "$(date +%s)" > "$owner_file" 2>/dev/null || { rm -rf "$lock" 2>/dev/null || true; die "could not record the worktree lock owner"; }
+owner_tmp="$lock/owner.$$"
+if printf 'pid=%s\\ntoken=%s\\nat=%s\\n' "$$" "$owner_token" "$(date +%s)" > "$owner_tmp" 2>/dev/null && mv "$owner_tmp" "$owner_file" 2>/dev/null; then :; else rm -rf "$lock" 2>/dev/null || true; die "could not record the worktree lock owner"; fi
 trap 'release_lock' EXIT
 trap 'release_lock; exit 130' INT
 trap 'release_lock; exit 143' TERM

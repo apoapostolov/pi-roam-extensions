@@ -99,6 +99,7 @@ import {
 	removeWorktree,
 	worktreeClaimTtlMs,
 	worktreePlanProblem,
+	worktreeRemovalTtlMs,
 	worktreeStructureProblem,
 } from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
@@ -545,6 +546,10 @@ export default defineFacet((host) => {
 				if (record.state === "reserved")
 					return {
 						block: `projects: the worktree at ${record.folder} is still being provisioned; call ${NAMES.makeWorktree} again`,
+					};
+				if (record.removal !== undefined && Date.now() - record.removal.at <= worktreeRemovalTtlMs())
+					return {
+						block: `projects: the worktree at ${record.folder} is being removed by another conversation; make a new worktree for this thread`,
 					};
 				const isMain = orchestrates(api.conversationId) === true;
 				if (!isMain && record.by !== caller)
@@ -1476,6 +1481,11 @@ const worktreeTools = (host: WorktreeHost) => [
 					"args",
 					`projects: the worktree at ${record.folder} is being claimed by a starting thread; try again in a moment`,
 				);
+			if (record.removal !== undefined && Date.now() - record.removal.at <= worktreeRemovalTtlMs())
+				throw invalid(
+					"args",
+					`projects: the worktree at ${record.folder} is being removed by another conversation; try again in a moment`,
+				);
 			const asked = thread?.trim();
 			let targetKey: ConversationKey;
 			let targetName: string;
@@ -1592,8 +1602,39 @@ const worktreeTools = (host: WorktreeHost) => [
 					"args",
 					`projects: the worktree at ${record.folder} is being claimed by a starting thread; remove it after that spawn settles`,
 				);
+			if (
+				record.removal !== undefined &&
+				Date.now() - record.removal.at <= worktreeRemovalTtlMs() &&
+				record.removal.by !== caller
+			)
+				throw invalid(
+					"args",
+					`projects: the worktree at ${record.folder} is already being removed by another conversation`,
+				);
 			if (env === undefined) throw forbidden("projects: you work on no machine");
-			const root = await removeWorktree(env, record.folder, context, record.root);
+			// Take the server's removal hold before git touches anything: the same serialized update refuses a spawn's
+			// claim and leaves no claim able to slip in between this check and the removal.
+			if (record.state !== "released")
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+					await write.beginWorktreeRemoval(
+						{ id: record.id, by: caller, ...(caller === now.main ? { main: caller } : {}) },
+						ctx,
+					);
+				}, context);
+			let root: string;
+			try {
+				root = await removeWorktree(env, record.folder, context, record.root);
+			} catch (error) {
+				// Git refused (uncommitted work, a folder that is no worktree): drop the removal hold so the worktree
+				// can be claimed or removed again.
+				if (record.state !== "released")
+					await chord(async (ctx) => {
+						const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+						await write.cancelWorktreeRemoval({ id: record.id, by: caller }, ctx);
+					}, context).catch(() => undefined);
+				throw error;
+			}
 			const owner = record.owner;
 			if (owner !== undefined && owner !== now.main) {
 				const at = host.locationOf(owner);
