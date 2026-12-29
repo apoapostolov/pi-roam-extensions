@@ -50,6 +50,27 @@ async function setRoles(roles: readonly ModelRole[]): Promise<void> {
 	);
 }
 
+/** Sets what a spawn without a model does on a broken default role, as the project's owner, and waits for the worker. */
+async function setUnavailableDefault(mode: "continue" | "refuse"): Promise<void> {
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project });
+			try {
+				await withTicks(ref, "edit")!.setUnavailableDefault!({ unavailableDefault: mode }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: by },
+	);
+	await h.held(
+		project,
+		({ ref }) => (ref as { unavailableDefault?: { value: string } }).unavailableDefault?.value === mode,
+		context,
+	);
+}
+
 const ECHO_PLUGIN = "benv.test-spawn-echo";
 
 /** A tiny plugin exposing `spawn` (recording its final arguments) and the session's offered model rows. */
@@ -393,4 +414,113 @@ it("refuses a role name the project has not, and a role whose model is not offer
 	]);
 	assert.equal((await h.ask("Start with a broken default role.", context)).status, "done");
 	assert.deepEqual(lastAnswer().model, cheaperModel(rows, expensive));
+});
+
+it("refuses a spawn without a model on a broken default role when the project asks, keeping backups and explicit choices", async () => {
+	h.respond([script("return await tools.benv__test_spawn_echo__models({});"), said("Offered.")]);
+	assert.equal((await h.ask("Which models?", context)).status, "done");
+	const rows = lastAnswer().rows!;
+	const row = rows.find((one) => one.models.some((info) => info.model === "faux-1"))!;
+	const info = row.models.find((one) => one.model === "faux-1")!;
+	const level = info.thinkingLevels[0] ?? "off";
+	const offered: ModelChoice = { provider: row.provider, model: info.model, thinking: level };
+	const stale = (model: string): ModelChoice => ({
+		provider: row.provider,
+		model: model as ModelChoice["model"],
+		thinking: "off",
+	});
+	const broken: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: stale("no-such-model"),
+		default: true,
+		fallbacks: [stale("gone-one"), stale("gone-two")],
+	};
+	const writing: ModelRole = { name: "writing", description: "Docs", model: offered };
+	await setRoles([broken, writing]);
+
+	// Continue (the default): a broken default role falls through to the cheapest cheaper model.
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cheap", task: "Start." });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start with a broken default.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, cheaperModel(rows, expensive));
+
+	// Refuse: the spawn is blocked before dispatch, naming the role, its backups and what to do.
+	await setUnavailableDefault("refuse");
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Refused", task: "Start." }); return "ran"; } catch (error) { return String(error); }',
+		),
+		said("Refused."),
+	]);
+	assert.equal((await h.ask("Start with refusal on.", context)).status, "done");
+	const blocked = h.results().at(-1)?.text ?? "";
+	assert.match(blocked, /default model role "coding"/);
+	assert.match(blocked, /not offered in this session/);
+	assert.match(blocked, /2 backups/);
+	assert.match(blocked, /Settings/);
+	assert.match(blocked, /coding, writing/);
+	assert.match(blocked, /model: null/);
+
+	// An explicit `null` (follow the orchestrator's model) is unaffected.
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Mine", task: "Start.", model: null });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start on my model.", context)).status, "done");
+	assert.equal(lastAnswer().model, null);
+
+	// An explicit role name is unaffected.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Writer", task: "Document it.", model: "writing" });',
+		),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start a writer.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, offered);
+
+	// `update` is unaffected: a role name still resolves.
+	h.respond([
+		script('return await tools.pi__subagents__tools__update({ name: "Writer", model: "writing" });'),
+		said("Updated."),
+	]);
+	assert.equal((await h.ask("Switch a thread.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, offered);
+
+	// A default role whose backup is offered uses the backup in both modes, never refused.
+	const backed: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: stale("no-such-model"),
+		default: true,
+		fallbacks: [stale("gone-one"), offered],
+	};
+	await setRoles([backed, writing]);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Backup", task: "Start." });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start on a backup under refusal.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, offered);
+	await setUnavailableDefault("continue");
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Backup", task: "Start." });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start on a backup under continue.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, offered);
+
+	// No default role: cheap routing is unaffected by refusal.
+	await setUnavailableDefault("refuse");
+	await setRoles([{ ...broken, default: false }, writing]);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cheap", task: "Start." });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start with no default role.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, cheaperModel(rows, expensive));
+	assert.deepEqual(h.errors, []);
 });

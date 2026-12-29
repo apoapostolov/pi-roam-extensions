@@ -288,7 +288,8 @@ spawn without a model, and a role the classifier picked — the role's **own mod
 else its first offered backup in order**, each candidate's thinking clamped to a level the model offers
 (`nearestThinking`). A role all of whose models are not offered behaves as before: an explicit role name is refused
 with a message naming the role (and the number of backups tried), so the person can pick another model in Settings;
-the default-role path falls through to the cheapest offered model cheaper than the orchestrator's own. `update` takes
+the default-role path falls through to the cheapest offered model cheaper than the orchestrator's own (or is refused
+when the project sets `unavailableDefault: "refuse"`; see "Default role health and refusal" below). `update` takes
 a role's name too, to move a running thread to another role's model (its first offered one). `null` (the thread
 follows the orchestrator's model) or a model the person picks in a thread's composer is never rewritten, and no
 playbook is appended then; with no roles set an explicit model object is left as given. A role name the project has
@@ -306,6 +307,39 @@ playbook, or `null` when the role has none. An unknown role is refused with the 
 read-only (`replay: "safe"`) and uses the same resolution the spawn hook does, so there is one source of truth. The
 orchestrator's prompt tells it that roles can carry a playbook, tools and backups, and to call `resolve_role` when it
 needs the exact profile.
+
+### Default role health and refusal
+
+Settings → **Model roles** shows how the project's default role stands against the models the session offers right now
+(`defaultHealth` in `src/shared/roles.ts`):
+
+- **healthy** — its own model is offered; it runs the thread.
+- **backup in use** — its own model is not offered, but a backup is; the first offered backup runs the thread. Shown as
+a quiet, informational line, not an error.
+- **broken** — the session's inventory is known and neither its own model nor any backup is offered. Shown as a
+warning naming the role and its backup count, saying whether spawns without a model currently fall back to the
+cheapest offered model or are refused.
+- **unknown** (or loading) — the session's offered models are not known yet; nothing is shown and nothing is refused.
+
+No default role shows no health line. Only the default role has a health state; other roles are checked when they are
+used (an explicit role name is refused naming the role, a classified role falls back).
+
+The project setting `unavailableDefault` (`"continue"` | `"refuse"`, default `"continue"`, people-only edit through
+`setUnavailableDefault`, read by agents with the read tick) decides what happens to a `spawn` without `model` when the
+default role is **broken** and the session's offered models are known:
+
+- `continue` (the legacy behaviour): the spawn falls through to the cheapest offered model cheaper than the
+  orchestrator's own.
+- `refuse`: the spawn is blocked before the subagents tool runs, with a message naming the default role, its model and
+  its backup count, and suggesting what to do — pick an available model for the role in Settings, pass another role's
+  name as `model` (its model names are listed), or pass `model: null` to follow the orchestrator's own model.
+
+Unchanged in both modes: a default role with an offered backup runs on that backup; an explicit role name keeps its
+own refusal/fallback behaviour; an explicit `null` always follows the orchestrator's model; a project with no default
+role routes cheap; a confident classifier pick with an offered model still wins before the default role is consulted;
+a classifier miss (`other`, low confidence, error, an unoffered role) falls to the default role and then, under
+`refuse`, is blocked like any other broken-default spawn; `update` is never refused for this. While the session's
+offered models are unknown the default role's own model is passed through as configured, never refused.
 
 ## Classifier routing
 
@@ -399,6 +433,11 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   them and the playbook section names them), so the orchestrator passes them to `spawn` when it wants them.
 - Backups are chosen before a spawn, never after: a thread that fails on its model is not restarted on a backup
   automatically (that could duplicate edits or spend twice). Start it again with the role's name or another model.
+- **Broken default role refusal needs known inventory**: `unavailableDefault: "refuse"` blocks a spawn only when the
+  session's offered models could be read and the default role's own model and every backup are not among them. While
+  the offered models are unknown or not loaded, the default role's own model (the primary) is passed through to the
+  subagents tool as configured, in both modes, exactly as `resolve_role` reports `offered: true`. The refusal is checked
+  on the orchestrator's `spawn` calls only; an explicit `model: null` or another role's name bypasses it.
 - **Knowledge retention**: at most 100 active entries and 200 archived entries per project. Hitting either cap is
   refused with a capacity message, not silent loss; there is no permanent-delete or export action in the panel yet
   (archived entries stay restorable, and the stored value can be exported with Pi's data tools).

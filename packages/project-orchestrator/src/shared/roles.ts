@@ -97,6 +97,42 @@ export function offeredRole(
 	return undefined;
 }
 
+/** How a project's default role stands against the models a session offers. */
+export type DefaultHealth =
+	| { readonly state: "none" }
+	| { readonly state: "unknown"; readonly role: ModelRole }
+	| { readonly state: "healthy"; readonly role: ModelRole; readonly model: ModelChoice }
+	| { readonly state: "backup"; readonly role: ModelRole; readonly model: ModelChoice; readonly backup: number }
+	| { readonly state: "broken"; readonly role: ModelRole; readonly backups: number };
+
+/**
+ * How the default role of `roles` stands against `rows`, the models the session offers: `none` when no role is the
+ * default; `unknown` while `rows` is undefined (models not loaded or unknown — no warning); `healthy` when its own
+ * model is offered; `backup` when its own model is not offered but a backup is (that backup runs the thread);
+ * `broken` when inventory is known and neither its own model nor any backup is offered (`backups`: how many it
+ * names).
+ */
+export function defaultHealth(roles: readonly ModelRole[], rows: readonly ProviderRows[] | undefined): DefaultHealth {
+	const role = roles.find((one) => one.default === true);
+	if (role === undefined) return { state: "none" };
+	if (rows === undefined) return { state: "unknown", role };
+	const offered = offeredRole(rows, role);
+	if (offered === undefined) return { state: "broken", role, backups: role.fallbacks?.length ?? 0 };
+	if (offered.backup === undefined) return { state: "healthy", role, model: offered.model };
+	return { state: "backup", role, model: offered.model, backup: offered.backup };
+}
+
+/**
+ * The model a spawn without `model` gives the default role `role` against `rows`, the models the session offers, or
+ * `undefined` when inventory is known and neither its own model nor any backup is offered (the spawn then falls
+ * through to the cheapest offered model or is refused, per the project's setting). While `rows` is undefined (models
+ * not loaded or unknown) its own model is passed through as configured, never refused.
+ */
+export function defaultModel(role: ModelRole, rows: readonly ProviderRows[] | undefined): ModelChoice | undefined {
+	if (rows === undefined) return role.model;
+	return offeredRole(rows, role)?.model;
+}
+
 /** A role's delegation profile, resolved against the models a session offers: what `resolve_role` answers. */
 export type RoleProfile = {
 	/** The role's name. */

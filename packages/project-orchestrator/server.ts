@@ -71,6 +71,7 @@ import {
 	SessionItems,
 	ThreadRoles,
 	ThreadRolesMap,
+	UnavailableDefault,
 	VIEWS_KEPT,
 	View,
 	Watch,
@@ -122,6 +123,13 @@ const ClassifierRouting = projectsPlugin.thingValue(ProjectKind, "classifier-rou
 	version: 1,
 	schema: bool(),
 	empty: false,
+});
+
+/** What a spawn without a model does when the default role has no model offered: cheapest model (`continue`, default) or refused. */
+const StoredUnavailableDefault = projectsPlugin.thingValue(ProjectKind, "unavailable-default", {
+	version: 1,
+	schema: UnavailableDefault,
+	empty: "continue",
 });
 
 const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, schema: arr(Place), empty: [] });
@@ -475,6 +483,7 @@ export default defineFacet((host, facet) => {
 			Memory,
 			Reacts,
 			ClassifierRouting,
+			StoredUnavailableDefault,
 			StoredWatch,
 			Places,
 			Views,
@@ -500,6 +509,7 @@ export default defineFacet((host, facet) => {
 			const memory = Memory.at(self, thing);
 			const reacts = Reacts.at(self, thing);
 			const classifierRouting = ClassifierRouting.at(self, thing);
+			const unavailableDefault = StoredUnavailableDefault.at(self, thing);
 			const places = Places.at(self, thing);
 			const views = Views.at(self, thing);
 			const roles = StoredRoles.at(self, thing);
@@ -531,6 +541,7 @@ export default defineFacet((host, facet) => {
 				memory: () => memory.value,
 				reacts: () => reacts.value,
 				classifierRouting: () => classifierRouting.value,
+				unavailableDefault: () => unavailableDefault.value,
 				places: () => places.value,
 				views: () => views.value,
 				roles: () => roles.value,
@@ -662,6 +673,10 @@ export default defineFacet((host, facet) => {
 				},
 				setClassifierRouting: async ({ classifierRouting: on }, ctx) => {
 					await classifierRouting.update(() => on, ctx);
+					return null;
+				},
+				setUnavailableDefault: async ({ unavailableDefault: mode }, ctx) => {
+					await unavailableDefault.update(() => mode, ctx);
 					return null;
 				},
 				pullNews: async (_args, ctx) => {

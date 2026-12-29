@@ -149,6 +149,15 @@ export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
 export const RoleTool = str({ min: 1, max: ROLE_TOOL_MAX });
 
 /**
+ * What a spawn without `model` does when the project's default role has no model offered in the session: `continue`
+ * falls through to the cheapest offered model cheaper than the orchestrator's (the original behaviour), `refuse`
+ * blocks the spawn with a message naming the role so the person can fix it. Only applies while the session's offered
+ * models are known.
+ */
+export const UnavailableDefault = oneOf("continue", "refuse");
+export type UnavailableDefault = Static<typeof UnavailableDefault>;
+
+/**
  * A model role: a kind of delegated work and how a thread given that role runs. Its `description` says what it is for;
  * its `model` is the model it runs on (today one of them is the default role, whose model a spawn without one uses).
  * Optional are its playbook (`prompt`: how a thread of this role should work, appended to the spawn's task), the tools
@@ -296,6 +305,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		memory: str({ max: MEMORY_MAX }),
 		reacts: bool(),
 		classifierRouting: bool(),
+		unavailableDefault: UnavailableDefault,
 		places: arr(Place),
 		views: arr(View),
 		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
@@ -355,6 +365,8 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		setReacts: method(obj({ reacts: bool() })),
 		/** Whether a spawn without a model is classified into a model role (off: the default role or a cheaper model is used). */
 		setClassifierRouting: method(obj({ classifierRouting: bool() })),
+		/** What a spawn without a model does when the default role has no model offered: fall through to a cheaper model (`continue`) or be refused (`refuse`). */
+		setUnavailableDefault: method(obj({ unavailableDefault: UnavailableDefault })),
 		/** What is new on GitHub for the threads that opened pull requests, and that a thread was told of it. */
 		pullNews: method(obj({}), arr(News)),
 		newsTold: method(obj({ news: News })),
@@ -465,6 +477,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"memory",
 				"reacts",
 				"classifierRouting",
+				"unavailableDefault",
 				"places",
 				"views",
 				"roles",
@@ -524,6 +537,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"setKnowledgeAlwaysInclude",
 				"setReacts",
 				"setClassifierRouting",
+				"setUnavailableDefault",
 				"setPlace",
 				"addView",
 				"setView",

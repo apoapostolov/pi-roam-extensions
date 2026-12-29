@@ -195,6 +195,9 @@ export const messages = projectsPlugin.messages({
 		classifierRouting: "Classify tasks into a model role",
 		classifierRoutingHint:
 			"Classify delegated tasks to choose a model role. When on, task text and project context are sent to the configured Decision API provider and may incur provider charges. Off by default.",
+		unavailableDefault: "Refuse spawns when the default role has no available model",
+		unavailableDefaultHint:
+			"Off: a spawn with no model falls back to the cheapest offered model when the default role's model and backups aren't offered. On: such a spawn is refused until the default role is fixed.",
 		modelRoles: "Model roles",
 		modelRolesHint:
 			"A role names a kind of work and the model a thread given that role runs on. The orchestrator gives a thread its role by name on spawn; when the session doesn't offer that model, the role's backup models are tried in order. A role can also carry a playbook — appended to the thread's task — and the tools it reaches for. With no role, the default role's model is used, else a cheap one.",
@@ -215,6 +218,13 @@ export const messages = projectsPlugin.messages({
 		roleBackupAdd: "Add backup model",
 		roleBackupRemove: "Remove backup",
 		roleEmpty: "No model roles yet. Add one, or start from the suggested roles.",
+		roleHealthHealthy: (role: string) => `Default role “${role}”: its model is offered.`,
+		roleHealthBackup: (role: string, backup: number) =>
+			`Default role “${role}”: its own model isn’t offered; backup ${backup} will be used.`,
+		roleHealthBrokenContinue: (role: string, backups: number) =>
+			`Default role “${role}” has no offered model${backups > 0 ? ` and none of its ${backups} backup${backups === 1 ? "" : "s"} is offered` : ""}: spawns without a model currently fall back to the cheapest offered model. Pick an available model for it, or mark another role as default.`,
+		roleHealthBrokenRefuse: (role: string, backups: number) =>
+			`Default role “${role}” has no offered model${backups > 0 ? ` and none of its ${backups} backup${backups === 1 ? "" : "s"} is offered` : ""}: spawns without a model are refused until you pick an available model for it or mark another role as default.`,
 		pinned: "Pinned Files",
 		searchFiles: "Search files and artifacts",
 		addToProject: "Add to the project",

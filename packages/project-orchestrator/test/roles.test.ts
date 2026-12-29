@@ -12,6 +12,8 @@ import {
 	type Classification,
 	classifiedRole,
 	classifierRequest,
+	defaultHealth,
+	defaultModel,
 	nearestThinking,
 	offeredChoice,
 	offeredRole,
@@ -133,6 +135,65 @@ it("offers a role's own model first, then its backups in order, each clamped to 
 		undefined,
 	);
 	assert.equal(offeredRole(rows, role("coding", { model: choice("other", "deepseek-v4.1-flash") })), undefined);
+});
+
+it("classifies the default role's health as healthy, on a backup, broken, unknown or none", () => {
+	const coding = role("coding", { model: choice("prov", "deepseek-v4.1-flash"), default: true });
+	const research = role("research");
+	// Its own model is offered.
+	assert.deepEqual(defaultHealth([research, coding], rows), {
+		state: "healthy",
+		role: coding,
+		model: choice("prov", "deepseek-v4.1-flash"),
+	});
+	// No default role.
+	assert.deepEqual(defaultHealth([research], rows), { state: "none" });
+	assert.deepEqual(defaultHealth([], rows), { state: "none" });
+	// Models not loaded or unknown: no warning either way.
+	assert.deepEqual(defaultHealth([coding], undefined), { state: "unknown", role: coding });
+	// Its own model is unavailable, so the first offered backup runs it (reported from 0, the place among backups).
+	const backed = role("coding", {
+		model: choice("prov", "gone", "off"),
+		default: true,
+		fallbacks: [choice("prov", "gone-too", "off"), choice("prov", "hy4-flash", "low")],
+	});
+	assert.deepEqual(defaultHealth([research, backed], rows), {
+		state: "backup",
+		role: backed,
+		model: choice("prov", "hy4-flash", "high"),
+		backup: 1,
+	});
+	// Inventory known and neither its model nor any backup is offered: broken, with the backup count.
+	const broken = role("coding", {
+		model: choice("prov", "gone", "off"),
+		default: true,
+		fallbacks: [choice("prov", "gone-too")],
+	});
+	assert.deepEqual(defaultHealth([broken], rows), { state: "broken", role: broken, backups: 1 });
+	const alone = role("coding", { model: choice("prov", "gone", "off"), default: true });
+	assert.deepEqual(defaultHealth([alone], rows), { state: "broken", role: alone, backups: 0 });
+	// No provider row at all: its model is not offered.
+	assert.deepEqual(defaultHealth([coding], []), { state: "broken", role: coding, backups: 0 });
+});
+
+it("gives a spawn without a model the default role's offered model, its own while inventory is unknown, or none", () => {
+	const primary = choice("prov", "deepseek-v4.1-flash");
+	const coding = role("coding", { model: primary, default: true });
+	// Its own model is offered.
+	assert.deepEqual(defaultModel(coding, rows), primary);
+	// Its own model is unavailable: the first offered backup.
+	const backed = role("coding", {
+		model: choice("prov", "gone", "off"),
+		default: true,
+		fallbacks: [choice("prov", "gone-too", "off"), choice("prov", "hy4-flash", "low")],
+	});
+	assert.deepEqual(defaultModel(backed, rows), choice("prov", "hy4-flash", "high"));
+	// Inventory known and nothing offered: none (the spawn falls through or is refused per the project's setting).
+	assert.equal(defaultModel(role("coding", { model: choice("prov", "gone", "off"), default: true }), rows), undefined);
+	assert.equal(defaultModel(coding, []), undefined);
+	// Inventory unknown (models not loaded): its own model as configured, passed through and never refused.
+	assert.deepEqual(defaultModel(coding, undefined), primary);
+	assert.deepEqual(defaultModel(backed, undefined), choice("prov", "gone", "off"));
 });
 
 it("builds a role's delegation profile: the model it would run on now, its backups, tools and playbook", () => {
