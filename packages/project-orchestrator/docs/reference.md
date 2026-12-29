@@ -7,6 +7,7 @@ session's subagents. This is separate from Pi's own projects, which are folders 
 - [Threads](#threads)
 - [Pull requests](#pull-requests)
 - [Context](#context)
+- [Skills](#skills)
 - [Machines](#machines)
 - [Coordination](#coordination)
 - [Custom views](#custom-views)
@@ -174,6 +175,60 @@ agents to record durable context with `learn` and not add new notes to Memory. E
 server keeps a line added while a person edits, else refuses the overwrite); viewers read it read-only. It is never
 rewritten or migrated automatically.
 
+## Skills
+
+The panel's **Skills** tab, between Context and Files, curates a short list of Pi skills for the project by **exact skill
+name** — a recommendation layer, not a visibility switch. Each entry is only `{ name, delivery }`: no description, path
+or body is stored, and a name is kept whether or not the skill is offered where a thread runs. Learn a skill's exact name
+from Pi's own Settings → Skills (the tab carries that as a plain navigation hint, since Pi exposes no public link to its
+Skills settings part); a skill's file and its links stay in Pi's hands.
+
+- **Suggest** (`suggested`, the default): optional; workers see it under "Suggested, use when relevant."
+- **Read first for workers** (`worker-start`, at most 6): every project thread is told to read it first when its own Pi
+  skill list offers it — an instruction only. The skill file is not sent automatically, and this does not force a read.
+
+**+ Add by name** opens a small sheet with the exact name and its mode. Each row's mode control changes its mode or
+removes it from the project; changes save one name at a time and refusals stay in the form or under the row with the
+draft and focus kept. **Remove from project** deletes the entry: it never disables or hides a Pi skill. The list shows
+deterministic name order, visible counts, case-insensitive search and an **All selected / Suggested / Read first**
+filter; empty, no-match and empty-filter states are distinct. Viewers see the same rows, search and filter without
+edit controls ("Only project editors can change these settings").
+
+**Storage and permissions.** The shortlist lives in the version 1 `skills` thing value
+(`StoredProjectSkills`, entries sorted by exact name). An existing project with no value reads `[]`; no migration is
+needed, and `[]` means "no project guidance" — Pi's skills stay exactly as they were. Names are trimmed and kept in exact
+case; empty names, names over 100 characters, line breaks/controls, bidi controls and path syntax (`/`, `\\`, `.`,
+`..`, drive-path forms like `C:`) are refused by the server before anything is stored. The caps (32 names, 6
+read-first) are atomic in the server's per-name `setProjectSkill` update: a refused change leaves the stored list
+untouched. The read tick (Viewer) gives `skills`; the people-only edit tick gives `setProjectSkill`; agents read the
+list with the project but cannot change it. Identical edits and removing an absent name are no-ops; updates to different
+names compose and the same name is last-write-wins.
+
+**What agents are told.** The project-skills section (key `project-skills`) is rendered live on every request from the
+project's state, only while the shortlist is non-empty; with no curated skills there is no section at all, so Pi's prompt
+is unchanged.
+
+- Every thread is told to match these exact names in the skills its own conversation lists; read-first names are listed
+  under **Read first if offered here**, with guidance to read each listed file before relying on its instructions, use
+  the path Pi lists, resolve references relative to it, not guess a location, and to mention a skill that is not offered
+  and pause only the work that needs it (re-check after a move). Suggested names are listed under **Suggested, use when
+  relevant.**
+- The orchestrator sees the same list as suggestions/read-first and is told workers get the read-first instruction
+  automatically, so it should not repeat it in a spawn task, forward absolute paths or copy a skill's instructions.
+- Skill guidance never overrides a person's instructions or tool permissions, never hides another Pi skill, and nothing
+  is added to a spawn task, a native `skills` argument, tools or classifier input.
+- Updates appear on the next prompt build (not mid-request); a thread moved to another folder sees its new location's Pi
+  list and the same names, with the "re-check after a move" instruction.
+
+**Honest boundary (v1).** Pi decides what each conversation can find and is offered (working-folder and home skill
+roots, its Home/Project switches, project-first duplicate resolution, `disable-model-invocation`). The shortlist neither
+filters Pi's discovery nor removes a skill from Pi's prompt: a skill not selected is still offered by Pi, a selected
+mention-only skill may never reach the automatic list, a person's `@skill` mention still expands its body, and file
+reads stay possible wherever Pi permits them. Real selective discovery needs a typed Pi Prompt catalog/policy API
+(authorized location-aware preview and post-filter narrowing), not prompt-text rewriting. Per-role skill lists
+(`ModelRole.skills` in the role editor and their union with the worker-start list) are deferred to that follow-up; the
+project shortlist is the first increment.
+
 ## Files
 
 The panel's **Files** tab, between Context and Machines, holds the project's pinned references and its files &
@@ -281,6 +336,9 @@ start another thread for the part that can go on, or ask you when the decision i
 
 They are told to record durable context with `learn`, that people curate knowledge in the Context tab, that entries
 marked always included are listed first, and that they may archive a wrong or stale entry of their own with `unlearn`;
+the project's curated skills are in their own section (see [Skills](#skills)): threads are told which exact names to
+read first if offered here and which are suggested, and the orchestrator is told the list and not to repeat the
+read-first instruction or copy skill bodies/paths into a task. With no curated skills that section is absent.
 the legacy shared memory is described as older notes that still reach the prompt, with `remember` / `edit_memory` kept
 for correcting old notes only. The exact words are in [`src/agents/prompt.ts`](../src/agents/prompt.ts) and, for shared
 work, in [`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
@@ -532,6 +590,15 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   both under Pinned Files and in the lower list.
 - The `spawn`/`update` wrap that lets `model` take a role's name is an always-installed extension of the session, so
   outside a project the two tools also accept a string in `model`, which they then refuse with a plain message.
+- **Skills are a recommendation layer, not discovery control**: the project shortlist is exact names and a mode, stored
+  nowhere Pi reads. Pi still decides which skills a conversation can discover and be offered, so an unselected skill is
+  not hidden, a selected mention-only skill may never reach the model's list, a person's `@skill` still expands its
+  body, and `read` grants are unchanged. Read-first is an instruction only (the skill file is never sent), with no read
+  proof or receipt; the panel knows no description, source, path or installed status, so a name that does not exist at a
+  thread's location stays saved and simply cannot be read there. The builtin Skills settings remain the place to see
+  names, descriptions, sources and paths; the tab only names the navigation hint because no public link target for that
+  settings part is exposed. Per-role skill lists in the role editor and any catalog preview are deferred to a typed Pi
+  Prompt integration.
 
 ## Develop
 

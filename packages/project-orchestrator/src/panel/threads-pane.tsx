@@ -1,5 +1,5 @@
 // The project panel of a project's session: what it published and its threads by what they need, one thread's
-// conversation with its composer in the same place, the project's context, the machines threads run on, or a custom view. The threads are the session's subagents,
+// conversation with its composer in the same place, the project's context, skills, files, the machines threads run on, or a custom view. The threads are the session's subagents,
 // read from its agent thing on the server: showing the list never wakes the session's worker.
 
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
@@ -51,6 +51,7 @@ import { NotProject } from "./not-project.tsx";
 import { type PanelSpot, PanelTabs } from "./panel-tabs.tsx";
 import { useIsNew, useSee } from "./seen.ts";
 import { SettingsView } from "./settings-view.tsx";
+import { SkillsView } from "./skills-view.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 
 const OPEN_READ = ["subagents"] as const;
@@ -190,6 +191,8 @@ function Tabbed({
 				</WithThreads>
 			) : spot.kind === "context" ? (
 				<ContextView session={session} />
+			) : spot.kind === "skills" ? (
+				<SkillsView session={session} />
 			) : spot.kind === "files" ? (
 				<FilesView agent={agent} session={session} />
 			) : spot.kind === "machines" ? (

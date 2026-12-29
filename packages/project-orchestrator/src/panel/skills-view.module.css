@@ -1,0 +1,55 @@
+/* The Skills tab's row hierarchy on top of the shared Context/Files layout: the exact name as the row's title, a quiet
+ * exact-name line and read-first note under it, the mode control at the row's end, and the settings/slots line. */
+
+.meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.row {
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+}
+
+.name {
+	min-inline-size: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	overflow-wrap: anywhere;
+}
+
+.exact,
+.note {
+	display: block;
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.mode {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: var(--semantic-dimension-size-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	white-space: nowrap;
+}
+
+.modeButton {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+@media (hover: hover) {
+	.modeButton:hover {
+		color: var(--semantic-color-text-primary);
+	}
+}

@@ -199,6 +199,23 @@ export const ROLE_TOOL_MAX = 100;
 /** The most backup models a role names, tried in order while the session does not offer the one before. */
 export const ROLE_FALLBACKS_MAX = 5;
 
+/** How many skills a project curates, how many of them workers are told to read first, and how long a name may be. */
+export const PROJECT_SKILLS_MAX = 32;
+export const PROJECT_SKILLS_READ_FIRST_MAX = 6;
+export const SKILL_NAME_MAX = 100;
+
+/** How the project uses a curated skill: suggested (optional, use when relevant) or read first for workers (an instruction, not a preload). */
+export const SkillDelivery = oneOf("suggested", "worker-start");
+export type SkillDelivery = Static<typeof SkillDelivery>;
+
+/** One skill a project curates, by exact Pi skill name (no description, path or body is stored). */
+export const ProjectSkill = obj({ name: str({ min: 1, max: SKILL_NAME_MAX }), delivery: SkillDelivery });
+export type ProjectSkill = Static<typeof ProjectSkill>;
+
+/** The project's curated skills, in deterministic name order (see `src/shared/skills.ts`). */
+export const ProjectSkills = arr(ProjectSkill, { max: PROJECT_SKILLS_MAX });
+export type ProjectSkills = Static<typeof ProjectSkills>;
+
 export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
 
 /** One tool name a role's profile names (as subagents' `tools` takes them: a tool, `codemode`, or a namespace). */
@@ -438,6 +455,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		places: arr(Place),
 		views: arr(View),
 		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
+		skills: ProjectSkills,
 		noticed: arr(str({ max: 160 }), { max: 200 }),
 		nudged: map(int<EpochMs>({ min: 0 })),
 		maxThreads: int({ min: 0, max: 50 }),
@@ -512,6 +530,11 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		showArtifact: method(obj({ artifact: ViewArtifact })),
 		/** Replaces the project's model roles: each its name, description, model, and optionally its playbook, tools and backups. */
 		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),
+		/** Adds, changes or removes (delivery null) one exact skill name in the project's shortlist; identical edits are no-ops. */
+		setProjectSkill: method(
+			obj({ name: str({ min: 1, max: SKILL_NAME_MAX }), delivery: union([SkillDelivery, nul()]) }),
+			nul(),
+		),
 		claimNotice: method(obj({ id: str({ min: 1, max: 160 }) }), obj({ fresh: bool() })),
 		/** Stores a pending notice/report intent durably before any send; a second call with the same id is not fresh. */
 		enqueueOutbox: method(
@@ -644,6 +667,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"places",
 				"views",
 				"roles",
+				"skills",
 				"noticed",
 				"nudged",
 				"maxThreads",
@@ -716,6 +740,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"setView",
 				"removeView",
 				"setRoles",
+				"setProjectSkill",
 				"setThreadLimit",
 				"reviewThread",
 			],

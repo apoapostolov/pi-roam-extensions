@@ -1,4 +1,4 @@
-// The panel's piece of the address, read back as it was written, including the Files tab.
+// The panel's piece of the address, read back as it was written, including the Skills and Files tabs.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -9,6 +9,7 @@ import { threadsRoute } from "../src/panel/route.ts";
 const ROUTES: readonly ThreadsSpot[] = [
 	undefined,
 	{ kind: "context" },
+	{ kind: "skills" },
 	{ kind: "files" },
 	{ kind: "machines" },
 	{ kind: "settings" },
@@ -21,6 +22,12 @@ describe("the project panel route", () => {
 		for (const route of ROUTES) {
 			assert.deepEqual(threadsRoute.parse(threadsRoute.format(route)), { value: route, inner: [] });
 		}
+	});
+
+	it("names the Skills tab as skills, alone", () => {
+		assert.deepEqual(threadsRoute.parse(["skills"]), { value: { kind: "skills" }, inner: [] });
+		assert.deepEqual(threadsRoute.format({ kind: "skills" }), ["skills"]);
+		assert.equal(threadsRoute.parse(["skills", "extra"]), undefined);
 	});
 
 	it("names the Files tab as files, alone", () => {
