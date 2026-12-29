@@ -48,6 +48,9 @@ agent**, so a check that finds nothing costs nothing.
   The runs are those of the last hours (48 by default, set in the plugin's settings; the section says "No runs in the
   last N h" when there are none); run text is not previewed. Prompt and suggestion reason render as **Markdown**; long
   prompt and code blocks scroll in place.
+- **Unread badge on the rail's Routines row**: a red numbered circle at the row's end counts the runs that posted,
+  woke the agent or failed since the Routines page was last opened (quiet runs never count; over 99 reads "99+").
+  Opening the page marks them read and the badge disappears; a run arriving while the page stays open is seen at once.
 - **The Routines pane** beside a conversation (`+ → Routines`): the same list in compact rows for that chat or
   everywhere (name and actions, schedule and next run together), under its group heading (Active, Paused, Needs a
   fix, Suggested, Done) with the count, with the same opened details and actions.

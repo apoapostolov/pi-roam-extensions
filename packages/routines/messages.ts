@@ -39,6 +39,7 @@ export const messages = routinesPlugin.messages({
 		next: (time: string) => `Next ${time}`,
 		openPost: "Open the post in the chat",
 		noRuns: (hours: number) => `No runs in the last ${hours} h`,
+		unread: (count: number) => `${count} unread ${count === 1 ? "run" : "runs"}`,
 		tickRead: "Read",
 		tickEdit: "Edit",
 		whySuggested: "Why it was suggested",

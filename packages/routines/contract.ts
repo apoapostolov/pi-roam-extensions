@@ -145,6 +145,22 @@ export const OwnRoutines = routinesPlugin.remote("own", {
 	},
 });
 
+/**
+ * How many runs said something the person hasn't read yet (since the Routines page was last opened), for the rail's
+ * badge; opening the page marks them read.
+ */
+export const RoutinesUnread = routinesPlugin.remote("unread", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { unread: int() },
+	methods: {
+		/** Marks every run so far as read; answers null. */
+		markSeen: method(obj({}), nul()),
+	},
+});
+
 /** Every routine of the Pi on the page, for its owners. */
 export const RoutinesPage = routinesPlugin.remote("page", {
 	version: 2,

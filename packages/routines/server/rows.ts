@@ -55,6 +55,19 @@ export function following(rest: Rest, anchor: number, after: number) {
 	return at === undefined ? NEVER : epochOf(at);
 }
 
+/**
+ * Runs that said something (anything but "quiet") across `routines` after `seenAt`, the rail badge's count;
+ * declined routines are left out as the page leaves them out.
+ */
+export function countUnread(routines: readonly Routine[], seenAt: number): number {
+	let count = 0;
+	for (const routine of routines) {
+		if (routine.state === "declined") continue;
+		for (const run of routine.recent) if (run.at > seenAt && run.ending !== "quiet") count++;
+	}
+	return count;
+}
+
 export function remember(recent: readonly Run[], run: Run) {
 	return [{ ...run, text: run.text.slice(0, MAX_TEXT) }, ...recent].slice(0, MAX_RECENT);
 }

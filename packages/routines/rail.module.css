@@ -1,10 +1,36 @@
 /* The rail's Routines row (`rail.tsx`): the rail sets the row's button, its icon and its fill; the label clips to
- * one line as the rail's own names do (`coding/rail.module.css` `.name`). */
+ * one line as the rail's own names do (`coding/rail.module.css` `.name`). The badge is the iOS-style numbered
+ * circle: red fill, white numeral, at the row's end beside the label. */
 
+.row {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
 .label {
 	display: block;
 	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	margin-inline-start: auto;
+	min-inline-size: calc(var(--semantic-dimension-size-icon) * 0.75);
+	block-size: calc(var(--semantic-dimension-size-icon) * 0.75);
+	padding-inline: var(--semantic-dimension-space-padding-xx-small);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-primary-negative);
+	color: var(--semantic-color-text-on-primary-fill);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	font-weight: var(--semantic-font-weight-ui-selected);
+	line-height: 1;
+	pointer-events: none;
 }

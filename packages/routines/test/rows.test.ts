@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Routine } from "../contract.ts";
-import { following, NEVER, type Row, Rows, remember, restOf, shown } from "../server/rows.ts";
+import { countUnread, following, NEVER, type Row, Rows, remember, restOf, shown } from "../server/rows.ts";
 
 const routine = (over: Partial<Routine> = {}): Routine => ({
 	id: "r1",
@@ -44,6 +44,22 @@ it("shows a stored row as the whole routine again", () => {
 	assert.deepEqual(shown(row), routine());
 	assert.deepEqual(restOf(row.rest), rest);
 	assert.equal(Rows.name, "apo.routines.routines", "the table lives under the plugin's name");
+});
+
+it("counts unread runs that said something since the page was last opened", () => {
+	const run = (ending: Routine["recent"][number]["ending"], at: number) => ({
+		at: at as Routine["recent"][number]["at"],
+		ending,
+		text: "",
+	});
+	const routines = [
+		routine({ recent: [run("post", 400), run("quiet", 350), run("wake", 300), run("failed", 200)] }),
+		routine({ id: "r2", state: "declined", recent: [run("post", 450)] }),
+	];
+	assert.equal(countUnread(routines, 100), 3, "post, wake and failed after the mark count; quiet never does");
+	assert.equal(countUnread(routines, 250), 2, "runs at or before the mark are read");
+	assert.equal(countUnread(routines, 500), 0);
+	assert.equal(countUnread([], 0), 0);
 });
 
 it("gives the next run as its time, or never when the schedule has none left", () => {

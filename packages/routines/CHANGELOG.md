@@ -1,3 +1,16 @@
+## [1.4.0]
+
+### Added
+
+- **Unread badge on the rail's Routines row**: a red numbered circle (iOS-style) at the right of the Routines label in the
+  coding app's sidebar counts the runs that said something since the Routines page was last opened — runs that posted,
+  woke the agent or failed (a quiet run never counts); over 99 reads "99+". Opening the Routines page marks them read
+  and the badge goes, and a run that arrives while the page is open is seen at once. The row's accessible name says
+  "Routines, N unread runs".
+- The routines store keeps a `seen` watermark table (store version 3): the first live start after the update seeds it
+  at now, so runs from before the badge existed count as read; a new `unread` remote (version 1, owners only) serves
+  the count to the rail and marks it read.
+
 ## [1.3.2]
 
 ### Fixed

@@ -11,6 +11,7 @@ import {
 	RoutinesPage,
 	type RoutinesSettingsId,
 	RoutinesSettingsKind,
+	RoutinesUnread,
 	type Run,
 	RunsHours,
 	Suggestion,
@@ -100,6 +101,18 @@ export default defineFacet((host, self) => {
 					principal.kind === "worker" ? allow({ session: principal.session }) : deny("A session's own agent only"),
 				),
 		},
+	);
+
+	host.serve(
+		RoutinesUnread,
+		(_params, _principal, _admitted, object) => {
+			const store = object.get(RoutineStore, {});
+			return {
+				unread: object.derive([store.unread], ([unread]) => unread),
+				markSeen: (_args, ctx) => store.markSeen({}, ctx),
+			};
+		},
+		{ admit: admitOwner },
 	);
 
 	host.serve(

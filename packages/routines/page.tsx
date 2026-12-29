@@ -13,12 +13,13 @@ import {
 	createPortal,
 	ErrorLine,
 	NotAvailable,
+	useAction,
 	useHeld,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import type { ModalRouteProps } from "@earendil-works/pi-roam/v1/web/kit";
 import { useEffect, useState } from "react";
-import { RoutinesPage } from "./contract.ts";
+import { RoutinesPage, RoutinesUnread } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./page.module.css";
 import { RoutineList } from "./pane/pane.tsx";
@@ -26,6 +27,7 @@ import type { Calls } from "./pane/routine-row.tsx";
 import { useRoutinesSettings } from "./use-routines-settings.ts";
 
 const READ = ["routines"] as const;
+const UNREAD_READ = ["unread"] as const;
 
 /** The coding app's content area: the main element beside its rail (coding's `app-frame.tsx`). */
 const CONTENT_AREA = "[data-coding-app] > main";
@@ -57,6 +59,15 @@ export function RoutinesPageView({ close }: ModalRouteProps) {
 	useCoverContentArea(overApp);
 	const { t } = useMessages(messages);
 	const hold = useHeld(RoutinesPage, {}, READ);
+	// Seeing the page reads every run it lists (now, and any that arrive while it stays open): the rail badge clears.
+	const unreadHold = useHeld(RoutinesUnread, {}, UNREAD_READ);
+	const seen = useAction(unreadHold.kind === "ready" ? unreadHold.held : undefined);
+	const unread = unreadHold.kind === "ready" ? unreadHold.held.data.unread : 0;
+	const markSeen = unreadHold.kind === "ready" ? unreadHold.held.plain.markSeen : undefined;
+	useEffect(() => {
+		if (markSeen === undefined || unread === 0 || seen.pending) return;
+		void seen.run((ctx) => markSeen({}, ctx));
+	}, [markSeen, unread, seen]);
 	// The seeded settings thing sits in Pi itself, where it applies to every place below it.
 	const runsHours = useRoutinesSettings(PI_WORKSPACE as unknown as WorkspaceId);
 	return createPortal(

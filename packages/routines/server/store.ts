@@ -3,10 +3,12 @@ import {
 	and,
 	arr,
 	bool,
+	EpochMs,
 	epochNow,
 	epochOf,
 	eq,
 	gt,
+	int,
 	invalid,
 	method,
 	nul,
@@ -22,7 +24,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { Routine, saveConflict } from "../contract.ts";
 import { type RoamContext, type RoamFacetHost, routinesPlugin } from "../plugin.ts";
-import { following, NEVER, type Rest, type Row, Rows, remember, restOf, shown } from "./rows.ts";
+import { countUnread, following, NEVER, type Rest, type Row, Rows, remember, restOf, shown } from "./rows.ts";
 import { runRoutine } from "./run.ts";
 import { Alarm } from "./timer.ts";
 
@@ -31,11 +33,22 @@ const MAX_SUGGESTIONS = 3;
 const MAX_AT_ONCE = 8;
 const RETRY_MS = 5 * 60_000;
 
+/** `seenAt`: the last time the Routines page was opened (one row, `SEEN`); older runs count as read. */
+const Seen = routinesPlugin.table("seen", {
+	version: 1,
+	columns: { id: str(), at: EpochMs },
+	key: ["id"],
+});
+const SEEN = "seen";
+
 export const RoutineStore = routinesPlugin.local("store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		all: arr(Routine),
+		/** Runs that said something since the page was last opened. */
+		unread: int(),
+		markSeen: method(obj({}), nul()),
 		save: method(obj({ routine: Routine }), Routine),
 		of: method(obj({ session: SessionId }), arr(Routine)),
 		pause: method(obj({ session: SessionId, name: str(), paused: bool() }), Routine),
@@ -50,6 +63,7 @@ export const RoutineStore = routinesPlugin.local("store", {
 export function serveStore(host: RoamFacetHost) {
 	host.serve(RoutineStore, (_params, self) => {
 		const rows = self.table(Rows);
+		const seen = self.table(Seen);
 		const runtime = self.registry(ServerRuntime);
 		const waiting = query(Rows)
 			.where((row) => and(eq(row.paused, false), gt(row.nextAt, NEVER)))
@@ -59,6 +73,11 @@ export function serveStore(host: RoamFacetHost) {
 			rows,
 			query(Rows).orderBy((row) => row.id, "asc"),
 			1_000,
+		);
+		const mark = self.query(
+			seen,
+			query(Seen).where((row) => eq(row.id, SEEN)),
+			1,
 		);
 		const running = new Set<string>();
 		const live = Promise.withResolvers<RoamContext>();
@@ -152,6 +171,10 @@ export function serveStore(host: RoamFacetHost) {
 		}
 
 		self.onLive(async (ctx) => {
+			// The first live start seeds the watermark at now: runs from before the badge existed are read.
+			await self.tx(async (tx) => {
+				if ((await tx.get(seen, { id: SEEN })) === undefined) tx.put(seen, { id: SEEN, at: epochNow() });
+			}, ctx);
 			live.resolve(ctx);
 			await untilAborted(ctx);
 		});
@@ -179,6 +202,12 @@ export function serveStore(host: RoamFacetHost) {
 
 		return {
 			all: self.derive([all], ([items]) => items.map(shown)),
+			unread: self.derive([all, mark], ([items, marks]) => countUnread(items.map(shown), marks[0]?.at ?? 0)),
+			markSeen: (_args, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(seen, { id: SEEN, at: epochNow() });
+					return null;
+				}, ctx),
 			save: ({ routine }, ctx) =>
 				self.tx(async (tx) => {
 					const { id, session, name, paused, nextAt: _, ...rest } = routine;
