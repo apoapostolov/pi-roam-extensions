@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-conversation-navigation",
-	"version": "0.1.0",
+	"version": "1.0.0",
 	"description": "Timeline navigation, conversation search, synced bookmarks and search history, and composer shortcuts with a synced prompt stash.",
 	"type": "module",
 	"license": "MIT",
