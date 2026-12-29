@@ -2,10 +2,10 @@
 // Pure: the server validates with it, the worker's model hook resolves through it, the prompt and panel share it, and
 // the classifier routing turns a classifier's answer back into a role name without any I/O of its own.
 
-import type { ClassifyInput } from "@apoapostolov/pi-roam-decision/contract";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import type { ModelRole } from "../../contract.ts";
+import type { ClassifyInput } from "./decision-contract.ts";
 
 /** Thinking levels, cheapest first: what a model's offered levels and a role's asked one are compared in. */
 const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];

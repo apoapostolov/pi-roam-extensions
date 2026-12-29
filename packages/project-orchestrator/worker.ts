@@ -2,7 +2,6 @@
 // conversation orchestrates, every other one is a thread) and the tool that sets a thread's note, and the orchestrator is
 // refused calls that wait for a thread: they would hold the person's messages back.
 
-import { Classifiers } from "@apoapostolov/pi-roam-decision/contract";
 import {
 	agentTool,
 	arr,
@@ -66,6 +65,7 @@ import { type OutgoingNotice, sendNotice } from "./src/agents/tell.ts";
 import { byOf, needsVerification, threadNamed } from "./src/agents/verify.ts";
 import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
+import { Classifiers } from "./src/shared/decision-contract.ts";
 import { samePin } from "./src/shared/items.ts";
 import { reportNotice } from "./src/shared/notices.ts";
 import { classifiedRole, classifierRequest, offeredRole, roleLine } from "./src/shared/roles.ts";

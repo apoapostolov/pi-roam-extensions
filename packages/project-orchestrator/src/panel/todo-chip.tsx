@@ -2,12 +2,12 @@
 // (`apo.todo`, its `TodoThreadBoard` contract) and drawn as a small borderless chip with a thin bar under the numbers.
 // Nothing shows when the plugin isn't installed, denies the hold, or the list holds no task.
 
-import { TodoThreadBoard } from "@apoapostolov/pi-roam-todo/contract";
 import { PluginInfo, type PluginName, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { TaskAltIcon, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "../../messages.ts";
 import styles from "../shared/projects.module.css";
+import { TodoThreadBoard } from "../shared/todo-contract.ts";
 import { type TodoTally, todoTally } from "../shared/todos.ts";
 
 /** The todo plugin's name, as its manifest and its contract's namespace have it. */

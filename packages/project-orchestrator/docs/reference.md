@@ -206,8 +206,9 @@ them.
 ## Classifier routing
 
 With **Classify tasks into a model role** ticked in Settings (off by default), the orchestrator's `spawn` calls that
-leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`@apoapostolov/pi-roam-decision`,
-installed beside this plugin) is asked one `choice` question over the project's configured roles plus `other`, with
+leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`apo.decision.classifiers`;
+the plugin's own contract is copied in `src/shared/decision-contract.ts` so this plugin needs no runtime npm
+dependency on `@apoapostolov/pi-roam-decision`) is asked one `choice` question over the project's configured roles plus `other`, with
 the thread's task, its name, the project goal and each role's description as the state, and a 2 second timeout (the
 whole step is bounded at 3 seconds). When the result stops cleanly, names a configured role (in any case), has a
 confidence of at least 0.55 and its probability leads the next option by at least 0.10, the spawn runs on that role's
@@ -249,8 +250,10 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 - The todo chip reads each thread's own list from the todo plugin's `TodoThreadBoard` (todo plugin 1.1.0 or newer): a
   thread conversation's list is separate from the orchestrator's and from every other thread's. The board is only read
   when a plugin named `apo.todo` is installed; an older todo plugin that serves no thread board leaves the rows
-  without a chip. This plugin depends on that plugin's contract (`@apoapostolov/pi-roam-todo`), which `npm install` at
-  the monorepo's root links from `packages/todo`.
+  without a chip. The contract it holds (`apo.todo.thread-board`) is a local copy in `src/shared/todo-contract.ts`,
+  kept in sync with the todo plugin's contract (`@apoapostolov/pi-roam-todo`, a dev dependency for the tests); the
+  plugin has no runtime npm dependencies, so its source checkout needs no physical copy of a sibling package in its
+  `node_modules` and the Chord bundler never meets a workspace symlink.
 - A start's own row is hidden with a style rule on Pi's marker of a row. If that changes, an empty gap shows for each
   start.
 - The sidebar has no way for a plugin to leave a row out of its tree, so a listed project's second row is hidden with a
