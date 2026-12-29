@@ -1,5 +1,6 @@
 export const pickerEn = {
 	pickerLabel: "Agent Profile",
+	pickerProjectRole: (name: string) => `Project role: ${name}`,
 	pickerChoose: (name: string) => `Choose agent profile: ${name}`,
 	pickerModelChanged: "Model settings have changed. Select the profile again to restore its settings.",
 	pickerUpdated: "This profile has changed. Select it again to apply the latest version.",
@@ -51,6 +52,7 @@ export const pickerEn = {
 
 export const pickerZh = {
 	pickerLabel: "Agent 角色",
+	pickerProjectRole: (name: string) => `项目模型角色：${name}`,
 	pickerChoose: (name: string) => `选择 Agent 角色：${name}`,
 	pickerModelChanged: "模型参数已手动调整，重新选择可恢复预设。",
 	pickerUpdated: "预设已更新，重新选择以应用最新版本。",
