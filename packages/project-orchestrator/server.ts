@@ -91,10 +91,12 @@ import {
 	Watch,
 	WORKTREES_KEPT,
 	type Worktree,
+	type WorktreeClaim,
 	Worktrees,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
+import { worktreeClaimTtlMs } from "./src/agents/worktrees.ts";
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
@@ -236,6 +238,73 @@ function isChoice(value: unknown): value is ModelChoice {
 export function migrateNotices(old: JsonValue, from: number): Notice[] {
 	if (from > 2 || !Array.isArray(old)) return [];
 	return old as Notice[];
+}
+
+/**
+ * Stored worktrees of version 1 as version 2: every record kept as it was (version 2 only adds the optional spawn
+ * `claim`, which a version 1 record never had); an entry that is no worktree record at all is dropped.
+ */
+export function migrateWorktrees(old: JsonValue, from: number): Worktree[] {
+	if (from > 2 || !Array.isArray(old)) return [];
+	const kept: Worktree[] = [];
+	for (const raw of old) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as { readonly [key: string]: unknown };
+		if (typeof record.id !== "string" || record.id === "") continue;
+		if (typeof record.folder !== "string" || record.folder === "") continue;
+		if (typeof record.state !== "string") continue;
+		kept.push(record as unknown as Worktree);
+	}
+	return kept.slice(-WORKTREES_KEPT);
+}
+
+/** A worktree record as older versions knew it: the same fields, without the spawn claim version 4 added. */
+function worktreeBeforeClaim(record: Worktree): Omit<Worktree, "claim"> {
+	const { claim: _claim, ...rest } = record;
+	return rest;
+}
+
+/**
+ * How versions 1, 2 and 3 holders see the worktree members after version 4: records and results lose the spawn claim,
+ * arguments without the new optional fields (and a release without `by`, which the server refuses) pass as given.
+ */
+const worktreeAccepts = {
+	state: { worktrees: (current: readonly Worktree[]) => current.map(worktreeBeforeClaim) },
+	methods: {
+		reserveWorktree: {
+			args: (old: { readonly worktree: Worktree }) => old,
+			result: (current: { readonly worktree: Worktree; readonly existing: boolean }) => ({
+				...current,
+				worktree: worktreeBeforeClaim(current.worktree),
+			}),
+		},
+		provisionedWorktree: { result: (current: Worktree) => worktreeBeforeClaim(current) },
+		bindWorktree: {
+			args: (old: { readonly id: string; readonly owner: ConversationKey; readonly by: ConversationKey }) => old,
+			result: (current: Worktree) => worktreeBeforeClaim(current),
+		},
+		releasedWorktree: { args: (old: { readonly id: string }) => old },
+	},
+};
+
+/** Whether a record's pending spawn claim is still live: a claim older than the TTL is treated as gone. */
+function liveClaim(record: Worktree, now: number): WorktreeClaim | undefined {
+	const claim = record.claim;
+	return claim !== undefined && now - claim.at <= worktreeClaimTtlMs() ? claim : undefined;
+}
+
+/**
+ * Whether conversation `by` may bind or release `record`: the conversation that provisioned it, the thread that owns
+ * it, the conversation that started the spawn holding its claim, or the session's orchestrator (`main`).
+ */
+function mayManageWorktree(
+	record: Worktree,
+	by: ConversationKey | undefined,
+	main: ConversationKey | undefined,
+): boolean {
+	if (by === undefined || by === "") return false;
+	if (main !== undefined && by === main) return true;
+	return by === record.by || by === record.owner || by === record.claim?.by;
 }
 
 /**
@@ -545,11 +614,12 @@ const Notices = projectsPlugin.thingValue(ProjectKind, "notices", {
 	empty: [],
 	migrate: migrateNotices,
 });
-/** The worktrees a project provisioned, with their ownership and base for resumable recovery. */
+/** The worktrees a project provisioned, with their ownership and base for resumable recovery: version 2 adds a starting spawn's claim. */
 const StoredWorktrees = projectsPlugin.thingValue(ProjectKind, "worktrees", {
-	version: 1,
+	version: 2,
 	schema: Worktrees,
 	empty: [],
+	migrate: migrateWorktrees,
 });
 /** The curated skills a project recommends to its agents, by exact Pi skill name: version 1 entries `{ name, delivery }`. Absent means none (follow Pi). */
 const StoredSkills = projectsPlugin.thingValue(ProjectKind, "skills", {
@@ -675,9 +745,10 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Version 1 and 2 holders bind: versions 2 and 3 only added members and gave them to the existing ticks, so
-		// nothing changed in the older versions' members needs mapping.
-		accepts: { 1: {}, 2: {} },
+		// Version 1, 2 and 3 holders bind: versions 2 and 3 only added members and gave them to the existing ticks;
+		// version 4 adds the spawn claim to the worktree records and the release's `by`, so an older holder's worktree
+		// state, results and arguments map through `worktreeAccepts`.
+		accepts: { 1: worktreeAccepts, 2: worktreeAccepts, 3: worktreeAccepts },
 		values: [
 			Goal,
 			StoredInstructions,
@@ -1619,20 +1690,87 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return result;
 				},
-				bindWorktree: async ({ id, owner }, ctx) => {
+				claimWorktree: async ({ id, claim, by, main }, ctx) => {
+					const now = Date.now() as EpochMs;
+					let result!: Worktree;
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) throw invalid("args", `projects: no worktree ${id} to claim`);
+						const record = before[at]!;
+						if (!mayManageWorktree(record, by, main))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} was provisioned by another conversation; ask the orchestrator for one`,
+							);
+						if (record.state === "reserved")
+							throw invalid(
+								"args",
+								`projects: the worktree at ${record.folder} is still being provisioned; call make_worktree again`,
+							);
+						if (record.state === "bound" || record.owner !== undefined)
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is already bound to another thread; make a new worktree for this thread`,
+							);
+						const live = liveClaim(record, now);
+						if (live !== undefined) {
+							if (live.call === claim && live.by === by) {
+								result = cloneWorktree(record);
+								return before;
+							}
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is already being claimed by another spawn; make a new worktree for this thread`,
+							);
+						}
+						const next: Worktree = cloneWorktree({
+							...record,
+							state: "provisioned",
+							claim: { call: claim, by, at: now },
+						});
+						result = next;
+						return before.with(at, next);
+					}, ctx);
+					return result;
+				},
+				releaseWorktreeClaim: async ({ id, claim, by }, ctx) => {
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) return before;
+						const record = before[at]!;
+						if (record.claim === undefined || record.claim.call !== claim || record.claim.by !== by)
+							return before;
+						const next: Worktree = cloneWorktree(record);
+						delete next.claim;
+						return before.with(at, next);
+					}, ctx);
+					return null;
+				},
+				bindWorktree: async ({ id, owner, by, claim, main }, ctx) => {
+					const now = Date.now() as EpochMs;
 					let result!: Worktree;
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
 						if (at === -1) throw invalid("args", `projects: no worktree ${id} to bind`);
 						const record = before[at]!;
+						if (!mayManageWorktree(record, by, main))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
+							);
 						if (record.state === "reserved")
 							throw invalid(
 								"args",
 								`projects: the worktree at ${record.folder} is not provisioned yet; call make_worktree again`,
 							);
+						const live = liveClaim(record, now);
+						if (live !== undefined && (claim === undefined || live.call !== claim || live.by !== by))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is already being claimed by another spawn; make a new worktree for this thread`,
+							);
+						if (claim !== undefined && (record.claim?.call !== claim || record.claim.by !== by))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is not claimed by that spawn; make a new worktree for this thread`,
+							);
 						if (record.owner !== undefined && record.owner !== owner)
 							throw forbidden(`projects: the worktree at ${record.folder} is bound to another thread`);
-						if (record.owner === owner && record.state === "bound") {
+						if (record.owner === owner && record.state === "bound" && record.claim === undefined) {
 							result = cloneWorktree(record);
 							return before;
 						}
@@ -1640,19 +1778,33 @@ export default defineFacet((host, facet) => {
 							...record,
 							state: "bound",
 							owner,
-							boundAt: Date.now() as EpochMs,
+							boundAt: now,
 						});
+						delete next.claim;
 						result = next;
 						return before.with(at, next);
 					}, ctx);
 					return result;
 				},
-				releasedWorktree: async ({ id }, ctx) => {
+				releasedWorktree: async ({ id, by, main }, ctx) => {
+					if (by === undefined || by === "")
+						throw forbidden("projects: releasing a worktree needs the calling conversation (`by`)");
 					const now = Date.now() as EpochMs;
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
 						if (at === -1) return before;
-						return before.with(at, { ...before[at]!, state: "released", releasedAt: now });
+						const record = before[at]!;
+						if (!mayManageWorktree(record, by, main))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
+							);
+						if (record.owner !== undefined && record.owner !== by && !(main !== undefined && by === main))
+							throw forbidden(
+								`projects: the worktree at ${record.folder} belongs to another thread; only the orchestrator or its thread can release it`,
+							);
+						const next: Worktree = cloneWorktree({ ...record, state: "released", releasedAt: now });
+						delete next.claim;
+						return before.with(at, next);
 					}, ctx);
 					return null;
 				},
@@ -1783,6 +1935,9 @@ function cloneWorktree(record: Worktree): Worktree {
 		baseSha: record.baseSha,
 		state: record.state,
 		...(record.owner === undefined ? {} : { owner: record.owner }),
+		...(record.claim === undefined
+			? {}
+			: { claim: { call: record.claim.call, by: record.claim.by, at: record.claim.at } }),
 		by: record.by,
 		at: record.at,
 		...(record.boundAt === undefined ? {} : { boundAt: record.boundAt }),

@@ -1366,6 +1366,68 @@ async function agentSettingsRows(): Promise<readonly AgentSettingsRow[]> {
 	});
 }
 
+/** This device's machine id, as the test server's places list it. */
+async function machineHere(): Promise<string> {
+	const store = await thingsStore(t.host, context);
+	const device = (await store.placesIn(store.pi, context)).find((row) => row.kind === "pi.environments.this-device");
+	assert.ok(device?.thing !== undefined, "this device is a place");
+	return device.thing as string;
+}
+
+/** Puts the machine in the project's places under its name, as a person picks it, and waits until the worker holds it. */
+async function placeMachine(thing: string, machine: string, name: string): Promise<void> {
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			await withTicks(project, "edit")!.setPlace!(
+				{ machine: machine as never, place: { machine: machine as never, name, folder: "/tmp" } },
+				ctx,
+			);
+		} finally {
+			project.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) =>
+			((ref as { places?: { value: readonly { machine: string }[] } }).places?.value ?? []).some(
+				(one) => one.machine === machine,
+			),
+		context,
+	);
+}
+
+/** Archives a spawned thread through the session's agent archive tick, as the person's Resolve does. */
+async function archiveThread(conversation: string): Promise<void> {
+	await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: AgentKind.name, from: "" });
+		const row = (await until(list.list, ({ rows }) => rows.length > 0, within("the agent thing", ctx))).rows.at(-1)!;
+		const agent = await ctx.get(AgentKind.contract, { workspace: h.workspace, thing: idOf(AgentKind, row)! });
+		try {
+			const archive = withTicks(agent, "archive");
+			assert.ok(archive !== undefined, "the session's agents may archive their subagents");
+			await archive.archiveAgent({ conversation: conversation as never, archived: true }, ctx);
+		} finally {
+			agent.release();
+		}
+	});
+}
+
+/** Waits until the project holds a worktree `id` for which `done` says so, and answers it. */
+async function worktreeHeld(
+	thing: string,
+	id: string,
+	done: (record: Worktree) => boolean,
+): Promise<Worktree | undefined> {
+	return eventually(
+		() => projectValue(thing, "worktrees"),
+		(all) => {
+			const record = all.find((one) => one.id === id);
+			return record !== undefined && done(record);
+		},
+	).then((all) => all.find((one) => one.id === id));
+}
+
 /** Seeds a provisioned project worktree record as the session's own agent (no git side effect). */
 async function seedWorktree(thing: string, record: Worktree, owner?: ConversationKey): Promise<void> {
 	await t.host.root(
@@ -1514,6 +1576,220 @@ return out;`),
 	assert.equal(works[0]?.owner, "999");
 	assert.equal(works[0]?.state, "bound");
 	assert.deepEqual(h.errors, []);
+});
+
+it("refuses binding a worktree to an archived thread, leaving the record as it was", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Wait." });'),
+		fauxAssistantMessage([fauxText("Waiting.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = spawned.conversation as ConversationKey;
+	const folder = "/tmp/pi-projects-test/films-abc/archived-target";
+	const record: Worktree = {
+		id: "wt-archived",
+		repo: "/tmp/films/.git",
+		root: "/tmp/films",
+		branch: "archived-target",
+		folder,
+		base: "main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "1" as never,
+		at: Date.now() as EpochMs,
+	};
+	await seedWorktree(thing, record);
+	await archiveThread(thread);
+	await eventually(
+		() => agentRows(),
+		(rows) => rows.archived.some((row) => row.conversation === thread),
+	);
+	h.respond([
+		script(`const bind = tools.apo__project_orchestrator__project__bind_worktree;
+const folder = ${JSON.stringify(folder)};
+const out = {};
+try { await bind({ folder, thread: "Cut it" }); out.byName = "bound"; } catch (error) { out.byName = String(error); }
+try { await bind({ folder, thread: ${JSON.stringify(thread)} }); out.byKey = "bound"; } catch (error) { out.byKey = String(error); }
+return out;`),
+		fauxAssistantMessage([fauxText("Refused.")]),
+	]);
+	assert.equal((await h.ask("Bind it.", context)).status, "done");
+	const out = lastOutput<Record<string, string>>();
+	assert.match(out.byName ?? "", /the thread "Cut it" is archived: a worktree cannot be bound to it/);
+	assert.match(out.byKey ?? "", new RegExp(`the thread "${thread}" is archived: a worktree cannot be bound to it`));
+	const works = await projectValue(thing, "worktrees");
+	assert.equal(works[0]?.owner, undefined, "the archived target took no ownership");
+	assert.equal(works[0]?.state, "provisioned");
+	assert.deepEqual(h.errors, []);
+});
+
+it("refuses removing a worktree recorded on another machine, leaving the record intact", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Wait." });'),
+		fauxAssistantMessage([fauxText("Waiting.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = spawned.conversation as ConversationKey;
+	const folder = "/tmp/pi-projects-test/films-abc/elsewhere";
+	const elsewhere = "01999999-0000-7000-8000-00000000dead";
+	const record: Worktree = {
+		id: "wt-elsewhere",
+		machine: elsewhere as never,
+		repo: "/tmp/films/.git",
+		root: "/tmp/films",
+		branch: "elsewhere",
+		folder,
+		base: "main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "1" as never,
+		at: Date.now() as EpochMs,
+	};
+	await seedWorktree(thing, record, thread);
+	await eventually(
+		async () => (await agentSettingsRows()).find((one) => one.conversation === thread)?.name,
+		(name) => name === "Cut it",
+	);
+	h.respond([
+		script(`const remove = tools.apo__project_orchestrator__project__remove_worktree;
+const folder = ${JSON.stringify(folder)};
+try { await remove({ folder }); return { removed: true }; } catch (error) { return { error: String(error) }; }`),
+		fauxAssistantMessage([fauxText("Refused.")]),
+	]);
+	assert.equal((await h.ask("Remove it.", context)).status, "done");
+	const out = lastOutput<{ error?: string; removed?: boolean }>();
+	assert.equal(out.removed, undefined, "no removal ran on the wrong machine");
+	assert.match(out.error ?? "", new RegExp(`is on another machine \\(${elsewhere}\\), not `));
+	const works = await projectValue(thing, "worktrees");
+	assert.equal(works[0]?.state, "bound", "the record is not released falsely");
+	assert.equal(works[0]?.owner, thread);
+	assert.deepEqual(h.errors, []);
+});
+
+it("lets one of two concurrent spawns claim a provisioned worktree, refusing the loser before it starts", async () => {
+	const thing = await makeProject();
+	const machine = await machineHere();
+	await placeMachine(thing, machine, "This device");
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "pi-projects-race-")));
+	try {
+		const record: Worktree = {
+			id: "wt-race",
+			machine: machine as never,
+			repo: "/tmp/films/.git",
+			root: "/tmp/films",
+			branch: "race",
+			folder,
+			base: "main",
+			baseSha: "a".repeat(40),
+			state: "reserved",
+			by: "1" as never,
+			at: Date.now() as EpochMs,
+		};
+		await seedWorktree(thing, record);
+		h.respond([
+			script(`const spawn = tools.pi__subagents__tools__spawn;
+const out = {};
+const one = async (name) => { try { const made = await spawn({ name, task: "Start " + name + ".", location: { machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(folder)} } }); out[name] = { started: true, conversation: made.conversation }; } catch (error) { out[name] = { error: String(error) }; } };
+await Promise.all([one("Alpha"), one("Beta")]);
+return out;`),
+			fauxAssistantMessage([fauxText("On it.")]),
+			fauxAssistantMessage([fauxText("Started.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		assert.equal((await h.ask("Go.", context)).status, "done");
+		const out = lastOutput<Record<string, { started?: boolean; conversation?: string; error?: string }>>();
+		const started = Object.entries(out).filter(([, value]) => value.started === true);
+		assert.equal(started.length, 1, JSON.stringify(out));
+		const loser = Object.entries(out).find(([, value]) => value.started !== true);
+		assert.ok(loser !== undefined, "one spawn was refused");
+		assert.match(loser[1].error ?? "", /already being claimed by another spawn/);
+		const winner = started[0]![1].conversation;
+		const works = await worktreeHeld(thing, record.id, (one) => one.state === "bound");
+		assert.equal(works?.state, "bound");
+		assert.equal(works?.owner, winner, "the worktree belongs to the thread that started");
+		assert.equal(works?.claim, undefined, "the claim became the ownership");
+		const rows = await agentRows();
+		assert.equal(rows.open.length, 1, "only the winner created a thread");
+		assert.equal(rows.open[0]?.conversation, winner);
+		assert.deepEqual(h.errors, []);
+	} finally {
+		await rm(folder, { recursive: true, force: true });
+	}
+});
+
+it("releases a spawn's worktree claim when a later hook refuses it or the spawn fails, and frees the worktree", async () => {
+	const thing = await makeProject();
+	const machine = await machineHere();
+	await placeMachine(thing, machine, "This device");
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "pi-projects-claim-release-")));
+	try {
+		const record: Worktree = {
+			id: "wt-claim-release",
+			machine: machine as never,
+			repo: "/tmp/films/.git",
+			root: "/tmp/films",
+			branch: "claim-release",
+			folder,
+			base: "main",
+			baseSha: "a".repeat(40),
+			state: "reserved",
+			by: "1" as never,
+			at: Date.now() as EpochMs,
+		};
+		await seedWorktree(thing, record);
+		// A later before-tool hook (the model role check) refuses the spawn after the placement hook claimed it.
+		h.respond([
+			script(`const spawn = tools.pi__subagents__tools__spawn;
+try { await spawn({ name: "Alpha", task: "Start.", location: { machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(folder)} }, model: "NoSuchRole" }); return { started: true }; } catch (error) { return { error: String(error) }; }`),
+			fauxAssistantMessage([fauxText("Refused.")]),
+		]);
+		assert.equal((await h.ask("Start Alpha.", context)).status, "done");
+		const refused = lastOutput<{ error?: string; started?: boolean }>();
+		assert.equal(refused.started, undefined);
+		assert.match(refused.error ?? "", /no model role "NoSuchRole"/);
+		const afterRefusal = await worktreeHeld(thing, record.id, (one) => one.claim === undefined);
+		assert.equal(afterRefusal?.state, "provisioned");
+		assert.equal(afterRefusal?.owner, undefined);
+		assert.equal((await agentRows()).open.length, 0, "the refused spawn created no thread");
+		// The subagents tool itself fails after the claim (a name it refuses); the claim is dropped again.
+		h.respond([
+			script(`const spawn = tools.pi__subagents__tools__spawn;
+try { await spawn({ name: "main", task: "Start.", location: { machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(folder)} } }); return { started: true }; } catch (error) { return { error: String(error) }; }`),
+			fauxAssistantMessage([fauxText("Refused.")]),
+		]);
+		assert.equal((await h.ask("Start main.", context)).status, "done");
+		const failed = lastOutput<{ error?: string; started?: boolean }>();
+		assert.equal(failed.started, undefined);
+		assert.match(failed.error ?? "", /main names the main agent/);
+		const afterFailure = await worktreeHeld(thing, record.id, (one) => one.claim === undefined);
+		assert.equal(afterFailure?.owner, undefined);
+		// Both claims are gone: the next spawn claims and binds the worktree (a leaked claim would refuse it).
+		h.respond([
+			script(`const spawn = tools.pi__subagents__tools__spawn;
+return await spawn({ name: "Alpha", task: "Start.", location: { machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(folder)} } });`),
+			fauxAssistantMessage([fauxText("On it.")]),
+			fauxAssistantMessage([fauxText("Started.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		assert.equal((await h.ask("Start Alpha.", context)).status, "done");
+		const started = lastOutput<{ conversation?: string }>();
+		const bound = await worktreeHeld(thing, record.id, (one) => one.state === "bound");
+		assert.equal(bound?.owner, started.conversation);
+		assert.equal(bound?.claim, undefined);
+		assert.equal((await agentRows()).open.length, 1);
+		assert.deepEqual(h.errors, []);
+	} finally {
+		await rm(folder, { recursive: true, force: true });
+	}
 });
 
 it("tells the orchestrator and every thread the project's curated skills, escaped and live, with no section when empty", async () => {

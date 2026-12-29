@@ -94,20 +94,25 @@ export function namesOf(threads: readonly OpenThread[]): string {
 	return threads.map(({ name }) => `"${name}"`).join(", ");
 }
 
-/** A thread of the session named or keyed by `asked`: itself, else the unique thread with that name; the orchestrator and unknowns are problems. */
+/** A thread of the session named or keyed by `asked`: itself, else the unique thread with that name; the orchestrator, archived threads and unknowns are problems. */
 export type ResolvedThread =
 	| { readonly key: string; readonly name: string }
-	| { readonly problem: "main" | "ambiguous" | "unknown" };
+	| { readonly problem: "main" | "ambiguous" | "unknown" | "archived" };
 
 export function resolveThread(settings: WorkSettings, asked: string): ResolvedThread {
 	const given = asked.trim();
 	if (given === "" || given === settings.main) return { problem: "main" };
 	const own = settings.conversations.get(given);
-	if (own !== undefined) return own.name === undefined ? { problem: "unknown" } : { key: given, name: own.name };
+	if (own !== undefined) {
+		if (own.name === undefined) return { problem: "unknown" };
+		if (own.archived === true) return { problem: "archived" };
+		return { key: given, name: own.name };
+	}
 	const matches = [...settings.conversations].filter(([key, entry]) => key !== settings.main && entry.name === given);
 	const [first] = matches;
 	if (first === undefined) return { problem: "unknown" };
 	if (matches.length > 1) return { problem: "ambiguous" };
+	if (first[1].archived === true) return { problem: "archived" };
 	return { key: first[0], name: first[1].name! };
 }
 

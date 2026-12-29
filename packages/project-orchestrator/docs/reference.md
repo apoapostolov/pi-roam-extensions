@@ -75,23 +75,34 @@ folder is the branch name with `/` encoded as `~`, so same-named repositories in
 Provisioning is resumable rather than blindly replayable. Before acting, `make_worktree` inspects the branch, folder and
 registered worktrees: an exact existing worktree with the same repository, branch, folder and expected base commits is
 adopted idempotently; a branch left at the expected base without its folder is checked out again; any other existing
-branch, folder or worktree is refused with the conflict named, never overwritten. The project keeps a version 1
-`worktrees` value with each record's owner conversation, branch, folder, base ref and base commit, and lifecycle
-(`reserved`, `provisioned`, `bound`, `released`), so a failure between steps is recoverable. The worktree is removed
-when the work is merged or dropped, never while it holds uncommitted changes; removal is safe to retry after an
-interrupted cleanup, and moves the owning thread back to the repository's folder.
+branch, folder or worktree is refused with the conflict named, never overwritten. Acting on a repository and branch
+holds a lock in `~/.pi-projects/.locks` that records its owner's process id and start time: a live owner's lock is
+waited for briefly and then refused by name, while a lock whose owner is gone (a hard kill) or that was held past its
+TTL is taken over, so a crashed operation never wedges the branch. The project keeps a version 2 `worktrees` value
+with each record's owner conversation, branch, folder, base ref and base commit, lifecycle (`reserved`, `provisioned`,
+`bound`, `released`) and, while a spawn is starting, its `claim` (the spawn call's id, the conversation that started
+it and when), so a failure between steps is recoverable; the version 1 records migrate with no claim. The worktree is
+removed when the work is merged or dropped, never while it holds uncommitted changes; removal is safe to retry after an
+interrupted cleanup, and moves the owning thread back to the repository's folder. `remove_worktree` runs git on the
+machine the calling conversation works on: a worktree recorded on another machine is refused with its record left as
+it was (its thread on that machine can remove it), never released falsely because the folder is missing locally.
 
 Threads that change code in one repository share its folder, so each gets a worktree of its own. Provisioning and
 binding are separate: `make_worktree` makes the branch and folder and never moves its caller (least of all the
 orchestrator). The orchestrator hands a worktree to a thread by starting the thread with `location: { folder }` set to
 the folder `make_worktree` answered — the spawn claims that provisioned worktree for the new thread — or by binding it
 to a thread already started with `bind_worktree` (the thread's conversation key or unique name), which records the
-ownership and moves only that thread. `bind_worktree` refuses the orchestrator as a target, refuses a thread binding
-another thread's worktree, and refuses a spawn into a worktree bound to another thread. `remove_worktree` refuses a
-thread removing another thread's worktree and never touches the person's checkout. A thread started where another open
-thread already works is told so in its task, and in its instructions, and makes a worktree of its own with
-`make_worktree`, then `bind_worktree`, before it changes any code. A thread that only reads code needs none. A location
-a person chose for a thread stays as they set it.
+ownership and moves only that thread. A spawn's claim is taken atomically on the server before the thread starts: of
+two spawns into the same provisioned worktree only one claims it and the other is refused before it creates a thread,
+and the claim becomes the new thread's ownership when the spawn settles, is dropped when the spawn is refused or
+fails, and expires on its own after five minutes (`PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS` for tests) so a crash never
+leaves it stuck. `bind_worktree` refuses the orchestrator as a target, refuses an archived thread, refuses a thread
+binding another thread's worktree, and refuses a spawn into a worktree bound or claimed by another; the server checks
+who is calling every bind and release (`by`, with the session's orchestrator as `main`), so a conversation with no
+part in a worktree cannot bind or release it. `remove_worktree` refuses a thread removing another thread's worktree and
+never touches the person's checkout. A thread started where another open thread already works is told so in its task,
+and in its instructions, and makes a worktree of its own with `make_worktree`, then `bind_worktree`, before it changes
+any code. A thread that only reads code needs none. A location a person chose for a thread stays as they set it.
 
 ## Pull requests
 
@@ -599,8 +610,8 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `remember({ line })` | Adds a line to the legacy shared memory (still works; new durable context belongs in `learn`) |
 | `edit_memory({ old, new })` | Corrects the legacy shared memory |
 | `make_worktree({ repo, branch })` | Provisions a branch and folder of its own (canonical repository key, encoded branch path, pinned expected base commit); adopts an exact existing worktree or refuses a conflict; never moves the caller |
-| `bind_worktree({ folder, thread? })` | Binds a provisioned worktree to a thread of the session (conversation key or unique name; default the calling thread) and moves only that thread there; the orchestrator never moves into a worktree, and a thread cannot take another thread's |
-| `remove_worktree({ folder })` | Removes a project worktree for its owning thread or the orchestrator; safe to retry, refused for uncommitted work or another thread's worktree; the branch stays |
+| `bind_worktree({ folder, thread? })` | Binds a provisioned worktree to a thread of the session (conversation key or unique name; default the calling thread) and moves only that thread there; the orchestrator never moves into a worktree, an archived thread cannot be bound, a worktree a spawn is claiming is refused, and a thread cannot take another thread's |
+| `remove_worktree({ folder })` | Removes a project worktree for its owning thread or the orchestrator; safe to retry, refused for uncommitted work, another thread's worktree, a worktree on another machine than the caller's, or one a spawn is claiming; the branch stays |
 | `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |

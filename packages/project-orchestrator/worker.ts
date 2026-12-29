@@ -68,6 +68,7 @@ import {
 	STEPS_MAX,
 	Steps,
 	ThreadRoles,
+	WORKTREE_CLAIM_MAX,
 	type Worktree,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
@@ -96,6 +97,7 @@ import {
 	inspectWorktree,
 	REPO_PATTERN,
 	removeWorktree,
+	worktreeClaimTtlMs,
 	worktreePlanProblem,
 	worktreeStructureProblem,
 } from "./src/agents/worktrees.ts";
@@ -229,11 +231,71 @@ export default defineFacet((host) => {
 			string,
 			{ readonly project: ProjectId; readonly id: string; readonly dispatchId: string }
 		>();
-		/** The worktree a spawn's location claims once the spawn succeeds. */
+		/**
+		 * The worktree claim a spawn's location took on the server, keyed by the spawn call's id: the after-tool hook binds
+		 * the new thread to it when the spawn settles and drops the claim when the spawn failed or returned no thread. The
+		 * server's claim is the authority (it expires on its own); this map only remembers which claim to settle and is
+		 * bounded and pruned so a call whose hooks never settle cannot grow it.
+		 */
 		const pendingWorktreeClaims = new Map<
 			string,
-			{ readonly project: ProjectId; readonly id: string; readonly by: ConversationKey }
+			{
+				readonly project: ProjectId;
+				readonly id: string;
+				readonly by: ConversationKey;
+				readonly claim: string;
+				readonly main?: ConversationKey;
+				readonly at: number;
+			}
 		>();
+		/** How many unsettled spawn claims the map keeps; older ones are dropped (their server claims expire on their own). */
+		const WORKTREE_CLAIMS_KEPT = 64;
+		/** The server claim id of a spawn call: its call id, clamped to the record's bound. */
+		const claimIdOf = (callId: string): string => callId.slice(0, WORKTREE_CLAIM_MAX);
+		/**
+		 * Drops the pending spawn claim of `callId` on the server and forgets it: called when a spawn is blocked after its
+		 * claim was taken (a later hook refused it) or failed, so the worktree is free for the next spawn at once. A
+		 * no-op when the call holds no claim; the server claim would expire on its own anyway.
+		 */
+		const dropWorktreeClaim = async (callId: string, context: Context) => {
+			const pending = pendingWorktreeClaims.get(callId);
+			if (pending === undefined) return;
+			pendingWorktreeClaims.delete(callId);
+			try {
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, pending.project, "write", ctx);
+					await write.releaseWorktreeClaim({ id: pending.id, claim: pending.claim, by: pending.by }, ctx);
+				}, context);
+			} catch {
+				// The claim expires on its own; nothing about a refused spawn should fail on the cleanup.
+			}
+		};
+		/**
+		 * Remembers the claim a spawn's location took, forgetting expired ones and keeping the map bounded: a call whose
+		 * after-tool hook never runs cannot grow it.
+		 */
+		const rememberWorktreeClaim = (
+			callId: string,
+			claim: {
+				readonly project: ProjectId;
+				readonly id: string;
+				readonly by: ConversationKey;
+				readonly claim: string;
+				readonly main?: ConversationKey;
+			},
+		) => {
+			pendingWorktreeClaims.delete(callId);
+			const now = Date.now();
+			for (const [key, held] of pendingWorktreeClaims) {
+				if (now - held.at > worktreeClaimTtlMs()) pendingWorktreeClaims.delete(key);
+			}
+			while (pendingWorktreeClaims.size >= WORKTREE_CLAIMS_KEPT) {
+				const oldest = pendingWorktreeClaims.keys().next().value;
+				if (oldest === undefined) break;
+				pendingWorktreeClaims.delete(oldest);
+			}
+			pendingWorktreeClaims.set(callId, { ...claim, at: now });
+		};
 		/** The project's model roles as held last: what a role name given to `spawn`/`update` resolves through. */
 		let rolesNow: () => readonly ModelRole[] = () => [];
 		/** Whether the project classifies a spawn without a model into a role. */
@@ -313,6 +375,11 @@ export default defineFacet((host) => {
 				const isUpdate = call.name === UPDATE_TOOL;
 				if ((!isSpawn && !isUpdate) || orchestrates(api.conversationId) !== true) return undefined;
 				pendingRoles.delete(call.id);
+				// A spawn refused here must not keep the worktree claim the placement hook took before this hook ran.
+				const refuse = async (block: string) => {
+					await dropWorktreeClaim(call.id, context);
+					return { block };
+				};
 				const args = (call.arguments ?? {}) as { readonly model?: unknown; readonly task?: unknown };
 				const roles = rolesNow();
 				// A spawn given a role gets its playbook appended to the task; the task itself stays as given.
@@ -327,12 +394,12 @@ export default defineFacet((host) => {
 					const role = roles.find((one) => one.name.toLowerCase() === given.toLowerCase());
 					if (role === undefined) {
 						const names = roles.map((one) => one.name).join(", ");
-						return {
-							block: `projects: no model role "${args.model}" in this project. Its model roles are: ${names || "none yet"}. Leave \`model\` out to use the default role or a cheaper model.`,
-						};
+						return await refuse(
+							`projects: no model role "${args.model}" in this project. Its model roles are: ${names || "none yet"}. Leave \`model\` out to use the default role or a cheaper model.`,
+						);
 					}
 					const resolved = await roleModel(role, context);
-					if ("block" in resolved) return { block: resolved.block };
+					if ("block" in resolved) return await refuse(resolved.block);
 					pendingRoles.set(call.id, role.name);
 					return { arguments: { ...forRole(role), model: resolved.model } };
 				}
@@ -348,9 +415,9 @@ export default defineFacet((host) => {
 					if (roles.length > 0) {
 						const example = roles[0]?.name ?? "coding";
 						const names = roles.map((one) => one.name).join(", ");
-						return {
-							block: `projects: this project gives threads their models by role, not by a model object — pass \`model\` as a role's name (a string, e.g. \`model: "${example}"\`) or leave it out, or \`null\` to follow your own model. Its model roles are: ${names}. A person can pick another model in a thread's composer.`,
-						};
+						return await refuse(
+							`projects: this project gives threads their models by role, not by a model object — pass \`model\` as a role's name (a string, e.g. \`model: "${example}"\`) or leave it out, or \`null\` to follow your own model. Its model roles are: ${names}. A person can pick another model in a thread's composer.`,
+						);
 					}
 					// No roles configured: an explicit model object is allowed, as before.
 					if (isUpdate) pendingRoles.set(call.id, undefined);
@@ -380,7 +447,7 @@ export default defineFacet((host) => {
 					}
 					// The default role has no offered model and the session's inventory is known: this project may refuse
 					// rather than let the spawn fall through to the cheapest offered model.
-					if (unavailableDefaultNow() === "refuse") return { block: unavailableDefaultBlock(fallback, roles) };
+					if (unavailableDefaultNow() === "refuse") return await refuse(unavailableDefaultBlock(fallback, roles));
 				}
 				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
@@ -455,8 +522,9 @@ export default defineFacet((host) => {
 				};
 			},
 		});
-		// A spawn into a provisioned, unowned worktree of this project claims it for the new thread; one into another
-		// thread's bound worktree (or an unfinished one) is refused before the thread starts.
+		// A spawn into a provisioned, unowned worktree of this project claims it for the new thread, atomically on the
+		// server so two spawns into one worktree cannot both pass; one into another thread's bound or claimed worktree
+		// (or an unfinished one) is refused before the thread starts.
 		const worktreePlacement = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
 				if (call.name !== NAMES.spawn) return undefined;
@@ -478,35 +546,74 @@ export default defineFacet((host) => {
 					return {
 						block: `projects: the worktree at ${record.folder} is still being provisioned; call ${NAMES.makeWorktree} again`,
 					};
+				const isMain = orchestrates(api.conversationId) === true;
+				if (!isMain && record.by !== caller)
+					return {
+						block: `projects: the worktree at ${record.folder} was provisioned by another conversation; ask the orchestrator for one`,
+					};
+				const claim = claimIdOf(call.id);
+				const live = record.claim;
+				if (
+					live !== undefined &&
+					Date.now() - live.at <= worktreeClaimTtlMs() &&
+					!(live.call === claim && live.by === caller)
+				)
+					return {
+						block: `projects: the worktree at ${record.folder} is already being claimed by another spawn; make a new worktree for this thread`,
+					};
 				if (record.state === "bound" || record.owner !== undefined)
 					return {
 						block: `projects: the worktree at ${record.folder} is already bound to another thread; make a new worktree for this thread`,
 					};
-				if (orchestrates(api.conversationId) !== true && record.by !== caller)
-					return {
-						block: `projects: the worktree at ${record.folder} was provisioned by another conversation; ask the orchestrator for one`,
-					};
-				pendingWorktreeClaims.set(call.id, { project, id: record.id, by: caller });
+				try {
+					await chord(async (ctx) => {
+						const write = await getThingWith(ProjectKind, project, "write", ctx);
+						await write.claimWorktree(
+							{ id: record.id, claim, by: caller, ...(isMain ? { main: caller } : {}) },
+							ctx,
+						);
+					}, context);
+				} catch (error) {
+					return { block: messageOf(error) };
+				}
+				rememberWorktreeClaim(call.id, {
+					project,
+					id: record.id,
+					by: caller,
+					claim,
+					...(isMain ? { main: caller } : {}),
+				});
 				return undefined;
 			},
 		});
-		// Once the spawn succeeded, its new conversation owns the worktree it was started in.
+		// Once the spawn settled, its new conversation owns the worktree it was started in; a spawn that failed or
+		// created no thread drops its claim so the worktree is free again.
 		const worktreeClaimed = hook(ToolTask, {
 			afterTool: async (call, result, _api, context) => {
 				const claim = pendingWorktreeClaims.get(call.id);
 				if (claim === undefined) return undefined;
 				pendingWorktreeClaims.delete(call.id);
-				if (result.isError === true) return undefined;
-				const details = result.details;
-				const conversation =
-					typeof details === "object" && details !== null && !Array.isArray(details)
-						? (details as { readonly conversation?: unknown }).conversation
-						: undefined;
-				if (typeof conversation !== "string" || conversation === "") return undefined;
-				await chord(async (ctx) => {
-					const write = await getThingWith(ProjectKind, claim.project, "write", ctx);
-					await write.bindWorktree({ id: claim.id, owner: conversation as ConversationKey, by: claim.by }, ctx);
-				}, context);
+				const conversation = result.isError === true ? undefined : spawnConversation(result);
+				try {
+					await chord(async (ctx) => {
+						const write = await getThingWith(ProjectKind, claim.project, "write", ctx);
+						if (conversation === undefined)
+							await write.releaseWorktreeClaim({ id: claim.id, claim: claim.claim, by: claim.by }, ctx);
+						else
+							await write.bindWorktree(
+								{
+									id: claim.id,
+									owner: conversation,
+									by: claim.by,
+									claim: claim.claim,
+									...(claim.main === undefined ? {} : { main: claim.main }),
+								},
+								ctx,
+							);
+					}, context);
+				} catch {
+					// The claim expires on its own (worktreeClaimTtlMs); a settled spawn is not turned into an error here.
+				}
 				return undefined;
 			},
 		});
@@ -1341,7 +1448,7 @@ const worktreeTools = (host: WorktreeHost) => [
 			"Binds a provisioned worktree of this project to a thread of this session and moves that thread to its folder " +
 			"before it writes code. `thread` is the thread's conversation key (as spawn answers in `conversation`) or its " +
 			"name; left out, the calling thread binds itself. The orchestrator never binds itself or moves into a worktree, " +
-			"and a thread cannot take another thread's worktree.",
+			"a thread cannot take another thread's worktree, and an archived thread cannot be bound to one.",
 		parameters: obj({
 			folder: str({ min: 1 }),
 			thread: opt(str({ min: 1, max: 200 })),
@@ -1364,6 +1471,11 @@ const worktreeTools = (host: WorktreeHost) => [
 					"args",
 					`projects: the worktree at ${record.folder} is not provisioned yet; call ${NAMES.makeWorktree} again`,
 				);
+			if (record.claim !== undefined && Date.now() - record.claim.at <= worktreeClaimTtlMs())
+				throw invalid(
+					"args",
+					`projects: the worktree at ${record.folder} is being claimed by a starting thread; try again in a moment`,
+				);
 			const asked = thread?.trim();
 			let targetKey: ConversationKey;
 			let targetName: string;
@@ -1378,6 +1490,11 @@ const worktreeTools = (host: WorktreeHost) => [
 						"args",
 						"projects: only a thread of this session can bind a worktree to itself; pass `thread` naming one",
 					);
+				if (own.archived === true)
+					throw invalid(
+						"args",
+						`projects: the thread "${own.name}" is archived: a worktree cannot be bound to it`,
+					);
 				targetKey = caller;
 				targetName = own.name;
 			} else {
@@ -1390,6 +1507,11 @@ const worktreeTools = (host: WorktreeHost) => [
 							"args",
 							`projects: more than one thread is named "${asked}": pass its conversation key`,
 						);
+					if (resolved.problem === "archived")
+						throw invalid(
+							"args",
+							`projects: the thread "${asked}" is archived: a worktree cannot be bound to it`,
+						);
 					throw invalid("args", `projects: no thread "${asked}" in this session`);
 				}
 				targetKey = resolved.key as ConversationKey;
@@ -1400,6 +1522,8 @@ const worktreeTools = (host: WorktreeHost) => [
 			const entry = now.conversations.get(targetKey);
 			if (entry === undefined || entry.name === undefined)
 				throw invalid("args", `projects: "${targetName}" is not a thread of this session`);
+			if (entry.archived === true)
+				throw invalid("args", `projects: the thread "${targetName}" is archived: a worktree cannot be bound to it`);
 			if (caller !== now.main && targetKey !== caller)
 				throw forbidden("projects: only the orchestrator can bind a worktree to another thread");
 			if (caller !== now.main && record.by !== caller && record.owner !== caller)
@@ -1410,7 +1534,15 @@ const worktreeTools = (host: WorktreeHost) => [
 			if (machine === undefined) throw forbidden("projects: there is no machine to place the worktree on");
 			await chord(async (ctx) => {
 				const write = await getThingWith(ProjectKind, host.project, "write", ctx);
-				await write.bindWorktree({ id: record.id, owner: targetKey, by: caller }, ctx);
+				await write.bindWorktree(
+					{
+						id: record.id,
+						owner: targetKey,
+						by: caller,
+						...(caller === now.main ? { main: caller } : {}),
+					},
+					ctx,
+				);
 			}, context);
 			const at = host.locationOf(targetKey);
 			if (at == null || at.machine !== machine || !sameFolder(at.folder, record.folder))
@@ -1422,9 +1554,10 @@ const worktreeTools = (host: WorktreeHost) => [
 		name: REMOVE_WORKTREE,
 		description:
 			"Removes a worktree this project made for a thread, once its work is merged or dropped. Refused while it holds " +
-			"uncommitted changes, and for a thread removing another thread's worktree; its branch stays. Safe to retry after " +
-			"an interrupted removal, and it moves the owning thread back to the repository's folder. Never touches the " +
-			"person's own checkout.",
+			"uncommitted changes, and for a thread removing another thread's worktree; its branch stays. Refused from " +
+			"another machine than the worktree's (the worktree is left as it was) and while a spawn is claiming it. Safe to " +
+			"retry after an interrupted removal, and it moves the owning thread back to the repository's folder. Never " +
+			"touches the person's own checkout.",
 		parameters: obj({ folder: str({ min: 1 }) }),
 		structuredOutputSchema: obj({}),
 		execute: async ({ folder }, { env, conversationId: callerId }, context) => {
@@ -1447,6 +1580,18 @@ const worktreeTools = (host: WorktreeHost) => [
 			} else if (caller !== now.main && record.by !== caller) {
 				throw forbidden(`projects: the worktree at ${record.folder} was provisioned by another conversation`);
 			}
+			// Git runs on the machine this conversation works on: a worktree recorded on another machine cannot be removed
+			// here (a missing folder would otherwise read as an already interrupted removal and be released falsely).
+			const machine = host.locationOf(caller)?.machine;
+			if (record.machine !== undefined && machine !== record.machine)
+				throw forbidden(
+					`projects: the worktree at ${record.folder} is on another machine (${record.machine}), not ${machine ?? "this one"}; its thread on that machine can remove it`,
+				);
+			if (record.claim !== undefined && Date.now() - record.claim.at <= worktreeClaimTtlMs())
+				throw invalid(
+					"args",
+					`projects: the worktree at ${record.folder} is being claimed by a starting thread; remove it after that spawn settles`,
+				);
 			if (env === undefined) throw forbidden("projects: you work on no machine");
 			const root = await removeWorktree(env, record.folder, context, record.root);
 			const owner = record.owner;
@@ -1462,7 +1607,14 @@ const worktreeTools = (host: WorktreeHost) => [
 			if (record.state !== "released")
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, host.project, "write", ctx);
-					await write.releasedWorktree({ id: record.id }, ctx);
+					await write.releasedWorktree(
+						{
+							id: record.id,
+							by: caller,
+							...(caller === now.main ? { main: caller } : {}),
+						},
+						ctx,
+					);
 				}, context);
 			return answered({});
 		},
@@ -1638,6 +1790,11 @@ function resolveRoleTool(
 			});
 		},
 	});
+}
+
+/** An error's words as text, for a tool or hook refusal. */
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 /** A spawn's optional `priority`, clamped to its bounds (not a finite number: 0). */

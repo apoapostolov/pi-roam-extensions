@@ -1,4 +1,4 @@
-// The project kind's server as the version 2 (skills) code at base 8f490cc served it, for the v2→v3 upgrade
+// The project kind's server as the version 2 (skills) code at base 8f490cc served it, for the v2→current upgrade
 // test: the real v2 server facet (ProjectKindV2 contract, its values and methods), hot-swapped for the current server
 // while a version 2 holder stays alive. Only the contract import is aliased (ProjectKindV2 as ProjectKind); the sweep
 // contribution is left out so the fixture does not depend on the current sweep.
@@ -512,9 +512,14 @@ const Notices = projectsPlugin.thingValue(ProjectKind, "notices", {
 	empty: [],
 	migrate: migrateNotices,
 });
-/** The worktrees a project provisioned, with their ownership and base for resumable recovery. */
+/**
+ * The worktrees a project provisioned, with their ownership and base for resumable recovery. The store's worktrees
+ * value moved to version 2 in the version 4 code (the spawn claim joined the record); a store refuses to go back to a
+ * lower version, so this fixture declares the value at the version the store already has, while its contract and
+ * methods stay the version 2 code's.
+ */
 const StoredWorktrees = projectsPlugin.thingValue(ProjectKind, "worktrees", {
-	version: 1,
+	version: 2,
 	schema: Worktrees,
 	empty: [],
 });

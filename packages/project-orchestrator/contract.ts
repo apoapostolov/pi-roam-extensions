@@ -381,14 +381,61 @@ export type Pin = Static<typeof Pin>;
 /** How many worktrees a project records, the newest active ones and some released for recovery. */
 export const WORKTREES_KEPT = 200;
 
+/** How long a spawn's claim on a worktree stays live: a spawn settling binds or releases it well before. */
+export const WORKTREE_CLAIM_TTL_MS = 5 * 60_000;
+
+/** The longest a spawn's claim id (its call id, clamped) may be. */
+export const WORKTREE_CLAIM_MAX = 120;
+
 /** A worktree's recorded lifecycle: reserved before provisioning, provisioned once git made it, bound to a thread, released when removed. */
 export const WorktreeState = oneOf("reserved", "provisioned", "bound", "released");
 export type WorktreeState = Static<typeof WorktreeState>;
 
 /**
- * One worktree a project provisioned: its stable id (one per canonical repository and branch), the canonical repository
- * identity and root folder, its branch, folder, base ref and expected base commit, and its ownership lifecycle. The
- * owner is the thread bound to it; `by` is the conversation that provisioned it.
+ * A starting spawn's claim on a provisioned, unowned worktree: the spawn call's id (`call`) that claimed it, the
+ * conversation that started the spawn (`by`) and when it was claimed (`at`). One spawn claims a worktree at a time:
+ * the claim becomes the new thread's ownership when the spawn settles (`bindWorktree`) or is dropped when the spawn
+ * fails or is refused (`releaseWorktreeClaim`), and it expires on its own after `worktreeClaimTtlMs()` so a crash
+ * between the claim and the spawn settling never leaves the worktree stuck.
+ */
+export const WorktreeClaim = obj({
+	call: str({ min: 1, max: WORKTREE_CLAIM_MAX }),
+	by: ConversationKey,
+	at: int<EpochMs>({ min: 0 }),
+});
+export type WorktreeClaim = Static<typeof WorktreeClaim>;
+
+/**
+ * One worktree as versions 1 to 3 recorded it: the same fields as `Worktree` without the spawn claim version 4 added.
+ * Kept as its own declaration so the version 1, 2 and 3 contracts' state and method shapes (and fingerprints) stay
+ * exactly what they were.
+ */
+const WorktreeRecord = obj({
+	id: str({ min: 1, max: 32 }),
+	machine: opt(MachineId),
+	repo: str({ max: 1000 }),
+	root: FilePath,
+	branch: str({ min: 1, max: 200 }),
+	folder: FilePath,
+	base: str({ max: 200 }),
+	baseSha: str({ min: 4, max: 64 }),
+	state: WorktreeState,
+	owner: opt(ConversationKey),
+	by: ConversationKey,
+	at: int<EpochMs>({ min: 0 }),
+	boundAt: opt(int<EpochMs>({ min: 0 })),
+	releasedAt: opt(int<EpochMs>({ min: 0 })),
+});
+export type WorktreeRecord = Static<typeof WorktreeRecord>;
+
+/** The worktrees a project records in versions 1 to 3 (see `WorktreeRecord`). */
+const WorktreesBeforeClaim = arr(WorktreeRecord, { max: WORKTREES_KEPT });
+
+/**
+ * One worktree a project provisioned (version 4): its stable id (one per canonical repository and branch), the
+ * canonical repository identity and root folder, its branch, folder, base ref and expected base commit, and its
+ * ownership lifecycle. The owner is the thread bound to it; `by` is the conversation that provisioned it; `claim` is
+ * a starting spawn's hold on it, if any.
  */
 export const Worktree = obj({
 	id: str({ min: 1, max: 32 }),
@@ -401,6 +448,7 @@ export const Worktree = obj({
 	baseSha: str({ min: 4, max: 64 }),
 	state: WorktreeState,
 	owner: opt(ConversationKey),
+	claim: opt(WorktreeClaim),
 	by: ConversationKey,
 	at: int<EpochMs>({ min: 0 }),
 	boundAt: opt(int<EpochMs>({ min: 0 })),
@@ -481,7 +529,7 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		verified: VerifiedMap,
 		knowledge: arr(KnowledgeEntry, { max: KNOWLEDGE_ACTIVE_KEPT + KNOWLEDGE_ARCHIVED_KEPT }),
 		notices: arr(Notice, { max: 50 }),
-		worktrees: Worktrees,
+		worktrees: WorktreesBeforeClaim,
 	},
 	methods: {
 		setGoal: method(obj({ goal: str({ max: GOAL_MAX }) })),
@@ -646,13 +694,13 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		/** Sends the orchestrator a nudge to review a thread that is ready for review, and remembers the notice. */
 		reviewThread: method(obj({ conversation: ConversationKey, name: str({ min: 1, max: 200 }) }), nul()),
 		/** Records a worktree reserved before git acts; the same intent by the same conversation is idempotent and answers its record. */
-		reserveWorktree: method(obj({ worktree: Worktree }), obj({ worktree: Worktree, existing: bool() })),
+		reserveWorktree: method(obj({ worktree: WorktreeRecord }), obj({ worktree: WorktreeRecord, existing: bool() })),
 		/** Marks a reserved worktree provisioned (or keeps it bound); only its provisioner may. */
-		provisionedWorktree: method(obj({ id: str({ min: 1, max: 32 }), by: ConversationKey }), Worktree),
+		provisionedWorktree: method(obj({ id: str({ min: 1, max: 32 }), by: ConversationKey }), WorktreeRecord),
 		/** Binds a provisioned worktree to its thread, refused while another thread owns it. */
 		bindWorktree: method(
 			obj({ id: str({ min: 1, max: 32 }), owner: ConversationKey, by: ConversationKey }),
-			Worktree,
+			WorktreeRecord,
 		),
 		/** Releases a worktree record after its folder was removed; the branch stays. */
 		releasedWorktree: method(obj({ id: str({ min: 1, max: 32 }) }), nul()),
@@ -841,7 +889,7 @@ export const ProjectKindV2 = ProjectKindV1.evolve((e) =>
  * people-only executing limit). Version 1 and 2's members, ticks and methods are unchanged, so their holders keep
  * working (`accepts: { 1: {}, 2: {} }` on the server).
  */
-export const ProjectKind = ProjectKindV2.evolve((e) =>
+export const ProjectKindV3 = ProjectKindV2.evolve((e) =>
 	e
 		.addState("maxExecuting", int({ min: 0, max: 50 }))
 		.addState("admissions", Admissions)
@@ -990,6 +1038,102 @@ export const ProjectKind = ProjectKindV2.evolve((e) =>
 				"setThreadLimit",
 				"setExecutingLimit",
 				"reviewThread",
+			],
+		}),
+);
+
+/** The arguments of `bindWorktree` in version 4: a spawn's claim id (`claim`) and the orchestrator's key (`main`) join `id`, `owner` and `by`. */
+export const BindWorktreeArgsV4 = obj({
+	id: str({ min: 1, max: 32 }),
+	owner: ConversationKey,
+	by: ConversationKey,
+	claim: opt(str({ min: 1, max: WORKTREE_CLAIM_MAX })),
+	main: opt(ConversationKey),
+});
+
+/** The arguments of `releasedWorktree` in version 4: who releases it (`by`, with the orchestrator's key `main` allowed). */
+export const ReleasedWorktreeArgsV4 = obj({
+	id: str({ min: 1, max: 32 }),
+	by: opt(ConversationKey),
+	main: opt(ConversationKey),
+});
+
+/** A spawn's claim on a provisioned, unowned worktree: the worktree's `id`, the spawn call's id (`claim`) and its caller (`by`, with the orchestrator's key `main` allowed). */
+export const ClaimWorktreeArgs = obj({
+	id: str({ min: 1, max: 32 }),
+	claim: str({ min: 1, max: WORKTREE_CLAIM_MAX }),
+	by: ConversationKey,
+	main: opt(ConversationKey),
+});
+
+/** Dropping a spawn's claim when the spawn failed or was refused: the worktree's `id`, the claim's call id (`claim`) and its caller (`by`). */
+export const ReleaseWorktreeClaimArgs = obj({
+	id: str({ min: 1, max: 32 }),
+	claim: str({ min: 1, max: WORKTREE_CLAIM_MAX }),
+	by: ConversationKey,
+});
+
+/**
+ * Version 4 hardens worktree ownership. A spawn's claim on a provisioned, unowned worktree is part of the record
+ * (`Worktree.claim`), taken, bound and dropped atomically by the server (`claimWorktree`, `bindWorktree`,
+ * `releaseWorktreeClaim`), so two spawns into one worktree cannot both pass and leave a thread there unowned. The
+ * worktree methods check who is calling: `bindWorktree` and `releasedWorktree` take `by` and `releasedWorktree`
+ * requires it (only the provisioner, the owning thread, a claim's starter or the orchestrator `main` may bind or
+ * release a worktree), and the new `claimWorktree` and `releaseWorktreeClaim` methods are given to the write tick.
+ * Version 3's members and ticks are unchanged apart from the optional new fields; `accepts` on the server maps
+ * versions 1, 2 and 3 records and arguments back.
+ */
+export const ProjectKind = ProjectKindV3.evolve((e) =>
+	e
+		.state("worktrees", Worktrees)
+		.args("reserveWorktree", obj({ worktree: Worktree }))
+		.result("reserveWorktree", obj({ worktree: Worktree, existing: bool() }))
+		.result("provisionedWorktree", Worktree)
+		.args("bindWorktree", BindWorktreeArgsV4)
+		.result("bindWorktree", Worktree)
+		.args("releasedWorktree", ReleasedWorktreeArgsV4)
+		.addMethod("claimWorktree", ClaimWorktreeArgs, Worktree)
+		.addMethod("releaseWorktreeClaim", ReleaseWorktreeClaimArgs, nul())
+		.changeTick("write", {
+			gives: [
+				"read",
+				"setNote",
+				"setPlan",
+				"setReport",
+				"addFiles",
+				"addPulls",
+				"remember",
+				"editMemory",
+				"pullNews",
+				"newsTold",
+				"showArtifact",
+				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
+				"nudgeTold",
+				"admitSpawn",
+				"attachAdmission",
+				"failAdmission",
+				"releaseAdmission",
+				"cancelIntent",
+				"promoteQueued",
+				"reconcileAdmission",
+				"claimStart",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
+				"claimWorktree",
+				"releaseWorktreeClaim",
 			],
 		}),
 );

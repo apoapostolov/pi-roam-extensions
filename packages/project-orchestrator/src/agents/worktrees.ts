@@ -9,6 +9,7 @@
 
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type Context, invalid } from "@earendil-works/pi-roam/v1";
+import { WORKTREE_CLAIM_TTL_MS } from "../../contract.ts";
 
 /** What a branch may be called: nothing git, a shell or a path would read as something else. */
 export const BRANCH_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$";
@@ -16,6 +17,12 @@ export const BRANCH_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-
 /** Long enough for a first clone. */
 const TIMEOUT_SECONDS = 600;
 const OUTPUT_MAX = 8_000;
+
+/** How long a spawn's claim on a worktree stays live; `PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS` for tests. */
+export function worktreeClaimTtlMs(): number {
+	const given = Number(process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS);
+	return Number.isFinite(given) && given > 0 ? given : WORKTREE_CLAIM_TTL_MS;
+}
 
 /** A repository's address, for one that isn't on the machine yet: GitHub's, by https or ssh. */
 export const REPO_PATTERN = "^(https://github\\.com/|git@github\\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";
@@ -120,6 +127,8 @@ printf '%s\\n' \\
  * Creates or adopts the inspected worktree under a lock on the same repository and branch. `$1` canonical common
  * directory, `$2` repository root, `$3` branch, `$4` folder, `$5` expected base SHA, `$6` allow ahead (yes/no).
  * Refuses any mismatch; never overwrites a folder or branch. Prints result=created|adopted, head, folder, branch.
+ * The lock records its owner's process id and start time: a live owner is waited for and, past the wait, refused by
+ * name; a lock whose owner is gone or has held it past the TTL is taken over, so a hard kill never wedges the branch.
  */
 const APPLY = `set -e
 die() { printf '%s\\n' "$1" >&2; exit 1; }
@@ -136,14 +145,68 @@ branch_part=\${rest#*/}
 case "$repo_part" in ""|.*) die "not a worktree made here" ;; esac
 case "$branch_part" in ""|.*|*/*) die "not a worktree made here" ;; esac
 lock="$HOME/.pi-projects/.locks/$(printf '%s\\n%s' "$common" "$branch" | git hash-object --stdin | cut -c1-16)"
+owner_file="$lock/owner"
+lock_ttl=\${PI_WORKTREE_LOCK_TTL:-900}
+lock_tries=\${PI_WORKTREE_LOCK_TRIES:-100}
+case "$lock_ttl" in ''|*[!0-9]*) lock_ttl=900 ;; esac
+case "$lock_tries" in ''|*[!0-9]*) lock_tries=100 ;; esac
+release_lock() {
+	[ -d "$lock" ] || return 0
+	held=$(cat "$owner_file" 2>/dev/null || true)
+	case "$held" in
+		"pid=$$"*) rm -rf "$lock" 2>/dev/null || true ;;
+	esac
+}
+lock_stamp() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'; }
+lock_is_stale() {
+	holder=$(sed -n 's/^pid=//p' "$owner_file" 2>/dev/null | head -n 1)
+	started=$(sed -n 's/^at=//p' "$owner_file" 2>/dev/null | head -n 1)
+	now=$(date +%s)
+	case "$holder" in ''|*[!0-9]*) holder=0 ;; esac
+	case "$started" in ''|*[!0-9]*) started=0 ;; esac
+	if [ "$holder" -gt 0 ]; then
+		if [ "$started" -gt 0 ] && [ $((now - started)) -gt "$lock_ttl" ]; then return 0; fi
+		kill -0 "$holder" 2>/dev/null && return 1
+		return 0
+	fi
+	# A lock whose owner never recorded itself is only waited out a moment: mkdir and the owner write are back to back.
+	mtime=$(lock_stamp "$lock")
+	case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
+	[ "$mtime" -gt 0 ] && [ $((now - mtime)) -ge 2 ] && return 0
+	return 1
+}
+take_over() {
+	# One waiter at a time takes a stale lock over: a second gate makes the check and the rename one step.
+	if ! mkdir "$lock.gate" 2>/dev/null; then
+		gate_at=$(lock_stamp "$lock.gate")
+		case "$gate_at" in ''|*[!0-9]*) gate_at=0 ;; esac
+		if [ "$gate_at" -gt 0 ] && [ $(($(date +%s) - gate_at)) -gt 5 ]; then rm -rf "$lock.gate" 2>/dev/null || true; fi
+		return 0
+	fi
+	if [ -d "$lock" ] && lock_is_stale; then
+		tomb="$lock.stale.$$"
+		if mv "$lock" "$tomb" 2>/dev/null; then rm -rf "$tomb" 2>/dev/null || true; fi
+	fi
+	rmdir "$lock.gate" 2>/dev/null || true
+}
 mkdir -p "$(dirname "$lock")"
 tries=0
 while ! mkdir "$lock" 2>/dev/null; do
+	holder=$(sed -n 's/^pid=//p' "$owner_file" 2>/dev/null | head -n 1)
+	if lock_is_stale; then
+		take_over
+		sleep 0.05
+		continue
+	fi
 	tries=$((tries + 1))
-	[ "$tries" -ge 100 ] && die "another worktree operation is in progress for $branch"
+	if [ "$tries" -ge "$lock_tries" ]; then die "another worktree operation is in progress for $branch (held by pid \${holder:-unknown})"; fi
 	sleep 0.1
 done
-trap 'rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
+printf 'pid=%s\\nat=%s\\n' "$$" "$(date +%s)" > "$owner_file" 2>/dev/null || { rm -rf "$lock" 2>/dev/null || true; die "could not record the worktree lock owner"; }
+trap 'release_lock' EXIT
+trap 'release_lock; exit 130' INT
+trap 'release_lock; exit 143' TERM
+trap 'release_lock; exit 129' HUP
 cd "$root" || die "no repository at $root"
 now=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "$root is not a git repository"
 now=$(cd "$now" && pwd -P)

@@ -131,18 +131,24 @@ it("adds a note to the task of a thread that would start where another open thre
 	);
 });
 
-it("resolves a thread by its conversation key or unique name, never the orchestrator", () => {
+it("resolves a thread by its conversation key or unique name, never the orchestrator or an archived thread", () => {
 	const settings = settingsOf([
 		["1", { name: "Orchestrator" }],
 		["2", { name: "Cut trailers" }],
 		["3", { name: "Export comments" }],
 		["4", { name: "Cut trailers", archived: true }],
+		["5", { name: "Old cut", archived: true }],
 	]);
 	assert.deepEqual(resolveThread(settings, "2"), { key: "2", name: "Cut trailers" });
 	assert.deepEqual(resolveThread(settings, "Export comments"), { key: "3", name: "Export comments" });
 	assert.deepEqual(resolveThread(settings, "1"), { problem: "main" });
 	assert.deepEqual(resolveThread(settings, ""), { problem: "main" });
 	assert.deepEqual(resolveThread(settings, "Nobody"), { problem: "unknown" });
+	// An archived thread is never a target, by its key or by its name.
+	assert.deepEqual(resolveThread(settings, "5"), { problem: "archived" });
+	assert.deepEqual(resolveThread(settings, "Old cut"), { problem: "archived" });
+	// An open and an archived thread sharing a name stay ambiguous: the key names the open one.
+	assert.deepEqual(resolveThread(settings, "Cut trailers"), { problem: "ambiguous" });
 	const duplicated = settingsOf([
 		["2", { name: "Dup" }],
 		["3", { name: "Dup" }],

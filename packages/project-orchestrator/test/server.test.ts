@@ -20,6 +20,7 @@ import {
 	ProjectKind,
 	ProjectKindV1,
 	ProjectKindV2,
+	ProjectKindV3,
 	VIEWS_KEPT,
 	type Worktree,
 } from "../contract.ts";
@@ -31,6 +32,7 @@ import server, {
 	migrateRefusals,
 	migrateRoles,
 	migrateVerified,
+	migrateWorktrees,
 } from "../server.ts";
 import { counts as countsOf } from "../src/shared/admission.ts";
 import oldV2Server from "./old-v2-server.ts";
@@ -939,6 +941,17 @@ it("records worktrees idempotently, refuses conflicts, and keeps binding ownersh
 		);
 		const provisioned = await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
 		assert.equal(provisioned.state, "provisioned");
+		// The server enforces who is calling: a conversation with no part in the worktree cannot bind or release it.
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "30" as never, by: "2" as never }, ctx),
+			/provisioned by another conversation/,
+		);
+		await assert.rejects(
+			ref.releasedWorktree!({ id: base.id, by: "2" as never }, ctx),
+			/provisioned by another conversation/,
+		);
+		await assert.rejects(ref.releasedWorktree!({ id: base.id }, ctx), /needs the calling conversation/);
+		assert.equal(ref.worktrees!.value[0]?.state, "provisioned", "the refused release left the record as it was");
 		const bound = await ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by }, ctx);
 		assert.equal(bound.state, "bound");
 		assert.equal(bound.owner, "30");
@@ -950,13 +963,157 @@ it("records worktrees idempotently, refuses conflicts, and keeps binding ownersh
 		);
 		await until(ref.worktrees!, (all) => all.length === 1, within("the worktree", ctx));
 		assert.equal(ref.worktrees!.value[0]?.owner, "30");
-		await ref.releasedWorktree!({ id: base.id }, ctx);
+		// The thread that owns the worktree releases it; its provisioner without the orchestrator's key does not.
+		await assert.rejects(ref.releasedWorktree!({ id: base.id, by: base.by }, ctx), /belongs to another thread/);
+		await ref.releasedWorktree!({ id: base.id, by: "30" as never }, ctx);
 		await until(ref.worktrees!, (all) => all[0]?.state === "released", within("released", ctx));
 		const fresh = await ref.reserveWorktree!({ worktree: base }, ctx);
 		assert.equal(fresh.existing, false, "a released record is replaced by a fresh reservation");
 		assert.equal(fresh.worktree.state, "reserved");
 		assert.equal(fresh.worktree.owner, undefined);
 	});
+});
+
+it("claims a provisioned worktree atomically for one spawn at a time, and binds or releases under that claim", async () => {
+	const session = "01999999-0000-7000-8000-000000000108";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const base: Worktree = {
+		id: "wt-claim",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "claim-it",
+		folder: "/home/p/.pi-projects/films-abc/claim-it",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "1" as never,
+		at: 100 as EpochMs,
+	};
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.reserveWorktree!({ worktree: base }, ctx);
+		await assert.rejects(
+			ref.claimWorktree!({ id: base.id, claim: "spawn-a", by: base.by }, ctx),
+			/still being provisioned/,
+		);
+		await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
+		await assert.rejects(
+			ref.claimWorktree!({ id: base.id, claim: "spawn-x", by: "2" as never }, ctx),
+			/provisioned by another conversation/,
+		);
+		const claimed = await ref.claimWorktree!({ id: base.id, claim: "spawn-a", by: base.by }, ctx);
+		assert.deepEqual(claimed.claim, { call: "spawn-a", by: base.by, at: claimed.claim?.at });
+		assert.equal(claimed.state, "provisioned", "a claim does not bind the thread yet");
+		const again = await ref.claimWorktree!({ id: base.id, claim: "spawn-a", by: base.by }, ctx);
+		assert.equal(again.claim?.call, "spawn-a", "the same spawn claiming again is idempotent");
+		// A second spawn into the same worktree is refused before it starts, and changes nothing.
+		await assert.rejects(
+			ref.claimWorktree!({ id: base.id, claim: "spawn-b", by: base.by }, ctx),
+			/already being claimed by another spawn/,
+		);
+		// No bind may slip past a live claim: without the claim id, or with the wrong one, it is refused.
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by }, ctx),
+			/already being claimed by another spawn/,
+		);
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by, claim: "spawn-b" }, ctx),
+			/already being claimed by another spawn/,
+		);
+		// The claim's spawn binds its new thread: the claim becomes the ownership.
+		const bound = await ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by, claim: "spawn-a" }, ctx);
+		assert.equal(bound.state, "bound");
+		assert.equal(bound.owner, "30");
+		assert.equal(bound.claim, undefined, "the claim is consumed by the bind");
+		await assert.rejects(
+			ref.claimWorktree!({ id: base.id, claim: "spawn-b", by: base.by }, ctx),
+			/already bound to another thread/,
+		);
+	});
+});
+
+it("releases a failed spawn's claim, expires stale claims, and lets the orchestrator manage a thread's worktree", async () => {
+	const session = "01999999-0000-7000-8000-000000000109";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const base: Worktree = {
+		id: "wt-release",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "release-it",
+		folder: "/home/p/.pi-projects/films-abc/release-it",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "30" as never,
+		at: 100 as EpochMs,
+	};
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.reserveWorktree!({ worktree: base }, ctx);
+		await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
+		await ref.claimWorktree!({ id: base.id, claim: "spawn-a", by: base.by }, ctx);
+		// A release or claim that is not the claim's own changes nothing.
+		await ref.releaseWorktreeClaim!({ id: base.id, claim: "spawn-other", by: base.by }, ctx);
+		await ref.releaseWorktreeClaim!({ id: base.id, claim: "spawn-a", by: "31" as never }, ctx);
+		assert.equal(ref.worktrees!.value[0]?.claim?.call, "spawn-a", "only the claim's own caller drops it");
+		await ref.releaseWorktreeClaim!({ id: base.id, claim: "spawn-a", by: base.by }, ctx);
+		await until(ref.worktrees!, (all) => all[0]?.claim === undefined, within("the dropped claim", ctx));
+		assert.equal(ref.worktrees!.value[0]?.state, "provisioned", "the record still knows its provisioner");
+		// The next spawn may claim it now; a shorter TTL lets an abandoned claim expire for tests.
+		const previous = process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS;
+		process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS = "5";
+		try {
+			await ref.claimWorktree!({ id: base.id, claim: "spawn-b", by: base.by }, ctx);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			const taken = await ref.claimWorktree!({ id: base.id, claim: "spawn-c", by: base.by }, ctx);
+			assert.equal(taken.claim?.call, "spawn-c", "an expired claim no longer holds the worktree");
+			await assert.rejects(
+				ref.bindWorktree!({ id: base.id, owner: "32" as never, by: base.by, claim: "spawn-b" }, ctx),
+				/already being claimed by another spawn/,
+			);
+		} finally {
+			if (previous === undefined) delete process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS;
+			else process.env.PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS = previous;
+		}
+		// The orchestrator (the session's `main`) may bind or release a worktree its thread provisioned; another
+		// conversation claiming to be unrelated may not.
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "32" as never, by: "1" as never }, ctx),
+			/provisioned by another conversation/,
+		);
+		await ref.releaseWorktreeClaim!({ id: base.id, claim: "spawn-c", by: base.by }, ctx);
+		const bound = await ref.bindWorktree!(
+			{ id: base.id, owner: "32" as never, by: "1" as never, main: "1" as never },
+			ctx,
+		);
+		assert.equal(bound.owner, "32");
+		await assert.rejects(
+			ref.releasedWorktree!({ id: base.id, by: "30" as never }, ctx),
+			/belongs to another thread|provisioned by another conversation/,
+		);
+		await ref.releasedWorktree!({ id: base.id, by: "1" as never, main: "1" as never }, ctx);
+		await until(ref.worktrees!, (all) => all[0]?.state === "released", within("the orchestrator's release", ctx));
+	});
+});
+
+it("migrates stored worktrees of version 1 to version 2 without a spawn claim and drops junk", () => {
+	const record = {
+		id: "wt-1",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "team/foo-bar",
+		folder: "/home/p/.pi-projects/films-abc/team~foo-bar",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "provisioned",
+		by: "1",
+		at: 100,
+	};
+	assert.deepEqual(migrateWorktrees([record], 1), [record]);
+	assert.equal(migrateWorktrees([record], 1)[0]?.claim, undefined, "a version 1 record has no claim");
+	assert.deepEqual(migrateWorktrees(["junk", { id: "" }, { id: "wt", folder: "" }, null], 1), []);
+	assert.deepEqual(migrateWorktrees([], 2), []);
+	assert.deepEqual(migrateWorktrees([record], 3), []);
 });
 
 it("migrates version 1 notices to version 2 unchanged and drops junk", () => {
@@ -1091,20 +1248,23 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 3 so version 1 and 2 holders keep working after reload", async () => {
+it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
-	// (51a61601724133f4); version 3 evolves version 2, never rewriting either. The admissions members are added to
-	// holders with `accepts`, so old members keep their exact shapes.
+	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6); version 4 evolves version 3, never rewriting
+	// any of them: the worktree members are changed through `accepts`, so old holders map records and arguments back.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
 	assert.equal(ProjectKindV2.contract.fingerprint, "51a61601724133f4");
-	assert.equal(ProjectKind.contract.version, 3);
-	assert.notEqual(ProjectKind.contract.fingerprint, "51a61601724133f4");
-	assert.equal(ProjectKind.info.versions.length, 3);
+	assert.equal(ProjectKindV3.contract.version, 3);
+	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
+	assert.equal(ProjectKind.contract.version, 4);
+	assert.equal(ProjectKind.contract.fingerprint, "df184b79b98a5642");
+	assert.equal(ProjectKind.info.versions.length, 4);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
-	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
+	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1150,6 +1310,63 @@ it("evolves the project kind to version 3 so version 1 and 2 holders keep workin
 			within("the v2 holder's skill", context),
 		);
 	});
+	// A holder built against version 3 (admission) keeps its worktree methods and shape: what it writes has no claim,
+	// and a claim the server holds is mapped out of what it reads.
+	const agent = await agentOf("01999999-0000-7000-8000-000000000111");
+	const agentProject = await k.thingIn(agent.where);
+	const v3Record = {
+		id: "wt-v3",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "v3-branch",
+		folder: "/home/p/.pi-projects/films-abc/v3-branch",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved" as const,
+		by: "1",
+		at: 100 as EpochMs,
+	};
+	await k.host.root(
+		async (ctx) => {
+			const v3 = await ctx.get(ProjectKindV3.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				await v3.reserveWorktree!({ worktree: v3Record as never }, ctx);
+				const provisioned = await v3.provisionedWorktree!({ id: "wt-v3", by: "1" as never }, ctx);
+				assert.equal(provisioned.state, "provisioned");
+				assert.equal(
+					(provisioned as { claim?: unknown }).claim,
+					undefined,
+					"a version 3 holder's results carry no claim",
+				);
+			} finally {
+				v3.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
+	await k.holding(agent.principal, agent.where, agentProject, async (ref, ctx) => {
+		const claimed = await ref.claimWorktree!({ id: "wt-v3", claim: "spawn-v3", by: "1" as never }, ctx);
+		assert.equal(claimed.claim?.call, "spawn-v3");
+	});
+	await k.host.root(
+		async (ctx) => {
+			const v3 = await ctx.get(ProjectKindV3.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const list = await until(
+					v3.worktrees!,
+					(all) => all.some((one) => one.id === "wt-v3"),
+					within("the v3 record", ctx),
+				);
+				const seen = list.find((one) => one.id === "wt-v3") as { readonly claim?: unknown } | undefined;
+				assert.equal(seen?.claim, undefined, "the version 3 holder's mapped state holds no claim");
+			} finally {
+				v3.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -1175,9 +1392,13 @@ it("evolves the project kind to version 3 so version 1 and 2 holders keep workin
 		assert.equal(ref.maxExecuting!.value, 0);
 		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 	});
+	// The worktree claim written before the reload is still the current holder's to see.
+	await k.holding(agent.principal, agent.where, agentProject, async (ref) => {
+		assert.equal(ref.worktrees!.value.find((one) => one.id === "wt-v3")?.claim?.call, "spawn-v3");
+	});
 });
 
-it("upgrades a live version 2 server to version 3 while a version 2 holder stays alive", async () => {
+it("upgrades a live version 2 server to the current version while a version 2 holder stays alive", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -1193,7 +1414,7 @@ it("upgrades a live version 2 server to version 3 while a version 2 holder stays
 		}
 	};
 	// The host first runs the version 2 server facet (ProjectKindV2, its own goal and skills values), as the skills
-	// release did; then it hot-swaps in the current version 3 server while a version 2 holder stays open.
+	// release did; then it hot-swaps in the current server while a version 2 holder stays open.
 	await settled(() => k.world.reload(projectsPlugin.name, context, oldV2Server));
 	{
 		const ann = await settled(() => k.person("Ann"));
@@ -1259,7 +1480,7 @@ it("upgrades a live version 2 server to version 3 while a version 2 holder stays
 		} finally {
 			proceed.resolve();
 		}
-		// The current (version 3) holder reads what the v2 code and the alive v2 holder wrote, and the new v3 members.
+		// The current holder reads what the v2 code and the alive v2 holder wrote, and the new v3/v4 members.
 		await settled(() =>
 			k.holding(ann, k.pi, project, async (ref, ctx) => {
 				await until(
