@@ -21,6 +21,7 @@ import {
 	str,
 	ThingId,
 	union,
+	until,
 	Workspace,
 	type WorkspaceId,
 	withTicks,
@@ -53,14 +54,18 @@ import {
 	Steps,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
+import { noRoom, openThreads, refused } from "./src/agents/backpressure.ts";
+import { spawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
 import { sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
+import { type OutgoingNotice, sendNotice } from "./src/agents/tell.ts";
+import { byOf, needsVerification, threadNamed } from "./src/agents/verify.ts";
 import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { samePin } from "./src/shared/items.ts";
-import { reportText } from "./src/shared/report.ts";
+import { reportNotice } from "./src/shared/notices.ts";
 
 const NOTE = agentTool(ProjectKind.name, "note");
 const REPORT = agentTool(ProjectKind.name, "report");
@@ -70,6 +75,9 @@ const REMEMBER = agentTool(ProjectKind.name, "remember");
 const EDIT_MEMORY = agentTool(ProjectKind.name, "edit-memory");
 const MAKE_WORKTREE = agentTool(ProjectKind.name, "make-worktree");
 const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
+const VERIFY = agentTool(ProjectKind.name, "verify");
+const LEARN = agentTool(ProjectKind.name, "learn");
+const UNLEARN = agentTool(ProjectKind.name, "unlearn");
 
 const NAMES: ToolNames = {
 	spawn: agentTool(SubagentToolsKind.name, "spawn"),
@@ -84,6 +92,9 @@ const NAMES: ToolNames = {
 	editMemory: EDIT_MEMORY,
 	makeWorktree: MAKE_WORKTREE,
 	removeWorktree: REMOVE_WORKTREE,
+	verify: VERIFY,
+	learn: LEARN,
+	unlearn: UNLEARN,
 };
 
 export default defineFacet((host) => {
@@ -146,7 +157,9 @@ export default defineFacet((host) => {
 					return undefined;
 				}
 				if (rows === undefined) return undefined;
-				const model = cheaperModel(rows, current);
+				const args = call.arguments as { readonly task?: unknown };
+				const needed = spawnTokens(typeof args.task === "string" ? args.task : "");
+				const model = cheaperModel(rows, current, needed);
 				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
 			},
 		});
@@ -200,7 +213,80 @@ export default defineFacet((host) => {
 				return undefined;
 			},
 		});
+		/** A spawn past the project's thread limit is refused and remembered; the orchestrator is told when a room is free. */
+		const roomLimit = hook(ToolTask, {
+			beforeTool: async (call, api, context) => {
+				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
+				const limit = maxThreadsNow();
+				const now = settings.value;
+				const project = projectNow();
+				if (limit <= 0 || now?.known !== true || project === undefined) return undefined;
+				if (!refused(limit, openThreads(now.conversations, now.main))) return undefined;
+				const args = call.arguments as { readonly name?: unknown };
+				const name =
+					typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim().slice(0, 200) : "thread";
+				const caller = conversationKey(api.conversationId);
+				if (!refusalsNow().some((one) => one.name === name))
+					await chord(
+						async (ctx) =>
+							(await getThingWith(ProjectKind, project, "write", ctx)).refuseThread({ name, by: caller }, ctx),
+						context,
+					);
+				return { block: noRoom(limit, name) };
+			},
+		});
+		/** A thread's question to people is recorded, so the server can tell the orchestrator once it is settled. */
+		const askedRecord = hook(ToolTask, {
+			afterTool: async (call, result, api, context) => {
+				if (call.name !== NAMES.ask || orchestrates(api.conversationId) !== false) return undefined;
+				if (result.isError === true) return undefined;
+				const project = projectNow();
+				if (project === undefined) return undefined;
+				const args = call.arguments as { readonly question?: unknown };
+				if (typeof args.question !== "string" || args.question.trim() === "") return undefined;
+				const receipt = result.structuredOutput as { readonly request?: unknown } | undefined;
+				const request = typeof receipt?.request === "string" ? receipt.request.slice(0, 120) : undefined;
+				const conversation = conversationKey(api.conversationId);
+				const question = args.question.trim().slice(0, 400);
+				await chord(
+					async (ctx) =>
+						(await getThingWith(ProjectKind, project, "write", ctx)).recordAsked(
+							{ conversation, question, ...(request === undefined ? {} : { request }) },
+							ctx,
+						),
+					context,
+				);
+				return undefined;
+			},
+		});
+		/** Resolving a thread (`archive: true`) needs a passed verification recorded for it first. */
+		const verifiedFirst = hook(ToolTask, {
+			beforeTool: async (call, api, context) => {
+				if (call.name !== NAMES.stop || orchestrates(api.conversationId) !== true) return undefined;
+				const args = call.arguments as { readonly name?: unknown; readonly archive?: unknown };
+				if (args.archive !== true || typeof args.name !== "string") return undefined;
+				const now = settings.value;
+				const project = projectNow();
+				if (now?.known !== true || project === undefined) return undefined;
+				const thread = threadNamed(now, args.name);
+				if (thread === undefined || thread.archived === true) return undefined;
+				const verified =
+					verifiedNow()[thread.conversation]?.verdict === "passed"
+						? verifiedNow()
+						: await chord(async (ctx) => {
+								const ref = await getThingWith(ProjectKind, project, "read", ctx);
+								return await until(ref.verified, (value) => value !== undefined, ctx);
+							}, context);
+				if (verified[thread.conversation]?.verdict === "passed") return undefined;
+				return { block: needsVerification(args.name) };
+			},
+		});
 		let placesNow: () => readonly Place[] = () => [];
+		let maxThreadsNow: () => number = () => 0;
+		let refusalsNow: () => readonly { readonly name: string }[] = () => [];
+		/** All of the project's read ticks, for the hooks that check the project's state before a call. */
+		let verifiedNow: () => Readonly<Record<string, { readonly verdict: "passed" | "failed" }>> = () => ({});
+		let projectNow: () => ProjectId | undefined = () => undefined;
 		/** A machine `given` names, by its id or by the name the person gave it in the project's places. */
 		const namedMachine = (given: string): string | undefined => {
 			const places = placesNow();
@@ -214,17 +300,32 @@ export default defineFacet((host) => {
 			if (project === undefined) return {};
 			const read = withTicks(project.ref, "read");
 			placesNow = () => read?.places.value ?? [];
+			maxThreadsNow = () => read?.maxThreads.value ?? 0;
+			refusalsNow = () => read?.refusals.value ?? [];
+			verifiedNow = () => read?.verified.value ?? {};
+			projectNow = () => project?.thing;
 			workspaceNow = () => here.info.value.workspace;
 			return {
 				description:
 					"This session's project: the line each thread shows in the person's list, the project's files and shared memory, and worktrees for threads.",
-				hooks: [neverWait, onlyPlaces, sharedFolder, pullsOpened, cheapThreadModel],
+				hooks: [
+					neverWait,
+					onlyPlaces,
+					roomLimit,
+					sharedFolder,
+					pullsOpened,
+					askedRecord,
+					verifiedFirst,
+					cheapThreadModel,
+				],
 				tools: [
 					noteTool(project.thing),
 					reportTool(project.thing, () => settings.value),
 					addFilesTool(project.thing, locationOf),
 					showArtifactTool(project.thing, () => here.info.value.workspace),
 					...memoryTools(project.thing),
+					verifyTool(project.thing, () => settings.value),
+					...knowledgeTools(project.thing, () => settings.value),
 					...worktreeTools(async (conversation, folder, context) => {
 						const at = locationOf(conversation);
 						if (at === null || orchestrates(conversation) !== false) return;
@@ -249,6 +350,8 @@ export default defineFacet((host) => {
 									places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
 									pins: (read?.pins.value ?? []).map(pinWords),
 									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
+									maxThreads: maxThreadsNow(),
+									knowledge: read?.knowledge.value ?? [],
 								},
 								NAMES,
 							);
@@ -342,13 +445,18 @@ function reportTool(project: ProjectId, settings: () => SessionSettings | undefi
 					(await getThingWith(ProjectKind, project, "write", ctx)).setReport({ conversation, kind, summary }, ctx),
 				context,
 			);
-			// A steer, so it reaches an orchestrator in the middle of a turn; its request id keeps one call to one message.
-			await main.submit(
+			// A steer, so it reaches an orchestrator in the middle of a turn; its run-keyed id keeps one call to one message.
+			await tellOrchestrator(
+				project,
 				{
-					...inputDraft(author, reportText(kind, summary, details), []),
+					id: `report:${conversation}:${api.taskId}`,
+					kind: "report",
+					conversation,
+					text: reportNotice(kind, summary, details),
+					author,
 					whenBusy: "steer",
-					requestId: `projects-report:${api.taskId}`,
 				},
+				(made, ctx) => main.submit(made, ctx),
 				context,
 			);
 			return answered({});
@@ -493,3 +601,127 @@ const worktreeTools = (
 		},
 	}),
 ];
+
+/**
+ * Sends the orchestrator one notice once: its id is claimed on the project first, and one already claimed is not sent
+ * again (a replay or a retry); the project then remembers the notice for the panel.
+ */
+async function tellOrchestrator(
+	project: ProjectId,
+	notice: OutgoingNotice,
+	send: (draft: NoticeDraft, context: Context) => Promise<unknown>,
+	context: Context,
+): Promise<boolean> {
+	return sendNotice(
+		{
+			claim: async (id) =>
+				(
+					await chord(
+						async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).claimNotice({ id }, ctx),
+						context,
+					)
+				).fresh,
+			send: async (message) => {
+				await send(
+					{
+						...inputDraft(message.author, message.text, []),
+						whenBusy: message.whenBusy,
+						requestId: message.requestId,
+					},
+					context,
+				);
+			},
+			remember: async (remembered) => {
+				await chord(
+					async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).notice(remembered, ctx),
+					context,
+				);
+			},
+		},
+		notice,
+	);
+}
+
+type NoticeDraft = ReturnType<typeof inputDraft> & {
+	readonly whenBusy: "steer" | "followUp";
+	readonly requestId: string;
+};
+
+/** Records an independent verification verdict of a thread's work, by its name as the person sees it. */
+function verifyTool(project: ProjectId, settings: () => SessionSettings | undefined | null) {
+	return defineTool({
+		name: VERIFY,
+		description:
+			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. The orchestrator resolves a thread (archive: true) only once a passed verdict is recorded for it.",
+		parameters: obj({
+			name: str({ min: 1, max: 200 }),
+			verdict: oneOf("passed", "failed"),
+			evidence: str({ min: 1, max: 400 }),
+		}),
+		structuredOutputSchema: obj({}),
+		execute: async ({ name, verdict, evidence }, api, context) => {
+			const now = settings();
+			if (now?.known !== true)
+				throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
+			const thread = threadNamed(now, name);
+			if (thread === undefined)
+				throw invalid("args", `projects: there is no thread named "${name}" in this session`);
+			const by = byOf(now, conversationKey(api.conversationId));
+			await chord(
+				async (ctx) =>
+					(await getThingWith(ProjectKind, project, "write", ctx)).setVerified(
+						{ conversation: thread.conversation, verdict, evidence, by },
+						ctx,
+					),
+				context,
+			);
+			return answered({});
+		},
+	});
+}
+
+/** The typed knowledge entries' tools: one more, and one removed. */
+function knowledgeTools(project: ProjectId, settings: () => SessionSettings | undefined | null) {
+	return [
+		defineTool({
+			name: LEARN,
+			description:
+				"Adds one durable entry to the project's knowledge, which the orchestrator and every thread read: a decision, a fact, a requirement, a pitfall or a preference. Say it so that it stands alone; `evidence` (optional) is what shows it. Prefer this over the shared memory for anything another thread will rely on.",
+			parameters: obj({
+				kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
+				text: str({ min: 1, max: 600 }),
+				evidence: opt(str({ min: 1, max: 300 })),
+			}),
+			structuredOutputSchema: obj({ id: str() }),
+			execute: async ({ kind, text, evidence }, api, context) => {
+				const now = settings();
+				if (now?.known !== true)
+					throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
+				const caller = conversationKey(api.conversationId);
+				const by = byOf(now, caller);
+				const { id } = await chord(
+					async (ctx) =>
+						(await getThingWith(ProjectKind, project, "write", ctx)).learn(
+							{ kind, text, ...(evidence === undefined ? {} : { evidence }), by, from: caller },
+							ctx,
+						),
+					context,
+				);
+				return answered({ id });
+			},
+		}),
+		defineTool({
+			name: UNLEARN,
+			description: "Removes one entry from the project's knowledge, by its id.",
+			parameters: obj({ id: str({ min: 1, max: 8 }) }),
+			structuredOutputSchema: obj({}),
+			execute: async ({ id }, _api, context) => {
+				await chord(
+					async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).unlearn({ id }, ctx),
+					context,
+				);
+				return answered({});
+			},
+		}),
+	];
+}

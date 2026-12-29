@@ -8,6 +8,7 @@ session's subagents. This is separate from Pi's own projects, which are folders 
 - [Pull requests](#pull-requests)
 - [Context](#context)
 - [Machines](#machines)
+- [Coordination](#coordination)
 - [Custom views](#custom-views)
 - [What agents are told](#what-agents-are-told)
 - [Tools for agents](#tools-for-agents)
@@ -46,6 +47,9 @@ hover.
 
 A thread that reports a problem, or that it is stalled, says so under its own line: a warning mark with the kind and
 what it said. It goes once the thread reports progress again, has a result for you, or is resolved.
+
+Above the list, a small quiet strip shows the latest notice the orchestrator was sent (a report, a missed-run nudge, a
+free room, a settled question), with its kind and text, so you see what it was told.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
@@ -104,6 +108,10 @@ panel their state is at most a minute old. They are followed only while Pi is ru
 **Instructions** are yours, and every agent of the project gets them. **Memory** is what the agents tell each other:
 decisions, requirements, pitfalls. You can edit both.
 
+**Knowledge** is the typed list agents add to with `learn`: each entry is a decision, fact, requirement, pitfall or
+preference, with who said it (the orchestrator or the thread's name), what conversation it came from, and optional
+evidence. `unlearn` removes one by its id; the newest 100 are kept. It is in every agent's prompt, grouped by kind.
+
 Agents are told to read **pinned** files and artifacts first. Press a row's pin, or drag a row or a file from your
 computer. **Files** lists the project's folder, artifacts, what agents added, and what you add with **+** or by dropping
 it. A folder Pi made for the project lists its files; any other folder, such as a repository, is one row.
@@ -118,6 +126,45 @@ start with the least busy one.
 
 A thread's commands and files are on its machine. The agent itself is part of Pi and stays where Pi runs, so Pi has to
 keep running.
+
+## Coordination
+
+**Thread limit.** Settings has **Most threads at once** (0, the default, is no limit; at most 50). When the limit is
+reached, a spawn from the orchestrator is refused with a message saying so, and the refused name is remembered on the
+project (20 at most). Every 30 seconds the server's sweep looks at each project whose threads are below the limit
+again and tells the orchestrator once, naming every refused thread it can start now, then forgets them. The
+orchestrator is told the limit in its prompt and to start everything anyway: the system holds the rest.
+
+**Missed runs.** The same sweep nudges the orchestrator about each thread that rested (not busy) with activity newer
+than the orchestrator's own last activity and newer than its last nudge for that thread, when the orchestrator isn't
+busy: a thread may have finished a run whose report never reached it (the worker was away, or a message was lost). It
+says which thread and to open it in the panel. Each activity is nudged once. The sweep runs every 30 seconds
+(`PROJECT_ORCHESTRATOR_SWEEP_MS` overrides it) and catches errors per project, so one failing project leaves the others
+theirs.
+
+**Questions.** A thread asks you with its own `ask` tool. When a thread raises a question, the project records the
+conversation, the question and the request's id. The sweep reads the request's outcome (`RequestOutcomeOf`, server
+side); once the question is settled (answered, declined, expired or closed) and older than a few seconds' grace, it
+tells the orchestrator that the thread's question is settled and the thread carries on, once per question. The
+orchestrator is told not to re-ask or duplicate it.
+
+**Verification before resolving.** Resolving a thread through the subagents `stop` tool with `archive: true` from the
+orchestrator is refused until a `verify` call recorded a `passed` verdict for that thread's name, with evidence.
+`verify` can be called by the orchestrator or any thread (for real work, a verifier thread); a `failed` verdict keeps
+the thread blocked and its evidence is for the thread. The panel's own Resolve button is a person's: it bypasses the
+worker's hook, so a person can resolve a thread without a verdict.
+
+**Notices.** Everything the plugin tells the orchestrator goes through one shape: an id, a kind (`report`, `nudge`,
+`room`, `question`, `verify`), the thread it is about when there is one, the text (400 characters kept) and the time.
+The project keeps the newest 50, once per id. The worker's report tool and the sweep's nudges, room and question
+notices share the wording in `src/shared/notices.ts` and the panel strip shows the latest. A report is delivered once
+per run: its id is `report:<thread conversation>:<tool task id>`, claimed on the project before the message is sent,
+so a replay or a retry of the same call reaches the orchestrator once; the message's request id is `projects:<id>`.
+
+**Cheap-worker budget.** When the orchestrator's `spawn` has no `model`, the cheaper model is chosen with an effective
+context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `margin` a tenth of the window (rounded up)
+unless given, `reserved` the task's estimate (a quarter of a character's count is a token, plus 2,000 for the prompt
+and reply). A candidate whose budget can't hold the task is skipped. The helper is in `src/agents/budget.ts`.
 
 ## Custom views
 
@@ -150,6 +197,9 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `edit_memory({ old, new })` | Corrects the shared memory |
 | `make_worktree({ repo, branch })` | Gives a thread a branch and folder of its own |
 | `remove_worktree({ folder })` | Removes that folder; the branch stays |
+| `verify({ name, verdict, evidence })` | Records an independent verdict (`passed` or `failed`) of a thread's work, by its name; who is recorded as the orchestrator or the thread's name |
+| `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with who it is by; answers its id |
+| `unlearn({ id })` | Removes one knowledge entry |
 
 ## Known limits
 
@@ -167,6 +217,15 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   start.
 - The sidebar has no way for a plugin to leave a row out of its tree, so a listed project's second row is hidden with a
   style rule on Pi Roam's own markers. If a later version changes them, projects show twice until this is updated.
+- The sweep's question notice reads the recorded request's outcome (`RequestOutcomeOf`, server code only) and needs the
+  request id the `ask` tool's result carries; a question recorded without one is never announced as settled. The
+  server-side session request list (`SessionRequests`) is not given to the server's own caller, and `RequestInbox` is
+  one signed-in person's, so neither is used.
+- The thread limit counts the session's named, unarchived conversations other than the main one, as the worker sees
+  them in the session's settings; a conversation named later counts from then. The limit is enforced for the
+  orchestrator's `spawn` calls only, not for a thread's own tools or a person's.
+- A notice's kept text is cut at 400 characters; a report's message to the orchestrator keeps its full details (4,000
+  at most), while the panel strip shows the shorter kept text.
 
 ## Develop
 

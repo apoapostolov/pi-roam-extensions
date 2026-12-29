@@ -374,6 +374,7 @@ it("shows threads that got work together as one line, whose card lists them", as
 			"All twelve parts are under way.",
 			code(`await tools.pi__subagents__tools__send({ to: ${JSON.stringify(names[0])}, message: "Shorter." });
 await tools.pi__subagents__tools__send({ to: ${JSON.stringify(names[1])}, message: "Longer." });
+await tools.apo__project_orchestrator__project__verify({ name: ${JSON.stringify(names[2])}, verdict: "passed", evidence: "Part 3 was read." });
 await tools.pi__subagents__tools__stop({ name: ${JSON.stringify(names[2])}, archive: true });`),
 			"Two parts go on.",
 		],

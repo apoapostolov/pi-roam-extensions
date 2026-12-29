@@ -24,6 +24,9 @@ const tools: ToolNames = {
 	editMemory: "edit",
 	makeWorktree: "make",
 	removeWorktree: "remove",
+	verify: "verify",
+	learn: "learn",
+	unlearn: "unlearn",
 };
 
 const nothing = { instructions: "", memory: "", places: [], pins: [], files: [] };

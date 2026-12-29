@@ -51,6 +51,9 @@ const tools = {
 	editMemory: "edit",
 	makeWorktree: "make",
 	removeWorktree: "remove",
+	verify: "verify",
+	learn: "learn",
+	unlearn: "unlearn",
 };
 
 const names = (group: "needs" | "failed" | "working" | "idle" | "resolved", query?: string) =>

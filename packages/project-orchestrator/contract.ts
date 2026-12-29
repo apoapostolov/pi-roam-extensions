@@ -31,6 +31,7 @@ import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
+import { Notice, NoticeKind } from "./src/shared/notices.ts";
 
 export { messages } from "./messages.ts";
 
@@ -204,6 +205,32 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		reacts: bool(),
 		places: arr(Place),
 		views: arr(View),
+		noticed: arr(str({ max: 160 }), { max: 200 }),
+		nudged: map(int<EpochMs>({ min: 0 })),
+		maxThreads: int({ min: 0, max: 50 }),
+		refusals: arr(obj({ name: str({ max: 200 }), at: int<EpochMs>({ min: 0 }), by: ConversationKey }), { max: 20 }),
+		asked: map(obj({ question: str({ max: 400 }), at: int<EpochMs>({ min: 0 }), request: opt(str({ max: 120 })) })),
+		verified: map(
+			obj({
+				verdict: oneOf("passed", "failed"),
+				evidence: str({ min: 1, max: 400 }),
+				by: str({ max: 200 }),
+				at: int<EpochMs>({ min: 0 }),
+			}),
+		),
+		knowledge: arr(
+			obj({
+				id: str({ max: 8 }),
+				kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
+				text: str({ min: 1, max: 600 }),
+				by: str({ max: 200 }),
+				from: ConversationKey,
+				at: int<EpochMs>({ min: 0 }),
+				evidence: opt(str({ max: 300 })),
+			}),
+			{ max: 100 },
+		),
+		notices: arr(Notice, { max: 50 }),
 	},
 	methods: {
 		setGoal: method(obj({ goal: str({ max: GOAL_MAX }) })),
@@ -260,6 +287,42 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		removeView: method(obj({ view: ViewId })),
 		/** Shows an artifact in the first empty custom view, else in a new one; one shown already stays where it is. */
 		showArtifact: method(obj({ artifact: ViewArtifact })),
+		claimNotice: method(obj({ id: str({ min: 1, max: 160 }) }), obj({ fresh: bool() })),
+		nudgeTold: method(obj({ conversation: ConversationKey, at: int<EpochMs>({ min: 0 }) })),
+		setThreadLimit: method(obj({ limit: int({ min: 0, max: 50 }) })),
+		refuseThread: method(obj({ name: str({ min: 1, max: 200 }), by: ConversationKey })),
+		clearRefusal: method(obj({ name: str({ min: 1, max: 200 }) })),
+		recordAsked: method(
+			obj({ conversation: ConversationKey, question: str({ min: 1, max: 400 }), request: opt(str({ max: 120 })) }),
+		),
+		questionSettled: method(obj({ conversation: ConversationKey })),
+		setVerified: method(
+			obj({
+				conversation: ConversationKey,
+				verdict: oneOf("passed", "failed"),
+				evidence: str({ min: 1, max: 400 }),
+				by: str({ max: 200 }),
+			}),
+		),
+		learn: method(
+			obj({
+				kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
+				text: str({ min: 1, max: 600 }),
+				evidence: opt(str({ max: 300 })),
+				by: str({ max: 200 }),
+				from: ConversationKey,
+			}),
+			obj({ id: str({ max: 8 }) }),
+		),
+		unlearn: method(obj({ id: str({ min: 1, max: 8 }) })),
+		notice: method(
+			obj({
+				id: str({ min: 1, max: 160 }),
+				kind: NoticeKind,
+				conversation: opt(ConversationKey),
+				text: str({ min: 1, max: 400 }),
+			}),
+		),
 	},
 	ticks: {
 		read: {
@@ -278,6 +341,14 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"reacts",
 				"places",
 				"views",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"refusals",
+				"asked",
+				"verified",
+				"knowledge",
+				"notices",
 			],
 			atLeast: viewer,
 		},
@@ -296,6 +367,16 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"pullNews",
 				"newsTold",
 				"showArtifact",
+				"claimNotice",
+				"nudgeTold",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
 			],
 			atLeast: participant,
 		},
@@ -314,6 +395,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"addView",
 				"setView",
 				"removeView",
+				"setThreadLimit",
 			],
 			atLeast: editor,
 		},

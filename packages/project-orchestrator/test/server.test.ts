@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, type ThingId, until } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	type EpochMs,
+	type SessionId,
+	type ThingId,
+	until,
+} from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectKind, VIEWS_KEPT } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
@@ -67,5 +73,142 @@ it("keeps a view's name and artifact apart", async () => {
 		await assert.rejects(ref.setView!({ view, name: "Late" }, ctx));
 		for (let n = 0; n < VIEWS_KEPT; n++) await ref.addView!({}, ctx);
 		await assert.rejects(ref.addView!({}, ctx));
+	});
+});
+
+/** A session's agents, Editor where `where` is the session's workspace. */
+async function agentOf(session: string): Promise<{
+	readonly principal: { kind: "worker"; session: SessionId };
+	readonly where: Awaited<ReturnType<typeof k.workspace>>;
+}> {
+	const id = session as SessionId;
+	return { principal: { kind: "worker", session: id }, where: await k.workspace(id) };
+}
+
+it("claims a notice's id once, keeping the newest 200", async () => {
+	const ann = await k.person("Ann");
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000101");
+	const project = await k.thingIn(where);
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		assert.deepEqual(await ref.claimNotice!({ id: "report:1:2" }, ctx), { fresh: true });
+		assert.deepEqual(await ref.claimNotice!({ id: "report:1:2" }, ctx), { fresh: false });
+		await until(ref.noticed!, (all) => all.length === 1, within("one claim", ctx));
+		for (let n = 0; n < 205; n++) await ref.claimNotice!({ id: `notice:${n}` }, ctx);
+		await until(ref.noticed!, (all) => all.length === 200 && all.at(-1) === "notice:204", within("the cap", ctx));
+		assert.equal(ref.noticed!.value[0], "notice:5", "the oldest went");
+	});
+	// The claims are the agents': a person editing the project does not get them.
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref) => {
+		assert.equal(ref.claimNotice, undefined, "claims are the agents'");
+		assert.notEqual(ref.setThreadLimit, undefined, "the thread limit is a person's to edit");
+	});
+});
+
+it("keeps a person's thread limit and remembers the agents' refusals", async () => {
+	const ann = await k.person("Ann");
+	const session = "01999999-0000-7000-8000-000000000102";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref, ctx) => {
+		await ref.setThreadLimit!({ limit: 2 }, ctx);
+		await until(ref.maxThreads!, (limit) => limit === 2, within("the limit", ctx));
+		assert.equal(ref.refuseThread, undefined, "refusals are the agents'");
+	});
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.refuseThread!({ name: "Cut it", by: "1" as never }, ctx);
+		await ref.refuseThread!({ name: "Trim it", by: "1" as never }, ctx);
+		await ref.refuseThread!({ name: "Cut it", by: "1" as never }, ctx);
+		await until(ref.refusals!, (all) => all.length === 2, within("the refusals", ctx));
+		assert.deepEqual(
+			ref.refusals!.value.map(({ name }) => name),
+			["Trim it", "Cut it"],
+		);
+		assert.equal(ref.maxThreads!.value, 2);
+		await ref.clearRefusal!({ name: "Trim it" }, ctx);
+		await until(ref.refusals!, (all) => all.length === 1 && all[0]?.name === "Cut it", within("the one left", ctx));
+		await ref.clearRefusal!({ name: "Cut it" }, ctx);
+		await until(ref.refusals!, (all) => all.length === 0, within("none left", ctx));
+	});
+});
+
+it("remembers nudges and asked questions, and forgets a settled question", async () => {
+	const session = "01999999-0000-7000-8000-000000000103";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "19" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.nudgeTold!({ conversation, at: 100 as EpochMs }, ctx);
+		await until(ref.nudged!, (all) => all[conversation as string] === 100, within("the nudge", ctx));
+		await ref.recordAsked!({ conversation, question: "Which cut?", request: "req-1" }, ctx);
+		await until(
+			ref.asked!,
+			(all) => all[conversation as string]?.question === "Which cut?",
+			within("the question", ctx),
+		);
+		assert.equal(ref.asked!.value[conversation as string]?.request, "req-1");
+		await ref.questionSettled!({ conversation }, ctx);
+		await until(ref.asked!, (all) => Object.keys(all).length === 0, within("the question settled", ctx));
+	});
+});
+
+it("records verification verdicts by author and typed knowledge by id", async () => {
+	const session = "01999999-0000-7000-8000-000000000104";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "19" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.setVerified!({ conversation, verdict: "failed", evidence: "Missing tests.", by: "Orchestrator" }, ctx);
+		await until(ref.verified!, (all) => all[conversation as string]?.verdict === "failed", within("failed", ctx));
+		await ref.setVerified!({ conversation, verdict: "passed", evidence: "Green.", by: "Orchestrator" }, ctx);
+		await until(
+			ref.verified!,
+			(all) =>
+				all[conversation as string]?.verdict === "passed" && all[conversation as string]?.evidence === "Green.",
+			within("passed", ctx),
+		);
+
+		const { id } = await ref.learn!(
+			{ kind: "decision", text: "Use bun", evidence: "README", by: "Research", from: conversation },
+			ctx,
+		);
+		assert.match(id, /^[0-9a-f]{8}$/);
+		await until(ref.knowledge!, (all) => all.length === 1 && all[0]?.id === id, within("the entry", ctx));
+		assert.deepEqual(ref.knowledge!.value[0], {
+			id,
+			kind: "decision",
+			text: "Use bun",
+			evidence: "README",
+			by: "Research",
+			from: conversation,
+			at: ref.knowledge!.value[0]!.at,
+		});
+		// The newest 100 stay: a 101st drops the first.
+		for (let n = 0; n < 100; n++)
+			await ref.learn!({ kind: "fact", text: `Fact ${n}`, by: "Orchestrator", from: conversation }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.length === 100 && all[0]?.text === "Fact 0" && all.at(-1)?.text === "Fact 99",
+			within("the cap", ctx),
+		);
+		await ref.unlearn!({ id: ref.knowledge!.value[0]!.id }, ctx);
+		await until(ref.knowledge!, (all) => all.length === 99 && all[0]?.text === "Fact 1", within("the removal", ctx));
+	});
+});
+
+it("keeps the project's notices once by id, newest last up to 50", async () => {
+	const session = "01999999-0000-7000-8000-000000000105";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.notice!({ id: "report:1:2", kind: "report", conversation: "1" as never, text: "Half done" }, ctx);
+		await ref.notice!({ id: "report:1:2", kind: "report", conversation: "1" as never, text: "Half done" }, ctx);
+		await until(ref.notices!, (all) => all.length === 1, within("the notice", ctx));
+		assert.equal(ref.notices!.value[0]?.text, "Half done");
+		assert.equal(ref.notices!.value[0]?.kind, "report");
+		for (let n = 0; n < 55; n++) await ref.notice!({ id: `nudge:1:${n}`, kind: "nudge", text: `Run ${n}` }, ctx);
+		await until(ref.notices!, (all) => all.length === 50 && all.at(-1)?.id === "nudge:1:54", within("the cap", ctx));
+		assert.equal(ref.notices!.value[0]?.id, "nudge:1:5");
 	});
 });

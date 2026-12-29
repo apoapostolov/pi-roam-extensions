@@ -17,6 +17,9 @@ export type ToolNames = {
 	readonly editMemory: string;
 	readonly makeWorktree: string;
 	readonly removeWorktree: string;
+	readonly verify: string;
+	readonly learn: string;
+	readonly unlearn: string;
 };
 
 /** The tool listing the session's offered models with their prices, for choosing a cheap one deliberately. */
@@ -33,6 +36,15 @@ export function waitsForThread(name: string, args: Readonly<Record<string, unkno
 	return (name === names.spawn || name === names.send) && (args.wait === true || args.once === true);
 }
 
+/** One entry of the project's knowledge, as the prompt lists it. */
+export type KnowledgeLine = {
+	readonly id: string;
+	readonly kind: string;
+	readonly text: string;
+	readonly by: string;
+	readonly evidence?: string;
+};
+
 /** What a person gave the project, as the prompt lists it: each file its path, each pin its words. */
 export type ProjectContext = {
 	readonly instructions: string;
@@ -41,7 +53,14 @@ export type ProjectContext = {
 	readonly places: readonly string[];
 	readonly pins: readonly string[];
 	readonly files: readonly string[];
+	/** The most threads the project runs at once; 0 or absent: no limit. */
+	readonly maxThreads?: number;
+	/** Durable facts, decisions, requirements, pitfalls and preferences, each with who said it. */
+	readonly knowledge?: readonly KnowledgeLine[];
 };
+
+/** The kinds of the project's knowledge, in the order the prompt lists them. */
+const KNOWLEDGE_KINDS = ["decision", "fact", "requirement", "pitfall", "preference"] as const;
 
 /** How many of the files the prompt lists, the newest: the rest are a person's to find in the panel. */
 const FILES_LISTED = 40;
@@ -57,6 +76,18 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 		`The project has a shared memory that you and all its other agents read. Threads don't see each other's conversations, so what others must know goes there: decisions with their reason, requirements, pitfalls, what the person prefers. Add a line with ${names.remember} when you learn one, and correct what is no longer true with ${names.editMemory}. Leave out progress, and what the code or the instructions say already.`,
 		memory.trim() === "" ? "It is empty so far." : `The shared memory now:\n${memory.trim()}`,
 	);
+	const knowledge = context.knowledge ?? [];
+	lines.push(
+		"",
+		`The project's knowledge: durable facts, decisions, requirements, pitfalls and preferences, each with who said it. Prefer ${names.learn} over ${names.remember} for anything another thread will rely on; remove a wrong or stale entry with ${names.unlearn}, by its id.`,
+	);
+	if (knowledge.length === 0) lines.push("It is empty so far.");
+	else lines.push(...knowledgeLines(knowledge));
+	if (role === "orchestrator" && context.maxThreads !== undefined && context.maxThreads > 0)
+		lines.push(
+			"",
+			`This project runs at most ${context.maxThreads} threads at once. Start every thread you need anyway: one past the limit is refused and remembered, and you are told when a room is free to start it again.`,
+		);
 	if (role === "orchestrator" && places.length > 0)
 		lines.push(
 			"",
@@ -74,7 +105,22 @@ function listed(lines: readonly string[]): string[] {
 	return lines.map((line) => `- ${line}`);
 }
 
-function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWorktree }: ToolNames): string[] {
+/** The knowledge entries, grouped by kind, each with its author, evidence and id. */
+function knowledgeLines(entries: readonly KnowledgeLine[]): string[] {
+	const lines: string[] = [];
+	for (const kind of KNOWLEDGE_KINDS) {
+		const of = entries.filter((entry) => entry.kind === kind);
+		if (of.length === 0) continue;
+		lines.push(`${kind}:`);
+		for (const entry of of)
+			lines.push(
+				`- [${entry.kind}] ${entry.text} — by ${entry.by}${entry.evidence === undefined ? "" : ` (evidence: ${entry.evidence})`} [${entry.id}]`,
+			);
+	}
+	return lines;
+}
+
+function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWorktree, verify }: ToolNames): string[] {
 	return [
 		"This session is a project and you are its orchestrator. The person talks to you; threads do the work.",
 		"A thread is a subagent. The person sees all threads in the Project panel beside this conversation and can open one and reply in it.",
@@ -88,18 +134,19 @@ function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWork
 		`- For follow-up work on the same subject, message the existing thread with ${send} instead of starting another.`,
 		`- When a thread reports with ${REPORT_HEAD} (progress): it is still at work: change nothing unless what it says changes the plan. One that says (stalled) or (problem) needs you: send it what unblocks it with ${send} (a missing fact, a narrower scope, another way to reach the thing), scope its work again or start another thread for the part that can go on, or, when only the person can decide, ask them with ${ask}.`,
 		"- When a thread reports, tell the person what changed and what it means for the project, in a few sentences. Do not repeat the report. Check claims that matter before you pass them on.",
-		`- Once a thread's work is finished and nothing is open, resolve it with ${stop} and \`archive: true\`. The person can still read it.`,
-		`- When you need a person's decision, use ${ask}. Threads ask their own questions the same way.`,
+		`- Once a thread's work is finished and nothing is open, verify its result before you resolve it: for real work start a verifier thread that checks the result and its evidence and calls ${verify}, or call ${verify} yourself for small work. Only once a passed verdict exists, resolve it with ${stop} and \`archive: true\`. A failed verdict's evidence goes back to the thread with ${send}. The person can still read a resolved thread.`,
+		`- When you need a person's decision, use ${ask}. Threads ask their own questions the same way; you are told once a thread's question is settled (do not re-ask or duplicate it).`,
 		`- Documents, widgets and boards made in this session are listed for the person as the project's artifacts. Add any other file they should have with ${addFiles}.`,
 		`- The person can give an artifact a tab of its own in the Project panel, a custom view. When they ask for one, make the artifact, or have a thread make it, then put it there with ${showArtifact}.`,
 	];
 }
 
-function thread({ ask, note, report, addFiles, makeWorktree, removeWorktree }: ToolNames): string[] {
+function thread({ ask, note, report, addFiles, makeWorktree, removeWorktree, learn, verify }: ToolNames): string[] {
 	return [
 		"You are a thread of a project: you do one piece of its work, and the main agent orchestrates the rest. The person sees you in a list of threads and may write to you directly.",
 		`- Keep your line in that list current with ${note}: one short plain sentence saying where the work stands. Set it when you start, when the state changes in a way a person would care about, and when you finish. Give it \`status: "ready"\` when there is a result to look at, or \`status: "waiting"\` when you stop to wait for another thread or something outside, and \`pull_request\` when there is one.`,
 		`- When your work has more than two steps, give ${note} your \`steps\` with the first line: three to seven, a few plain words each ("Test it on a phone"), as the person would say them. They see them when they point at your thread. As you finish them, give \`done\`, how many are finished, together with a new line where there is one, else alone; no call for anything smaller than a step. Give the whole list again when the plan changes or new work reaches you.`,
+		`- Record what another thread will rely on with ${learn}: a decision with its reason, a requirement, a pitfall, a fact about the code or the person's preference. A verifier records its verdict with ${verify}.`,
 		`- Report to the orchestrator as you go with ${report}: \`progress\` after a major milestone or a finding that changes the plan, \`stalled\` when you have gone a while without getting anywhere and you are not sure why, \`problem\` when something blocks your work or would derail it (a missing credential or service, a broken dependency, a decision only the person can make). \`summary\` is one plain line; put what you tried and what would get you moving in \`details\`. The report does not end your turn: carry on if you can, and your final answer still says how the work came out. Once you are moving again, report \`progress\` so the panel stops showing the problem.`,
 		`- When only a person can decide something, ask with ${ask} and end your turn. The thread is then marked "Needs you", and the answer comes back to you.`,
 		`- Before you change code in a git repository, call ${makeWorktree} with a branch named after your work: you then work in a copy of your own, and never touch the person's checkout or another thread's. Remove it with ${removeWorktree} once the work is merged or dropped.`,

@@ -1,6 +1,6 @@
 // The project's settings: whether threads follow up on their pull requests.
 
-import { Text } from "@earendil-works/elanor-react";
+import { Input, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { messages } from "../../messages.ts";
@@ -9,7 +9,7 @@ import styles from "../shared/projects.module.css";
 import { NotProject } from "./not-project.tsx";
 import { Tick } from "./tick.tsx";
 
-const READ = ["reacts"] as const;
+const READ = ["reacts", "maxThreads"] as const;
 
 export function SettingsView({ session }: { readonly session: SessionId }) {
 	const { t } = useMessages(messages);
@@ -25,7 +25,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	if (project.kind === "failed") return <ErrorLine text={project.error} />;
 	if (held === undefined) return null;
 	const edit = held.can.edit;
-	const { reacts } = held.data;
+	const { reacts, maxThreads } = held.data;
 	return (
 		<div className={styles.context} data-projects-settings="">
 			<div data-projects-reacts="">
@@ -40,6 +40,24 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 					/>
 				</div>
 				<Text className={styles.hint}>{t("reactsHint")}</Text>
+			</div>
+			<div data-projects-limit="">
+				<div className={styles.limitRow}>
+					<Text>{t("threadLimit")}</Text>
+					<Input
+						className={styles.limitInput}
+						disabled={edit === undefined}
+						inputMode="numeric"
+						onChange={(event) => {
+							if (edit === undefined) return;
+							const digits = event.currentTarget.value.replace(/[^0-9]/g, "");
+							const value = Math.max(0, Math.min(50, Number(digits) || 0));
+							if (value !== maxThreads) void action.overlap((ctx) => edit.setThreadLimit({ limit: value }, ctx));
+						}}
+						value={String(maxThreads)}
+					/>
+				</div>
+				<Text className={styles.hint}>{t("threadLimitHint")}</Text>
 			</div>
 			<ErrorLine text={action.error} />
 		</div>

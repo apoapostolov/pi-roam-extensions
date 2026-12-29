@@ -34,6 +34,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { type View, ViewId } from "../../contract.ts";
 import type { ThreadsSpot } from "../../contract.web.ts";
 import { messages } from "../../messages.ts";
+import type { NoticeKind } from "../../src/shared/notices.ts";
 import { usePullRefresh } from "../pull-requests/pull-refresh.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
@@ -72,8 +73,8 @@ export const threadsRoute: RouteShape<ThreadsSpot> = {
 
 const OPEN_READ = ["subagents"] as const;
 const AGENT_READ = ["subagents", "archivedSubagents"] as const;
-const READ = ["notes", "outputs", "pulls", "reports"] as const;
-const NOTHING = { notes: {}, outputs: {}, pulls: {}, reports: {} };
+const READ = ["notes", "outputs", "pulls", "reports", "notices"] as const;
+const NOTHING = { notes: {}, outputs: {}, pulls: {}, reports: {}, notices: [] };
 const NO_QUESTIONS: ReadonlyMap<string, string> = new Map();
 const NO_READ = [] as const;
 
@@ -288,7 +289,8 @@ function ThreadList({
 	const isNew = useIsNew(session);
 	const { subagents, archivedSubagents } = agent.data;
 	const held = project.kind === "ready" ? project.held : undefined;
-	const { notes, outputs, pulls, reports } = held?.data ?? NOTHING;
+	const { notes, outputs, pulls, reports, notices } = held?.data ?? NOTHING;
+	const notice = notices.at(-1);
 	const questions = waiting.get(session) ?? NO_QUESTIONS;
 	const side = useSessionSide();
 	const location = useConversationLocation(session, undefined);
@@ -332,6 +334,12 @@ function ThreadList({
 				{project.kind === "none" ? <NotProject session={session} /> : null}
 				{project.kind === "failed" ? <ErrorLine text={project.error} /> : null}
 				{failed ? <ErrorLine text={t("needsFailed")} /> : null}
+				{notice === undefined ? null : (
+					<div className={styles.notice} data-projects-notice={notice.kind}>
+						<span className={styles.noticeKind}>{t(NOTICE_WORDS[notice.kind])}</span>
+						<span className={styles.noticeText}>{notice.text}</span>
+					</div>
+				)}
 				{searching ? null : (
 					<Artifacts folded={folds.get("artifacts") === true} onFold={() => fold("artifacts")} session={session} />
 				)}
@@ -374,6 +382,14 @@ function ThreadList({
 		</>
 	);
 }
+
+const NOTICE_WORDS = {
+	report: "noticeReport",
+	nudge: "noticeNudge",
+	room: "noticeRoom",
+	question: "noticeQuestion",
+	verify: "noticeVerify",
+} as const satisfies Record<NoticeKind, string>;
 
 const HEADINGS = {
 	needs: "groupNeeds",
