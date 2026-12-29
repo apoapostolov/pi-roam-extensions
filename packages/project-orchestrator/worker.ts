@@ -64,6 +64,12 @@ import {
 	PullUrl,
 	REPORT_DETAILS_MAX,
 	REPORT_SUMMARY_MAX,
+	type ReceiptDispatch,
+	type ReceiptLocation,
+	type ReceiptRequester,
+	type ReceiptRoute,
+	type ReceiptSkills,
+	type ReceiptTools,
 	ReportKind,
 	type Reports,
 	STEPS_MAX,
@@ -87,6 +93,7 @@ import {
 	needsVerification,
 	type RevisionInput,
 	resultFingerprint,
+	revisionOf,
 	SELF_VERIFY,
 	shouldAutoArchive,
 	threadNamed,
@@ -132,7 +139,6 @@ import { classifyOutboxError, outboxErrorMessage, outboxSubmissionRequestId } fr
 import {
 	classifiedRole,
 	classifierRequest,
-	defaultModel,
 	offeredRole,
 	roleLine,
 	roleProfile,
@@ -227,6 +233,11 @@ export default defineFacet((host) => {
 		let sessionNow: () => SessionId | undefined = () => undefined;
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
 		const pendingRoles = new Map<string, string | undefined>();
+		/**
+		 * The dispatch receipt prepared for each in-flight `spawn`/`update` call, consumed once the tool settles and the
+		 * new (or updated) thread's conversation is known. Only admitted structured metadata: never task or prompt text.
+		 */
+		const pendingReceipts = new Map<string, ReceiptDispatch>();
 		/** The dispatch intents start_intent launched a nested spawn for, by that start_intent call's own id. */
 		const pendingDispatch = new Map<
 			string,
@@ -359,11 +370,30 @@ export default defineFacet((host) => {
 		const roleModel = async (
 			role: ModelRole,
 			context: Context,
-		): Promise<{ readonly model: ModelRole["model"] } | { readonly block: string }> => {
+		): Promise<
+			| {
+					readonly model: ModelRole["model"];
+					readonly resolved: Omit<ReceiptRoute, "via" | "role">;
+			  }
+			| { readonly block: string }
+		> => {
 			const rows = await offeredRows(context);
-			if (rows === undefined) return { model: role.model };
+			if (rows === undefined)
+				return {
+					model: role.model,
+					resolved: { requested: role.model, chosen: role.model, inventory: "unknown" },
+				};
 			const offered = offeredRole(rows, role);
-			if (offered !== undefined) return { model: offered.model };
+			if (offered !== undefined)
+				return {
+					model: offered.model,
+					resolved: {
+						requested: role.model,
+						chosen: offered.model,
+						...(offered.backup === undefined ? {} : { fallback: offered.backup }),
+						inventory: "known",
+					},
+				};
 			const backups = role.fallbacks?.length ?? 0;
 			const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
 			return {
@@ -383,13 +413,49 @@ export default defineFacet((host) => {
 				const isUpdate = call.name === UPDATE_TOOL;
 				if ((!isSpawn && !isUpdate) || orchestrates(api.conversationId) !== true) return undefined;
 				pendingRoles.delete(call.id);
+				pendingReceipts.delete(call.id);
 				// A spawn refused here must not keep the worktree claim the placement hook took before this hook ran.
 				const refuse = async (block: string) => {
+					pendingRoles.delete(call.id);
+					pendingReceipts.delete(call.id);
 					await dropWorktreeClaim(call.id, context);
 					return { block };
 				};
-				const args = (call.arguments ?? {}) as { readonly model?: unknown; readonly task?: unknown };
+				const args = (call.arguments ?? {}) as {
+					readonly model?: unknown;
+					readonly task?: unknown;
+					readonly location?: unknown;
+				};
 				const roles = rolesNow();
+				// Who asked, as far as this worker can prove: the calling conversation (never a person's name).
+				const caller = conversationKey(api.conversationId);
+				const known = settings.value;
+				const main = known?.known === true ? known.main : undefined;
+				const callerName =
+					known?.known === true && caller !== main ? known.conversations.get(caller)?.name : undefined;
+				const requester: ReceiptRequester = {
+					conversation: caller,
+					kind: known?.known === true ? (caller === main ? "orchestrator" : "thread") : "unknown",
+					...(callerName === undefined ? {} : { name: callerName }),
+				};
+				const place =
+					isSpawn && known?.known === true ? spawnedPlace(known, caller, args.location, namedMachine) : undefined;
+				const location: ReceiptLocation | undefined =
+					place === undefined
+						? undefined
+						: {
+								machine: place.machine as ReceiptLocation["machine"],
+								folder: place.folder as ReceiptLocation["folder"],
+							};
+				const base = { requester, ...(location === undefined ? {} : { location }) };
+				const remember = (dispatch: Omit<ReceiptDispatch, "requester" | "location">) => {
+					pendingReceipts.set(call.id, { ...base, ...dispatch });
+				};
+				const routeOf = (
+					via: ReceiptRoute["via"],
+					role: ModelRole,
+					resolved: Omit<ReceiptRoute, "via" | "role">,
+				): ReceiptRoute => ({ via, role: role.name, ...resolved });
 				// A spawn given a role gets its playbook appended to the task; the task itself stays as given.
 				const forRole = (role: ModelRole) => {
 					if (!isSpawn || typeof args.task !== "string") return call.arguments;
@@ -409,6 +475,10 @@ export default defineFacet((host) => {
 					const resolved = await roleModel(role, context);
 					if ("block" in resolved) return await refuse(resolved.block);
 					pendingRoles.set(call.id, role.name);
+					remember({
+						route: routeOf("explicit-role", role, resolved.resolved),
+						...roleReceiptFields(role),
+					});
 					return { arguments: { ...forRole(role), model: resolved.model } };
 				}
 				// `null`: the thread follows the orchestrator's model; left as given. On `update` an explicit model
@@ -416,6 +486,7 @@ export default defineFacet((host) => {
 				if (Object.hasOwn(call.arguments ?? {}, "model")) {
 					if (args.model === null) {
 						if (isUpdate) pendingRoles.set(call.id, undefined);
+						remember({ route: { via: "follow-model", inventory: "unknown" } });
 						return undefined;
 					}
 					// A model object while the project has roles is refused: roles are how this project gives a thread its
@@ -429,6 +500,10 @@ export default defineFacet((host) => {
 					}
 					// No roles configured: an explicit model object is allowed, as before.
 					if (isUpdate) pendingRoles.set(call.id, undefined);
+					const requested = args.model as ModelChoice;
+					remember({
+						route: { via: "explicit-model", requested, chosen: requested, inventory: "unknown" },
+					});
 					return undefined;
 				}
 				// An update without a model changes none.
@@ -441,6 +516,10 @@ export default defineFacet((host) => {
 						const resolved = await roleModel(role, context);
 						if ("model" in resolved) {
 							pendingRoles.set(call.id, role.name);
+							remember({
+								route: routeOf("classified-role", role, resolved.resolved),
+								...roleReceiptFields(role),
+							});
 							return { arguments: { ...forRole(role), model: resolved.model } };
 						}
 					}
@@ -448,10 +527,14 @@ export default defineFacet((host) => {
 				// No model: the default role's model, when the session offers it (or as configured while inventory is unknown).
 				const fallback = roles.find((one) => one.default === true);
 				if (fallback !== undefined) {
-					const model = defaultModel(fallback, await offeredRows(context));
-					if (model !== undefined) {
+					const picked = await roleModel(fallback, context);
+					if ("model" in picked) {
 						pendingRoles.set(call.id, fallback.name);
-						return { arguments: { ...forRole(fallback), model } };
+						remember({
+							route: routeOf("default-role", fallback, picked.resolved),
+							...roleReceiptFields(fallback),
+						});
+						return { arguments: { ...forRole(fallback), model: picked.model } };
 					}
 					// The default role has no offered model and the session's inventory is known: this project may refuse
 					// rather than let the spawn fall through to the cheapest offered model.
@@ -459,42 +542,67 @@ export default defineFacet((host) => {
 				}
 				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
-				if (now?.known !== true) return undefined;
+				if (now?.known !== true) {
+					remember({ route: { via: "unknown", inventory: "unknown" } });
+					return undefined;
+				}
 				const current = now.conversations.get(now.main)?.model ?? now.model;
-				if (current === undefined || current === null) return undefined;
+				if (current === undefined || current === null) {
+					remember({ route: { via: "follow-model", inventory: "unknown" } });
+					return undefined;
+				}
 				const rows = await offeredRows(context);
-				if (rows === undefined) return undefined;
+				if (rows === undefined) {
+					remember({ route: { via: "follow-model", inventory: "unknown" } });
+					return undefined;
+				}
 				const needed = spawnTokens(typeof args.task === "string" ? args.task : "");
 				const model = cheaperModel(rows, current, needed);
-				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
+				if (model === undefined) {
+					remember({ route: { via: "follow-model", inventory: "known" } });
+					return undefined;
+				}
+				remember({ route: { via: "cheaper-model", chosen: model, inventory: "known" } });
+				return { arguments: { ...call.arguments, model } };
 			},
 		});
 		/**
-		 * Records the role `threadModel` chose on the session's thread-role snapshot, once the spawn or update succeeded.
-		 * The `conversation` comes from the tool's result: a spawn's own conversation, or the one `update` acted on.
+		 * Records the role `threadModel` chose on the session's thread-role snapshot and the call's compact dispatch
+		 * receipt on the project, once the spawn or update succeeded. The `conversation` comes from the tool's result: a
+		 * spawn's own conversation, or the one `update` acted on.
 		 */
 		const roleRecorded = hook(ToolTask, {
 			afterTool: async (call, result, _api, context) => {
-				if (!pendingRoles.has(call.id)) return undefined;
+				const hasRole = pendingRoles.has(call.id);
+				const dispatch = pendingReceipts.get(call.id);
+				if (!hasRole && dispatch === undefined) return undefined;
 				const role = pendingRoles.get(call.id);
 				pendingRoles.delete(call.id);
+				pendingReceipts.delete(call.id);
 				if (result.isError === true) return undefined;
-				const session = sessionNow();
 				const details = result.details;
 				const conversation =
 					typeof details === "object" && details !== null && !Array.isArray(details)
 						? (details as { readonly conversation?: unknown }).conversation
 						: undefined;
-				if (session === undefined || typeof conversation !== "string" || conversation === "") return undefined;
-				await chord(async (ctx) => {
-					const held = await ctx.get(ThreadRoles, { session });
-					const write = withTicks(held, "write");
-					if (write !== undefined)
-						await write.setRole!(
-							{ conversation: conversation as ConversationKey, ...(role === undefined ? {} : { role }) },
-							ctx,
-						);
-				}, context);
+				if (typeof conversation !== "string" || conversation === "") return undefined;
+				const key = conversation as ConversationKey;
+				if (hasRole) {
+					const session = sessionNow();
+					if (session !== undefined)
+						await chord(async (ctx) => {
+							const held = await ctx.get(ThreadRoles, { session });
+							const write = withTicks(held, "write");
+							if (write !== undefined)
+								await write.setRole!({ conversation: key, ...(role === undefined ? {} : { role }) }, ctx);
+						}, context);
+				}
+				const project = projectNow();
+				if (dispatch !== undefined && project !== undefined)
+					await chord(async (ctx) => {
+						const write = await getThingWith(ProjectKind, project, "write", ctx);
+						await write.recordReceipt({ conversation: key, dispatch }, ctx);
+					}, context);
 				return undefined;
 			},
 		});
@@ -912,23 +1020,7 @@ export default defineFacet((host) => {
 			noteAt?: number,
 			reportAt?: number,
 		): { readonly fingerprint: string; readonly input: RevisionInput } => {
-			const pullStates = Object.fromEntries(
-				(output?.pulls ?? []).map((url) => {
-					const is = pulls[url]?.is;
-					return [url, is === undefined ? undefined : { state: is.state, checks: is.checks }];
-				}),
-			);
-			const input: RevisionInput = {
-				conversation,
-				run: runKeyOf(row.run),
-				lastActivityAt: row.lastActivityAt,
-				...(output?.status === undefined ? {} : { status: output.status }),
-				files: output?.files ?? [],
-				pulls: output?.pulls ?? [],
-				pullStates,
-				...(noteAt === undefined ? {} : { noteAt }),
-				...(reportAt === undefined ? {} : { reportAt }),
-			};
+			const input = revisionOf({ conversation, row, output, pulls, noteAt, reportAt });
 			return { fingerprint: resultFingerprint(input), input };
 		};
 		/** Fresh project read state for the verification tool and gate (never a cached pass). */
@@ -1183,6 +1275,25 @@ function unavailableDefaultBlock(role: ModelRole, roles: readonly ModelRole[]): 
 	const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
 	const names = roles.map((one) => one.name).join(", ") || "none yet";
 	return `projects: the default model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}, and this project refuses spawns without a model while the default role has no model offered. Ask the person to pick an available model for that role in Settings, pass another role's name as \`model\` (its model roles are: ${names}), or pass \`model: null\` to follow your own model.`;
+}
+
+/**
+ * What the thread actually gets from a chosen role's delegation profile, for its dispatch receipt: the advisory tool
+ * allowlist, the exact skill names delivered as guidance only, and whether a playbook was appended (its text is never
+ * stored on the receipt). Empty parts are left out.
+ */
+function roleReceiptFields(role: ModelRole): Pick<ReceiptDispatch, "tools" | "skills" | "playbook"> {
+	const tools: ReceiptTools | undefined =
+		role.tools === undefined || role.tools.length === 0 ? undefined : { names: [...role.tools], policy: "advisory" };
+	const names = (role.skills ?? []).filter((skill) => skill.trim() !== "");
+	const skills: ReceiptSkills | undefined =
+		names.length === 0 ? undefined : { names: [...names], delivery: "guidance-only" };
+	const playbook = role.prompt?.trim() ? (true as const) : undefined;
+	return {
+		...(tools === undefined ? {} : { tools }),
+		...(skills === undefined ? {} : { skills }),
+		...(playbook === undefined ? {} : { playbook }),
+	};
 }
 
 /** How long a role classification may hold a spawn: past the request's own 2 s timeout, still short. */
@@ -1840,13 +1951,6 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 			return answered({ archived });
 		},
 	});
-}
-
-/** A run's terminal key in a result revision fingerprint. */
-function runKeyOf(run: { readonly kind: string; readonly reason?: string }): string {
-	if (run.kind === "failed") return `failed:${run.reason ?? ""}`;
-	if (run.kind === "stopped") return `stopped:${run.reason ?? ""}`;
-	return run.kind;
 }
 
 /**

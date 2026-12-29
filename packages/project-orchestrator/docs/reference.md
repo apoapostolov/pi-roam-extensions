@@ -52,6 +52,47 @@ what it said. It goes once the thread reports progress again, has a result for y
 Above the list, a small quiet strip shows the latest notice the orchestrator was sent (a report, a missed-run nudge, a
 free room, a settled question), with its kind and text, so you see what it was told.
 
+### Review evidence receipt
+
+A thread in **Ready for review** keeps its **Review** chip, and the thread's own view keeps its **Review** button:
+pressing either still sends the orchestrator the follow-up nudge to verify the thread and resolve it. Beside them is
+a quiet **Evidence** disclosure (and the thread view shows it for every thread), with a compact one-line summary
+(role, model, verdict and action) that expands inline. Nothing else opens a tab.
+
+The receipt separates what is known from what is not, and provenance from authorization:
+
+- **Provenance**: who asked (the calling conversation — the orchestrator or a thread — recorded by the worker), the
+  source (spawn/role resolution or a person's review request), the person only when Pi's server principal proved one
+  (a person's **Review** click; a spawn's human actor is shown as unknown because Pi cannot prove it), and when the
+  receipt was recorded.
+- **Authorization**: the reader's own access (Project edit access for the Review nudge, the session's archive access
+  for Resolve/Reopen) and the verification gate, kept apart from who asked; a viewer reads the receipt without the
+  edit-only actions.
+- **What the thread was given**: the resolved model role and why it was chosen (role named on spawn, classifier,
+  default role, cheapest offered model, explicit model, or following the orchestrator's model); the model requested
+  and the model actually passed (thinking clamped; the offered backup used, with its index, when a fallback ran; or
+  the configured model when the session's offered models were unknown); the role's advisory tool allowlist (labelled
+  advisory, never an enforced sandbox); the exact skill names delivered as guidance only (never a preload or a change
+  to Pi's skill catalogue); whether a playbook was appended (its text is never stored); the start location; the
+  bound worktree's branch, folder and intended base (`base @ baseSha`) when one is recorded; and the result branch
+  and commit when known (no commit is recorded today, so that row says so).
+- **Result and verification**: the live verification verdict with its evidence, verifier and freshness (the panel
+  recomputes the same revision fingerprint as the worker, so a pass after new work shows as stale; a legacy unbound
+  verdict is always stale), the person's last Review request, pull request states and GitHub checks, changed files,
+  and links to pull requests.
+- **What needs action**: words for the thread's present state — answer a question, wait, re-verify a stale pass, send
+  back a failed verdict, resolve a fresh pass, or press Review when no verdict exists yet.
+
+Only admitted structured metadata is stored and shown: no task text, playbook text, message text or transcript ever
+reaches the receipt. The receipt is bound to the thread's conversation and read live with the project's read tick;
+the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact version 1 `receipts`
+thing value, bounded to the newest 200 conversations), and the server adds a person's review request (with the actor
+only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to contract
+version 6 (`ProjectKindV5.evolve(...)`, fingerprint `57ab9e3fea521ae4`), adding the `receipts` state member and
+`recordReceipt` method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`,
+`51a61601724133f4`, `d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`,
+with version 5 needing no mapping.
+
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
 conversation's list (`apo.todo.thread-board`): the orchestrator's list is not shown on a thread's row, and a thread
@@ -514,10 +555,10 @@ is `ModelRole` with skills, the new state members are `rolesSource`, `effectiveR
 `usePiRoles` is a people-only method; versions 1, 2 and 3 keep their exact fingerprints
 (`d5185cb727958890`, `51a61601724133f4`, `d0cdb195810306f6`) and older holders map `setRoles` arguments and
 `roles` both ways through `accepts`. The worktree hardening evolves version 4 to contract version 5
-(`ProjectKindV4.evolve(...)`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly (`4f1b7d9f1f4fc7d0`) so
-live version 4 holders hot-reload and keep their roles and Pi settings, and maps the worktree claim and removal hold
-out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also carry the version 4 roles
-mappings). The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
+(`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly (`4f1b7d9f1f4fc7d0`), and maps the
+worktree claim and removal hold out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also
+carry the version 4 roles mappings). Dispatch/result receipts evolve version 5 to contract version 6
+(`ProjectKind`, fingerprint `57ab9e3fea521ae4`); version 5 stays `2d6f5ce4f296ec53` and binds with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
 plugin leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups

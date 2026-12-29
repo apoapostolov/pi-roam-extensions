@@ -543,6 +543,104 @@ export type VerifiedRecord = Static<typeof VerifiedRecord>;
 export const VerifiedMap = map(VerifiedRecord);
 export type VerifiedMap = Static<typeof VerifiedMap>;
 
+/** How many dispatch/result receipts a project keeps, the newest: old ones go as threads are forgotten. */
+export const RECEIPTS_KEPT = 200;
+
+/** Who asked for a thread's dispatch, as far as the worker can prove: the calling conversation in the session. */
+export const ReceiptRequester = obj({
+	conversation: ConversationKey,
+	kind: oneOf("orchestrator", "thread", "unknown"),
+	name: opt(str({ max: 200 })),
+});
+export type ReceiptRequester = Static<typeof ReceiptRequester>;
+
+/** How the model and role were chosen for a dispatch. */
+export const ReceiptRouteVia = oneOf(
+	"explicit-role",
+	"classified-role",
+	"default-role",
+	"cheaper-model",
+	"explicit-model",
+	"follow-model",
+	"unknown",
+);
+export type ReceiptRouteVia = Static<typeof ReceiptRouteVia>;
+
+/**
+ * The model route a thread actually got, as the worker resolved it: the role chosen (if one was), the model the
+ * role or caller asked for, the model passed to the thread after offered fallback resolution and thinking clamping,
+ * which backup was used when one was (0-based index into the role's fallbacks), and whether the session's offered
+ * models were known (`unknown`: the configured model passed through unchecked).
+ */
+export const ReceiptRoute = obj({
+	via: ReceiptRouteVia,
+	role: opt(RoleName),
+	requested: opt(ModelChoice),
+	chosen: opt(ModelChoice),
+	fallback: opt(int({ min: 0, max: ROLE_FALLBACKS_MAX - 1 })),
+	inventory: oneOf("known", "unknown"),
+});
+export type ReceiptRoute = Static<typeof ReceiptRoute>;
+
+/** A role's advisory tool allowlist as the spawn task carried it: guidance, never an enforced sandbox. */
+export const ReceiptTools = obj({
+	names: arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX }),
+	policy: oneOf("advisory"),
+});
+export type ReceiptTools = Static<typeof ReceiptTools>;
+
+/** The exact skill names a role's guidance named, delivered as guidance only (never a preload or a catalogue rewrite). */
+export const ReceiptSkills = obj({
+	names: arr(str({ min: 1, max: SKILL_NAME_MAX }), { min: 1, max: ROLE_SKILLS_MAX }),
+	delivery: oneOf("guidance-only"),
+});
+export type ReceiptSkills = Static<typeof ReceiptSkills>;
+
+/** Where a spawn asked the thread to start (its machine and folder), as known at dispatch time. */
+export const ReceiptLocation = obj({ machine: MachineId, folder: FilePath });
+export type ReceiptLocation = Static<typeof ReceiptLocation>;
+
+/** A person's Review request recorded on a thread's receipt: when, and who Pi proved asked. */
+export const ReviewRequest = obj({
+	at: int<EpochMs>({ min: 0 }),
+	by: opt(KnowledgeAuthor),
+});
+export type ReviewRequest = Static<typeof ReviewRequest>;
+
+/** The dispatch part of a receipt: what the worker resolved and gave the thread, never prompt text or transcript. */
+export const ReceiptDispatch = obj({
+	requester: opt(ReceiptRequester),
+	route: opt(ReceiptRoute),
+	tools: opt(ReceiptTools),
+	skills: opt(ReceiptSkills),
+	playbook: opt(lit(true)),
+	location: opt(ReceiptLocation),
+});
+export type ReceiptDispatch = Static<typeof ReceiptDispatch>;
+
+/**
+ * One compact dispatch/result receipt, bound to a thread's conversation and refreshed live. It keeps only admitted
+ * structured metadata: who asked (the calling conversation; a spawn's human actor is not provable), how the role and
+ * model were resolved (including the offered backup actually used), the advisory tools and guidance-only skill names
+ * the thread was given, whether a playbook was appended (not its text), where it started and the last person review
+ * request. Verification, outputs, pull requests and the worktree are read live from their own records.
+ */
+export const Receipt = obj({
+	requester: opt(ReceiptRequester),
+	route: opt(ReceiptRoute),
+	tools: opt(ReceiptTools),
+	skills: opt(ReceiptSkills),
+	playbook: opt(lit(true)),
+	location: opt(ReceiptLocation),
+	review: opt(ReviewRequest),
+	at: int<EpochMs>({ min: 0 }),
+});
+export type Receipt = Static<typeof Receipt>;
+
+/** Each thread's receipt by its conversation. */
+export const Receipts = map(Receipt);
+export type Receipts = Static<typeof Receipts>;
+
 /** One thread refusal at the project's thread limit: its unique id, name, time and caller. */
 export const Refusal = obj({
 	id: str({ min: 1, max: 80 }),
@@ -1256,7 +1354,7 @@ export const ReleaseWorktreeClaimArgs = obj({
  * holders keep their exact contracts apart from the worktree members changed here, which `accepts` on the server maps
  * back for versions 1 through 4.
  */
-export const ProjectKind = ProjectKindV4.evolve((e) =>
+export const ProjectKindV5 = ProjectKindV4.evolve((e) =>
 	e
 		.state("worktrees", Worktrees)
 		.args("reserveWorktree", obj({ worktree: Worktree }))
@@ -1313,6 +1411,103 @@ export const ProjectKind = ProjectKindV4.evolve((e) =>
 				"beginWorktreeRemoval",
 				"cancelWorktreeRemoval",
 				"renewWorktreeRemoval",
+			],
+		}),
+);
+
+/**
+ * Version 6 adds compact dispatch/result receipts: the `receipts` state member (each thread's resolved role, model
+ * route including the offered backup used, advisory tools, guidance-only skill names, whether a playbook was
+ * appended, start location and the last person review request), the agent write-tick `recordReceipt` method the
+ * worker calls when a spawn/update resolves, and the read-tick `receipts` member. Version 5 keeps its exact
+ * fingerprint (`2d6f5ce4f296ec53`); older holders keep their exact contracts through `accepts` (versions 1 to 5).
+ */
+export const ProjectKind = ProjectKindV5.evolve((e) =>
+	e
+		.addState("receipts", Receipts)
+		.addMethod("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }), nul())
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"rolesSource",
+				"effectiveRoles",
+				"piRolesState",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"maxExecuting",
+				"admissions",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+				"receipts",
+			],
+		})
+		.changeTick("write", {
+			gives: [
+				"read",
+				"setNote",
+				"setPlan",
+				"setReport",
+				"addFiles",
+				"addPulls",
+				"remember",
+				"editMemory",
+				"pullNews",
+				"newsTold",
+				"showArtifact",
+				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
+				"nudgeTold",
+				"admitSpawn",
+				"attachAdmission",
+				"failAdmission",
+				"releaseAdmission",
+				"cancelIntent",
+				"promoteQueued",
+				"reconcileAdmission",
+				"claimStart",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
+				"claimWorktree",
+				"releaseWorktreeClaim",
+				"beginWorktreeRemoval",
+				"cancelWorktreeRemoval",
+				"renewWorktreeRemoval",
+				"recordReceipt",
 			],
 		}),
 );

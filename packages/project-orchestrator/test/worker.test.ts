@@ -208,6 +208,7 @@ type ProjectRead = WithTicks<(typeof ProjectKind)["contract"], ["read"]>;
 type ReadKey =
 	| "noticed"
 	| "notices"
+	| "receipts"
 	| "admissions"
 	| "maxExecuting"
 	| "refusals"
@@ -1338,6 +1339,78 @@ it("runs a spawn on a role's first offered backup, blocks when none is offered, 
 	]);
 	assert.equal((await h.ask("Start a strong one.", context)).status, "done");
 	assert.match(h.results().at(-1)?.text ?? "", /gives threads their models by role/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("records a compact dispatch receipt for a role spawn and keeps it through a person's review request", async () => {
+	const thing = await makeProject();
+	const { provider, plain, stale } = faux(await offeredRows());
+	const fallback: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const expected: ModelChoice = {
+		provider,
+		model: plain.model,
+		thinking: nearestThinking(plain.thinkingLevels, "low"),
+	};
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: stale(),
+		default: true,
+		prompt: "Run the tests before you answer.",
+		tools: ["read", "bash"],
+		skills: ["requesting-code-review", "systematic-debugging"],
+		fallbacks: [stale("also-gone"), fallback],
+	};
+	await setRoles(thing, [coding]);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Fix the build.", model: "coding" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a coder.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const receipts = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.route?.role === "coding");
+	const receipt = receipts[spawned.conversation]!;
+	assert.equal(
+		receipt.requester?.kind,
+		"orchestrator",
+		"the calling conversation is recorded, not invented as a person",
+	);
+	assert.equal(receipt.route?.via, "explicit-role");
+	assert.equal(receipt.route?.role, "coding");
+	assert.equal(receipt.route?.fallback, 1, "the first offered backup is named by its index");
+	assert.deepEqual(receipt.route?.requested, stale());
+	assert.deepEqual(receipt.route?.chosen, expected);
+	assert.equal(receipt.route?.inventory, "known");
+	assert.deepEqual(receipt.tools, { names: ["read", "bash"], policy: "advisory" });
+	assert.deepEqual(receipt.skills, {
+		names: ["requesting-code-review", "systematic-debugging"],
+		delivery: "guidance-only",
+	});
+	assert.equal(receipt.playbook, true, "only that a playbook was appended is recorded, never its text");
+	assert.equal(JSON.stringify(receipt).includes("Run the tests"), false, "no playbook text reaches the receipt");
+	assert.ok(receipt.location !== undefined, "where the spawn started is recorded");
+	assert.equal(receipt.review, undefined);
+
+	// A person's Review click records the reviewer (server-proved) on the receipt and keeps the dispatch.
+	h.respond([fauxAssistantMessage([fauxText("I will review it.")])]);
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			const edit = withTicks(project, "edit");
+			assert.ok(edit?.reviewThread !== undefined, "a person may request a review");
+			await edit.reviewThread({ conversation: spawned.conversation as never, name: "Coder" }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	const after = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.review !== undefined);
+	const reviewed = after[spawned.conversation]!;
+	assert.equal(reviewed.review?.by?.kind, "person");
+	assert.equal(reviewed.route?.via, "explicit-role", "the dispatch is kept beside the review request");
+	assert.deepEqual(reviewed.skills, receipt.skills);
 	assert.deepEqual(h.errors, []);
 });
 

@@ -27,6 +27,7 @@ import {
 	ProjectKindV2,
 	ProjectKindV3,
 	ProjectKindV4,
+	ProjectKindV5,
 	ProjectSettingsKind,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
@@ -432,6 +433,90 @@ it("remembers nudges and asked questions, and forgets a settled question", async
 			removed: true,
 		});
 		await until(ref.asked!, (all) => Object.keys(all).length === 0, within("the question settled", ctx));
+	});
+});
+
+it("records compact dispatch receipts on the worker's write tick and merges updates without losing provenance", async () => {
+	const ann = await k.person("Ann");
+	const session = "01999999-0000-7000-8000-000000000105";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	const conversation = "42" as ConversationKey;
+	const model = { provider: "prov", model: "m-one", thinking: "high" } as unknown as ModelChoice;
+	const fallbackModel = { provider: "prov", model: "m-two", thinking: "low" } as unknown as ModelChoice;
+	await k.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: where, thing: project as never });
+			try {
+				await ref.recordReceipt!(
+					{
+						conversation,
+						dispatch: {
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: {
+								via: "explicit-role",
+								role: "coding",
+								requested: model,
+								chosen: fallbackModel,
+								fallback: 1,
+								inventory: "known",
+							},
+							tools: { names: ["read", "bash"], policy: "advisory" },
+							skills: { names: ["requesting-code-review"], delivery: "guidance-only" },
+							playbook: true,
+							location: { machine: "m" as never, folder: "/w/cut" as never },
+						},
+					},
+					ctx,
+				);
+				await until(
+					ref.receipts!,
+					(all) => all[conversation]?.route?.role === "coding",
+					within("the dispatch receipt", ctx),
+				);
+				const first = ref.receipts!.value[conversation]!;
+				assert.equal(first.requester?.kind, "orchestrator");
+				assert.equal(first.route?.requested?.model, "m-one");
+				assert.equal(first.route?.chosen?.model, "m-two");
+				assert.equal(first.route?.fallback, 1);
+				assert.deepEqual(first.tools, { names: ["read", "bash"], policy: "advisory" });
+				assert.deepEqual(first.skills, { names: ["requesting-code-review"], delivery: "guidance-only" });
+				assert.equal(first.playbook, true);
+				assert.equal(first.location?.folder, "/w/cut");
+				assert.equal(first.review, undefined);
+				// A later resolution replaces the route and clears an old profile, but keeps the spawn's provenance.
+				await ref.recordReceipt!(
+					{
+						conversation,
+						dispatch: {
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: { via: "follow-model", inventory: "unknown" },
+						},
+					},
+					ctx,
+				);
+				await until(
+					ref.receipts!,
+					(all) => all[conversation]?.route?.via === "follow-model",
+					within("the updated receipt", ctx),
+				);
+				const second = ref.receipts!.value[conversation]!;
+				assert.equal(second.tools, undefined, "an update clears the old advisory tools");
+				assert.equal(second.skills, undefined, "an update clears the old skill guidance");
+				assert.equal(second.playbook, undefined);
+				assert.equal(second.location?.folder, "/w/cut", "the spawn location stays on an update");
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal },
+	);
+	// Receipts are readable with the project's read tick by a viewer, and the write tick is the agents' only.
+	await k.holding(ann, where, project, async (ref) => {
+		assert.equal(ref.receipts!.value[conversation]?.route?.via, "follow-model");
+		assert.equal(ref.recordReceipt, undefined, "a person does not get the worker's receipt writer");
 	});
 });
 
@@ -1467,12 +1552,12 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep working after reload", async () => {
+it("evolves the project kind to version 6 so versions 1 through 5 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
-	// (4f1b7d9f1f4fc7d0, live on main); version 5 evolves version 4 with the hardened worktree members and never rewrites
-	// any earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
-	// `accepts`, so old members keep their exact shapes.
+	// (4f1b7d9f1f4fc7d0, live on main), version 5 the worktree hardening (2d6f5ce4f296ec53); version 6 evolves version 5
+	// with compact dispatch/result receipts and never rewrites any earlier shape. Roles-with-skills and the worktree
+	// claim/removal fields are mapped for older holders with `accepts`, so old members keep their exact shapes.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1481,14 +1566,17 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKindV4.contract.version, 4);
 	assert.equal(ProjectKindV4.contract.fingerprint, "4f1b7d9f1f4fc7d0");
-	assert.equal(ProjectKind.contract.version, 5);
-	assert.equal(ProjectKind.contract.fingerprint, "2d6f5ce4f296ec53");
-	assert.equal(ProjectKind.info.versions.length, 5);
+	assert.equal(ProjectKindV5.contract.version, 5);
+	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKind.contract.version, 6);
+	assert.equal(ProjectKind.contract.fingerprint, "57ab9e3fea521ae4");
+	assert.equal(ProjectKind.info.versions.length, 6);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
-	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1715,6 +1803,27 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 		context,
 		{ principal: agent.principal },
 	);
+	// A holder built against version 5 (worktree hardening, main's base) keeps its exact contract: it has none of the
+	// version 6 receipts members, reads an empty receipt map as absent, and still writes its own state.
+	await k.host.root(
+		async (ctx) => {
+			const v5 = await ctx.get(ProjectKindV5.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v5 as unknown as { readonly receipts?: unknown; readonly recordReceipt?: unknown };
+				assert.equal(loose.receipts, undefined, "the version 6 receipts member is not given to a v5 holder");
+				assert.equal(loose.recordReceipt, undefined);
+				await v5.setGoal!({ goal: "v5 holder goal" }, ctx);
+			} finally {
+				v5.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.goal!, (goal) => goal === "v5 holder goal", within("the v5 holder's goal", ctx));
+		assert.deepEqual(ref.receipts!.value, {}, "a project with no receipts value reads empty");
+	});
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -1746,7 +1855,7 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 	});
 });
 
-it("upgrades a persisted version 2 server to version 5 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
+it("upgrades a persisted version 2 server to version 6 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {

@@ -86,6 +86,7 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	Receipts,
 	type Refusal,
 	Reports,
 	RoleDefaultsState,
@@ -146,6 +147,7 @@ import {
 	succeedOutbox,
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
+import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
 import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
 import { serveSweep } from "./src/sweep.ts";
@@ -689,6 +691,12 @@ const StoredOutbox = projectsPlugin.thingValue(ProjectKind, "outbox", {
 	schema: Outbox,
 	empty: [],
 });
+/** A project's compact dispatch/result receipts by thread conversation: version 1, structured metadata only. */
+const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
+	version: 1,
+	schema: Receipts,
+	empty: {},
+});
 /** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
 	version: 2,
@@ -989,10 +997,11 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 4 holders bind: version 4 changed the `roles` state's role schema (each role may carry
-		// skills) and `setRoles`'s arguments to match, and version 5 changed the worktree records (spawn claim and
-		// removal hold), their methods' arguments and results. Versions 1 to 3 map both; version 4 maps the worktree
-		// members only.
+		// Versions 1 through 5 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
+		// removal hold), their methods' arguments and results, and version 6 adds the new `receipts` state and
+		// `recordReceipt` method (nothing existing changed, so a version 5 holder binds with no mapping). Versions 1
+		// to 3 map both roles and worktrees; version 4 maps the worktree members only.
 		accepts: {
 			1: {
 				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
@@ -1019,6 +1028,7 @@ export default defineFacet((host, facet) => {
 				state: { worktrees: worktreeAccepts.state.worktrees },
 				methods: { ...worktreeAccepts.methods },
 			},
+			5: {},
 		},
 		values: [
 			Goal,
@@ -1047,6 +1057,7 @@ export default defineFacet((host, facet) => {
 			Refusals,
 			Asked,
 			StoredOutbox,
+			StoredReceipts,
 			Verified,
 			Knowledge,
 			Notices,
@@ -1080,6 +1091,7 @@ export default defineFacet((host, facet) => {
 			const refusals = Refusals.at(self, thing);
 			const asked = Asked.at(self, thing);
 			const outbox = StoredOutbox.at(self, thing);
+			const receipts = StoredReceipts.at(self, thing);
 			const verified = Verified.at(self, thing);
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
@@ -1122,6 +1134,7 @@ export default defineFacet((host, facet) => {
 				refusals: () => refusals.value,
 				asked: () => asked.value,
 				outbox: () => outbox.value,
+				receipts: () => receipts.value,
 				verified: () => verified.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
@@ -1661,6 +1674,14 @@ export default defineFacet((host, facet) => {
 						return rest;
 					}, ctx);
 					return { removed };
+				},
+				recordReceipt: async ({ conversation, dispatch }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await receipts.update(
+						(before) => keepReceipt(before, conversation, withDispatch(before[conversation], dispatch, at)),
+						ctx,
+					);
+					return null;
 				},
 				setVerified: async ({ conversation, verdict, evidence, by, verifier, fingerprint }, ctx) => {
 					if (ctx.principal?.kind !== "worker")
@@ -2205,6 +2226,21 @@ export default defineFacet((host, facet) => {
 					await notices.update(
 						(before) =>
 							[...before, { id, kind: "review" as const, conversation, text: noticeText(text), at }].slice(-50),
+						ctx,
+					);
+					// A person's review request is part of the thread's receipt, with the actor only when Pi proved one.
+					const reviewer = ctx.principal?.kind === "person" ? knowledgeAuthorOf(ctx.principal) : undefined;
+					await receipts.update(
+						(before) =>
+							keepReceipt(
+								before,
+								conversation,
+								withReviewRequest(
+									before[conversation],
+									{ at, ...(reviewer === undefined ? {} : { by: reviewer }) },
+									at,
+								),
+							),
 						ctx,
 					);
 					return null;

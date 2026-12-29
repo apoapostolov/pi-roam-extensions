@@ -221,6 +221,24 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.click("[data-projects-thread]");
 	await browser.settled("[data-projects-thread-view] [contenteditable='true']");
 	await shot("5-thread");
+	// The thread's evidence disclosure is quiet until opened; expanding shows provenance, authorization, dispatch and
+	// explicit unknowns (no prompt text), and leaves the Review/Resolve controls and transcript alone.
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-receipt-panel]') === null"), true);
+	await browser.click("[data-projects-receipt-toggle]");
+	await browser.settled("[data-projects-receipt-panel]");
+	assert.match(await browser.text('[data-projects-receipt-section="provenance"]'), /Requested by/);
+	assert.match(await browser.text('[data-projects-receipt-section="authorization"]'), /Authorization/);
+	assert.match(await browser.text('[data-projects-receipt-section="dispatch"]'), /What the thread was given/);
+	assert.match(await browser.text("[data-projects-receipt-commit]"), /Unknown/);
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-receipt-panel]').textContent.includes('Send comments to the agent.')",
+		),
+		false,
+		"no task or prompt text reaches the receipt",
+	);
+	await browser.click("[data-projects-receipt-toggle]");
+	await browser.wait("document.querySelector('[data-projects-receipt-panel]') === null");
 	// The failed check of the pull request it opened reaches the thread by itself, once.
 	const heard =
 		"document.querySelector('[data-projects-thread-view]').textContent.split('Checks failed on your pull request').length - 1";
