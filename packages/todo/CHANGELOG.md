@@ -1,3 +1,15 @@
+## [1.1.3]
+
+### Fixed
+
+- **Connected per-depth tree guides**: subtask indentation guides now render one continuous hairline per ancestor depth through each row and across row gaps, instead of separate row borders. Deeper guides sit further in (with a clear 12px indent step) so level 3 and deeper no longer collapse onto level 2, and each guide stops cleanly when the tree returns to a shallower depth.
+- **Parent sublines stay inline**: a parent task's subtitle follows normal ellipsis normalization — inline after the subject when it fits, wrapping under the subject only when it does not — never forced underneath the parent progress bar. The progress bar remains on its own line below the name line.
+- **Other columns align with the name line**: the status glyph, steer button, status action icons and the state word sit vertically centered on the parent name line, not centered over the taller row including its progress bar.
+
+### Tests
+
+- Page test covering a depth-4 tree: distinct guide positions per level, same-level alignment across rows, connections across row gaps, and deeper guides stopping before shallower rows; parent subline inline assertion in the progress-bar test.
+
 ## [1.1.2]
 
 ### Added
