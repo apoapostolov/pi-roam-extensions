@@ -115,6 +115,7 @@ import { worktreeClaimTtlMs, worktreeRemovalTtlMs } from "./src/agents/worktrees
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
+import { IntercomService, serveIntercom } from "./src/server/intercom.ts";
 import {
 	type AdmissionInventory,
 	Admissions,
@@ -966,6 +967,7 @@ export default defineFacet((host, facet) => {
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);
 	serveSweep(host);
+	serveIntercom(host);
 	serveThreadRoles(host);
 	serveProjectRolesDefaults(host);
 	host.serve(
@@ -987,6 +989,7 @@ export default defineFacet((host, facet) => {
 	);
 	facet.contribute(SessionRemoved, async (session, ctx) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
+		await (await ctx.get(IntercomService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
 		// Versions 1 through 4 holders bind: version 4 changed the `roles` state's role schema (each role may carry

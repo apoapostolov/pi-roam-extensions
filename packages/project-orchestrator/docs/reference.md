@@ -452,6 +452,77 @@ context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `marg
 unless given, `reserved` the task's estimate (a quarter of a character's count is a token, plus 2,000 for the prompt
 and reply). A candidate whose budget can't hold the task is skipped. The helper is in `src/agents/budget.ts`.
 
+## Messaging between threads
+
+**Native Pi peer messaging already exists**; Project Orchestrator adds a PO-aware roster and a bounded one-way
+supplement, it does not replace or re-implement Pi's sibling messaging.
+
+- **What a worker can do natively.** Pi's subagent tools are offered to workers (they are kept even under a restrictive
+  tool allowlist — only `tools: []` removes them, and a code-mode namespace is granted whole, not tool by tool):
+  `pi__subagents__tools__list` lists this session's subagents (name, conversation, state working/idle/failed/stopped,
+  model, location, tools, archived; no main row and no task, role or goal metadata); `pi__subagents__tools__send`
+  targets **one** named sibling or `main` and cannot cross sessions or broadcast to several targets; a worker's send
+  to an archived sibling is refused (only the main agent can restore one); `pi__subagents__tools__answer` reads a
+  named subagent's latest answer without notifying it. A send commits a background durable carrier that **steers** the
+  recipient — a message mid-run joins its next step and can interrupt unrelated work — and later returns the
+  recipient's **run outcome** to the sender automatically. That outcome is deduplicated per sender and run, not a
+  per-message receipt: several sends may share one outcome and the same answer can reach several senders; it does not
+  say the recipient read or answered a particular message. A worker cannot reach another session's agent through
+  these tools (Pi's agent-to-agent tools are main-only and separate).
+- **Role tools are advisory, not policy.** A model role's `tools` list is returned by `resolve_role` for the
+  orchestrator to pass to `spawn`; the plugin does not apply it itself. Pi's native subagent send/list/answer stay
+  available to a worker under code mode whatever a role's allowlist says (unless the spawn is given `tools: []`), so a
+  role's tool list cannot revoke native peer messaging. Do not assume a role limits who a thread may message.
+
+**The orchestrator and its threads get three intercom tools** in the same namespace:
+
+| Tool | What it does |
+| --- | --- |
+| `intercom_list({})` | Read-only roster of this session's open sibling threads (never self, `main` or archived): name, role label and whether roles were known, resolved model and its source (`role`, `thread`, `inherited` or `unknown`), the thread's own note line as a bounded sanitized assignment summary (or an explicit unknown marker), run state, project status, review readiness, whether it waits on a person, its worktree branch and base when recorded (never paths), last activity (`null` when unknown) and whether a follow-up is allowed with the reason. Raw spawn prompts, transcripts, messages, evidence, private questions and file paths are never included; a note is sanitized (control characters removed, obvious credential-like tokens redacted, capped at 160 characters). Unknown metadata is `null` (and `roleKnown`/`worktreeKnown` flags), never guessed. Scope is only this session's own agent thing and project read tick; there is no cross-project lookup. |
+| `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. There is no broadcast, wildcard (`all`, `*`, …) or `main` recipient: those are refused plainly before anything is enqueued. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run, unless it is ready for review, waiting on a person, failed, stopped, or the project's executing limit would be exceeded (`maxExecuting`), in which case that recipient is refused and not woken. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
+| `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
+
+- **Durable, private outbox.** One logical batch is persisted before any delivery attempt in a server-private,
+  session-keyed document (never in project state or its broad read tick): one row per recipient with its state
+  (`pending`, `sent`, `dead`, `refused`), attempts, last error, due time and the server-derived author. The body is
+  dropped once a row settles. A row is acknowledged only after the submission succeeded; the sender is derived from
+  the calling conversation and checked for membership in this session's agent thing on the server (forged senders,
+  non-member conversations, other sessions' workers and nonexistent projects are refused), and the author is derived
+  from that membership (`main` or the thread's name), never from a tool argument. A request id replayed (same
+  `request_id` or the tool task on a Durable replay) returns the stored batch's results and never expands or retargets
+  its audience.
+- **Retry and idempotence.** A transient failure leaves the row pending with exponential full-jitter backoff (15 s
+  doubling to 5 min, 5 attempts then dead-letter; `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_BASE_MS` and
+  `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_CAP_MS` override for tests). The server sweep retries due rows through
+  `SessionControl` as the server principal, re-checking that the recipient is still open before sending and
+  dead-lettering a gone/archived recipient instead of retargeting a reused name. The session's worker also runs its own
+  retry pass every 2 seconds (`PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS`) through its session harness, covering a crash
+  after enqueue before submit. Both paths share one effective Durable request id (`inputs:<authorKey>:projects:<id>`),
+  so a crash between send and acknowledgement never admits the message twice; delivery is an admission, not proof the
+  recipient read it. An archive after the re-check can still win a race and the input may sit queued or be withdrawn
+  by the recipient's lifecycle; it is never retargeted.
+- **Anti-loop and budget controls.** Per sender 20 accepted deliveries per minute and per session 80; at most 8 pending
+  rows per recipient and 24 per sender; 100 pending rows per session (600 rows kept, 300 newest settled within 24 h).
+  Identical normalized text to the same recipient within 60 s is refused as a duplicate; the same text in the reverse
+  direction within 60 s is refused as a possible ping-pong loop; reply chains are capped at 4; duplicate recipients
+  collapse to one; self, `main`, archived threads, unknown names and wildcards are refused. The tool description and
+  prompts tell agents to use a follow-up for a concrete fact or dependency, not blanket updates, thanks or loops.
+- **Why there is no broadcast (deferred).** There is no audience, `all`, wildcard or reply-all primitive, and sending
+  to several names is only a bounded explicit list (max 8). A broadcast endpoint needs its own wake budget that honours
+  the project's executing limit and Pi's shared session budget, loop/rate controls counted across the whole fan-out,
+  opt-out/suppression and an operator-approved rollout; until those exist, `intercom_send` refuses every broadcast or
+  wildcard target plainly and nothing is enqueued. Fan-out to several explicit names is bounded and charged to the
+  same sender/session budgets.
+
+**When to message whom.** A thread reports progress, stalls and problems to the orchestrator with `report` (durable
+outbox, panel notices, sweep retry) — not with intercom. A thread reaches a sibling with `intercom_send` when it has a
+concrete fact or dependency that thread needs; the message is queued as a follow-up, never steers, and gives only
+admission states. Native `pi__subagents__tools__send` remains the way to steer one sibling (or `main`) and receive
+that thread's run outcome later; it is not a per-message receipt and a worker cannot reach an archived sibling. A
+person's decision goes through `ask` (the thread becomes **Needs you** and the answer comes back to it). People see
+each follow-up in the recipient's transcript with the sender block (like any attributed input); the plugin does not
+wake the orchestrator or add a project notice for each peer message. Shared durable facts still go through `learn`.
+
 ## What agents are told
 
 The orchestrator is told to give work to threads and stay free to talk. Calls that would make it wait for a thread are
@@ -705,6 +776,9 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
+| `intercom_list({})` | Read-only safe shareable roster of this session's open sibling threads (role, model and source, note summary, run/status, review readiness, worktree branch/base, whether messageable); never raw prompts, transcripts or paths |
+| `intercom_send({ to, text, inReplyTo?, request_id? })` | Bounded one-way follow-up (≤ 2000 chars, explicit ≤ 8 names, no all/wildcard/main) through Pi's follow-up input path; returns per-recipient admission states (queued/admitted/refused/failed), never read; durable private outbox retried with a stable request id |
+| `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (≤ 50 rows, no bodies); another sender's batch is refused |
 
 ## Known limits
 
@@ -814,6 +888,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   full paths and skipped files; the tab only names the navigation hint because no public link target for that settings
   part is exposed. Per-role skill lists in the role editor are deferred to a typed Pi Prompt integration.
 
+- **Peer intercom limits**: `intercom_list`/`intercom_send`/`intercom_status` exist only while this session holds a project and are session-scoped; a worker cannot message another session, `main` or an archived sibling. `intercom_send` is a follow-up input, never a steer or interrupt; an idle wake is refused for review-ready, waiting-on-person, failed, stopped or over-`maxExecuting` recipients, but a busy recipient queues the message behind its run and a race may archive it after the re-check. Receipts are admission states only (queued/admitted/refused/failed), never read/answered/placed; the message body is redacted for obvious credentials and bounded, not a confidentiality guarantee among transcript readers. Broadcast/all/wildcard is deferred (no primitive). The private outbox is a server-private session document (100 pending, 600 rows, 24 h settled retention); the server sweep's `SessionControl` retries and the session worker's 2 s retry pass share the effective request id, so retries dedupe within Pi's Durable dedupe window, not exactly-once processing. The roster's assignment summary is the thread's own note line, not its raw spawn task (which is never mined or forwarded).
 ## Develop
 
 You need Node 26.15.1 or newer, and Chrome or Chromium for the end-to-end tests. Run `npm install --ignore-scripts` once

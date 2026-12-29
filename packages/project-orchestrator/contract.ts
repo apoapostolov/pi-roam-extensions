@@ -51,6 +51,15 @@ import {
 	ReconcileResult,
 	ReleaseResult,
 } from "./src/shared/admission.ts";
+import {
+	IntercomAckArgs,
+	IntercomFailArgs,
+	IntercomMessage,
+	IntercomSendArgs,
+	IntercomSendResult,
+	IntercomStatusArgs,
+	IntercomStatusResult,
+} from "./src/shared/intercom.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
 
@@ -1378,6 +1387,35 @@ export const ThreadRoles = projectsPlugin.remote("thread-roles", {
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["roles"] },
 		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
+	},
+});
+
+/**
+ * The session's peer intercom (agent-only, server-served): bounded one-way follow-ups between a project's threads and
+ * the orchestrator's roster. The server keeps the durable per-recipient outbox in a server-private, session-keyed
+ * document (never in project state or its broad read tick); only a session's own worker may call it, and every call
+ * checks sender and recipient membership against the session's agent thing. Delivery is a queued/admitted input, not a
+ * read receipt; no broadcast or wildcard audience exists.
+ */
+export const Intercom = projectsPlugin.remote("intercom", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		/** Persists one logical follow-up batch for explicit thread names, with per-recipient admission receipts. */
+		send: method(IntercomSendArgs, IntercomSendResult),
+		/** Marks a pending recipient row admitted by Pi after its direct submission succeeded. */
+		ack: method(IntercomAckArgs, nul()),
+		/** Records a failed direct submission (retry with backoff, or dead-letter). */
+		fail: method(IntercomFailArgs, nul()),
+		/** Reads the calling sender's own bounded delivery status (never another sender's; never a body). */
+		status: method(IntercomStatusArgs, IntercomStatusResult),
+		/** Due pending rows of this session's project, for the worker's own retry pass (worker-plugin code only). */
+		due: method(
+			obj({ project: str({ min: 1, max: 200 }), limit: int({ min: 1, max: 50 }) }),
+			arr(IntercomMessage, { max: 50 }),
+		),
 	},
 });
 

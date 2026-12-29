@@ -38,7 +38,9 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { ProjectKind, Projects } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
+import { IntercomService } from "./server/intercom.ts";
 import type { AdmissionEvent, AdmissionSnapshot } from "./shared/admission.ts";
+import { INTERCOM_PER_PASS } from "./shared/intercom.ts";
 import {
 	admissionFailedNotice,
 	admissionNotice,
@@ -257,6 +259,52 @@ async function project(
 			} catch (error) {
 				ctx.abortSignal?.throwIfAborted();
 				reportError(`projects: the sweep could not retry the outbox of ${thing}`, error, ctx);
+			}
+			// 0b. Durable peer intercom rows due now: retry as the server principal, only to still-open threads, and
+			// acknowledge only after a successful send. A row whose recipient is gone is dead-lettered, never retargeted.
+			try {
+				const intercom = await ctx.get(IntercomService, {});
+				const duePeer = await intercom.due(
+					{ session, project: thing, now: Date.now(), limit: INTERCOM_PER_PASS },
+					ctx,
+				);
+				for (const entry of duePeer) {
+					try {
+						const stillOpen =
+							entry.target !== undefined && now.subagents.some((row) => row.conversation === entry.target);
+						if (!stillOpen || entry.text === undefined) {
+							await intercom.fail(
+								{
+									session,
+									sender: entry.sender,
+									id: entry.id,
+									error: "projects: the recipient thread is archived or no longer open",
+									permanent: true,
+								},
+								ctx,
+							);
+							continue;
+						}
+						await control.send(
+							{
+								conversation: entry.target!,
+								text: entry.text,
+								author: entry.author,
+								requestId: outboxWireRequestId(entry.id),
+								whenBusy: "followUp",
+							},
+							ctx,
+						);
+						await intercom.ack({ session, sender: entry.sender, id: entry.id }, ctx);
+					} catch {
+						ctx.abortSignal?.throwIfAborted();
+						// Leave the row pending at its due time; the session worker's retry pass revalidates the open
+						// recipient, shares the effective request id and dead-letters a gone one.
+					}
+				}
+			} catch (error) {
+				ctx.abortSignal?.throwIfAborted();
+				reportError(`projects: the sweep could not retry the intercom outbox of ${thing}`, error, ctx);
 			}
 			// 1. Missed runs: a thread rested with activity after the orchestrator's own last one (and after its last nudge).
 			try {

@@ -20,6 +20,7 @@ import {
 	opt,
 	type Reference,
 	type SessionId,
+	sleep,
 	str,
 	union,
 	until,
@@ -46,11 +47,13 @@ import {
 	defineTool,
 	getThingWith,
 	HarnessPlugins,
+	SessionHarness,
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	FILES_AT_ONCE,
+	Intercom,
 	type ModelRole,
 	NOTE_MAX,
 	type Notes,
@@ -77,6 +80,14 @@ import { projectsPlugin } from "./plugin.ts";
 import { openThreadKeys, openThreadNames, openThreads, queuedBlock, refusedBlock } from "./src/agents/backpressure.ts";
 import { spawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
+import {
+	INTERCOM_LIST,
+	INTERCOM_SEND,
+	INTERCOM_STATUS,
+	intercomListTool,
+	intercomSendTool,
+	intercomStatusTool,
+} from "./src/agents/intercom.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
 import { roleModelWrap, spawnRoleModelWrap } from "./src/agents/role-model-args.ts";
@@ -173,6 +184,9 @@ const NAMES: ToolNames = {
 	unlearn: UNLEARN,
 	resolveRole: RESOLVE_ROLE,
 	startIntent: START_INTENT,
+	intercomList: INTERCOM_LIST,
+	intercomSend: INTERCOM_SEND,
+	intercomStatus: INTERCOM_STATUS,
 };
 
 export default defineFacet((host) => {
@@ -187,6 +201,7 @@ export default defineFacet((host) => {
 			}),
 		]);
 		const settings = self.registry(SessionSettings);
+		const sessionHarnesses = self.registry(SessionHarness);
 		/** Whether a conversation is the orchestrator's; `undefined` while the session's settings aren't known. */
 		const orchestrates = (conversation: Parameters<typeof conversationKey>[0]) => {
 			const now = settings.value;
@@ -1039,6 +1054,93 @@ export default defineFacet((host) => {
 						},
 						{ once: true },
 					);
+					// The durable peer intercom outbox retries pending rows of this project itself: server retries go
+					// through SessionControl (same effective request id), and this worker pass covers a crash after
+					// enqueue before submit and a deployment where the worker owns the submission path.
+					const harnessRegistry = sessionHarnesses;
+					const retryMs = Number(process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS) || 2_000;
+					const aborted = () => context.abortSignal?.aborted === true;
+					void (async () => {
+						while (!aborted()) {
+							try {
+								await sleep(retryMs, context);
+							} catch {
+								break;
+							}
+							if (aborted()) break;
+							try {
+								const sessionId = sessionNow();
+								if (sessionId === undefined) continue;
+								const due = await chord(async (ctx) => {
+									const intercom = await ctx.get(Intercom, { session: sessionId });
+									return await intercom.due({ project: project.thing as unknown as string, limit: 10 }, ctx);
+								}, context);
+								if (due.length === 0) continue;
+								const rows = readAgentRows === undefined ? undefined : await readAgentRows(context);
+								const open = (await until(harnessRegistry, (value) => value !== undefined, context))!;
+								for (const entry of due) {
+									const target = entry.target;
+									const stillOpen =
+										target !== undefined &&
+										entry.text !== undefined &&
+										rows !== undefined &&
+										rows.subagents.some((row) => row.conversation === target);
+									if (!stillOpen) {
+										try {
+											await chord(async (ctx) => {
+												const intercom = await ctx.get(Intercom, { session: sessionId });
+												await intercom.fail(
+													{
+														sender: entry.sender,
+														id: entry.id,
+														error: "projects: the recipient thread is archived or no longer open",
+														permanent: true,
+													},
+													ctx,
+												);
+											}, context);
+										} catch {}
+										continue;
+									}
+									try {
+										await open.submit(
+											target!,
+											{
+												text: entry.text!,
+												author: entry.author,
+												requestId: outboxSubmissionRequestId(entry.author, entry.id),
+												whenBusy: "followUp",
+											},
+											context,
+										);
+										await chord(async (ctx) => {
+											const intercom = await ctx.get(Intercom, { session: sessionId });
+											await intercom.ack({ sender: entry.sender, id: entry.id }, ctx);
+										}, context);
+									} catch (error) {
+										if (aborted()) break;
+										const permanent = classifyOutboxError(error) === "permanent";
+										try {
+											await chord(async (ctx) => {
+												const intercom = await ctx.get(Intercom, { session: sessionId });
+												await intercom.fail(
+													{
+														sender: entry.sender,
+														id: entry.id,
+														error: outboxErrorMessage(error),
+														permanent,
+													},
+													ctx,
+												);
+											}, context);
+										} catch {}
+									}
+								}
+							} catch {
+								// The next tick tries again; the outbox row stays durable meanwhile.
+							}
+						}
+					})();
 				},
 				hooks: [
 					neverWait,
@@ -1057,6 +1159,27 @@ export default defineFacet((host) => {
 				tools: [
 					noteTool(project.thing),
 					reportTool(project.thing, () => settings.value),
+					intercomListTool({
+						project: project.thing,
+						settings: () => settings.value,
+						readAgentRows,
+						threadRoles: () => threadRoles,
+						session: () => sessionNow(),
+					}),
+					intercomSendTool({
+						project: project.thing,
+						settings: () => settings.value,
+						readAgentRows,
+						threadRoles: () => threadRoles,
+						session: () => sessionNow(),
+					}),
+					intercomStatusTool({
+						project: project.thing,
+						settings: () => settings.value,
+						readAgentRows,
+						threadRoles: () => threadRoles,
+						session: () => sessionNow(),
+					}),
 					addFilesTool(project.thing, locationOf),
 					...memoryTools(project.thing),
 					verifyTool(project.thing, () => settings.value, {
