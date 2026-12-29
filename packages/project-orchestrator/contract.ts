@@ -215,6 +215,9 @@ export const ROLE_TOOL_MAX = 100;
 /** The most backup models a role names, tried in order while the session does not offer the one before. */
 export const ROLE_FALLBACKS_MAX = 5;
 
+/** The most skill names a role asks its threads to load first. */
+export const ROLE_SKILLS_MAX = 12;
+
 /** How many skills a project curates, how many of them workers are told to read first, and how long a name may be. */
 export const PROJECT_SKILLS_MAX = 32;
 export const PROJECT_SKILLS_READ_FIRST_MAX = 6;
@@ -247,11 +250,28 @@ export const UnavailableDefault = oneOf("continue", "refuse");
 export type UnavailableDefault = Static<typeof UnavailableDefault>;
 
 /**
+ * A model role as version 1 through 3 of the project kind carry it, frozen for their contract fingerprints: a kind of
+ * delegated work, its model, and optionally its playbook, tools and backup models (no skills). Version 4 of the project
+ * kind and the Pi-level settings kind use `ModelRole` below, which adds `skills`.
+ */
+export const ModelRoleV1 = obj({
+	name: RoleName,
+	description: str({ min: 1, max: 200 }),
+	model: ModelChoice,
+	default: opt(bool()),
+	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
+	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
+	fallbacks: opt(arr(ModelChoice, { min: 1, max: ROLE_FALLBACKS_MAX })),
+});
+export type ModelRoleV1 = Static<typeof ModelRoleV1>;
+
+/**
  * A model role: a kind of delegated work and how a thread given that role runs. Its `description` says what it is for;
  * its `model` is the model it runs on (today one of them is the default role, whose model a spawn without one uses).
  * Optional are its playbook (`prompt`: how a thread of this role should work, appended to the spawn's task), the tools
- * it reaches for (`tools`: an allowlist the orchestrator may give a thread, absent: inherit all) and its backups
- * (`fallbacks`: models tried in order when the session does not offer the primary one).
+ * it reaches for (`tools`: an allowlist the orchestrator may give a thread, absent: inherit all), its backups
+ * (`fallbacks`: models tried in order when the session does not offer the primary one) and the exact names of the
+ * skills its threads are told to read first (`skills`: up to 12 exact Pi skill names, never paths or bodies).
  */
 export const ModelRole = obj({
 	name: RoleName,
@@ -261,8 +281,25 @@ export const ModelRole = obj({
 	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
 	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
 	fallbacks: opt(arr(ModelChoice, { min: 1, max: ROLE_FALLBACKS_MAX })),
+	skills: opt(arr(str({ min: 1, max: SKILL_NAME_MAX }), { min: 1, max: ROLE_SKILLS_MAX })),
 });
 export type ModelRole = Static<typeof ModelRole>;
+
+/** The model roles a project or the Pi keeps: at most 12. */
+export const Roles = arr(ModelRole, { max: MODEL_ROLES_KEPT });
+export type Roles = Static<typeof Roles>;
+
+/** Where a project takes its model roles from: Pi's default roles (`pi`) or its own saved list (`project`). */
+export const RolesSource = oneOf("pi", "project");
+export type RolesSource = Static<typeof RolesSource>;
+
+/** How the server's live view of Pi's default roles stands: reading, ready, or failed (no defaults, retried). */
+export const RoleDefaultsState = oneOf("ready", "loading", "failed");
+export type RoleDefaultsState = Static<typeof RoleDefaultsState>;
+
+/** One atomic stored roles value (version 3): where they come from and the project's own list (empty when `pi`). */
+export const StoredRolesValue = obj({ source: RolesSource, roles: Roles });
+export type StoredRolesValue = Static<typeof StoredRolesValue>;
 
 /** Legacy custom view's id (formerly its piece of the panel's address). Kept dormant for stored data and contract compatibility. */
 export const ViewId = str({ max: 8, pattern: "^[0-9a-f]{8}$" });
@@ -471,7 +508,7 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		places: arr(Place),
 		// Legacy dormant custom views; kept so existing stored data and the v2 contract fingerprint stay unchanged.
 		views: arr(View),
-		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
+		roles: arr(ModelRoleV1, { max: MODEL_ROLES_KEPT }),
 		noticed: arr(str({ max: 160 }), { max: 200 }),
 		nudged: map(int<EpochMs>({ min: 0 })),
 		maxThreads: int({ min: 0, max: 50 }),
@@ -545,7 +582,7 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		/** Legacy (dormant): shows an artifact in a custom view. Kept for stored data and contract compatibility; the agents' show_artifact tool was removed. */
 		showArtifact: method(obj({ artifact: ViewArtifact })),
 		/** Replaces the project's model roles: each its name, description, model, and optionally its playbook, tools and backups. */
-		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),
+		setRoles: method(obj({ roles: arr(ModelRoleV1, { max: MODEL_ROLES_KEPT }) })),
 		claimNotice: method(obj({ id: str({ min: 1, max: 160 }) }), obj({ fresh: bool() })),
 		/** Stores a pending notice/report intent durably before any send; a second call with the same id is not fresh. */
 		enqueueOutbox: method(
@@ -841,7 +878,7 @@ export const ProjectKindV2 = ProjectKindV1.evolve((e) =>
  * people-only executing limit). Version 1 and 2's members, ticks and methods are unchanged, so their holders keep
  * working (`accepts: { 1: {}, 2: {} }` on the server).
  */
-export const ProjectKind = ProjectKindV2.evolve((e) =>
+export const ProjectKindV3 = ProjectKindV2.evolve((e) =>
 	e
 		.addState("maxExecuting", int({ min: 0, max: 50 }))
 		.addState("admissions", Admissions)
@@ -994,8 +1031,128 @@ export const ProjectKind = ProjectKindV2.evolve((e) =>
 		}),
 );
 
+/**
+ * Version 4 adds Pi-wide default roles and per-role skills: the stored `roles` state member is now the project's own
+ * list (each role may carry `skills`), `rolesSource` says whether the project follows Pi's defaults or its own list,
+ * `effectiveRoles` is the list the project routes with now, and `piRolesState` says how the server's live read of Pi's
+ * defaults stands (`ready`, `loading` or `failed`, never throwing). `usePiRoles` (people edit tick) resets the
+ * project to Pi's defaults. Version 1, 2 and 3 holders keep their exact contracts (state `roles` mapped back to
+ * `ModelRoleV1`), so `thingServer` accepts them (`accepts: { 1: {}, 2: {}, 3: {} }` with the roles mapping).
+ */
+export const ProjectKind = ProjectKindV3.evolve((e) =>
+	e
+		.state("roles", Roles)
+		.addState("rolesSource", RolesSource)
+		.addState("effectiveRoles", Roles)
+		.addState("piRolesState", RoleDefaultsState)
+		.method("setRoles", obj({ roles: Roles }), nul())
+		.addMethod("usePiRoles", obj({}), nul())
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"rolesSource",
+				"effectiveRoles",
+				"piRolesState",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"maxExecuting",
+				"admissions",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+			],
+		})
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"setGoal",
+				"setInstructions",
+				"addFiles",
+				"removeFile",
+				"setPin",
+				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
+				"setReacts",
+				"setClassifierRouting",
+				"setUnavailableDefault",
+				"setPlace",
+				"addView",
+				"setView",
+				"removeView",
+				"setRoles",
+				"usePiRoles",
+				"setProjectSkill",
+				"setThreadLimit",
+				"setExecutingLimit",
+				"reviewThread",
+			],
+		}),
+);
+
 /** A project's id. */
 export type ProjectId = IdOf<typeof ProjectKind>;
+
+/**
+ * The Pi-level general settings (`apo.project-orchestrator.settings`): one seeded configuration thing in Pi, fixed
+ * there, holding the default model roles projects that use Pi defaults follow. Empty until a person saves roles, so
+ * seeding changes no project's routing. Read by people (Viewer), edited with Edit; projects resolve the live list on
+ * the server. No agent tool changes it.
+ */
+export const ProjectSettingsKind = projectsPlugin.thing("settings", {
+	version: 1,
+	state: { roles: Roles },
+	methods: {
+		/** Replaces Pi's default model roles. */
+		setRoles: method(obj({ roles: Roles }), nul()),
+	},
+	ticks: {
+		// Both ticks are people-only: no agent (a session's worker, even granted a role on the seed) can read or edit
+		// Pi's default roles; projects resolve them on the server through the root.
+		read: {
+			label: messages.message("tickRead"),
+			for: "people",
+			gives: ["roles"],
+			atLeast: viewer,
+		},
+		edit: {
+			label: messages.message("tickEdit"),
+			for: "people",
+			gives: ["read", "setRoles"],
+			atLeast: editor,
+		},
+	},
+	input: obj({}),
+	seed: { name: "Project Orchestrator", input: {} },
+});
+
+/** A Pi-level settings thing's id. */
+export type ProjectSettingsId = IdOf<typeof ProjectSettingsKind>;
 
 /** A thread's assigned model role by its conversation. */
 export const ThreadRolesMap = map(RoleName);

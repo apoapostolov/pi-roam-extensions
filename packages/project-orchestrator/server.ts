@@ -26,15 +26,22 @@ import {
 	obj,
 	oneOf,
 	opt,
+	PI_WORKSPACE,
 	type PiRoamPrincipal,
+	reportError,
 	SessionId,
 	str,
+	type ThingId,
 	ThingsList,
 	until,
+	untilAborted,
+	type Watchable,
+	withCancel,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
 	callerKey,
+	OneThing,
 	ServerRuntime,
 	SessionAccess,
 	serveMarks,
@@ -61,7 +68,8 @@ import {
 	Listed,
 	MEMORY_MAX,
 	MODEL_ROLES_KEPT,
-	ModelRole,
+	type ModelRole,
+	type ModelRoleV1,
 	Notes,
 	OUTPUTS_KEPT,
 	Outputs,
@@ -72,15 +80,20 @@ import {
 	ProjectFile,
 	ProjectKind,
 	ProjectSessions,
+	ProjectSettingsKind,
 	ProjectSkills,
 	Projects,
 	PULLS_KEPT,
 	Pulls,
 	type Refusal,
 	Reports,
+	RoleDefaultsState,
 	RoleName,
+	Roles,
+	RolesSource,
 	SessionItems,
 	type SkillDelivery,
+	type StoredRolesValue,
 	ThreadRoles,
 	ThreadRolesMap,
 	UnavailableDefault,
@@ -129,7 +142,7 @@ import {
 	succeedOutbox,
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
-import { roleProblem } from "./src/shared/roles.ts";
+import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
 import { serveSweep } from "./src/sweep.ts";
 
@@ -205,6 +218,9 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 			? role.tools.filter((tool): tool is string => typeof tool === "string" && tool.trim() !== "")
 			: [];
 		const fallbacks = Array.isArray(role.fallbacks) ? role.fallbacks.filter(isChoice) : [];
+		const skills = Array.isArray(role.skills)
+			? role.skills.filter((skill): skill is string => typeof skill === "string" && skill.trim() !== "")
+			: [];
 		roles.push({
 			name: role.name,
 			description: role.description,
@@ -213,9 +229,36 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 			...prompt,
 			...(tools.length === 0 ? {} : { tools }),
 			...(fallbacks.length === 0 ? {} : { fallbacks }),
+			...(skills.length === 0 ? {} : { skills }),
 		});
 	}
 	return roles.slice(-MODEL_ROLES_KEPT);
+}
+
+/**
+ * A stored roles value of version 1 or 2 (a plain array) as version 3: the roles through `migrateRoles`, wrapped with
+ * their source — a nonempty project list stays the project's own (`project`), an empty one follows Pi (`pi`). Junk
+ * and anything newer than this code's version becomes empty Pi defaults.
+ */
+export function migrateStoredRoles(old: JsonValue, from: number): StoredRolesValue {
+	if (from > 2) return { source: "pi", roles: [] };
+	const roles = migrateRoles(old, from);
+	return { source: roles.length === 0 ? "pi" : "project", roles };
+}
+
+/** Roles as versions 1 through 3 of the project kind carry them: each without its `skills` list (for `accepts`). */
+function withoutRoleSkills(roles: readonly ModelRole[]): ModelRoleV1[] {
+	return roles.map(({ skills: _skills, ...rest }) => rest);
+}
+
+/** `setRoles`'s arguments as versions 1 through 3 carried them, mapped to version 4's (a role may carry skills). */
+function acceptedSetRoles(old: { readonly roles: readonly ModelRoleV1[] }): { readonly roles: ModelRole[] } {
+	return { roles: old.roles.map((role) => ({ ...role })) };
+}
+
+/** `setRoles`'s result (null) mapped back for versions 1 through 3. */
+function acceptedSetRolesResult(value: null): null {
+	return value;
 }
 
 /** Whether `value` has a model choice's shape: a provider, a model and a thinking level, each text. */
@@ -450,12 +493,16 @@ function knowledgeAgentSession(principal: PiRoamPrincipal | undefined): AgentAut
 	return { kind: "agent", session: principal.session };
 }
 
-/** The model roles a project keeps: version 2 adds each role's delegation profile (playbook, tools, backup models). */
+/**
+ * The model roles a project keeps: version 2 added each role's delegation profile (playbook, tools, backup models);
+ * version 3 wraps the list with its source (`pi` or `project`) and allows each role's skills. Versions 1 and 2 stored
+ * a plain array: a nonempty list becomes the project's own roles, an empty one follows Pi.
+ */
 const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
-	version: 2,
-	schema: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
-	empty: [],
-	migrate: migrateRoles,
+	version: 3,
+	schema: obj({ source: RolesSource, roles: Roles }),
+	empty: { source: "pi", roles: [] },
+	migrate: migrateStoredRoles,
 });
 const Noticed = projectsPlugin.thingValue(ProjectKind, "noticed", {
 	version: 1,
@@ -648,12 +695,150 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 	});
 }
 
+/** Pi's default model roles stored value: none until a person saves roles. */
+const SettingsRoles = projectsPlugin.thingValue(ProjectSettingsKind, "default-roles", {
+	version: 1,
+	schema: Roles,
+	empty: [],
+});
+
+/** What the live projection of Pi's default roles shows: the roles and how the read stands. */
+type DefaultsShown = { readonly roles: ModelRole[]; readonly state: RoleDefaultsState };
+
+/** No defaults while the seed thing is not made yet. */
+const LOADING_DEFAULTS: DefaultsShown = { roles: [], state: "loading" };
+
+/** No defaults after a failed read; the projection retries. */
+const FAILED_DEFAULTS: DefaultsShown = { roles: [], state: "failed" };
+
+/** How long a failed read of Pi's default roles waits before trying again. */
+const DEFAULTS_RETRY_MS = 5_000;
+
+/**
+ * Pi's default model roles as the server sees them, live: the one seeded settings thing's roles, held from the root
+ * for as long as the seed exists. Every project's `effectiveRoles` derives from this, so there is one read and one
+ * precedence for the worker and the page. A missing seed reads none while loading; a failed or refused read logs once
+ * and reports `failed`, never throwing and never failing a spawn; a healthy read shows `ready` and the roles.
+ */
+const ProjectRolesDefaults = projectsPlugin.local("role-defaults", {
+	version: 1,
+	params: {},
+	members: { roles: Roles, load: RoleDefaultsState },
+});
+
+/** The roles a followed setting value holds, or none for a malformed value. */
+function rolesOf(value: unknown): ModelRole[] {
+	return Array.isArray(value) ? (value as ModelRole[]).map((role) => role) : [];
+}
+
+/** Serves `ProjectRolesDefaults` on `host`: OneThing followed, the seed read as the server at `PI_WORKSPACE`. */
+function serveProjectRolesDefaults(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(ProjectRolesDefaults, (_params, self) => {
+		const runtime = self.registry(ServerRuntime);
+		const seeded = self.get(OneThing, { kind: ProjectSettingsKind.name });
+		// The seed thing's id followed live (the things layer makes a deleted seed again): a new id re-attaches the read.
+		// The first id is read in `open`, once the references are live and before the follow attaches.
+		let generation = 0;
+		const asked = self.writable({ id: "", n: 0 });
+		self.open(
+			async () => {
+				asked.set({ id: seeded.thing.value as string, n: ++generation });
+				return null;
+			},
+			() => {},
+		);
+		self.on(seeded.thing, ({ value }) => {
+			asked.set({ id: value, n: ++generation });
+		});
+		let reported = false;
+		const reportOnce = (error: unknown, context: Parameters<typeof reportError>[2]) => {
+			if (reported) return;
+			reported = true;
+			reportError("projects: Pi's default model roles could not be read", error, context);
+		};
+		const followed = self.follow<{ readonly id: string; readonly n: number }, DefaultsShown>(
+			asked,
+			async (now, observer, context) => {
+				if (now.id === "") return { value: LOADING_DEFAULTS, detach: () => {} };
+				const { context: lifetime, cancel } = withCancel(context);
+				let retry: ReturnType<typeof setTimeout> | undefined;
+				const detach = () => {
+					cancel();
+					if (retry !== undefined) clearTimeout(retry);
+					retry = undefined;
+				};
+				const again = () => {
+					if (retry !== undefined) return;
+					retry = setTimeout(() => {
+						retry = undefined;
+						try {
+							asked.set({ id: now.id, n: ++generation });
+						} catch {
+							// The object ended meanwhile: nothing to retry.
+						}
+					}, DEFAULTS_RETRY_MS);
+				};
+				try {
+					const held = Promise.withResolvers<Watchable<readonly ModelRole[]>>();
+					const root = runtime.value.host.root(async (ctx) => {
+						const ref = await ctx.get(ProjectSettingsKind.contract, {
+							workspace: PI_WORKSPACE,
+							thing: now.id as ThingId,
+						});
+						if (ref.roles === undefined) throw forbidden("projects: Pi's default model roles cannot be read");
+						held.resolve(ref.roles);
+						try {
+							await untilAborted(lifetime);
+						} finally {
+							ref.release();
+						}
+					}, lifetime);
+					root.catch((error: unknown) => held.reject(error));
+					const watch = await (await held.promise).watch(lifetime);
+					let current: DefaultsShown = { roles: rolesOf(watch.value), state: "ready" };
+					watch.start(async (call) => {
+						if (call.kind === "value") {
+							current = { roles: rolesOf(call.value), state: "ready" };
+						} else {
+							reportOnce(call.error, context);
+							current = FAILED_DEFAULTS;
+							again();
+						}
+						observer.advance({ kind: "value", value: current, ops: [["r", current]], retired: false }, context);
+					});
+					void watch.closed.then((end) => {
+						if (lifetime.abortSignal?.aborted === true) return;
+						observer.end(end);
+					});
+					return { value: current, detach };
+				} catch (error) {
+					cancel();
+					reportOnce(error, context);
+					again();
+					return {
+						value: FAILED_DEFAULTS,
+						detach: () => {
+							if (retry !== undefined) clearTimeout(retry);
+							retry = undefined;
+						},
+					};
+				}
+			},
+		);
+		return {
+			roles: self.derive([followed], ([shown]) => shown.roles),
+			load: self.derive([followed], ([shown]) => shown.state),
+		};
+	});
+}
+
 export default defineFacet((host, facet) => {
 	serveMarks(host, [Listed]);
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);
 	serveSweep(host);
 	serveThreadRoles(host);
+	serveProjectRolesDefaults(host);
 	host.serve(
 		ThreadRoles,
 		({ session }, principal, _admitted, self) => {
@@ -675,9 +860,23 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Version 1 and 2 holders bind: versions 2 and 3 only added members and gave them to the existing ticks, so
-		// nothing changed in the older versions' members needs mapping.
-		accepts: { 1: {}, 2: {} },
+		// Versions 1, 2 and 3 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// skills) and `setRoles`'s arguments to match, so those map back and forth; every other member they know is
+		// unchanged.
+		accepts: {
+			1: {
+				state: { roles: withoutRoleSkills },
+				methods: { setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult } },
+			},
+			2: {
+				state: { roles: withoutRoleSkills },
+				methods: { setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult } },
+			},
+			3: {
+				state: { roles: withoutRoleSkills },
+				methods: { setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult } },
+			},
+		},
 		values: [
 			Goal,
 			StoredInstructions,
@@ -727,6 +926,7 @@ export default defineFacet((host, facet) => {
 			const places = Places.at(self, thing);
 			const views = Views.at(self, thing);
 			const roles = StoredRoles.at(self, thing);
+			const defaults = self.get(ProjectRolesDefaults, {});
 			const skills = StoredSkills.at(self, thing);
 			const watch = StoredWatch.at(self, thing);
 			const noticed = Noticed.at(self, thing);
@@ -763,7 +963,13 @@ export default defineFacet((host, facet) => {
 				unavailableDefault: () => unavailableDefault.value,
 				places: () => places.value,
 				views: () => views.value,
-				roles: () => roles.value,
+				roles: () => self.derive([roles.value], ([value]) => value.roles),
+				rolesSource: () => self.derive([roles.value], ([value]) => value.source),
+				effectiveRoles: () =>
+					self.derive([roles.value, defaults.roles], ([value, piRoles]) =>
+						value.source === "project" ? value.roles : piRoles,
+					),
+				piRolesState: () => self.derive([defaults.load], ([load]) => load),
 				skills: () => skills.value,
 				noticed: () => noticed.value,
 				nudged: () => nudged.value,
@@ -1006,27 +1212,24 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setRoles: async ({ roles: given }, ctx) => {
-					// Each role keeps its delegation profile: trimmed, and absent when it is empty.
-					const normalised = given.map((role) => {
-						const prompt = role.prompt?.trim() ?? "";
-						const tools = (role.tools ?? []).map((tool) => tool.trim());
-						const fallbacks = role.fallbacks ?? [];
-						return {
-							name: role.name.trim(),
-							description: role.description.trim(),
-							model: role.model,
-							...(role.default === true ? { default: true } : {}),
-							...(prompt === "" ? {} : { prompt }),
-							...(tools.length === 0 ? {} : { tools }),
-							...(fallbacks.length === 0 ? {} : { fallbacks: [...fallbacks] }),
-						};
-					});
+					// Each role keeps its delegation profile: trimmed, and absent when it is empty. Saving selects project
+					// mode, even for an empty list (deliberately no roles).
+					const normalised = normaliseRoles(given);
 					const problem = roleProblem(normalised);
 					if (problem !== undefined) throw invalid("args", problem);
-					await roles.update(() => normalised, ctx);
+					await roles.update(() => ({ source: "project" as const, roles: normalised }), ctx);
 					// A role that was renamed or removed no longer names an active thread role.
 					await (await ctx.get(ThreadRolesService, {})).prune(
 						{ session: workspace as SessionId, names: normalised.map(({ name }) => name) },
+						ctx,
+					);
+					return null;
+				},
+				usePiRoles: async (_args, ctx) => {
+					await roles.update(() => ({ source: "pi" as const, roles: [] }), ctx);
+					// Follow Pi's current defaults again: names they do not have are no longer active thread roles.
+					await (await ctx.get(ThreadRolesService, {})).prune(
+						{ session: workspace as SessionId, names: defaults.roles.value.map(({ name }) => name) },
 						ctx,
 					);
 					return null;
@@ -1681,6 +1884,25 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 			};
+		},
+	});
+	thingServer(host, ProjectSettingsKind, {
+		values: [SettingsRoles],
+		implement: ({ thing, self }) => {
+			const roles = SettingsRoles.at(self, thing);
+			return {
+				roles: () => roles.value,
+				setRoles: async ({ roles: given }, ctx) => {
+					const normalised = normaliseRoles(given);
+					const problem = roleProblem(normalised);
+					if (problem !== undefined) throw invalid("args", problem);
+					await roles.update(() => normalised, ctx);
+					return null;
+				},
+			};
+		},
+		making: async ({ thing }, ctx) => {
+			await SettingsRoles.start(thing, [], ctx);
 		},
 	});
 });

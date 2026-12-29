@@ -1,0 +1,202 @@
+/* The shared model roles editor: its rows, role fields, backup list and skill chips (used by a project's Settings
+ * and Pi's Project Orchestrator defaults page). Semantic tokens only, one column on phone and desktop. */
+
+.editor {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-inline-size: 0;
+}
+
+/* The default role's health: quiet when healthy or on a backup, a warning when no model of it is offered. */
+.roleHealth {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.roleHealth[data-projects-default-health="broken"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.roleRow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+/* A visible rule between roles, never above the first: each role after another opens with one, with room around it. */
+.roleRow + .roleRow {
+	padding-block-start: var(--semantic-dimension-space-padding-large);
+	border-block-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-primary);
+}
+
+.roleTop {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.roleName {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.roleModel,
+.roleActions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* A role's pickers (main model and each backup) take the whole row like the other fields: the picker grows and its
+   model trigger stretches, the backup glyph and the borderless default tick stay their own size. */
+.roleModel {
+	flex-wrap: nowrap;
+}
+
+/* The picker takes the space left beside the plus glyph and the default tick, never pushing them onto another row. */
+.roleModel > fieldset,
+.roleFallback > fieldset {
+	flex: 1 1 0%;
+	inline-size: auto;
+	max-inline-size: none;
+	min-inline-size: 0;
+}
+
+/* The model trigger itself grows to fill the picker (its own look shrinks it in favour of the thinking level). */
+.roleModel fieldset [data-providers-model-trigger],
+.roleFallback fieldset [data-providers-model-trigger] {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.roleTop > .tickFix {
+	flex: 0 0 auto;
+	max-inline-size: none;
+}
+
+.roleModel > button,
+.roleFallback > button {
+	flex: 0 0 auto;
+}
+
+/* A role's playbook: a short text box; its backups: one model picker a row, under the main model in order, added by the glyph button on the model row. */
+.rolePlaybook {
+	min-block-size: 3.25rem;
+	resize: vertical;
+}
+
+.roleFallbacks {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.roleFallback {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* A role's exact skill names: removable chips over a name entry (Enter adds) and an add button. */
+.skills {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.skillChips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.skillChip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-inline-size: 100%;
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.skillName {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.skillEntry {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.skillEntry > input {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.skillEntry > button {
+	flex: 0 0 auto;
+}
+
+/* The draft's actions: add / suggested / save, wrapping on a phone. */
+.actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.note,
+.problem {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.problem {
+	color: var(--semantic-color-text-negative);
+}
+
+/* The confirmation of replacing the draft with suggested roles, and of resetting to Pi defaults: one line of text
+   and its two buttons. */
+.confirm {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.preview {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.previewRow {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.previewNote {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
