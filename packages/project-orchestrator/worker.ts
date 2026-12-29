@@ -118,7 +118,6 @@ import {
 	dispatchKeyOf,
 	EMPTY_ADMISSIONS,
 	type IntentPlace,
-	startDispatchId,
 } from "./src/shared/admission.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { sameFolder } from "./src/shared/folders.ts";
@@ -226,9 +225,15 @@ export default defineFacet((host) => {
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
 		const pendingRoles = new Map<string, string | undefined>();
 		/** The dispatch intents start_intent launched a nested spawn for, by that start_intent call's own id. */
-		const pendingDispatch = new Map<string, { readonly project: ProjectId; readonly intentId: string }>();
+		const pendingDispatch = new Map<
+			string,
+			{ readonly project: ProjectId; readonly intentId: string; readonly dispatchId: string }
+		>();
 		/** The admission reservation an admitted spawn's result attaches (or its failure cancels), by the spawn call's id. */
-		const pendingAdmission = new Map<string, { readonly project: ProjectId; readonly id: string }>();
+		const pendingAdmission = new Map<
+			string,
+			{ readonly project: ProjectId; readonly id: string; readonly dispatchId: string }
+		>();
 		/** The worktree a spawn's location claims once the spawn succeeds. */
 		const pendingWorktreeClaims = new Map<
 			string,
@@ -555,7 +560,12 @@ export default defineFacet((host) => {
 					const dispatched = pendingDispatch.get(parent.callId);
 					const marker = call.id.startsWith(`${parent.callId}/start:`);
 					if (dispatched !== undefined || marker) {
-						if (dispatched !== undefined) pendingAdmission.set(call.id, { project, id: dispatched.intentId });
+						if (dispatched !== undefined)
+							pendingAdmission.set(call.id, {
+								project,
+								id: dispatched.intentId,
+								dispatchId: dispatched.dispatchId,
+							});
 						return answerArgs();
 					}
 				}
@@ -613,7 +623,11 @@ export default defineFacet((host) => {
 					);
 				}, context);
 				if (decision.admitted) {
-					pendingAdmission.set(call.id, { project, id: decision.id });
+					pendingAdmission.set(call.id, {
+						project,
+						id: decision.id,
+						dispatchId: decision.dispatchId,
+					});
 					return answerArgs();
 				}
 				return {
@@ -638,10 +652,14 @@ export default defineFacet((host) => {
 					const write = await getThingWith(ProjectKind, pending.project, "write", ctx);
 					if (failure !== undefined || conversation === undefined)
 						await write.failAdmission(
-							{ id: pending.id, reason: failure ?? "the spawn returned no conversation" },
+							{
+								id: pending.id,
+								dispatchId: pending.dispatchId,
+								reason: failure ?? "the spawn returned no conversation",
+							},
 							ctx,
 						);
-					else await write.attachAdmission({ id: pending.id, conversation }, ctx);
+					else await write.attachAdmission({ id: pending.id, dispatchId: pending.dispatchId, conversation }, ctx);
 				}, context);
 				return undefined;
 			},
@@ -1735,7 +1753,10 @@ type StartIntentDeps = {
 		readonly busy: readonly string[];
 		readonly conversations: readonly string[];
 	}>;
-	readonly dispatch: Map<string, { readonly project: ProjectId; readonly intentId: string }>;
+	readonly dispatch: Map<
+		string,
+		{ readonly project: ProjectId; readonly intentId: string; readonly dispatchId: string }
+	>;
 };
 
 /**
@@ -1815,8 +1836,8 @@ function startIntentTool(deps: StartIntentDeps) {
 				...(intent.location === undefined ? {} : { location: intent.location }),
 				...(intent.tools === undefined ? {} : { tools: intent.tools }),
 			};
-			const dispatchId = claim.dispatchId || startDispatchId(intent.id);
-			deps.dispatch.set(api.callId, { project: deps.project, intentId: intent.id });
+			const dispatchId = claim.dispatchId || intent.dispatchId;
+			deps.dispatch.set(api.callId, { project: deps.project, intentId: intent.id, dispatchId });
 			let outcome: {
 				readonly isError?: boolean;
 				readonly structuredOutput?: unknown;
@@ -1831,7 +1852,7 @@ function startIntentTool(deps: StartIntentDeps) {
 				const why = (error instanceof Error ? error.message : String(error)).slice(0, ADMISSION_REASON_MAX);
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
-					await write.failAdmission({ id: intent.id, reason: why }, ctx);
+					await write.failAdmission({ id: intent.id, dispatchId, reason: why }, ctx);
 				}, context);
 				throw error;
 			} finally {
@@ -1841,7 +1862,7 @@ function startIntentTool(deps: StartIntentDeps) {
 				const why = resultErrorText(outcome);
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
-					await write.failAdmission({ id: intent.id, reason: why }, ctx);
+					await write.failAdmission({ id: intent.id, dispatchId, reason: why }, ctx);
 				}, context);
 				throw new Error(`projects: could not start intent ${intent.id}: ${why}`);
 			}
@@ -1849,13 +1870,16 @@ function startIntentTool(deps: StartIntentDeps) {
 			if (conversation === undefined) {
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
-					await write.failAdmission({ id: intent.id, reason: "the spawn returned no conversation" }, ctx);
+					await write.failAdmission(
+						{ id: intent.id, dispatchId, reason: "the spawn returned no conversation" },
+						ctx,
+					);
 				}, context);
 				throw new Error(`projects: could not start intent ${intent.id}: the spawn returned no conversation`);
 			}
 			await chord(async (ctx) => {
 				const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
-				await write.attachAdmission({ id: intent.id, conversation }, ctx);
+				await write.attachAdmission({ id: intent.id, dispatchId, conversation }, ctx);
 			}, context);
 			return answered({ started: true, id: intent.id, name: intent.name, conversation });
 		},

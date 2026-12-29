@@ -447,7 +447,9 @@ it("fails a dependent whose prerequisite failed, tells the orchestrator, and kee
 	assert.deepEqual(testIntent.dependsOn, ["Build"]);
 	assert.equal(testIntent.priority, 3, "the optional priority argument reached the queued intent");
 	// The waiting prerequisite is cancelled: the sweep fails the dependent and tells the orchestrator once.
-	await writeProject(thing, (write, ctx) => write.cancelIntent({ id: build.id, reason: "not needed" }, ctx));
+	await writeProject(thing, (write, ctx) =>
+		write.cancelIntent({ id: build.id, dispatchId: build.dispatchId, reason: "not needed" }, ctx),
+	);
 	h.respond([fauxAssistantMessage([fauxText("Understood.")])]);
 	await sweepAsServer();
 	const failed = await admissionsOf(
@@ -740,7 +742,7 @@ it("starts a queued intent once under concurrent and repeated start_intent calls
 	);
 	assert.equal(active.length, 1);
 	assert.equal(active[0]!.state, "attached");
-	assert.equal(active[0]!.dispatchId, `start:${secondId}`);
+	assert.equal(active[0]!.dispatchId, `start:${secondId}:1`);
 	// A repeated start_intent after it is attached is idempotent: it answers the same conversation and spawns nothing.
 	h.respond([
 		script(
@@ -756,4 +758,101 @@ it("starts a queued intent once under concurrent and repeated start_intent calls
 	const rows = await agentRows();
 	assert.equal(rows.open.filter((row) => row.name === "Second").length, 1, "still one thread");
 	assert.deepEqual(h.errors, []);
+});
+
+it("fences a stale attempt after its lease expired and the queued intent was promoted again", async () => {
+	const previousLease = process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS;
+	process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS = "200";
+	try {
+		const thing = await makeProject();
+		await setLimit(thing, 1);
+		h.respond([
+			script(
+				'const spawn = tools.pi__subagents__tools__spawn; const out = {}; await spawn({ name: "First", task: "Start." }); try { await spawn({ name: "Second", task: "Trim it." }); out.second = "started"; } catch (error) { out.second = String(error); } return out;',
+			),
+			fauxAssistantMessage([fauxText("On it.")]),
+			fauxAssistantMessage([fauxText("First started.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		assert.equal((await h.ask("Go.", context)).status, "done");
+		const before = await admissionsOf(thing, (all) =>
+			all.queue.some((one) => one.name === "Second" && one.state === "waiting"),
+		);
+		const secondId = before.queue.find((one) => one.name === "Second")!.id;
+		// Raise the open limit: the sweep promotes the waiting intent into a reserved slot with its first dispatch id.
+		await setLimit(thing, 2);
+		h.respond([fauxAssistantMessage([fauxText("Noted.")])]);
+		await sweepAsServer();
+		const firstAttempt = await admissionsOf(thing, (all) =>
+			all.reservations.some((one) => one.id === secondId && one.state === "reserved"),
+		);
+		const oldFence = firstAttempt.reservations.find((one) => one.id === secondId)!.dispatchId!;
+		assert.equal(oldFence, `start:${secondId}:1`);
+		// Let the reservation lease expire; the sweep requeues and promotes it again under a fresh fence.
+		await sleep(260);
+		h.respond([fauxAssistantMessage([fauxText("Promoted again.")])]);
+		await sweepAsServer();
+		const newFence = `start:${secondId}:2`;
+		const secondAttempt = await admissionsOf(
+			thing,
+			(all) =>
+				all.queue.find((one) => one.id === secondId)?.dispatchId === newFence &&
+				all.reservations.find((one) => one.id === secondId)?.state === "reserved",
+		);
+		const attempt = secondAttempt.queue.find((one) => one.id === secondId)!;
+		assert.equal(attempt.generation, 2);
+		assert.equal(attempt.attempts, 1);
+		assert.equal(attempt.state, "reserved");
+		const reservation = secondAttempt.reservations.find((one) => one.id === secondId)!;
+		assert.equal(reservation.dispatchId, newFence);
+		assert.equal(reservation.claimedAt, undefined);
+		// The old attempt's attach, fail, release and cancel RPCs are all refused and leave the new attempt untouched.
+		assert.deepEqual(
+			await writeProject(thing, (write, ctx) =>
+				write.attachAdmission({ id: secondId, dispatchId: oldFence, conversation: "999" as ConversationKey }, ctx),
+			),
+			{ attached: false },
+		);
+		assert.deepEqual(
+			await writeProject(thing, (write, ctx) =>
+				write.failAdmission({ id: secondId, dispatchId: oldFence, reason: "old attempt failed" }, ctx),
+			),
+			{ failed: false },
+		);
+		assert.deepEqual(
+			await writeProject(thing, (write, ctx) =>
+				write.releaseAdmission({ id: secondId, dispatchId: oldFence, reason: "old release" }, ctx),
+			),
+			{ released: false },
+		);
+		const staleCancel = await writeProject(thing, (write, ctx) =>
+			write.cancelIntent({ id: secondId, dispatchId: oldFence, reason: "old cancel" }, ctx),
+		);
+		assert.equal(staleCancel.cancelled, false);
+		const untouched = await admissionsOf(thing);
+		const stillIntent = untouched.queue.find((one) => one.id === secondId)!;
+		assert.equal(stillIntent.state, "reserved");
+		assert.equal(stillIntent.dispatchId, newFence);
+		assert.equal(stillIntent.generation, 2);
+		const stillReservation = untouched.reservations.find((one) => one.id === secondId)!;
+		assert.equal(stillReservation.state, "reserved");
+		assert.equal(stillReservation.dispatchId, newFence);
+		assert.equal(stillReservation.conversation, undefined);
+		// The new attempt's own attach works with its fence.
+		assert.deepEqual(
+			await writeProject(thing, (write, ctx) =>
+				write.attachAdmission({ id: secondId, dispatchId: newFence, conversation: "77" as ConversationKey }, ctx),
+			),
+			{ attached: true },
+		);
+		const attached = await admissionsOf(thing, (all) =>
+			all.reservations.some((one) => one.id === secondId && one.state === "attached" && one.conversation === "77"),
+		);
+		assert.equal(attached.queue.find((one) => one.id === secondId)?.state, "attached");
+		assert.deepEqual(h.errors, []);
+	} finally {
+		if (previousLease === undefined) delete process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS;
+		else process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS = previousLease;
+	}
 });

@@ -36,6 +36,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
 import {
+	ADMISSION_DISPATCH_ID_MAX,
 	ADMISSION_ID_MAX,
 	ADMISSION_REASON_MAX,
 	AdmissionSnapshot,
@@ -847,23 +848,36 @@ export const ProjectKind = ProjectKindV2.evolve((e) =>
 		.addMethod("admitSpawn", AdmitSpawnArgs, AdmitResult)
 		.addMethod(
 			"attachAdmission",
-			obj({ id: str({ min: 1, max: ADMISSION_ID_MAX }), conversation: ConversationKey }),
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				conversation: ConversationKey,
+			}),
 			AttachResult,
 		)
 		.addMethod(
 			"failAdmission",
-			obj({ id: str({ min: 1, max: ADMISSION_ID_MAX }), reason: str({ max: ADMISSION_REASON_MAX }) }),
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				reason: str({ max: ADMISSION_REASON_MAX }),
+			}),
 			FailResult,
 		)
 		.addMethod(
 			"releaseAdmission",
-			obj({ id: str({ min: 1, max: ADMISSION_ID_MAX }), reason: str({ max: ADMISSION_REASON_MAX }) }),
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				reason: str({ max: ADMISSION_REASON_MAX }),
+			}),
 			ReleaseResult,
 		)
 		.addMethod(
 			"cancelIntent",
 			obj({
 				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
 				reason: opt(str({ max: ADMISSION_REASON_MAX })),
 			}),
 			CancelResult,

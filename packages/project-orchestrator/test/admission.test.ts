@@ -18,6 +18,7 @@ import {
 	admissionTiming,
 	admit,
 	attachReservation,
+	attemptFence,
 	cancelIntent,
 	checkDependencies,
 	claimStart,
@@ -97,15 +98,29 @@ it("admits a spawn into a reserved slot with a durable intent, and attaches it t
 	assert.equal(intent?.attempts, 0);
 	assert.equal(intent?.by, caller);
 
-	const attached = attachReservation(admitted.admissions, "op1", conv("t1"), 150);
+	const attached = attachReservation(
+		admitted.admissions,
+		"op1",
+		attemptFence(admitted.admissions, "op1"),
+		conv("t1"),
+		150,
+	);
 	assert.equal(attached.result.attached, true);
 	assert.equal(attached.admissions.reservations[0]?.state, "attached");
 	assert.equal(attached.admissions.reservations[0]?.conversation, "t1");
 	assert.equal(attached.admissions.reservations[0]?.attachedAt, 150);
 	assert.equal(attached.admissions.queue[0]?.state, "attached");
 	// Attaching the same reservation to the same conversation again is idempotent.
-	assert.equal(attachReservation(attached.admissions, "op1", conv("t1"), 160).result.attached, true);
-	assert.equal(attachReservation(attached.admissions, "op1", conv("other"), 160).result.attached, false);
+	assert.equal(
+		attachReservation(attached.admissions, "op1", attemptFence(attached.admissions, "op1"), conv("t1"), 160).result
+			.attached,
+		true,
+	);
+	assert.equal(
+		attachReservation(attached.admissions, "op1", attemptFence(attached.admissions, "op1"), conv("other"), 160).result
+			.attached,
+		false,
+	);
 });
 
 it("replays the same operation id without a second reservation or intent, and refuses a terminal replay", () => {
@@ -117,7 +132,13 @@ it("replays the same operation id without a second reservation or intent, and re
 	assert.equal(replay.admissions.queue.length, 1);
 
 	// A spawn whose admission already failed is refused with its state and reason (never queued again).
-	const failed = failReservation(first.admissions, "op1", "the spawn failed", 120);
+	const failed = failReservation(
+		first.admissions,
+		"op1",
+		attemptFence(first.admissions, "op1"),
+		"the spawn failed",
+		120,
+	);
 	assert.equal(failed.result.failed, true);
 	assert.equal(failed.admissions.reservations[0]?.state, "cancelled");
 	assert.equal(failed.admissions.queue[0]?.state, "failed");
@@ -192,7 +213,13 @@ it("keeps open-thread inventory and executing slots as separate quotas, counting
 		timing,
 	);
 	assert.equal(first.result.admitted, true);
-	const running = attachReservation(first.admissions, "op1", conv("t1"), 110).admissions;
+	const running = attachReservation(
+		first.admissions,
+		"op1",
+		attemptFence(first.admissions, "op1"),
+		conv("t1"),
+		110,
+	).admissions;
 	// The thread is busy: still one executing slot, and the open inventory holds t1.
 	const busy = inventory({ open: 1, openNames: ["Cut it"], busy: ["t1"] });
 	assert.equal(executingNow(running, busy), 1, "the attached busy thread is covered by its reservation");
@@ -310,7 +337,13 @@ it("waits for prerequisites and fails when one fails or names nothing", () => {
 		"a dependent of a reserved (not yet attached) intent waits",
 	);
 	// Once attached it counts as started: promote admits the dependent.
-	const started = attachReservation(reserved.admissions, "op-build", conv("b1"), 220).admissions;
+	const started = attachReservation(
+		reserved.admissions,
+		"op-build",
+		attemptFence(reserved.admissions, "op-build"),
+		conv("b1"),
+		220,
+	).admissions;
 	const promoted = promote(
 		started,
 		snapshot({ open: [{ conversation: "b1", name: "Build", busy: true, lastActivityAt: 220 as EpochMs }] }),
@@ -323,7 +356,13 @@ it("waits for prerequisites and fails when one fails or names nothing", () => {
 		["op-test"],
 	);
 	// A failed prerequisite fails the dependent when promotion runs.
-	const failedBuild = failReservation(reserved.admissions, "op-build", "the spawn failed", 230).admissions;
+	const failedBuild = failReservation(
+		reserved.admissions,
+		"op-build",
+		attemptFence(reserved.admissions, "op-build"),
+		"the spawn failed",
+		230,
+	).admissions;
 	const afterFail = promote(failedBuild, snapshot(), limits(1, 0), timing, 240);
 	assert.deepEqual(afterFail.promoted, []);
 	assert.equal(afterFail.failed.length, 1);
@@ -500,7 +539,13 @@ it("releases an attached slot after rest, archive or gone grace, only with sessi
 		0,
 		timing,
 	);
-	const attached = attachReservation(admitted.admissions, "op1", conv("t1"), 10).admissions;
+	const attached = attachReservation(
+		admitted.admissions,
+		"op1",
+		attemptFence(admitted.admissions, "op1"),
+		conv("t1"),
+		10,
+	).admissions;
 
 	// Busy: the slot stays.
 	const busy = reconcile(
@@ -553,8 +598,14 @@ it("attaches late after a terminal reservation, and recreates a reservation from
 		100,
 		timing,
 	);
-	const failed = failReservation(admitted.admissions, "op1", "the spawn failed", 110).admissions;
-	const late = attachReservation(failed, "op1", conv("t1"), 120);
+	const failed = failReservation(
+		admitted.admissions,
+		"op1",
+		attemptFence(admitted.admissions, "op1"),
+		"the spawn failed",
+		110,
+	).admissions;
+	const late = attachReservation(failed, "op1", attemptFence(failed, "op1"), conv("t1"), 120);
 	assert.equal(late.result.attached, true);
 	assert.equal(late.admissions.reservations[0]?.state, "attached");
 	assert.equal(late.admissions.reservations[0]?.conversation, "t1");
@@ -570,12 +621,15 @@ it("attaches late after a terminal reservation, and recreates a reservation from
 		timing,
 	).admissions;
 	assert.equal(waiting.reservations.length, 0);
-	const created = attachReservation(waiting, "op2", conv("t2"), 130);
+	const created = attachReservation(waiting, "op2", attemptFence(waiting, "op2"), conv("t2"), 130);
 	assert.equal(created.result.attached, true);
 	assert.equal(created.admissions.reservations[0]?.state, "attached");
 	assert.equal(created.admissions.reservations[0]?.name, "Trim it");
 	// An unknown id attaches nothing.
-	assert.equal(attachReservation(EMPTY_ADMISSIONS, "nope", conv("t3"), 130).result.attached, false);
+	assert.equal(
+		attachReservation(EMPTY_ADMISSIONS, "nope", startDispatchId("nope"), conv("t3"), 130).result.attached,
+		false,
+	);
 });
 
 it("cancels waiting and reserved intents, releases reservations, but never marks a started thread cancelled", () => {
@@ -587,7 +641,7 @@ it("cancels waiting and reserved intents, releases reservations, but never marks
 		100,
 		timing,
 	).admissions;
-	const cancelledWaiting = cancelIntent(waiting, "w1", "not needed", 110);
+	const cancelledWaiting = cancelIntent(waiting, "w1", attemptFence(waiting, "w1"), "not needed", 110);
 	assert.equal(cancelledWaiting.result.cancelled, true);
 	assert.equal(cancelledWaiting.admissions.queue[0]?.state, "cancelled");
 	assert.equal(cancelledWaiting.admissions.queue[0]?.reason, "not needed");
@@ -600,20 +654,23 @@ it("cancels waiting and reserved intents, releases reservations, but never marks
 		100,
 		timing,
 	).admissions;
-	const cancelledReserved = cancelIntent(admitted, "r1", undefined, 110);
+	const cancelledReserved = cancelIntent(admitted, "r1", attemptFence(admitted, "r1"), undefined, 110);
 	assert.equal(cancelledReserved.result.cancelled, true);
 	assert.equal(cancelledReserved.admissions.queue[0]?.state, "cancelled");
 	assert.equal(cancelledReserved.admissions.reservations[0]?.state, "cancelled");
 	assert.equal(counts(cancelledReserved.admissions).executing, 0);
 
-	const started = attachReservation(admitted, "r1", conv("t1"), 120).admissions;
-	const refuse = cancelIntent(started, "r1", "too late", 130);
+	const started = attachReservation(admitted, "r1", attemptFence(admitted, "r1"), conv("t1"), 120).admissions;
+	const refuse = cancelIntent(started, "r1", attemptFence(started, "r1"), "too late", 130);
 	assert.equal(refuse.result.cancelled, false);
 	assert.equal(refuse.result.state, "attached");
 	assert.equal(refuse.admissions.queue[0]?.state, "attached");
-	assert.equal(cancelIntent(EMPTY_ADMISSIONS, "unknown", undefined, 140).result.cancelled, false);
+	assert.equal(
+		cancelIntent(EMPTY_ADMISSIONS, "unknown", startDispatchId("unknown"), undefined, 140).result.cancelled,
+		false,
+	);
 
-	const released = releaseReservation(started, "r1", "archived by a person", 150);
+	const released = releaseReservation(started, "r1", attemptFence(started, "r1"), "archived by a person", 150);
 	assert.equal(released.result.released, true);
 	assert.equal(released.admissions.reservations[0]?.state, "released");
 	assert.equal(released.admissions.reservations[0]?.reason, "archived by a person");
@@ -650,7 +707,7 @@ it("counts attached reservations authoritatively when an open-thread observation
 		100,
 		timing,
 	).admissions;
-	const attached = attachReservation(admitted, "op1", conv("t1"), 110).admissions;
+	const attached = attachReservation(admitted, "op1", attemptFence(admitted, "op1"), conv("t1"), 110).admissions;
 	// Fresh observation: the attached thread is listed once; it is not counted twice.
 	const fresh = inventory({ open: 1, openNames: ["Cut it"], openConversations: ["t1"] });
 	assert.equal(openNow(attached, fresh), 1);
@@ -726,7 +783,7 @@ it("clamps composed reasons to the stored 300-character bound", () => {
 		100,
 		timing,
 	).admissions;
-	const failed = failReservation(base, "long", longReason, 110).admissions;
+	const failed = failReservation(base, "long", attemptFence(base, "long"), longReason, 110).admissions;
 	assert.equal(failed.queue[0]?.reason?.length, 300);
 	assert.equal(failed.reservations[0]?.reason?.length, 300);
 	// A dependent after that failed prerequisite: the composed text would exceed 500 characters and is clamped.
@@ -778,23 +835,31 @@ it("claims a reserved start atomically once, and reports an attached start's con
 	assert.equal(first.result.id, "op1");
 	assert.equal(first.result.name, "Cut it");
 	assert.equal(first.result.state, "reserved");
-	assert.equal(first.result.dispatchId, startDispatchId("op1"));
-	assert.equal(first.result.dispatchId, "start:op1");
-	assert.equal(first.admissions.reservations[0]?.dispatchId, "start:op1");
+	assert.equal(first.result.dispatchId, startDispatchId("op1", 1));
+	assert.equal(first.result.dispatchId, "start:op1:1");
+	assert.equal(first.admissions.reservations[0]?.dispatchId, "start:op1:1");
+	assert.equal(first.admissions.queue[0]?.generation, 1);
 	assert.equal(first.admissions.reservations[0]?.claimedAt, 200);
 	// A second concurrent claim loses: it never changes the reservation and names the existing dispatch.
 	const second = claimStart(first.admissions, "op1", 210);
 	assert.equal(second.result.claimed, false);
 	assert.equal(second.result.state, "reserved");
-	assert.equal(second.result.dispatchId, "start:op1");
-	assert.match(second.result.reason, /already being started \(dispatch start:op1\)/);
+	assert.equal(second.result.dispatchId, "start:op1:1");
+	assert.match(second.result.reason, /already being started \(dispatch start:op1:1\)/);
 	assert.deepEqual(second.admissions, first.admissions);
 	// Once attached, a repeated start reports its conversation (idempotent) and never claims again.
-	const attached = attachReservation(first.admissions, "op1", conv("t1"), 220).admissions;
+	const attached = attachReservation(
+		first.admissions,
+		"op1",
+		attemptFence(first.admissions, "op1"),
+		conv("t1"),
+		220,
+	).admissions;
 	const repeat = claimStart(attached, "op1", 230);
 	assert.equal(repeat.result.claimed, false);
 	assert.equal(repeat.result.state, "attached");
 	assert.equal(repeat.result.conversation, "t1");
+	assert.equal(repeat.result.dispatchId, "start:op1:1");
 	assert.match(repeat.result.reason, /already started/);
 	// An expired lease, a waiting intent and an unknown id cannot be claimed.
 	const expired = claimStart(reserved, "op1", 1_200);
@@ -815,9 +880,88 @@ it("claims a reserved start atomically once, and reports an attached start's con
 	assert.equal(unknown.result.claimed, false);
 	assert.equal(unknown.result.name, "");
 	// The dispatch key never contains "/" and is stable for the intent; ids are bounded.
-	assert.equal(dispatchKeyOf(startDispatchId("tool:1:abc/c2")), "start:tool:1:abc_c2");
+	assert.equal(dispatchKeyOf(startDispatchId("tool:1:abc/c2")), "start:tool:1:abc_c2:0");
 	assert.equal(dispatchKeyOf(startDispatchId("tool:1:abc/c2")).includes("/"), false);
 	assert.equal(startDispatchId("x".repeat(400)).length, ADMISSION_DISPATCH_ID_MAX);
+});
+
+it("keeps the started receipt after the slot is released, so a repeated start stays idempotent", () => {
+	const reserved = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "op1", name: "Cut it" }),
+		inventory(),
+		limits(0, 1),
+		100,
+		timing,
+	).admissions;
+	const fence = attemptFence(reserved, "op1");
+	const claimed = claimStart(reserved, "op1", 150);
+	assert.equal(claimed.result.claimed, true);
+	const attached = attachReservation(claimed.admissions, "op1", fence, conv("t1"), 160).admissions;
+	// The thread rests: the sweep releases its executing slot while the intent keeps its started state.
+	const released = reconcile(
+		attached,
+		snapshot({ open: [{ conversation: "t1", name: "Cut it", busy: false, lastActivityAt: 0 as EpochMs }] }),
+		timing,
+		500,
+	).admissions;
+	assert.equal(released.reservations[0]?.state, "released");
+	assert.equal(released.queue[0]?.state, "attached");
+	// A repeated start_intent still answers the existing conversation without claiming or spawning again.
+	const repeat = claimStart(released, "op1", 510);
+	assert.equal(repeat.result.claimed, false);
+	assert.equal(repeat.result.state, "attached");
+	assert.equal(repeat.result.conversation, "t1");
+	assert.equal(repeat.result.dispatchId, fence);
+	assert.match(repeat.result.reason, /already started/);
+	assert.deepEqual(repeat.admissions, released, "the repeat changed nothing");
+});
+
+it("fences attempts: an old attempt cannot attach, fail, release or cancel a newer one after lease expiry and re-promotion", () => {
+	// Attempt 1: admitted, claimed, then the lease expires before its spawn settles; the intent requeues and is promoted
+	// into a fresh attempt with a new dispatch id.
+	const first = admit(EMPTY_ADMISSIONS, request({ id: "op1", name: "Cut it" }), inventory(), limits(0, 1), 0, timing);
+	assert.equal(first.result.admitted, true);
+	const oldFence = first.result.dispatchId;
+	assert.equal(oldFence, "start:op1:1");
+	const claimed = claimStart(first.admissions, "op1", 10);
+	assert.equal(claimed.result.claimed, true);
+	const expired = reconcile(claimed.admissions, snapshot(), timing, 1_000).admissions;
+	assert.equal(expired.queue[0]?.state, "waiting");
+	const promoted = promote(expired, snapshot(), limits(0, 1), timing, 1_010);
+	assert.deepEqual(
+		promoted.promoted.map((one) => one.id),
+		["op1"],
+	);
+	const fresh = promoted.admissions;
+	const newFence = attemptFence(fresh, "op1");
+	assert.equal(newFence, "start:op1:2");
+	assert.notEqual(newFence, oldFence);
+	assert.equal(fresh.reservations.find((one) => one.id === "op1")?.dispatchId, newFence);
+	assert.equal(fresh.queue[0]?.generation, 2);
+	// Every fenced call of the old attempt is refused and leaves the new attempt untouched.
+	const staleAttach = attachReservation(fresh, "op1", oldFence, conv("old-thread"), 1_020);
+	assert.equal(staleAttach.result.attached, false);
+	assert.deepEqual(staleAttach.admissions, fresh, "a stale attach changed nothing");
+	const staleFail = failReservation(fresh, "op1", oldFence, "old attempt failed", 1_021);
+	assert.equal(staleFail.result.failed, false);
+	assert.deepEqual(staleFail.admissions, fresh);
+	const staleRelease = releaseReservation(fresh, "op1", oldFence, "old release", 1_022);
+	assert.equal(staleRelease.result.released, false);
+	assert.deepEqual(staleRelease.admissions, fresh);
+	const staleCancel = cancelIntent(fresh, "op1", oldFence, "old cancel", 1_023);
+	assert.equal(staleCancel.result.cancelled, false);
+	assert.equal(staleCancel.result.state, "reserved");
+	assert.deepEqual(staleCancel.admissions, fresh);
+	// The new attempt's own calls work with its fence.
+	const attached = attachReservation(fresh, "op1", newFence, conv("new-thread"), 1_030);
+	assert.equal(attached.result.attached, true);
+	assert.equal(attached.admissions.reservations.find((one) => one.id === "op1")?.conversation, "new-thread");
+	// A stale fail arriving while the expired attempt waits for re-promotion does not kill the retried intent.
+	const staleWaitingFail = failReservation(expired, "op1", oldFence, "old attempt failed", 1_005);
+	assert.equal(staleWaitingFail.result.failed, false);
+	assert.equal(staleWaitingFail.admissions.queue[0]?.state, "waiting");
+	assert.equal(promote(staleWaitingFail.admissions, snapshot(), limits(0, 1), timing, 1_010).promoted.length, 1);
 });
 
 it("checks prerequisites against the newest intent of each name", () => {
@@ -829,7 +973,7 @@ it("checks prerequisites against the newest intent of each name", () => {
 		100,
 		timing,
 	).admissions;
-	const failed = failReservation(base, "a1", "first try failed", 110).admissions;
+	const failed = failReservation(base, "a1", attemptFence(base, "a1"), "first try failed", 110).admissions;
 	// A newer attempt of the same name (waiting) is what a prerequisite now means: pending, not failed.
 	const newer = admit(
 		failed,

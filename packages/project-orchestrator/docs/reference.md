@@ -310,13 +310,20 @@ notices). Timing can be tuned for tests with `PROJECT_ORCHESTRATOR_ADMISSION_LEA
 `PROJECT_ORCHESTRATOR_ADMISSION_REST_MS`, `PROJECT_ORCHESTRATOR_ADMISSION_GONE_MS` and
 `PROJECT_ORCHESTRATOR_ADMISSION_AGE_MS`.
 
+Every admission or promotion is an attempt with its own generation and fresh fence `start:<intentId>:<generation>`
+(`generation` and `dispatchId` on the intent, `dispatchId` on its reservation). `attachAdmission`,
+`failAdmission`, `releaseAdmission` and `cancelIntent` take the expected `dispatchId` and change only the attempt
+whose fence matches: an older attempt (after a lease expiry and re-promotion) cannot attach, fail, release or cancel
+the newer one, and a late fail while the expired attempt waits for re-promotion changes nothing. `admitSpawn` returns
+the attempt's fence, which the worker passes on its attach and fail calls.
+
 `start_intent({ id })` (orchestrator only) starts an admitted intent as a nested subagents spawn with its saved task and
 options; a still-waiting intent first tries admission again; an expired lease is refused (the sweep requeues it).
-Before spawning, `start_intent` claims the intent atomically (`claimStart`) under the stable dispatch operation id
-`start:<intentId>` recorded on its reservation: a concurrent or repeated call finds the claim ("already being started")
-and neither spawns a second thread nor releases the winner's slot, and a call on an already attached intent answers
-its existing conversation without spawning again. The nested spawn's call key is derived from that dispatch id, so
-concurrent or replayed starts never collide. The
+Before spawning, `start_intent` claims the intent atomically (`claimStart`) for its attempt's fence: a concurrent or
+repeated call finds the claim ("already being started") and neither spawns a second thread nor releases the winner's
+slot, and a call on an already attached intent answers the started thread's conversation (from its reservation, which
+keeps the receipt after the slot rests or is released) without spawning again. The nested spawn's call key is derived
+from that dispatch id, so concurrent or replayed starts never collide. The
 orchestrator's prompt explains both quotas, the queue, `priority` and `after`, and tells it to start admitted work only
 with `start_intent` — never to spawn it again.
 

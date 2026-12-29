@@ -106,9 +106,16 @@ export function clampReason(text: string): string {
 	return text.length <= ADMISSION_REASON_MAX ? text : `${text.slice(0, ADMISSION_REASON_MAX - 1)}…`;
 }
 
-/** The stable dispatch operation id of starting intent `intentId`: `start:<intent id>`, bounded. */
-export function startDispatchId(intentId: string): string {
-	return `start:${intentId}`.slice(0, ADMISSION_DISPATCH_ID_MAX);
+/** The dispatch operation id of attempt `generation` of intent `intentId`: `start:<intent id>:<generation>`, bounded. */
+export function startDispatchId(intentId: string, generation = 0): string {
+	return `start:${intentId}:${generation}`.slice(0, ADMISSION_DISPATCH_ID_MAX);
+}
+
+/** The attempt fence of intent `id` or its latest reservation: the dispatch id every fenced RPC compares against. */
+export function attemptFence(state: Admissions, id: string): string {
+	const intent = state.queue.find((one) => one.id === id);
+	if (intent !== undefined) return intent.dispatchId;
+	return state.reservations.filter((one) => one.id === id).at(-1)?.dispatchId ?? "";
 }
 
 /** The nested-call key of a dispatch: without "/" and bounded, so concurrent or replayed starts never collide on a key. */
@@ -174,6 +181,10 @@ export const DispatchIntent = obj({
 	queuedAt: int<EpochMs>({ min: 0 }),
 	updatedAt: int<EpochMs>({ min: 0 }),
 	attempts: int({ min: 0, max: 100 }),
+	/** How many times this intent was granted a reserved attempt (0 until its first admission); fences stale attempts. */
+	generation: int({ min: 0, max: 1_000 }),
+	/** The fence of its current attempt: `start:<id>:<generation>`, compared by attach, fail, release and cancel. */
+	dispatchId: str({ max: ADMISSION_DISPATCH_ID_MAX }),
 	reservationAt: opt(int<EpochMs>({ min: 0 })),
 	reason: opt(str({ max: ADMISSION_REASON_MAX })),
 	by: ConversationKey,
@@ -229,6 +240,8 @@ export const AdmitResult = obj({
 	id: str({ min: 1, max: ADMISSION_ID_MAX }),
 	state: AdmissionStateName,
 	reason: str({ max: ADMISSION_REASON_MAX }),
+	/** The attempt fence of the admission's reservation (or intent): attach and fail RPCs carry it back. */
+	dispatchId: str({ max: ADMISSION_DISPATCH_ID_MAX }),
 	replay: bool(),
 	counts: AdmissionCounts,
 });
@@ -549,10 +562,13 @@ function makeIntent(
 		readonly queuedAt: number;
 		readonly updatedAt: number;
 		readonly attempts: number;
+		readonly generation?: number;
+		readonly dispatchId?: string;
 		readonly reservationAt?: number;
 		readonly reason?: string;
 	},
 ): DispatchIntent {
+	const generation = meta.generation ?? 0;
 	return {
 		id,
 		...fieldsOf(request),
@@ -560,6 +576,8 @@ function makeIntent(
 		queuedAt: meta.queuedAt as EpochMs,
 		updatedAt: meta.updatedAt as EpochMs,
 		attempts: meta.attempts,
+		generation,
+		dispatchId: meta.dispatchId ?? startDispatchId(id, generation),
 		...(meta.reservationAt === undefined ? {} : { reservationAt: meta.reservationAt as EpochMs }),
 		...(meta.reason === undefined ? {} : { reason: meta.reason }),
 	};
@@ -631,6 +649,7 @@ export function admit(
 			id: request.id,
 			state: activeRes.state,
 			reason: "",
+			dispatchId: activeRes.dispatchId ?? "",
 			replay: true,
 		});
 	let intent = queue.find((one) => one.id === request.id);
@@ -641,6 +660,7 @@ export function admit(
 			id: request.id,
 			state: intent.state,
 			reason: "",
+			dispatchId: intent.dispatchId,
 			replay: true,
 		});
 	if (intent !== undefined && (intent.state === "failed" || intent.state === "cancelled"))
@@ -650,6 +670,7 @@ export function admit(
 			id: request.id,
 			state: intent.state,
 			reason: `this spawn's admission ${intent.state === "failed" ? "failed" : "was cancelled"}${intent.reason === undefined ? "" : `: ${intent.reason}`}`,
+			dispatchId: intent.dispatchId,
 			replay: true,
 		});
 	if (intent === undefined && sameRes.length > 0) {
@@ -660,6 +681,7 @@ export function admit(
 			id: request.id,
 			state: last.state,
 			reason: `this spawn's admission ${last.state === "cancelled" ? "was cancelled" : `was ${last.state}`}${last.reason === undefined ? "" : `: ${last.reason}`}`,
+			dispatchId: last.dispatchId ?? "",
 			replay: true,
 		});
 	}
@@ -686,6 +708,7 @@ export function admit(
 					id: same.id,
 					state: "reserved",
 					reason: `"${request.name}" is already admitted and about to start as intent ${same.id}; start it with start_intent({ id: "${same.id}" })`,
+					dispatchId: same.dispatchId,
 					replay: false,
 				});
 			opId = same.id;
@@ -693,6 +716,8 @@ export function admit(
 				queuedAt: same.queuedAt,
 				updatedAt: now,
 				attempts: same.attempts,
+				generation: same.generation,
+				dispatchId: same.dispatchId,
 			});
 		}
 	}
@@ -707,6 +732,7 @@ export function admit(
 			id: candidate.id,
 			state: "failed",
 			reason: dep.failed,
+			dispatchId: candidate.dispatchId,
 			replay: false,
 		});
 	}
@@ -719,13 +745,22 @@ export function admit(
 			id: candidate.id,
 			state: "waiting",
 			reason: `the admission queue is full (${ADMISSION_WAITING_MAX} waiting intents)`,
+			dispatchId: candidate.dispatchId,
 			replay: false,
 		});
 	if (!dep.ok) {
 		if (isNewWaiting && waitingCount >= ADMISSION_WAITING_MAX) return queueFull();
 		const reason = clampReason(`waiting for "${dep.pending}" to start`);
 		upsert({ ...candidate, state: "waiting", updatedAt: now as EpochMs, reason });
-		return finish({ admitted: false, queued: true, id: candidate.id, state: "waiting", reason, replay: false });
+		return finish({
+			admitted: false,
+			queued: true,
+			id: candidate.id,
+			state: "waiting",
+			reason,
+			dispatchId: candidate.dispatchId,
+			replay: false,
+		});
 	}
 	const problem = capacityProblem(limits, { reservations, queue }, inventory);
 	if (problem !== undefined) {
@@ -737,9 +772,12 @@ export function admit(
 			id: candidate.id,
 			state: "waiting",
 			reason: problem,
+			dispatchId: candidate.dispatchId,
 			replay: false,
 		});
 	}
+	const generation = candidate.generation + 1;
+	const dispatchId = startDispatchId(candidate.id, generation);
 	reservations = [
 		// One reservation per operation id: an earlier terminal attempt of the same id is replaced by this one.
 		...reservations.filter(
@@ -752,21 +790,40 @@ export function admit(
 			state: "reserved",
 			at: now as EpochMs,
 			leaseUntil: (now + timing.leaseMs) as EpochMs,
+			dispatchId,
 		},
 	];
-	upsert({ ...candidate, state: "reserved", updatedAt: now as EpochMs, reservationAt: now as EpochMs });
-	return finish({ admitted: true, queued: false, id: candidate.id, state: "reserved", reason: "", replay: false });
+	upsert({
+		...candidate,
+		state: "reserved",
+		updatedAt: now as EpochMs,
+		reservationAt: now as EpochMs,
+		generation,
+		dispatchId,
+	});
+	return finish({
+		admitted: true,
+		queued: false,
+		id: candidate.id,
+		state: "reserved",
+		reason: "",
+		dispatchId,
+		replay: false,
+	});
 }
 
 /**
- * Attaches the reservation `id` to the thread `conversation` its spawn created: a reserved one becomes attached; an
- * already attached one is idempotent for the same conversation; a terminal one becomes attached too, so a thread that
- * really exists is recorded honestly (never over-admitted silently). The matching intent becomes attached as well; a
- * reservation missing for a known intent is recreated attached.
+ * Attaches the reservation `id` of attempt fence `dispatchId` to the thread `conversation` its spawn created: a
+ * reserved one becomes attached; an already attached one is idempotent for the same conversation; a cancelled one of
+ * the same attempt becomes attached too (a delayed spawn that really exists is recorded honestly). A reservation or
+ * intent of another attempt (a newer dispatch id after a requeue and re-promotion) is never touched: the call answers
+ * `attached: false`. The matching intent (same fence) becomes attached too; a reservation missing for a known matching
+ * intent is recreated attached.
  */
 export function attachReservation(
 	state: Admissions,
 	id: string,
+	dispatchId: string,
 	conversation: ConversationKey,
 	now: number,
 ): { readonly admissions: Admissions; readonly result: AttachResult } {
@@ -774,11 +831,14 @@ export function attachReservation(
 	const queue = [...state.queue];
 	const at = now as EpochMs;
 	let attached = false;
-	const ri = reservations.findIndex((one) => one.id === id);
-	const qi = queue.findIndex((one) => one.id === id);
+	const ri = reservations.findIndex((one) => one.id === id && one.dispatchId === dispatchId);
+	const qi = queue.findIndex((one) => one.id === id && one.dispatchId === dispatchId);
 	if (ri !== -1) {
 		const one = reservations[ri]!;
 		if (one.state === "attached") {
+			attached = one.conversation === conversation;
+		} else if (one.state === "released" && one.conversation !== undefined) {
+			// A duplicate attach of an already released attempt keeps it released (never revives its slot).
 			attached = one.conversation === conversation;
 		} else {
 			const { reason: _reason, ...rest } = one;
@@ -796,6 +856,7 @@ export function attachReservation(
 			leaseUntil: at,
 			conversation,
 			attachedAt: at,
+			dispatchId,
 		});
 		attached = true;
 	}
@@ -806,12 +867,15 @@ export function attachReservation(
 }
 
 /**
- * The spawn of `id` failed: a reserved reservation is cancelled (its slot freed), an attached one is released; a waiting
- * or reserved intent becomes failed with `reason`.
+ * The spawn of attempt fence `dispatchId` of `id` failed: its reserved reservation is cancelled (its slot freed), an
+ * attached one is released; its reserved intent becomes failed with `reason`. A call whose fence matches neither the
+ * reservation nor the reserved intent (a stale attempt after requeue/re-promotion, or a late fail while the intent
+ * waits for another attempt) changes nothing and answers `failed: false`.
  */
 export function failReservation(
 	state: Admissions,
 	id: string,
+	dispatchId: string,
 	reason: string,
 	now: number,
 ): { readonly admissions: Admissions; readonly result: FailResult } {
@@ -819,7 +883,8 @@ export function failReservation(
 	const why = clampReason(reason);
 	let failed = false;
 	const reservations = state.reservations.map((one) => {
-		if (one.id !== id || (one.state !== "reserved" && one.state !== "attached")) return one;
+		if (one.id !== id || one.dispatchId !== dispatchId || (one.state !== "reserved" && one.state !== "attached"))
+			return one;
 		failed = true;
 		return {
 			...one,
@@ -829,17 +894,21 @@ export function failReservation(
 		};
 	});
 	const queue = state.queue.map((one) => {
-		if (one.id !== id || (one.state !== "waiting" && one.state !== "reserved")) return one;
+		if (one.id !== id || one.dispatchId !== dispatchId || one.state !== "reserved") return one;
 		failed = true;
 		return { ...one, state: "failed" as const, updatedAt: at, reason: why };
 	});
 	return { admissions: trimAdmissions({ reservations, queue }), result: { failed } };
 }
 
-/** Releases reservation `id` (attached: released for `reason`; reserved: cancelled); its reserved intent fails. */
+/**
+ * Releases reservation `id` of attempt fence `dispatchId` (attached: released for `reason`; reserved: cancelled); its
+ * reserved intent of the same fence fails. Another attempt's reservation (a different fence) is never touched.
+ */
 export function releaseReservation(
 	state: Admissions,
 	id: string,
+	dispatchId: string,
 	reason: string,
 	now: number,
 ): { readonly admissions: Admissions; readonly result: ReleaseResult } {
@@ -847,7 +916,8 @@ export function releaseReservation(
 	const why = clampReason(reason);
 	let released = false;
 	const reservations = state.reservations.map((one) => {
-		if (one.id !== id || (one.state !== "reserved" && one.state !== "attached")) return one;
+		if (one.id !== id || one.dispatchId !== dispatchId || (one.state !== "reserved" && one.state !== "attached"))
+			return one;
 		released = true;
 		return {
 			...one,
@@ -857,25 +927,29 @@ export function releaseReservation(
 		};
 	});
 	const queue = state.queue.map((one) => {
-		if (one.id !== id || one.state !== "reserved") return one;
+		if (one.id !== id || one.dispatchId !== dispatchId || one.state !== "reserved") return one;
 		return { ...one, state: "failed" as const, updatedAt: at, reason: why };
 	});
 	return { admissions: trimAdmissions({ reservations, queue }), result: { released } };
 }
 
 /**
- * Cancels intent `id`: a waiting intent becomes cancelled; a reserved one is cancelled together with its reserved
- * reservation; an attached, failed or cancelled one is left as it is (never fakes a running thread as cancelled).
+ * Cancels intent `id` of attempt fence `dispatchId`: a waiting intent becomes cancelled; a reserved one is cancelled
+ * together with its reserved reservation of the same fence; an attached, failed or cancelled one is left as it is
+ * (never fakes a running thread as cancelled). A different fence (a stale attempt after requeue and re-promotion)
+ * cancels nothing.
  */
 export function cancelIntent(
 	state: Admissions,
 	id: string,
+	dispatchId: string,
 	reason: string | undefined,
 	now: number,
 ): { readonly admissions: Admissions; readonly result: CancelResult } {
 	const at = now as EpochMs;
 	const found = state.queue.find((one) => one.id === id);
 	if (found === undefined) return { admissions: state, result: { cancelled: false } };
+	if (found.dispatchId !== dispatchId) return { admissions: state, result: { cancelled: false, state: found.state } };
 	if (found.state === "attached" || found.state === "failed" || found.state === "cancelled")
 		return { admissions: state, result: { cancelled: false, state: found.state } };
 	const why = clampReason(reason?.trim() || "cancelled");
@@ -883,13 +957,8 @@ export function cancelIntent(
 		one.id === id ? { ...one, state: "cancelled" as const, updatedAt: at, reason: why } : one,
 	);
 	const reservations = state.reservations.map((one) =>
-		one.id === id && (one.state === "reserved" || one.state === "attached")
-			? {
-					...one,
-					state: one.state === "reserved" ? ("cancelled" as const) : ("released" as const),
-					releasedAt: at,
-					reason: why,
-				}
+		one.id === id && one.dispatchId === dispatchId && one.state === "reserved"
+			? { ...one, state: "cancelled" as const, releasedAt: at, reason: why }
 			: one,
 	);
 	return {
@@ -899,37 +968,44 @@ export function cancelIntent(
 }
 
 /**
- * Atomically claims intent `id` for exactly one start dispatch: an intent `reserved` with a reserved, unexpired
- * reservation and no claim yet gets the stable dispatch operation id `start:<id>` recorded on its reservation
- * (`dispatchId`, `claimedAt`) and answers `claimed: true`. A concurrent or repeated call finds the claim and answers
- * `claimed: false` ("already being started") without touching the winner's reservation; an already attached intent
- * answers `claimed: false`, state `attached` and its conversation, so a replay can answer it without spawning again.
- * Any other state, an expired lease or an unknown id answers `claimed: false` with a reason. A losing call never
- * releases the winner's slot: only the claimed spawn's own result (attach or failReservation) changes it.
+ * Atomically claims intent `id`'s current reserved attempt for exactly one start dispatch: the attempt's fence
+ * (`start:<id>:<generation>`, fresh for every admission or promotion) is returned and `claimedAt` is recorded on its
+ * reservation. A concurrent or repeated call finds the claim ("already being started", never touching the winner's
+ * reservation) or, when the intent is attached, answers `claimed: false`, state `attached` and the started thread's
+ * conversation (from its reservation, which stays the receipt after the slot is released) so a repeated start stays
+ * idempotent. Any other state, a mismatched fence, an expired lease or an unknown id answers `claimed: false` with a
+ * reason. A losing call never releases the winner's slot.
  */
 export function claimStart(
 	state: Admissions,
 	id: string,
 	now: number,
 ): { readonly admissions: Admissions; readonly result: ClaimStartResult } {
-	const dispatchId = startDispatchId(id);
 	const intent = state.queue.find((one) => one.id === id);
 	if (intent === undefined)
 		return {
 			admissions: state,
-			result: { claimed: false, id, name: "", dispatchId, reason: "no queued intent with that id" },
+			result: {
+				claimed: false,
+				id,
+				name: "",
+				dispatchId: startDispatchId(id),
+				reason: "no queued intent with that id",
+			},
 		};
-	const base = { claimed: false, id, name: intent.name, dispatchId };
+	const base = { claimed: false, id, name: intent.name, dispatchId: intent.dispatchId };
 	if (intent.state === "attached") {
-		const attached = state.reservations.find((one) => one.id === id && one.state === "attached");
+		// The started receipt survives the slot being released (rest, archive, gone): any reservation of the intent
+		// that carries a conversation answers it.
+		const started = state.reservations.filter((one) => one.id === id && one.conversation !== undefined).at(-1);
 		return {
 			admissions: state,
 			result: {
 				...base,
 				state: "attached",
-				dispatchId: attached?.dispatchId ?? dispatchId,
+				dispatchId: started?.dispatchId ?? intent.dispatchId,
 				reason: "the intent was already started",
-				...(attached?.conversation === undefined ? {} : { conversation: attached.conversation }),
+				...(started?.conversation === undefined ? {} : { conversation: started.conversation }),
 			},
 		};
 	}
@@ -944,34 +1020,47 @@ export function claimStart(
 			admissions: state,
 			result: { ...base, state: "reserved", reason: "the intent has no reserved slot" },
 		};
+	const fence = reservation.dispatchId ?? intent.dispatchId;
+	if (fence !== intent.dispatchId)
+		return {
+			admissions: state,
+			result: {
+				...base,
+				dispatchId: fence,
+				state: "reserved",
+				reason: "the reserved attempt changed; try again",
+			},
+		};
 	if (reservation.leaseUntil <= now)
 		return {
 			admissions: state,
 			result: {
 				...base,
+				dispatchId: fence,
 				state: "reserved",
 				reason: "the reserved slot expired; wait for the sweep to requeue it",
 			},
 		};
-	if (reservation.dispatchId !== undefined)
+	if (reservation.claimedAt !== undefined)
 		return {
 			admissions: state,
 			result: {
 				...base,
+				dispatchId: fence,
 				state: "reserved",
-				dispatchId: reservation.dispatchId,
-				reason: `the intent is already being started (dispatch ${reservation.dispatchId})`,
+				reason: `the intent is already being started (dispatch ${fence})`,
 			},
 		};
 	const reservations = state.reservations.map((one) =>
-		one.id === id && one.state === "reserved" ? { ...one, dispatchId, claimedAt: now as EpochMs } : one,
+		one.id === id && one.state === "reserved" && (one.dispatchId ?? fence) === fence
+			? { ...one, dispatchId: fence, claimedAt: now as EpochMs }
+			: one,
 	);
 	return {
 		admissions: trimAdmissions({ reservations, queue: [...state.queue] }),
-		result: { ...base, claimed: true, state: "reserved", reason: "" },
+		result: { ...base, claimed: true, dispatchId: fence, state: "reserved", reason: "" },
 	};
 }
-
 /**
  * Reconciles reservations against the session's `snapshot` with the passage of time:
  * - attached: busy threads keep their slot; an open thread that rested at least `timing.restMs` (since its last
@@ -1147,6 +1236,10 @@ export function promote(
 			continue;
 		}
 		const { reason: _old, ...rest } = one;
+		// Every promotion is a fresh attempt with its own fence; a stale attempt's attach/fail/release/cancel (carrying an
+		// older dispatch id) can never touch it.
+		const generation = one.generation + 1;
+		const dispatchId = startDispatchId(one.id, generation);
 		admissions = {
 			reservations: [
 				// One reservation per operation id: an earlier terminal attempt of this intent is replaced.
@@ -1160,10 +1253,20 @@ export function promote(
 					state: "reserved",
 					at,
 					leaseUntil: (now + timing.leaseMs) as EpochMs,
+					dispatchId,
 				},
 			],
 			queue: admissions.queue.map((q) =>
-				q.id === one.id ? { ...rest, state: "reserved" as const, updatedAt: at, reservationAt: at } : q,
+				q.id === one.id
+					? {
+							...rest,
+							state: "reserved" as const,
+							updatedAt: at,
+							reservationAt: at,
+							generation,
+							dispatchId,
+						}
+					: q,
 			),
 		};
 		promoted.push({ kind: "reserved", id: one.id, name: one.name, reason: "", at });

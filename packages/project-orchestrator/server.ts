@@ -1182,37 +1182,37 @@ export default defineFacet((host, facet) => {
 					if (result === undefined) throw invalid("args", "projects: the admission decision did not run");
 					return result;
 				},
-				attachAdmission: async ({ id, conversation }, ctx) => {
+				attachAdmission: async ({ id, dispatchId, conversation }, ctx) => {
 					const now = Date.now();
 					let result: AttachResult = { attached: false };
 					await admissions.update((before) => {
-						const done = attachReservation(before, id, conversation, now);
+						const done = attachReservation(before, id, dispatchId, conversation, now);
 						result = done.result;
 						return done.admissions;
 					}, ctx);
 					return result;
 				},
-				failAdmission: async ({ id, reason }, ctx) => {
+				failAdmission: async ({ id, dispatchId, reason }, ctx) => {
 					const now = Date.now();
 					let result = { failed: false };
 					await admissions.update((before) => {
-						const done = failReservation(before, id, reason, now);
+						const done = failReservation(before, id, dispatchId, reason, now);
 						result = done.result;
 						return done.admissions;
 					}, ctx);
 					return result;
 				},
-				releaseAdmission: async ({ id, reason }, ctx) => {
+				releaseAdmission: async ({ id, dispatchId, reason }, ctx) => {
 					const now = Date.now();
 					let result = { released: false };
 					await admissions.update((before) => {
-						const done = releaseReservation(before, id, reason, now);
+						const done = releaseReservation(before, id, dispatchId, reason, now);
 						result = done.result;
 						return done.admissions;
 					}, ctx);
 					return result;
 				},
-				cancelIntent: async ({ id, reason }, ctx) => {
+				cancelIntent: async ({ id, dispatchId, reason }, ctx) => {
 					const now = Date.now();
 					let result: {
 						cancelled: boolean;
@@ -1221,7 +1221,7 @@ export default defineFacet((host, facet) => {
 						cancelled: false,
 					};
 					await admissions.update((before) => {
-						const done = cancelIntentState(before, id, reason, now);
+						const done = cancelIntentState(before, id, dispatchId, reason, now);
 						result = done.result;
 						return done.admissions;
 					}, ctx);
