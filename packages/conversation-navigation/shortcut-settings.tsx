@@ -1,7 +1,17 @@
-import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { Button, Input } from "@earendil-works/elanor-react";
+import {
+	ActionRow,
+	ErrorLine,
+	RestartAltIcon,
+	RowHeading,
+	RowList,
+	RowNote,
+	useAction,
+	useMessages,
+	ValueRow,
+} from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useRef, useState } from "react";
-import { Icon } from "./icons.tsx";
 import { bindingConflict, chordOf, displayChord, isMacPlatform, validChord } from "./keybindings.ts";
 import { messages } from "./messages.ts";
 import styles from "./navigator.module.css";
@@ -36,93 +46,99 @@ export function ShortcutSettings() {
 	}
 	return (
 		<section className={styles.shortcutSettings}>
-			<h3>{t("editingTitle")}</h3>
-			<p>{t("editingHint")}</p>
-			{rows.map((row) => (
-				<div key={row.id} className={styles.shortcutRow}>
-					<span>{row.title}</span>
-					{editing === row.id ? (
-						<div className={styles.shortcutRecorder}>
-							<input
-								ref={recorder}
-								readOnly
-								aria-label={t("recordKeys")}
-								placeholder={t("recordKeys")}
-								value={candidate ? displayChord(candidate) : ""}
-								onKeyDown={(event) => {
-									event.preventDefault();
-									event.stopPropagation();
-									if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-									if (event.key === "Escape") {
-										setEditing(undefined);
-										return;
-									}
-									if (
-										event.key === "Enter" &&
-										!event.ctrlKey &&
-										!event.altKey &&
-										!event.metaKey &&
-										!event.shiftKey
-									) {
-										save();
-										return;
-									}
-									const chord = chordOf(event.nativeEvent);
-									if (!chord) return;
-									if (!validChord(event.nativeEvent)) {
-										setInvalid("modifier");
-										return;
-									}
-									setCandidate(chord);
-									setInvalid(bindingConflict(bindings, row.id, chord) ? "duplicate" : undefined);
-								}}
-							/>
-							<button type="button" disabled={action.pending || !candidate || Boolean(invalid)} onClick={save}>
-								{t("saveKey")}
-							</button>
-							<button type="button" onClick={() => setEditing(undefined)}>
-								{t("cancel")}
-							</button>
-						</div>
-					) : (
-						<>
-							<kbd>{displayChord(bindings[row.id]) || t("noKey")}</kbd>
-							<button
-								type="button"
-								disabled={action.pending}
-								onClick={() => {
-									setEditing(row.id);
-									setCandidate("");
-									setInvalid(undefined);
-									requestAnimationFrame(() => recorder.current?.focus());
-								}}
-							>
-								{t("changeKey")}
-							</button>
-						</>
-					)}
-				</div>
-			))}
-			{invalid && editing && (
-				<p role="alert" className={styles.settingsHint}>
-					{t(invalid === "duplicate" ? "duplicateKey" : "requireModifier")}
-				</p>
-			)}
-			<ErrorLine text={action.error} />
-			<button
-				type="button"
-				className={`${styles.resetButton} ${styles.shortcutResetButton}`}
+			<RowHeading>{t("editingTitle")}</RowHeading>
+			<RowNote>{t("editingHint")}</RowNote>
+			<RowList>
+				{rows.map((row) => (
+					<ValueRow
+						key={row.id}
+						label={row.title}
+						control={
+							editing === row.id ? (
+								<div className={styles.shortcutRecorder}>
+									<Input
+										ref={recorder}
+										readOnly
+										aria-label={t("recordKeys")}
+										placeholder={t("recordKeys")}
+										value={candidate ? displayChord(candidate) : ""}
+										onKeyDown={(event) => {
+											event.preventDefault();
+											event.stopPropagation();
+											if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+											if (event.key === "Escape") {
+												setEditing(undefined);
+												return;
+											}
+											if (
+												event.key === "Enter" &&
+												!event.ctrlKey &&
+												!event.altKey &&
+												!event.metaKey &&
+												!event.shiftKey
+											) {
+												save();
+												return;
+											}
+											const chord = chordOf(event.nativeEvent);
+											if (!chord) return;
+											if (!validChord(event.nativeEvent)) {
+												setInvalid("modifier");
+												return;
+											}
+											setCandidate(chord);
+											setInvalid(bindingConflict(bindings, row.id, chord) ? "duplicate" : undefined);
+										}}
+									/>
+									<Button
+										type="button"
+										hierarchy="secondary"
+										disabled={action.pending || !candidate || Boolean(invalid)}
+										pending={action.pending}
+										onClick={save}
+									>
+										{t("saveKey")}
+									</Button>
+									<Button type="button" hierarchy="tertiary" onClick={() => setEditing(undefined)}>
+										{t("cancel")}
+									</Button>
+								</div>
+							) : (
+								<div className={styles.shortcutValue}>
+									<kbd>{displayChord(bindings[row.id]) || t("noKey")}</kbd>
+									<Button
+										type="button"
+										hierarchy="tertiary"
+										disabled={action.pending}
+										onClick={() => {
+											setEditing(row.id);
+											setCandidate("");
+											setInvalid(undefined);
+											requestAnimationFrame(() => recorder.current?.focus());
+										}}
+									>
+										{t("changeKey")}
+									</Button>
+								</div>
+							)
+						}
+					/>
+				))}
+			</RowList>
+			<ErrorLine
+				text={invalid && editing ? t(invalid === "duplicate" ? "duplicateKey" : "requireModifier") : action.error}
+			/>
+			<ActionRow
+				Icon={RestartAltIcon}
+				label={t("resetKeys")}
 				disabled={action.pending}
-				onClick={() => {
+				onChoose={() => {
 					void action.run(async (ctx) => {
 						await setBindings(DEFAULT_BINDINGS, ctx);
 						setEditing(undefined);
 					});
 				}}
-			>
-				<Icon name="reset" />
-				{t("resetKeys")}
-			</button>
+			/>
 			{!isMacPlatform() && <p className={styles.settingsHint}>{t("browserKeysWarning")}</p>}
 		</section>
 	);

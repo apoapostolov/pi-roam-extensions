@@ -1,6 +1,15 @@
+import { Button, IconButton, Input } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { useAction, useComponent, useHeld, useMe, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	ErrorLine,
+	useAction,
+	useComponent,
+	useHeld,
+	useMe,
+	useMessages,
+	useNarrowViewport,
+} from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { TranscriptEntryLink } from "@earendil-works/pi-roam/v1/web/transcript";
 import {
@@ -16,7 +25,7 @@ import {
 	useState,
 } from "react";
 import { useBookmarks } from "./bookmarks.ts";
-import { ConversationLibrary } from "./contract.ts";
+import { BOOKMARK_LIMIT, ConversationLibrary } from "./contract.ts";
 import { useDestinationFlash } from "./destination.ts";
 import { placePreview } from "./geometry.ts";
 import { useHistory } from "./history.ts";
@@ -66,6 +75,8 @@ function closeModal(dialog: HTMLDialogElement) {
 
 export function Navigator({ session, conversation, root }: Props) {
 	const { t } = useMessages(texts);
+	const narrow = useNarrowViewport();
+	const [railReady, setRailReady] = useState(false);
 	const me = useMe();
 	const person = me?.kind === "person" ? me.person : undefined;
 	const history = useHistory(session, conversation, person);
@@ -233,8 +244,8 @@ export function Navigator({ session, conversation, root }: Props) {
 		setOpen(false);
 		setSearchError(undefined);
 		setResultLimit(80);
+		setRailReady(false);
 	}, [session, conversation, root, person]);
-
 	function toggle(entry: number) {
 		toggleBookmark(entry);
 	}
@@ -372,6 +383,20 @@ export function Navigator({ session, conversation, root }: Props) {
 		history.available && Boolean(link) && position.width > 0 && position.height > 160 && root.isConnected;
 	const visibleRef = useRef(false);
 	visibleRef.current = visible;
+	// The rail stays invisible while history pages in, then reveals once in a frame after the final tick layout commits.
+	// Once revealed it never re-hides on scroll or window changes.
+	const canReveal = visible && !history.loading && position.height > 0;
+	useEffect(() => {
+		if (!canReveal || railReady) return;
+		let second = 0;
+		const first = requestAnimationFrame(() => {
+			second = requestAnimationFrame(() => setRailReady(true));
+		});
+		return () => {
+			cancelAnimationFrame(first);
+			cancelAnimationFrame(second);
+		};
+	}, [canReveal, railReady]);
 	const openSearchFromShortcut = useEffectEvent(() => {
 		setMode("search");
 		setOpen(true);
@@ -400,9 +425,16 @@ export function Navigator({ session, conversation, root }: Props) {
 	} as CSSProperties;
 	if (!visible) return null;
 	return (
-		<div className={styles.scope} style={style} data-conversation-navigator="" data-conversation={conversation}>
+		<div
+			className={styles.scope}
+			style={style}
+			data-conversation-navigator=""
+			data-conversation={conversation}
+			data-narrow={narrow ? "" : undefined}
+		>
 			<nav
 				className={styles.rail}
+				data-rail-ready={railReady ? "" : undefined}
 				aria-label={t("navigation")}
 				onPointerEnter={() => {
 					pointerInRail.current = true;
@@ -425,7 +457,7 @@ export function Navigator({ session, conversation, root }: Props) {
 					hidePreview();
 				}}
 			>
-				<button
+				<IconButton
 					ref={searchButton}
 					className={styles.searchTrigger}
 					data-nav-search=""
@@ -439,7 +471,7 @@ export function Navigator({ session, conversation, root }: Props) {
 					}}
 				>
 					<Icon name="search" />
-				</button>
+				</IconButton>
 				<div className={styles.divider} />
 				<div
 					className={styles.ticks}
@@ -475,15 +507,18 @@ export function Navigator({ session, conversation, root }: Props) {
 								}}
 							>
 								<span
-									style={{
-										transform: `scaleX(${hovered === undefined ? 1 : 1 + 1.1 * Math.exp(-((index - hovered) ** 2) / 2.88)})`,
-									}}
+									style={
+										{
+											"--tick-scale":
+												hovered === undefined ? 1 : 1 + 1.1 * Math.exp(-((index - hovered) ** 2) / 2.88),
+										} as CSSProperties
+									}
 								/>
 							</a>
 						)),
 					)}
 				</div>
-				<button
+				<IconButton
 					type="button"
 					className={`${styles.iconButton} ${styles.railSettings}`}
 					data-nav-settings=""
@@ -497,7 +532,7 @@ export function Navigator({ session, conversation, root }: Props) {
 					}}
 				>
 					<Icon name="settings" />
-				</button>
+				</IconButton>
 			</nav>
 			{preview && !open && (
 				<section
@@ -512,7 +547,7 @@ export function Navigator({ session, conversation, root }: Props) {
 					<div className={styles.previewMeta}>
 						<span>{t("turn", preview.number)}</span>
 						<time>{t("time", preview.time)}</time>
-						<button
+						<IconButton
 							type="button"
 							className={styles.iconButton}
 							data-saved={bookmarks.has(preview.id) ? "" : undefined}
@@ -521,7 +556,7 @@ export function Navigator({ session, conversation, root }: Props) {
 							onClick={() => void toggle(preview.id)}
 						>
 							<Icon name="bookmark" />
-						</button>
+						</IconButton>
 					</div>
 					{entryLink(preview.id, (href) => (
 						<a
@@ -537,9 +572,10 @@ export function Navigator({ session, conversation, root }: Props) {
 					))}
 					<p className={styles.previewReply}>{preview.reply || t("noReply")}</p>
 					{bookmarkErrorKinds.map((kind) => (
-						<output key={kind} data-bookmark-error={kind}>
-							{t(kind === "limit" ? "bookmarkLimit" : "bookmarkError")}
-						</output>
+						<ErrorLine
+							key={kind}
+							text={kind === "limit" ? t("bookmarkLimit", BOOKMARK_LIMIT) : t("bookmarkError")}
+						/>
 					))}
 				</section>
 			)}
@@ -562,25 +598,12 @@ export function Navigator({ session, conversation, root }: Props) {
 					<div className={styles.searchHead}>
 						<Icon name="search" />
 						<div className={styles.searchInput}>
-							<input
+							<Input
 								ref={input}
 								data-nav-search-input=""
 								value={query}
 								placeholder={t("searchPlaceholder")}
 								aria-label={t("searchPlaceholder")}
-								role="combobox"
-								aria-autocomplete="list"
-								aria-expanded={resultsVisible || historyOpen}
-								aria-controls={
-									historyOpen ? `${id}-history-results` : resultsVisible ? `${id}-results` : undefined
-								}
-								aria-activedescendant={
-									historyOpen && savedSearches[selected]
-										? `${id}-history-${selected}`
-										: resultsVisible && shown[selected]
-											? `${id}-result-${selected}`
-											: undefined
-								}
 								onChange={(event) => updateQuery(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.nativeEvent.isComposing) return;
@@ -613,7 +636,7 @@ export function Navigator({ session, conversation, root }: Props) {
 								}}
 							/>
 							{query && (
-								<button
+								<IconButton
 									type="button"
 									className={`${styles.iconButton} ${styles.clearSearch}`}
 									aria-label={t("clearSearch")}
@@ -624,11 +647,12 @@ export function Navigator({ session, conversation, root }: Props) {
 									}}
 								>
 									<Icon name="clear" />
-								</button>
+								</IconButton>
 							)}
 						</div>
-						<button
+						<Button
 							type="button"
+							hierarchy="tertiary"
 							className={styles.closeSearchButton}
 							data-nav-close=""
 							aria-label={t("closeSearch")}
@@ -636,14 +660,14 @@ export function Navigator({ session, conversation, root }: Props) {
 						>
 							<span>{t("close")}</span>
 							<kbd>Esc</kbd>
-						</button>
+						</Button>
 					</div>
 					<div className={styles.contextLine}>
 						<h2 id={`${id}-title`}>{t("currentConversation")}</h2>
 						<span>{history.loading ? t("indexing") : t("turns", history.turns.length)}</span>
 						<div className={styles.contextActions}>
 							{mode !== "search" && (
-								<button
+								<IconButton
 									type="button"
 									className={styles.iconButton}
 									data-nav-back=""
@@ -656,9 +680,9 @@ export function Navigator({ session, conversation, root }: Props) {
 									}}
 								>
 									<Icon name="back" />
-								</button>
+								</IconButton>
 							)}
-							<button
+							<IconButton
 								type="button"
 								className={`${styles.iconButton} ${styles.settingsTrigger}`}
 								data-nav-history-mode=""
@@ -671,9 +695,10 @@ export function Navigator({ session, conversation, root }: Props) {
 								}}
 							>
 								<Icon name="history" />
-							</button>
-							<button
+							</IconButton>
+							<Button
 								type="button"
+								hierarchy="tertiary"
 								className={styles.filter}
 								data-nav-bookmarks=""
 								aria-pressed={bookmarksOnly}
@@ -685,8 +710,8 @@ export function Navigator({ session, conversation, root }: Props) {
 								<Icon name="bookmark" />
 								{t("bookmarks")}
 								{bookmarks.size ? <span>{bookmarks.size}</span> : null}
-							</button>
-							<button
+							</Button>
+							<IconButton
 								type="button"
 								className={`${styles.iconButton} ${styles.settingsTrigger}`}
 								aria-label={t("navSettings")}
@@ -695,7 +720,7 @@ export function Navigator({ session, conversation, root }: Props) {
 								onClick={() => setMode(settingsOpen ? "search" : "settings")}
 							>
 								<Icon name="settings" />
-							</button>
+							</IconButton>
 						</div>
 					</div>
 					{settingsOpen ? (
@@ -706,7 +731,6 @@ export function Navigator({ session, conversation, root }: Props) {
 							selected={selected}
 							onSelect={setSelected}
 							listRef={rows}
-							id={id}
 							onClear={clearHistory}
 							onPick={(term) => {
 								setMode("search");
@@ -745,13 +769,7 @@ export function Navigator({ session, conversation, root }: Props) {
 								</span>
 								<span>{query.trim() && suggestions.length ? t("tabComplete") : ""}</span>
 							</div>
-							<div
-								ref={rows}
-								className={styles.results}
-								id={`${id}-results`}
-								role="listbox"
-								aria-label={t("conversationMessages")}
-							>
+							<div ref={rows} className={styles.results} id={`${id}-results`}>
 								{shown.map((m, i) => {
 									const author = authorOf(m, person);
 									const roleText =
@@ -766,10 +784,7 @@ export function Navigator({ session, conversation, root }: Props) {
 										<div
 											key={m.id}
 											className={styles.result}
-											role="option"
-											tabIndex={-1}
-											id={`${id}-result-${i}`}
-											aria-selected={selected === i}
+											data-selected={selected === i ? "" : undefined}
 											data-result-index={i}
 											onPointerMove={() => setSelected(i)}
 										>
@@ -798,7 +813,7 @@ export function Navigator({ session, conversation, root }: Props) {
 													</span>
 												</a>
 											))}
-											<button
+											<IconButton
 												className={styles.resultSave}
 												type="button"
 												tabIndex={selected === i ? 0 : -1}
@@ -809,19 +824,20 @@ export function Navigator({ session, conversation, root }: Props) {
 												onClick={() => void toggle(m.id)}
 											>
 												<Icon name="bookmark" />
-											</button>
+											</IconButton>
 										</div>
 									);
 								})}
 								{resultCount > shown.length && (
-									<button
+									<Button
 										type="button"
+										hierarchy="secondary"
 										className={styles.loadMore}
 										data-load-more=""
 										onClick={() => setResultLimit((n) => n + 80)}
 									>
 										{t("loadMore", resultCount - shown.length)}
-									</button>
+									</Button>
 								)}
 								{shown.length === 0 && (
 									<div className={styles.empty}>
@@ -849,28 +865,23 @@ export function Navigator({ session, conversation, root }: Props) {
 					)}
 
 					{history.error && (
-						<div className={styles.error} role="alert">
-							{t("readFailed")}
-							<button type="button" onClick={history.retry}>
+						<div className={styles.error}>
+							<ErrorLine text={t("readFailed")} />
+							<Button type="button" hierarchy="tertiary" onClick={history.retry}>
 								{t("retry")}
-							</button>
+							</Button>
 						</div>
 					)}
 					{bookmarkErrorKinds.map((kind) => (
-						<output key={kind} className={styles.error} data-bookmark-error={kind}>
-							{t(kind === "limit" ? "bookmarkLimit" : "bookmarkError")}
-						</output>
+						<ErrorLine
+							key={kind}
+							text={kind === "limit" ? t("bookmarkLimit", BOOKMARK_LIMIT) : t("bookmarkError")}
+						/>
 					))}
 					{searchError && (
-						<output className={styles.error} data-search-history-error="">
-							{t(searchError === "clear" ? "searchClearFailed" : "searchSaveFailed")}
-						</output>
+						<ErrorLine text={t(searchError === "clear" ? "searchClearFailed" : "searchSaveFailed")} />
 					)}
-					{libraryHold.kind === "failed" && (
-						<output className={styles.error} data-library-error="">
-							{libraryHold.error}
-						</output>
-					)}
+					{libraryHold.kind === "failed" && <ErrorLine text={libraryHold.error} />}
 					<footer className={styles.footer}>
 						<span>
 							<kbd>↑</kbd>

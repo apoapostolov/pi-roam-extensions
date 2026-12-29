@@ -111,12 +111,12 @@ test(
 			await b.type(searchInput, "alpha");
 			await waitB(
 				b,
-				`[...document.querySelectorAll('dialog[open] [role="option"]')].some((el) => el.innerText.toLowerCase().includes('alpha'))`,
+				`[...document.querySelectorAll('dialog[open] [data-result-index]')].some((el) => el.innerText.toLowerCase().includes('alpha'))`,
 			);
 			// Bookmark from a search result, then choose the result (records search history and closes dialog).
 			await clickJs(b, "dialog[open] [data-bookmark-entry]");
 			await waitB(b, `document.querySelector('dialog[open] [data-bookmark-entry][data-saved]')`);
-			await b.evaluate(`(() => { document.querySelector('dialog[open] [role="option"] a').click(); })()`);
+			await b.evaluate(`(() => { document.querySelector('dialog[open] [data-result-index] a').click(); })()`);
 			await new Promise((resolve) => setTimeout(resolve, 400));
 
 			// Reload: bookmark and search history persisted on the server.
@@ -125,7 +125,7 @@ test(
 			await clickJs(b, "[data-nav-search]");
 			await waitB(b, `document.querySelector('dialog[open] [data-nav-bookmarks]')`);
 			await clickJs(b, "dialog[open] [data-nav-bookmarks]");
-			await waitB(b, `document.querySelectorAll('dialog[open] [role="listbox"] [role="option"]').length >= 1`);
+			await waitB(b, `document.querySelectorAll('dialog[open] [data-result-index]').length >= 1`);
 			await clickJs(b, "dialog[open] [data-nav-history-mode]");
 			await waitB(b, `document.querySelector('[data-search-history]')`);
 			const historyText = await b.evaluate<string>(`document.querySelector('[data-search-history]').innerText`);
