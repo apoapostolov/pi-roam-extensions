@@ -1,7 +1,5 @@
 import { formatTime } from "@earendil-works/pi-roam/v1";
-import { BOOKMARK_LIMIT } from "./contract.ts";
 import { conversationNavPlugin } from "./plugin.ts";
-import { SETTINGS_MAX, SETTINGS_MIN } from "./preferences.ts";
 
 // Declared once so Chord keeps one Intl.DateTimeFormat per language (ERNDL-1320).
 const TIME_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
@@ -44,7 +42,9 @@ export const messages = conversationNavPlugin.messages({
 			"The draft was inserted, but the server could not confirm the stash was cleared. Check the stash and discard it if it remains.",
 		stashDiscarded: "Stashed prompt discarded",
 		discardStash: "Discard",
-		bookmarkLimit: `Bookmark limit reached (${BOOKMARK_LIMIT}). Remove one before adding another.`,
+		discardStashTitle: "Discard stashed prompt?",
+		discardStashText: "The stashed draft will be permanently removed.",
+		bookmarkLimit: (limit: number) => `Bookmark limit reached (${limit}). Remove one before adding another.`,
 		searchClearFailed: "Could not clear search history. Try again.",
 		searchSaveFailed: "Could not save this search term. Try again.",
 		uploadsPending: "Wait for attachments to finish uploading before stashing or deleting them.",
@@ -65,7 +65,8 @@ export const messages = conversationNavPlugin.messages({
 			"The node count adapts to the available height within these limits. Extra turns are kept above and below; at either end, the other side fills the window. Short conversations show only the turns they have.",
 		settingsHint:
 			"Settings follow your Pi account. Bookmarks, search history and stashes sync across devices for your account.",
-		invalidLimits: `Enter whole numbers from ${SETTINGS_MIN} to ${SETTINGS_MAX}. Maximum must not be less than minimum.`,
+		invalidLimits: (min: number, max: number) =>
+			`Enter whole numbers from ${min} to ${max}. Maximum must not be less than minimum.`,
 		reset: "Reset defaults",
 		saved: "Saved",
 		saving: "Saving…",
@@ -111,6 +112,7 @@ export const messages = conversationNavPlugin.messages({
 		searchHistoryHint:
 			"Only searches where you selected a matching result are saved. Pick a term to fill the search field.",
 		clearSearchHistory: "Clear search history",
+		clearSearchHistoryPrompt: "Remove every saved search term for this conversation?",
 		noSearchHistory: "No successful searches yet",
 		noSearchHistoryHint: "Typing or choosing an autocomplete suggestion does not create a history entry.",
 		startSearch: "Find something in this conversation",
@@ -152,7 +154,9 @@ export const messages = conversationNavPlugin.messages({
 		stashUnconfirmed: "草稿已插入，但未能确认服务端已清除暂存；请检查暂存并在仍存在时丢弃。",
 		stashDiscarded: "已丢弃暂存提示词",
 		discardStash: "丢弃",
-		bookmarkLimit: `书签已达上限（${BOOKMARK_LIMIT} 条），请先取消一条再添加。`,
+		discardStashTitle: "丢弃暂存的提示词？",
+		discardStashText: "暂存的草稿将被永久删除。",
+		bookmarkLimit: (limit: number) => `书签已达上限（${limit} 条），请先取消一条再添加。`,
 		searchClearFailed: "清空搜索历史失败，请重试。",
 		searchSaveFailed: "保存搜索词失败，请重试。",
 		uploadsPending: "附件仍在上传，请完成后再暂存或删除，避免丢失附件。",
@@ -170,7 +174,7 @@ export const messages = conversationNavPlugin.messages({
 		windowHint:
 			"实际数量在上下限之间按可用高度调整；上、下各保留一部分，到达两端时由另一侧补齐。消息不足时仅显示已有轮次。",
 		settingsHint: "设置跟随你的 Pi 账号。书签、搜索历史与暂存草稿随你的账号在不同设备间同步。",
-		invalidLimits: `请输入 ${SETTINGS_MIN}–${SETTINGS_MAX} 的整数，最多节点不能少于最少节点`,
+		invalidLimits: (min: number, max: number) => `请输入 ${min}–${max} 的整数，最多节点不能少于最少节点`,
 		reset: "恢复默认值",
 		saved: "已保存",
 		saving: "保存中…",
@@ -215,6 +219,7 @@ export const messages = conversationNavPlugin.messages({
 		searchHistoryTitle: "历史搜索词",
 		searchHistoryHint: "只记录主动选择命中结果的成功搜索。点击历史词可回填搜索框。",
 		clearSearchHistory: "清空搜索历史",
+		clearSearchHistoryPrompt: "确定清空这段会话的全部搜索历史吗？",
 		noSearchHistory: "还没有成功搜索的记录",
 		noSearchHistoryHint: "仅输入文字或点击联想词，不会自动记录。",
 		startSearch: "查找这段会话中的内容",
@@ -262,7 +267,9 @@ export const messages = conversationNavPlugin.messages({
 			"Der Entwurf wurde eingefügt, aber der Server konnte das Entfernen der Zwischenlagerung nicht bestätigen. Prüfe sie und verwirf sie, falls sie bleibt.",
 		stashDiscarded: "Zwischengelagerte Eingabe verworfen",
 		discardStash: "Verwerfen",
-		bookmarkLimit: `Lesezeichenlimit erreicht (${BOOKMARK_LIMIT}). Entferne zuerst eines.`,
+		discardStashTitle: "Zwischengelagerte Eingabe verwerfen?",
+		discardStashText: "Der zwischengelagerte Entwurf wird endgültig entfernt.",
+		bookmarkLimit: (limit: number) => `Lesezeichenlimit erreicht (${limit}). Entferne zuerst eines.`,
 		searchClearFailed: "Der Suchverlauf konnte nicht geleert werden. Bitte erneut versuchen.",
 		searchSaveFailed: "Dieser Suchbegriff konnte nicht gespeichert werden. Bitte erneut versuchen.",
 		uploadsPending: "Warte, bis die Anhänge hochgeladen sind, bevor du sie löschst oder zwischenlagerst.",
@@ -283,7 +290,8 @@ export const messages = conversationNavPlugin.messages({
 			"Die Knotenzahl passt sich innerhalb dieser Grenzen an die verfügbare Höhe an. Ober- und unterhalb bleiben weitere Beiträge sichtbar; am Anfang und Ende wird das Fenster von der anderen Seite aufgefüllt.",
 		settingsHint:
 			"Einstellungen gelten für dein Pi-Konto. Lesezeichen, Suchverlauf und Zwischenlagerung synchronisieren sich über deine Geräte.",
-		invalidLimits: `Ganze Zahlen von ${SETTINGS_MIN} bis ${SETTINGS_MAX} eingeben. Das Maximum darf nicht unter dem Minimum liegen.`,
+		invalidLimits: (min: number, max: number) =>
+			`Ganze Zahlen von ${min} bis ${max} eingeben. Das Maximum darf nicht unter dem Minimum liegen.`,
 		reset: "Standardwerte",
 		saved: "Gespeichert",
 		saving: "Speichern…",
@@ -329,6 +337,7 @@ export const messages = conversationNavPlugin.messages({
 		searchHistoryHint:
 			"Nur Suchen mit ausdrücklich ausgewähltem Treffer werden gespeichert. Einen Begriff zum Übernehmen wählen.",
 		clearSearchHistory: "Suchverlauf leeren",
+		clearSearchHistoryPrompt: "Alle gespeicherten Suchbegriffe dieses Gesprächs entfernen?",
 		noSearchHistory: "Noch keine erfolgreichen Suchen",
 		noSearchHistoryHint: "Tippen oder Ergänzungsvorschläge allein erzeugen keinen Eintrag.",
 		startSearch: "In diesem Gespräch suchen",

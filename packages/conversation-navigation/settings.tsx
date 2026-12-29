@@ -1,6 +1,16 @@
-import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { Button } from "@earendil-works/elanor-react";
+import {
+	ErrorLine,
+	InputRow,
+	RowHeading,
+	RowList,
+	RowNote,
+	SwitchRow,
+	useAction,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { messages } from "./messages.ts";
 import styles from "./navigator.module.css";
 import {
@@ -22,107 +32,96 @@ export function GeneralSettings() {
 	const [invalid, setInvalid] = useState(false);
 	const [saved, setSaved] = useState(false);
 	const action = useAction();
-	const id = useId();
 	useEffect(() => {
 		setMinimum(String(settings.minimum));
 		setMaximum(String(settings.maximum));
 	}, [settings.minimum, settings.maximum]);
 	const changed = minimum !== String(settings.minimum) || maximum !== String(settings.maximum);
+	function submit() {
+		const next = parseSettings(minimum, maximum);
+		if (!next) {
+			setInvalid(true);
+			return;
+		}
+		setInvalid(false);
+		void action.run(async (ctx) => {
+			await setSettings(next, ctx);
+			setSaved(true);
+		});
+	}
 	return (
 		<form
 			className={styles.settings}
 			onSubmit={(e) => {
 				e.preventDefault();
-				const next = parseSettings(minimum, maximum);
-				if (!next) {
-					setInvalid(true);
-					return;
-				}
-				setInvalid(false);
-				void action.run(async (ctx) => {
-					await setSettings(next, ctx);
-					setSaved(true);
-				});
+				submit();
 			}}
 		>
-			<div className={styles.historySetting}>
-				<label htmlFor={`${id}-recall`}>
-					<span>{t("historyToggle")}</span>
-					<small>{t("historyToggleHint")}</small>
-				</label>
-				<input
-					id={`${id}-recall`}
-					type="checkbox"
-					role="switch"
-					aria-checked={recall}
+			<RowList>
+				<SwitchRow
+					label={t("historyToggle")}
+					description={t("historyToggleHint")}
 					checked={recall}
 					disabled={action.pending}
-					onChange={(e) => {
-						const value = e.target.checked;
+					onChange={(value) => {
 						void action.run((ctx) => setRecall(value, ctx));
 					}}
+					data={{ "data-nav-recall": "" }}
 				/>
-			</div>
+			</RowList>
 
-			<h3>{t("windowTitle")}</h3>
-			<p>{t("windowDescription")}</p>
-			<div className={styles.settingsFields}>
-				<label htmlFor={`${id}-min`}>
-					<span>{t("minimum")}</span>
-					<input
-						id={`${id}-min`}
-						type="number"
-						min={SETTINGS_MIN}
-						max={SETTINGS_MAX}
-						step={1}
-						required
-						value={minimum}
-						onChange={(e) => {
-							setMinimum(e.target.value);
-							setSaved(false);
-						}}
-					/>
-				</label>
-				<label htmlFor={`${id}-max`}>
-					<span>{t("maximum")}</span>
-					<input
-						id={`${id}-max`}
-						type="number"
-						min={SETTINGS_MIN}
-						max={SETTINGS_MAX}
-						step={1}
-						required
-						value={maximum}
-						onChange={(e) => {
-							setMaximum(e.target.value);
-							setSaved(false);
-						}}
-					/>
-				</label>
-			</div>
+			<RowHeading>{t("windowTitle")}</RowHeading>
+			<RowNote>{t("windowDescription")}</RowNote>
+			<RowList>
+				<InputRow
+					label={t("minimum")}
+					value={minimum}
+					onChange={(value) => {
+						setMinimum(value);
+						setSaved(false);
+						setInvalid(false);
+					}}
+					onSubmit={submit}
+					data={{ "data-nav-min": "" }}
+				/>
+				<InputRow
+					label={t("maximum")}
+					value={maximum}
+					onChange={(value) => {
+						setMaximum(value);
+						setSaved(false);
+						setInvalid(false);
+					}}
+					onSubmit={submit}
+					data={{ "data-nav-max": "" }}
+				/>
+			</RowList>
 			<p className={styles.settingsHint}>{t("windowHint")}</p>
-			{invalid && (
-				<p className={styles.error} role="alert">
-					{t("invalidLimits")}
-				</p>
-			)}
-			<ErrorLine text={action.error} />
+			<ErrorLine text={invalid ? t("invalidLimits", SETTINGS_MIN, SETTINGS_MAX) : action.error} />
 			<div className={styles.settingsActions}>
-				<button
+				<Button
 					type="button"
-					className={styles.resetButton}
+					hierarchy="tertiary"
+					data-nav-reset=""
 					onClick={() => {
 						setMinimum(String(DEFAULT_SETTINGS.minimum));
 						setMaximum(String(DEFAULT_SETTINGS.maximum));
 						setSaved(false);
+						setInvalid(false);
 					}}
 				>
 					{t("reset")}
-				</button>
+				</Button>
 				<output>{saved && !changed ? t("saved") : ""}</output>
-				<button type="submit" className={styles.saveButton} disabled={action.pending || !changed}>
+				<Button
+					type="submit"
+					hierarchy="primary"
+					pending={action.pending}
+					disabled={!changed || action.pending}
+					data-nav-save=""
+				>
 					{action.pending ? t("saving") : changed ? t("save") : t("saved")}
-				</button>
+				</Button>
 			</div>
 			<p className={styles.settingsHint}>{t("settingsHint")}</p>
 			<ShortcutSettings />

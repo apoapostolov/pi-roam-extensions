@@ -1,5 +1,6 @@
+import { Button } from "@earendil-works/elanor-react";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
-import type { Ref } from "react";
+import { type Ref, useState } from "react";
 import type { SearchTerm } from "./contract.ts";
 import { Icon } from "./icons.tsx";
 import { messages } from "./messages.ts";
@@ -12,7 +13,6 @@ export function SearchHistoryPanel({
 	selected,
 	onSelect,
 	listRef,
-	id,
 }: {
 	terms: readonly SearchTerm[];
 	onPick(query: string): void;
@@ -20,42 +20,56 @@ export function SearchHistoryPanel({
 	selected: number;
 	onSelect(index: number): void;
 	listRef: Ref<HTMLDivElement>;
-	id: string;
 }) {
 	const { t } = useMessages(messages);
+	const [confirming, setConfirming] = useState(false);
 	return (
 		<section className={styles.queryHistory} data-search-history="" aria-label={t("searchHistoryTitle")}>
 			<div className={styles.historyHeading}>
 				<h3>{t("searchHistoryTitle")}</h3>
 				<p>{t("searchHistoryHint")}</p>
-				<button
-					type="button"
-					className={styles.resetButton}
-					data-search-history-clear=""
-					disabled={!terms.length}
-					onClick={onClear}
-				>
-					{t("clearSearchHistory")}
-				</button>
-			</div>
-			<div
-				ref={listRef}
-				id={`${id}-history-results`}
-				role="listbox"
-				aria-label={t("searchHistoryTitle")}
-				className={styles.historyTerms}
-			>
-				{terms.map((term, index) => (
-					<div
-						key={term.query}
-						role="option"
-						tabIndex={-1}
-						aria-selected={selected === index}
-						id={`${id}-history-${index}`}
-						className={styles.historyTerm}
-						onPointerMove={() => onSelect(index)}
+				{confirming && terms.length ? (
+					<fieldset className={styles.confirmLine} aria-label={t("clearSearchHistory")}>
+						<span>{t("clearSearchHistoryPrompt")}</span>
+						<Button type="button" hierarchy="tertiary" onClick={() => setConfirming(false)}>
+							{t("cancel")}
+						</Button>
+						<Button
+							type="button"
+							hierarchy="secondary"
+							semantic="negative"
+							data-search-history-confirm=""
+							onClick={() => {
+								setConfirming(false);
+								onClear();
+							}}
+						>
+							{t("clearSearchHistory")}
+						</Button>
+					</fieldset>
+				) : (
+					<Button
+						type="button"
+						hierarchy="tertiary"
+						semantic="negative"
+						data-search-history-clear=""
+						disabled={!terms.length}
+						onClick={() => setConfirming(true)}
 					>
-						<button type="button" data-history-index={index} onClick={() => onPick(term.query)}>
+						{t("clearSearchHistory")}
+					</Button>
+				)}
+			</div>
+			<div ref={listRef} className={styles.historyTerms}>
+				{terms.map((term, index) => (
+					<div key={term.query} className={styles.historyTerm} data-selected={selected === index ? "" : undefined}>
+						<button
+							type="button"
+							data-history-index={index}
+							aria-current={selected === index ? "true" : undefined}
+							onPointerMove={() => onSelect(index)}
+							onClick={() => onPick(term.query)}
+						>
 							<Icon name="history" />
 							<span>{term.query}</span>
 							<Icon name="arrow" />

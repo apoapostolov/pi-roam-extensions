@@ -1,6 +1,6 @@
-import { Composer, type ComposerValue } from "@earendil-works/elanor-react";
+import { Button, Composer, type ComposerValue } from "@earendil-works/elanor-react";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
-import { createPortal, useAction, useHeld, useMe, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ConfirmPopover, createPortal, useAction, useHeld, useMe, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -589,23 +589,36 @@ export function EditingShortcuts({ where }: ComposerButtonProps) {
 						</output>
 						{stash && (
 							<>
-								<button
+								<Button
 									type="button"
+									hierarchy="secondary"
 									data-stash-restore=""
 									onMouseDown={(event) => event.preventDefault()}
 									onClick={() => void restore(true)}
 								>
 									{t("restoreStash")}
-								</button>
-								<button
-									type="button"
-									data-stash-discard=""
-									onMouseDown={(event) => event.preventDefault()}
-									disabled={status.disabled || status.readOnly}
-									onClick={() => void discard()}
-								>
-									{t("discardStash")}
-								</button>
+								</Button>
+								<ConfirmPopover
+									title={t("discardStashTitle")}
+									text={t("discardStashText")}
+									act={t("discardStash")}
+									data={{ "data-stash-discard-confirm": "" }}
+									onConfirm={async () => {
+										await discard();
+									}}
+									trigger={
+										<Button
+											type="button"
+											hierarchy="tertiary"
+											semantic="negative"
+											data-stash-discard=""
+											onMouseDown={(event) => event.preventDefault()}
+											disabled={status.disabled || status.readOnly}
+										>
+											{t("discardStash")}
+										</Button>
+									}
+								/>
 							</>
 						)}
 					</div>,
