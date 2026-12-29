@@ -402,6 +402,8 @@
 }
 
 .threadWorktree > svg {
+	position: relative;
+	inset-block-start: 2px;
 	flex: none;
 	inline-size: 0.8125rem;
 	block-size: 0.8125rem;
