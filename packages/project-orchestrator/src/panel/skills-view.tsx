@@ -140,8 +140,15 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 	useLayoutEffect(() => {
 		const node = rootRef.current;
 		if (node === null) return;
+		// Hard-remove the page's global scrollbar while the Skills tab is open: its frame already ends at the bottom
+		// padding and only the list frame scrolls, so any document overflow is only a stray pixel of layout rounding.
+		const html = document.documentElement;
+		const body = document.body;
+		const before = { html: html.style.overflow, body: body.style.overflow };
+		html.style.overflow = "hidden";
+		body.style.overflow = "hidden";
 		const measure = () => {
-			const height = Math.max(120, window.innerHeight - node.getBoundingClientRect().top);
+			const height = Math.max(120, Math.floor(window.innerHeight - node.getBoundingClientRect().top));
 			setFrameHeight((now) => (now === height ? now : height));
 		};
 		measure();
@@ -151,6 +158,8 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 		return () => {
 			observer.disconnect();
 			window.removeEventListener("resize", measure);
+			html.style.overflow = before.html;
+			body.style.overflow = before.body;
 		};
 	}, []);
 
