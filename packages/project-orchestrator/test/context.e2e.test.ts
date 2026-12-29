@@ -1,0 +1,485 @@
+// The Context tab in the real app: empty states for a fresh project, adding, editing, conflict feedback, always
+// included, archiving with undo and restore, search and kind filter, pinned files, unavailable pins and the
+// files/artifacts filter — and a viewer who only reads. `PROJECTS_SHOTS=<folder>` keeps a screenshot of each step.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import {
+	BACKGROUND_CONTEXT as context,
+	idOf,
+	PI_WORKSPACE,
+	ThingsList,
+	until,
+	Workspace,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import {
+	DESKTOP,
+	type OpenedPage,
+	openPage,
+	owner,
+	PHONE,
+	person,
+	TEST_MODEL_PROVIDER,
+	thingsStore,
+} from "@earendil-works/pi-roam/v1/testing";
+import { ProjectKind } from "../contract.ts";
+import { knownConflicts } from "./card-conflicts.ts";
+import { pluginCopy } from "./plugin-copy.ts";
+
+let copy: Awaited<ReturnType<typeof pluginCopy>>;
+let page: OpenedPage | undefined;
+
+beforeEach(async () => {
+	copy = await pluginCopy();
+	page = await openPage(
+		{
+			plugins: [copy.dir, TEST_MODEL_PROVIDER],
+			as: owner,
+			viewport: DESKTOP,
+			colorScheme: "dark",
+			ownServer: "each context case builds its own copy",
+		},
+		context,
+	);
+	await knownConflicts(page.browser);
+});
+afterEach(async () => {
+	try {
+		await page?.close(context);
+	} finally {
+		page = undefined;
+		await copy?.remove();
+	}
+});
+
+const shot = async (name: string) => {
+	const folder = process.env.PROJECTS_SHOTS;
+	if (folder !== undefined && page !== undefined) await page.browser.screenshot(`${folder}/${name}.png`);
+};
+
+const piOf = async (opened: OpenedPage): Promise<WorkspaceId> =>
+	opened.server.host.root(
+		async (ctx) => (await ctx.get(Workspace, { workspace: PI_WORKSPACE })).info.value.workspace,
+		context,
+	);
+
+/** Opens a fresh project from the rail's + New and its Context tab. */
+async function newProject(name: string): Promise<WorkspaceId> {
+	const opened = page!;
+	const { browser } = opened;
+	const pi = await piOf(opened);
+	await opened.open(`/w/${pi}?app=pi.coding.app`);
+	await browser.settled("[data-projects-new]");
+	await browser.click("[data-projects-new]");
+	await browser.settled('input[aria-label="Project name"]');
+	await browser.type('input[aria-label="Project name"]', name);
+	await browser.click('[data-sheet-frame] button[type="submit"]');
+	await browser.settled("[data-projects-panel]");
+	await browser.click('[data-projects-tab="context"]');
+	await browser.settled("[data-projects-instructions]");
+	return (await browser.evaluate("location.pathname.split('/')[3]")) as WorkspaceId;
+}
+
+async function projectIdOf(session: WorkspaceId): Promise<string> {
+	return page!.server.host.root(
+		async (ctx) => {
+			const list = await ctx.get(ThingsList, { workspace: session, kind: ProjectKind.name, from: "" });
+			const { rows } = await until(list.list, (now) => now.rows.length > 0, ctx);
+			return idOf(ProjectKind, rows[0]!)!;
+		},
+		context,
+		{ principal: page!.as },
+	);
+}
+
+const listed = (name: string, section = "files") =>
+	`[...document.querySelectorAll('[data-projects-${section}] [data-projects-item]')].some((e) => e.textContent.includes(${JSON.stringify(name)}))`;
+
+it("Context tab: empty states, knowledge curation, search, pinned files and file filters", async () => {
+	const opened = page!;
+	const { browser, server } = opened;
+	const session = await newProject("Context films");
+	// Distinct empty states: instructions offers Add instructions to an editor; no invented starter text.
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-text=\"instructions\"]') === null"),
+		true,
+	);
+	assert.match(await browser.text('[data-projects-instructions-empty="editor"]'), /Add instructions/);
+	assert.match(await browser.text("[data-projects-instructions]"), /Leave blank for one-off work/);
+	assert.match(await browser.text("[data-projects-knowledge]"), /Knowledge · 0/);
+	assert.match(await browser.text('[data-projects-knowledge-empty="none"]'), /No knowledge yet/);
+	assert.match(await browser.text("[data-projects-pinned]"), /Pinned Files · 0/);
+	assert.match(await browser.text("[data-projects-pinned-empty]"), /pin button/i);
+	assert.match(await browser.text("[data-projects-files]"), /Files & artifacts/);
+	assert.match(await browser.text('[data-projects-files-empty="empty"]'), /No files or artifacts yet/);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-add]')?.textContent.includes('Add files')"),
+		true,
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-refresh]') !== null"), true);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-legacy-toggle]').getAttribute('aria-expanded')"),
+		"false",
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-knowledge-add]') !== null"), true);
+	await shot("context-1-empty");
+
+	// Instructions save by themselves and say so.
+	await browser.click("[data-projects-add-instructions]");
+	await browser.settled('[data-projects-text="instructions"]');
+	await browser.type('[data-projects-text="instructions"]', "Outcome: regular cuts");
+	await browser.wait("document.querySelector('[data-projects-save=\"instructions\"]')?.textContent === 'Saved'");
+
+	// Add knowledge inline: kind, statement and optional evidence.
+	const setSelect = (selector: string, value: string) =>
+		browser.evaluate(`(() => {
+			const el = document.querySelector(${JSON.stringify(selector)});
+			Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, ${JSON.stringify(value)});
+			el.dispatchEvent(new Event("change", { bubbles: true }));
+		})()`);
+	const setField = (selector: string, value: string) =>
+		browser.evaluate(`(() => {
+			const el = document.querySelector(${JSON.stringify(selector)});
+			const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+			Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ${JSON.stringify(value)});
+			el.dispatchEvent(new Event("input", { bubbles: true }));
+		})()`);
+	const addKnowledge = async (kind: string, text: string, evidence?: string) => {
+		await browser.click("[data-projects-knowledge-add]");
+		await browser.settled('[data-projects-knowledge-form="add"]');
+		await setSelect('[data-projects-knowledge-form="add"] select', kind);
+		await browser.type('[data-projects-knowledge-form="add"] [data-projects-knowledge-input="text"]', text);
+		if (evidence !== undefined)
+			await browser.type(
+				'[data-projects-knowledge-form="add"] [data-projects-knowledge-input="evidence"]',
+				evidence,
+			);
+		await browser.click('[data-projects-knowledge-save="add"]');
+		await browser.wait("document.querySelector('[data-projects-knowledge-form=\"add\"]') === null");
+		await browser.wait(
+			`document.querySelector('[data-projects-knowledge]')?.textContent.includes(${JSON.stringify(text)})`,
+		);
+	};
+	await addKnowledge("fact", "Films are 4K", "Spec sheet");
+	await addKnowledge("fact", "Cut at 24 fps");
+	await addKnowledge("fact", "Mix in stereo");
+	await addKnowledge("fact", "Colour is Rec. 709");
+	await addKnowledge("decision", "Use bun, not npm");
+	// Five facts/decision: the facts group previews three with Show all.
+	assert.match(await browser.text('[data-projects-knowledge-group="fact"]'), /Facts · 4/);
+	assert.match(await browser.text('[data-projects-knowledge-group="decision"]'), /Decisions · 1/);
+	await browser.wait("document.querySelectorAll('[data-projects-knowledge-entry]').length === 4");
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-knowledge-more=\"fact\"]').getAttribute('aria-expanded')",
+		),
+		"false",
+	);
+	await browser.click('[data-projects-knowledge-more="fact"]');
+	await browser.wait("document.querySelectorAll('[data-projects-knowledge-entry]').length === 5");
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-knowledge-more=\"fact\"]').getAttribute('aria-expanded')",
+		),
+		"true",
+	);
+	await browser.click('[data-projects-knowledge-more="fact"]');
+	await browser.wait("document.querySelectorAll('[data-projects-knowledge-entry]').length === 4");
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-knowledge-more=\"fact\"]').getAttribute('aria-expanded')",
+		),
+		"false",
+	);
+	// Keep the group expanded while curating it so every fact stays in reach.
+	await browser.click('[data-projects-knowledge-more="fact"]');
+	await browser.wait("document.querySelectorAll('[data-projects-knowledge-entry]').length === 5");
+	await shot("context-2-knowledge");
+
+	// Details show author, date, evidence and id as plain text, never as links.
+	const rowWith = (text: string) =>
+		`[...document.querySelectorAll('[data-projects-knowledge-entry]')].find((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+	await browser.evaluate(`(${rowWith("Films are 4K")}).querySelector('[data-projects-knowledge-details]').click()`);
+	await browser.wait("document.querySelector('[data-projects-knowledge-detail]') !== null");
+	assert.match(await browser.text("[data-projects-knowledge-detail]"), /Spec sheet/);
+	assert.match(await browser.text("[data-projects-knowledge-detail]"), /ID/);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-knowledge-detail] a') === null"), true);
+
+	// A stale draft: another writer changes the entry while its editor is open; Save reports the conflict and keeps
+	// the form and typed text, and Cancel returns focus to the row's Edit button.
+	await browser.evaluate(`(${rowWith("Films are 4K")}).querySelector('[data-projects-knowledge-edit]').click()`);
+	await browser.settled('[data-projects-knowledge-form="edit"]');
+	const project = await projectIdOf(session);
+	await server.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: session, thing: project as never });
+			try {
+				const read = withTicks(ref, "read");
+				const edit = withTicks(ref, "edit");
+				if (read === undefined || edit === undefined) throw new Error("no ticks");
+				const all = await until(read.knowledge!, (entries) => entries.some((e) => e.text === "Films are 4K"), ctx);
+				const entry = all.find((e) => e.text === "Films are 4K")!;
+				await edit.correctKnowledge!({ id: entry.id, revision: entry.revision, text: "Films are 4K HDR" }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: opened.as },
+	);
+	await setField(
+		'[data-projects-knowledge-form="edit"] [data-projects-knowledge-input="text"]',
+		"Films are 4K HDR 10",
+	);
+	await browser.click('[data-projects-knowledge-save="edit"]');
+	await browser.wait(
+		"document.querySelector('[data-projects-knowledge-form=\"edit\"]')?.textContent.includes('changed this knowledge entry')",
+	);
+	assert.equal(
+		await browser.evaluate(
+			'document.querySelector(\'[data-projects-knowledge-form="edit"] [data-projects-knowledge-input="text"]\').value',
+		),
+		"Films are 4K HDR 10",
+		"the draft stays while the conflict is shown",
+	);
+	await browser.click("[data-projects-knowledge-cancel]");
+	await browser.wait("document.querySelector('[data-projects-knowledge-form=\"edit\"]') === null");
+	await browser.wait("document.activeElement?.hasAttribute('data-projects-knowledge-edit')");
+	// The live entry shows the other writer's correction; editing again from the new revision saves.
+	await browser.wait(`${rowWith("Films are 4K HDR")} !== undefined`);
+	await browser.evaluate(`(${rowWith("Films are 4K HDR")}).querySelector('[data-projects-knowledge-edit]').click()`);
+	await browser.settled('[data-projects-knowledge-form="edit"]');
+	await setField(
+		'[data-projects-knowledge-form="edit"] [data-projects-knowledge-input="text"]',
+		"Films are 4K HDR 10",
+	);
+	await browser.click('[data-projects-knowledge-save="edit"]');
+	await browser.wait("document.querySelector('[data-projects-knowledge-form=\"edit\"]') === null");
+	await browser.wait(`${rowWith("Films are 4K HDR 10")} !== undefined`);
+
+	// Always include is a pressed toggle with a visible chip, not a colour alone.
+	await browser.evaluate(
+		`(${rowWith("Films are 4K HDR 10")}).querySelector('[data-projects-knowledge-always]').click()`,
+	);
+	await browser.wait(
+		`(${rowWith("Films are 4K HDR 10")})?.querySelector('[data-projects-knowledge-priority]') !== null`,
+	);
+	assert.equal(
+		await browser.evaluate(
+			`(${rowWith("Films are 4K HDR 10")}).querySelector('[data-projects-knowledge-always]').getAttribute('aria-pressed')`,
+		),
+		"true",
+	);
+
+	// Archive, undo, archive again, find it in Archive, restore it.
+	await browser.evaluate(
+		`(${rowWith("Films are 4K HDR 10")}).querySelector('[data-projects-knowledge-archive]').click()`,
+	);
+	await browser.wait(`${rowWith("Films are 4K HDR 10")} === undefined`);
+	await browser.wait("document.querySelector('[data-projects-knowledge-undo]') !== null");
+	await browser.click("[data-projects-knowledge-undo]");
+	await browser.wait(`${rowWith("Films are 4K HDR 10")} !== undefined`);
+	await browser.evaluate(
+		`(${rowWith("Films are 4K HDR 10")}).querySelector('[data-projects-knowledge-archive]').click()`,
+	);
+	await browser.wait(`${rowWith("Films are 4K HDR 10")} === undefined`);
+	await browser.click('[data-projects-knowledge-tab="archived"]');
+	await browser.wait(
+		`[...document.querySelectorAll('[data-projects-knowledge-entry][data-projects-archived]')].some((e) => e.textContent.includes('Films are 4K HDR 10'))`,
+	);
+	await browser.evaluate(
+		"[...document.querySelectorAll('[data-projects-knowledge-entry][data-projects-archived]')].find((e) => e.textContent.includes('Films are 4K HDR 10')).querySelector('[data-projects-knowledge-restore]').click()",
+	);
+	await browser.wait("document.querySelector('[data-projects-knowledge-empty=\"archive\"]') !== null");
+	await browser.click('[data-projects-knowledge-tab="active"]');
+	await browser.wait(`${rowWith("Films are 4K HDR 10")} !== undefined`);
+
+	// Search across text, evidence, author and id; kind filter; and the no-results state.
+	await browser.type('input[placeholder="Search knowledge"]', "HDR 10");
+	await browser.wait("document.querySelectorAll('[data-projects-knowledge-entry]').length === 1");
+	await setField('input[placeholder="Search knowledge"]', "spec sheet");
+	await browser.wait("document.querySelectorAll('[data-projects-knowledge-entry]').length === 1");
+	await setField('input[placeholder="Search knowledge"]', "zzzz no such");
+	await browser.wait("document.querySelector('[data-projects-knowledge-empty=\"match\"]') !== null");
+	await setField('input[placeholder="Search knowledge"]', "");
+	await setSelect("[data-projects-knowledge-kind]", "decision");
+	await browser.wait("document.querySelector('[data-projects-knowledge-group=\"fact\"]') === null");
+	assert.match(await browser.text('[data-projects-knowledge-group="decision"]'), /Use bun, not npm/);
+	await setSelect("[data-projects-knowledge-kind]", "all");
+	await browser.wait("document.querySelector('[data-projects-knowledge-group=\"fact\"]') !== null");
+
+	// A file uploaded through the files input lists; pinning marks it in the lower list and shows it under Pinned Files.
+	await browser.evaluate(`(() => {
+		const data = new DataTransfer();
+		data.items.add(new File(["one"], "notes.md", { type: "text/markdown" }));
+		const input = document.querySelector("[data-projects-upload]");
+		input.files = data.files;
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	})()`);
+	await browser.wait(listed("notes.md"));
+	await browser.evaluate("document.querySelector('[aria-label=\"Pin notes.md\"]').click()");
+	await browser.wait(listed("notes.md", "pinned"));
+	await browser.wait("document.querySelector('[data-projects-pinned]').textContent.includes('Pinned Files · 1')");
+	await browser.wait("document.querySelector('[data-projects-files] [data-projects-chip=\"pinned\"]') !== null");
+	// The file search finds basename and path, and a pinned match carries its Pinned chip rather than a duplicate list.
+	await browser.type('input[placeholder="Search files and artifacts"]', "notes");
+	await browser.wait(listed("notes.md"));
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelectorAll('[data-projects-files] [data-projects-item]').length === 1 && document.querySelector('[data-projects-files] [data-projects-chip=\"pinned\"]') !== null",
+		),
+		true,
+		"one pinned match in the lower list, marked Pinned rather than duplicated",
+	);
+	await setField('input[placeholder="Search files and artifacts"]', "uploads/");
+	await browser.wait(listed("notes.md"));
+	await setField('input[placeholder="Search files and artifacts"]', "zzzz");
+	await browser.wait("document.querySelector('[data-projects-files-empty=\"match\"]') !== null");
+	await setField('input[placeholder="Search files and artifacts"]', "");
+	// One list filters between Files, Artifacts and All, with distinct filtered-empty state.
+	await browser.click('[data-projects-files-filter="artifacts"]');
+	await browser.wait("document.querySelector('[data-projects-files-empty=\"filter\"]') !== null");
+	assert.match(await browser.text('[data-projects-files-empty="filter"]'), /No artifacts yet/);
+	await browser.click('[data-projects-files-filter="files"]');
+	await browser.wait(listed("notes.md"));
+	await browser.click('[data-projects-files-filter="all"]');
+	await browser.wait(listed("notes.md"));
+
+	// A pin whose thing is gone shows as unavailable with an Unpin action.
+	await server.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: session, thing: project as never });
+			try {
+				const edit = withTicks(ref, "edit")!;
+				await edit.setPin!(
+					{ pin: { kind: "thing", thing: project as never, name: "Gone artifact" }, pinned: true },
+					ctx,
+				);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: opened.as },
+	);
+	await browser.wait(listed("Gone artifact", "pinned"));
+	await browser.wait("document.querySelector('[data-projects-pinned] [data-projects-chip=\"unavailable\"]') !== null");
+	await browser.click('[aria-label="Unpin Gone artifact"]');
+	await browser.wait(`!${listed("Gone artifact", "pinned")}`);
+	await shot("context-3-files-pinned");
+
+	// Narrow widths wrap controls without horizontal overflow.
+	await browser.size(PHONE);
+	await browser.wait(
+		"document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-projects-knowledge]').scrollWidth <= document.querySelector('[data-projects-knowledge]').clientWidth + 1",
+	);
+	await shot("context-4-phone");
+	await browser.size(DESKTOP);
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});
+
+it("Context tab: a viewer reads knowledge, instructions and pins without edit controls", async () => {
+	await page?.close(context);
+	page = undefined;
+	let viewerSession = "" as WorkspaceId;
+	let viewerPi = "" as WorkspaceId;
+	page = await openPage(
+		{
+			plugins: [copy.dir, TEST_MODEL_PROVIDER],
+			as: async (server, ctx) => {
+				const own = await owner(server, ctx);
+				const things = await thingsStore(server.host, ctx);
+				viewerPi = things.pi;
+				const made = await server.host.root(
+					async (c) =>
+						makeWorkspace(
+							await c.get(Things, {}),
+							SessionWorkspace,
+							{
+								workspace: viewerPi,
+								name: "Viewer session",
+								input: {},
+								by: { kind: "person", person: own.person },
+							},
+							c,
+						),
+					ctx,
+				);
+				viewerSession = made.workspace;
+				const viewer = await person(server, { name: "Vera Viewer", in: [viewerSession], role: "viewer" }, ctx);
+				const project = await server.host.root(
+					async (c) => {
+						const here = await c.get(Workspace, { workspace: viewerSession });
+						return (await here.makeThing!({ kind: ProjectKind.name, name: "Viewer project", input: {} }, c))
+							.thing;
+					},
+					ctx,
+					{ principal: own },
+				);
+				await server.host.root(
+					async (c) => {
+						const ref = await c.get(ProjectKind.contract, { workspace: viewerSession, thing: project as never });
+						try {
+							const edit = withTicks(ref, "edit");
+							if (edit === undefined) throw new Error("no edit tick");
+							await edit.addKnowledge!({ kind: "decision", text: "Use bun", evidence: "README" }, c);
+							await edit.setPin!(
+								{ pin: { kind: "thing", thing: project as never, name: "Gone artifact" }, pinned: true },
+								c,
+							);
+						} finally {
+							ref.release();
+						}
+					},
+					ctx,
+					{ principal: own },
+				);
+				return viewer;
+			},
+			viewport: DESKTOP,
+			colorScheme: "dark",
+			ownServer: "the viewer context case builds its own copy",
+		},
+		context,
+	);
+	const opened = page!;
+	const { browser, server } = opened;
+	await knownConflicts(browser);
+	await opened.open(
+		`/w/${viewerPi}/${viewerSession}/-/~side/apo.project-orchestrator.threads/context?app=pi.coding.app`,
+	);
+	await browser.settled("[data-projects-instructions]");
+	await browser.wait("document.querySelector('[data-projects-readonly]') !== null");
+	assert.match(await browser.text('[data-projects-instructions-empty="viewer"]'), /Not set/);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-add-instructions]') === null"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-knowledge-add]') === null"), true);
+	assert.match(await browser.text("[data-projects-knowledge]"), /Use bun/);
+	for (const control of ["knowledge-edit", "knowledge-always", "knowledge-archive", "knowledge-restore"])
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-projects-${control}]') === null`),
+			true,
+			`a viewer has no ${control}`,
+		);
+	assert.match(await browser.text("[data-projects-pinned]"), /Pinned Files · 1/);
+	await browser.wait(listed("Gone artifact", "pinned"));
+	await browser.wait("document.querySelector('[data-projects-pinned] [data-projects-chip=\"unavailable\"]') !== null");
+	assert.equal(
+		await browser.evaluate("document.querySelector('[aria-label=\"Unpin Gone artifact\"]') === null"),
+		true,
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-add]') === null"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-upload]') === null"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-refresh]') !== null"), true);
+	// The legacy memory stays reachable for a viewer, read-only.
+	await browser.click("[data-projects-legacy-toggle]");
+	await browser.wait("document.querySelector('[data-projects-text=\"memory\"]') !== null");
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-text=\"memory\"]').readOnly"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-save]') === null"), true);
+	await shot("context-5-viewer");
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});

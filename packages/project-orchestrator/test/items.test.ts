@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { EpochMs, ThingId } from "@earendil-works/pi-roam/v1";
 import type { ProjectFile } from "../contract.ts";
-import { fileKey, fileName, type Item, listItems, samePin } from "../src/shared/items.ts";
+import { fileKey, fileName, type Item, itemMatches, listItems, samePin } from "../src/shared/items.ts";
 
 const file = (path: string) => ({ machine: "m1", path }) as ProjectFile;
 const row = (path: string, at: number, kind: "file" | "folder" = "file", added = false): Item => ({
@@ -31,6 +31,44 @@ it("lists each file once, folders first", () => {
 it("names an upload as the person's file was named", () => {
 	assert.equal(fileName("/Pi/uploads/01a2/be28e7ff-shot.png"), "shot.png");
 	assert.equal(fileName("/w/be28e7ff-shot.png"), "be28e7ff-shot.png");
+});
+
+it("searches basename, path and artifact title, and filters files from artifacts", () => {
+	const thing: Item = {
+		key: "thing:t/aaa",
+		kind: "thing",
+		name: "Film studio",
+		thing: "t/aaa" as ThingId,
+		thingKind: "pi.markdown-documents.document",
+		at: 9 as EpochMs,
+		pin: { kind: "thing", thing: "t/aaa" as ThingId, name: "Film studio" },
+	};
+	const all = [...items, thing];
+	assert.deepEqual(
+		listItems(all, "films", { by: "name", down: false }).map(({ name }) => name),
+		["films"],
+		"a folder path is searched",
+	);
+	assert.deepEqual(
+		listItems(all, "w/a", { by: "name", down: false }).map(({ name }) => name),
+		["a.png"],
+		"a full path is searched",
+	);
+	assert.deepEqual(
+		listItems(all, "studio", { by: "name", down: false }).map(({ name }) => name),
+		["Film studio"],
+		"an artifact title is searched",
+	);
+	assert.deepEqual(
+		listItems(all, "", { by: "name", down: false }, "artifacts").map(({ name }) => name),
+		["Film studio"],
+	);
+	assert.deepEqual(
+		listItems(all, "", { by: "name", down: false }, "files").map(({ name }) => name),
+		["films", "a.png", "b.png"],
+	);
+	assert.equal(itemMatches(thing, "studio"), true);
+	assert.equal(itemMatches(thing, "b.png"), false);
 });
 
 it("knows a pinned thing by its id, whatever its name was", () => {

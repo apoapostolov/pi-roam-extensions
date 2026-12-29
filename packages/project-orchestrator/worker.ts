@@ -76,6 +76,7 @@ import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./sr
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { samePin } from "./src/shared/items.ts";
+import { activeKnowledge } from "./src/shared/knowledge.ts";
 import { reportNotice } from "./src/shared/notices.ts";
 import {
 	classifiedRole,
@@ -505,7 +506,7 @@ export default defineFacet((host) => {
 									pins: (read?.pins.value ?? []).map(pinWords),
 									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
 									maxThreads: maxThreadsNow(),
-									knowledge: read?.knowledge.value ?? [],
+									knowledge: activeKnowledge(read?.knowledge.value ?? []),
 								},
 								NAMES,
 							);
@@ -912,7 +913,7 @@ function knowledgeTools(project: ProjectId, settings: () => SessionSettings | un
 		defineTool({
 			name: LEARN,
 			description:
-				"Adds one durable entry to the project's knowledge, which the orchestrator and every thread read: a decision, a fact, a requirement, a pitfall or a preference. Say it so that it stands alone; `evidence` (optional) is what shows it. Prefer this over the shared memory for anything another thread will rely on.",
+				"Adds one durable entry to the project's knowledge, which the orchestrator and every thread read: a decision, a fact, a requirement, a pitfall or a preference. Say it so that it stands alone; `evidence` (optional) is what shows it. Use this for durable context instead of the legacy shared memory; recording the same kind and statement again keeps the first entry and answers its id.",
 			parameters: obj({
 				kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
 				text: str({ min: 1, max: 600 }),
@@ -938,7 +939,8 @@ function knowledgeTools(project: ProjectId, settings: () => SessionSettings | un
 		}),
 		defineTool({
 			name: UNLEARN,
-			description: "Removes one entry from the project's knowledge, by its id.",
+			description:
+				"Archives one of your own entries in the project's knowledge, by its id; it leaves the agents' prompt and stays restorable by a person. Another entry's id is refused.",
 			parameters: obj({ id: str({ min: 1, max: 8 }) }),
 			structuredOutputSchema: obj({}),
 			execute: async ({ id }, _api, context) => {

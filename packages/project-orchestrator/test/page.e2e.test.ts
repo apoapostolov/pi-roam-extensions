@@ -238,21 +238,31 @@ it("runs a project from its first message to a resolved thread", async () => {
 	// Context: the instructions, there again after a reload; the project's folder, what an agent added and made.
 	const toContext = async () => {
 		await browser.click('[data-projects-panel] [aria-pressed="false"]');
+		await browser.settled("[data-projects-add-instructions]");
+		await browser.click("[data-projects-add-instructions]");
 		await browser.settled('[data-projects-text="instructions"]');
+	};
+	const openLegacy = async () => {
+		await browser.click("[data-projects-legacy-toggle]");
+		await browser.wait("document.querySelector('[data-projects-text=\"memory\"]') !== null");
+		await browser.evaluate(
+			"document.querySelector('[data-projects-text=\"memory\"]').scrollIntoView({ block: 'center' })",
+		);
 	};
 	const listed = (name: string, list = "files") =>
 		`[...document.querySelectorAll('[data-projects-${list}] [data-projects-item]')].some((e) => e.textContent.includes(${JSON.stringify(name)}))`;
 	await toContext();
 	for (const name of ["films", "notes.md", "cut.txt", "Film studio"]) await browser.wait(listed(name));
 	await browser.type('[data-projects-text="instructions"]', "Ship inline comments");
-	// Saved by itself once the typing stops, the focus still in the field.
-	await browser.evaluate("new Promise((done) => setTimeout(done, 1500))");
-	// What an agent remembered, and a person's addition to it.
+	// Saved by itself once the typing stops, the focus still in the field, and the saved state says so.
+	await browser.wait("document.querySelector('[data-projects-save=\"instructions\"]')?.textContent === 'Saved'");
+	// What an agent remembered, and a person's addition to it: the legacy memory is a collapsed disclosure.
 	const memory = "document.querySelector('[data-projects-text=\"memory\"]')";
+	await openLegacy();
 	await browser.wait(`${memory}.value.includes('- Films are 1080p')`);
 	await browser.wait(`${memory}.value.includes('- A thread moved')`);
 	await browser.type("[data-projects-text='memory']", " and 24 fps");
-	await browser.evaluate("new Promise((done) => setTimeout(done, 1500))");
+	await browser.wait("document.querySelector('[data-projects-save=\"memory\"]')?.textContent === 'Saved'");
 	// A picture uploaded through the + menu's input gets a thumbnail.
 	await browser.evaluate(`(async () => {
 		const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
@@ -312,6 +322,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.wait(
 		"document.querySelector('[data-projects-text=\"instructions\"]').value === 'Ship inline comments'",
 	);
+	await openLegacy();
 	await browser.wait(`${memory}.value.includes('24 fps')`);
 	await browser.wait(listed("comparison.png"));
 	await browser.wait(listed("notes.md", "pinned"));
@@ -490,6 +501,7 @@ it("refuses a thread on a machine the person didn't tick", async () => {
 	await browser.type('[data-coding-session] [contenteditable="true"]', "Go.");
 	await browser.enter();
 	await browser.click('[data-projects-panel] [aria-pressed="false"]');
+	await browser.click("[data-projects-legacy-toggle]");
 	await browser.wait("document.querySelector('[data-projects-text=\"memory\"]')?.value.includes('chose where')");
 	await browser.click('[data-projects-tab="machines"]');
 	await browser.settled('[data-projects-place="hornet"]');

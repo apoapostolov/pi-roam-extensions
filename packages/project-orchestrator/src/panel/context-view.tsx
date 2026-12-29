@@ -1,5 +1,6 @@
-// The project's context: the instructions its agents get, what is pinned, and one list of its files and artifacts, with
-// what adds to it (an upload, a drop, a folder or a file of the machine).
+// The project's context: its instructions, durable knowledge, pinned references and one list of its files and
+// artifacts with what adds to it (an upload, a drop, a folder or a file of the machine), followed by the legacy shared
+// memory kept for compatibility.
 
 import { Button, IconButton, Text, TextArea } from "@earendil-works/elanor-react";
 import { type Context, formatBytes, type SessionId } from "@earendil-works/pi-roam/v1";
@@ -8,10 +9,13 @@ import {
 	CloseIcon,
 	DescriptionIcon,
 	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
 	FolderIcon,
 	KeepIcon,
 	KeepOffIcon,
 	Menu,
+	RefreshIcon,
 	SearchField,
 	useAction,
 	useKindIcon,
@@ -26,26 +30,27 @@ import { useSessionSide } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type DragEvent, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FILES_AT_ONCE, GOAL_MAX, MEMORY_MAX, type Pin, type ProjectFile } from "../../contract.ts";
 import { messages } from "../../messages.ts";
-import { type Item, listItems, pinKey, type SortBy } from "../shared/items.ts";
+import { fileName, type Item, type ItemKindFilter, listItems, pinKey, type SortBy } from "../shared/items.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
+import { type KnowledgeActions, KnowledgeSection } from "./knowledge-section.tsx";
 import { pictureUrl } from "./machine-files.tsx";
 import { NotProject } from "./not-project.tsx";
 import { useProjectFiles } from "./project-files.ts";
 import { hasThumbnail, Thumbnail } from "./thumbnail.tsx";
 
-const READ = ["goal", "files", "pins", "memory"] as const;
+const READ = ["goal", "knowledge", "files", "pins", "memory"] as const;
 const NO_FILES: readonly ProjectFile[] = [];
 const NO_PINS: readonly Pin[] = [];
 
 /** What a dragged row carries: its key. A type of its own, so nothing else dropped here is taken for a row. */
 const DRAGGED = "application/x-apo-project-orchestrator-item";
 
-/** How many files make a search worth its room. */
-const SEARCH_FROM = 8;
-
 const FOLDER_SHEET = "add-folder";
 const FILE_SHEET = "add-file";
+
+/** How long after the last key a text saves. */
+const SAVE_AFTER_MS = 800;
 
 export function ContextView({
 	session,
@@ -60,6 +65,7 @@ export function ContextView({
 	const edit = held?.can.edit;
 	const files = held?.data.files ?? NO_FILES;
 	const pins = held?.data.pins ?? NO_PINS;
+	const knowledge = held?.data.knowledge ?? [];
 	// Which threads run: a thread that stopped may have left files.
 	const runs = agent.data.subagents.rows.map(({ conversation, run }) => `${conversation}${run.kind}`).join();
 	const source = useProjectFiles(session, files, pins, runs);
@@ -70,17 +76,20 @@ export function ContextView({
 	const input = useRef<HTMLInputElement>(null);
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<SortBy>({ by: "changed", down: true });
+	const [filter, setFilter] = useState<ItemKindFilter>("all");
 	const [over, setOver] = useState(false);
 	const dragging = useDragging(DRAGGED);
 	const pinned = useMemo(() => new Set(pins.map(pinKey)), [pins]);
-	// What is pinned shows above, and is found by a search all the same.
+	// The pinned section shows every pin; the lower list shows every item, marking pinned rows with a chip.
 	const searching = query.trim() !== "";
-	const rows = useMemo(
-		() => listItems(searching ? source.items : source.items.filter(({ key }) => !pinned.has(key)), query, sort),
-		[source.items, searching, pinned, query, sort],
-	);
-	const top = useMemo(
-		() => pins.flatMap((pin) => source.items.find(({ key }) => key === pinKey(pin)) ?? []).toReversed(),
+	const rows = useMemo(() => listItems(source.items, query, sort, filter), [source.items, query, sort, filter]);
+	const pinnedRows = useMemo(
+		() =>
+			[...pins].toReversed().map((pin) => ({
+				key: pinKey(pin),
+				pin,
+				item: source.items.find((each) => each.key === pinKey(pin)),
+			})),
 		[pins, source.items],
 	);
 
@@ -135,6 +144,7 @@ export function ContextView({
 			item={item}
 			key={item.key}
 			list={list}
+			markedPinned={list === "all" && pinned.has(item.key)}
 			onOpen={side === undefined ? undefined : () => open(item)}
 			onPin={edit === undefined ? undefined : () => setPin(item.pin, !pinned.has(item.key))}
 			onRemove={
@@ -146,132 +156,221 @@ export function ContextView({
 			url={item.kind === "thing" ? undefined : (ctx) => pictureUrl(source.byMachine, item.file, ctx)}
 		/>
 	);
+	const knowledgeActions: KnowledgeActions | undefined =
+		edit === undefined
+			? undefined
+			: {
+					add: (args, ctx) => edit.addKnowledge(args, ctx),
+					correct: (args, ctx) => edit.correctKnowledge(args, ctx),
+					archive: (args, ctx) => edit.archiveKnowledge(args, ctx),
+					restore: (args, ctx) => edit.restoreKnowledge(args, ctx),
+					alwaysInclude: (args, ctx) => edit.setKnowledgeAlwaysInclude(args, ctx),
+				};
 
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: dropping a file has its own control, Upload files… in the + menu.
+		// biome-ignore lint/a11y/noStaticElementInteractions: dropping a file has its own control, Add files… in the section header.
 		<div className={styles.context} onDragOver={allow} onDrop={(event) => drop(event, false)}>
 			{source.holders}
 			{project.kind === "none" ? <NotProject session={session} /> : null}
 			{project.kind === "failed" ? <ErrorLine text={project.error} /> : null}
+			{project.kind === "unavailable" ? <ErrorLine text={project.why ?? t("unavailableContext")} /> : null}
+			{project.kind === "loading" || (project.kind === "ready" && held === undefined) ? (
+				<div data-projects-loading="">
+					<Text className={styles.hint}>{t("loading")}</Text>
+				</div>
+			) : null}
 			{held === undefined ? null : (
 				<>
-					<EditedText
-						hint={t("instructionsHint")}
-						max={GOAL_MAX}
-						name="instructions"
+					{edit === undefined ? (
+						<div data-projects-readonly="">
+							<Text className={styles.hint}>{t("readOnlyContext")}</Text>
+						</div>
+					) : null}
+					<InstructionsSection
 						save={edit === undefined ? undefined : (goal, _was, ctx) => edit.setGoal({ goal }, ctx)}
-						title={t("instructions")}
 						value={held.data.goal}
 					/>
-					<EditedText
-						hint={t("memoryHint")}
-						max={MEMORY_MAX}
-						name="memory"
+					<KnowledgeSection actions={knowledgeActions} entries={knowledge} />
+					<section aria-label={t("pinned")} className={styles.field} data-projects-pinned="">
+						<h3 className={styles.fieldTitle}>
+							{t("pinned")} · {pins.length}
+						</h3>
+						<Text className={styles.hint}>{t("pinnedHelp")}</Text>
+						{pinnedRows.length === 0 ? (
+							<div data-projects-pinned-empty="">
+								<Text className={styles.hint}>{t("pinnedEmpty")}</Text>
+							</div>
+						) : (
+							<ul className={styles.items}>
+								{pinnedRows.map(({ key, pin, item }) =>
+									item === undefined ? (
+										<UnavailablePin
+											key={key}
+											onUnpin={edit === undefined ? undefined : () => setPin(pin, false)}
+											pin={pin}
+										/>
+									) : (
+										row(item, "pinned")
+									),
+								)}
+							</ul>
+						)}
+						{edit === undefined || !dragging ? null : (
+							// biome-ignore lint/a11y/noStaticElementInteractions: each row's pin button does the same.
+							<div
+								className={styles.dropZone}
+								data-over={over || undefined}
+								data-projects-drop=""
+								onDragEnter={(event) => setOver(takes(event))}
+								onDragLeave={() => setOver(false)}
+								onDragOver={allow}
+								onDrop={(event) => drop(event, true)}
+							>
+								{t("dropToPin")}
+							</div>
+						)}
+					</section>
+					<section aria-label={t("files")} className={styles.field} data-projects-files="">
+						<div className={styles.filesHead}>
+							<h3 className={styles.fieldTitle}>{t("files")}</h3>
+							<div className={styles.filesControls}>
+								{edit === undefined ? null : (
+									<Menu.Root>
+										<Menu.Trigger
+											render={<Button density="compact" hierarchy="tertiary" data-projects-add="" />}
+										>
+											<AddIcon />
+											{t("addFiles")}
+										</Menu.Trigger>
+										<Menu.Portal>
+											<Menu.Positioner align="end" sideOffset={4}>
+												<Menu.Popup>
+													<Menu.Item
+														closeOnClick
+														disabled={machine === undefined}
+														onClick={() => input.current?.click()}
+													>
+														{t("uploadFiles")}
+													</Menu.Item>
+													<Menu.Item
+														closeOnClick
+														disabled={where === undefined}
+														onClick={() => sheet.open(FILE_SHEET)}
+													>
+														{t("addFile")}
+													</Menu.Item>
+													<Menu.Item
+														closeOnClick
+														disabled={where === undefined}
+														onClick={() => sheet.open(FOLDER_SHEET)}
+													>
+														{t("addFolder")}
+													</Menu.Item>
+												</Menu.Popup>
+											</Menu.Positioner>
+										</Menu.Portal>
+									</Menu.Root>
+								)}
+								<IconButton
+									aria-label={t("refreshFiles")}
+									data-projects-refresh=""
+									density="compact"
+									hierarchy="tertiary"
+									onClick={source.refresh}
+								>
+									<RefreshIcon />
+								</IconButton>
+							</div>
+						</div>
+						{edit === undefined ? null : (
+							<input
+								aria-label={t("uploadFiles")}
+								data-projects-upload=""
+								hidden
+								multiple
+								onChange={(event) => {
+									upload([...(event.currentTarget.files ?? [])], false);
+									event.currentTarget.value = "";
+								}}
+								ref={input}
+								type="file"
+							/>
+						)}
+						<ErrorLine text={action.error} />
+						{source.items.length === 0 ? (
+							<div data-projects-files-empty="empty">
+								<Text className={styles.hint}>{t("noFiles")}</Text>
+							</div>
+						) : (
+							<>
+								<div className={styles.filters}>
+									<div className={styles.searchField}>
+										<SearchField
+											autoFocus={false}
+											onChange={setQuery}
+											placeholder={t("searchFiles")}
+											value={query}
+										/>
+									</div>
+								</div>
+								<div className={styles.segmented}>
+									{(
+										[
+											["all", "filesAll"],
+											["files", "filesOnly"],
+											["artifacts", "artifactsOnly"],
+										] as const
+									).map(([value, key]) => (
+										<button
+											aria-pressed={filter === value}
+											className={styles.filterButton}
+											data-projects-files-filter={value}
+											key={value}
+											onClick={() => setFilter(value)}
+											type="button"
+										>
+											{t(key)}
+										</button>
+									))}
+								</div>
+								{rows.length === 0 ? (
+									<div data-projects-files-empty={searching ? "match" : "filter"}>
+										<Text className={styles.hint}>
+											{searching
+												? t("noFileMatch")
+												: filter === "artifacts"
+													? t("noArtifactsFiltered")
+													: t("noFilesFiltered")}
+										</Text>
+									</div>
+								) : (
+									<>
+										{rows.length === 1 ? null : (
+											<div className={styles.columns}>
+												<SortButton by="name" onSort={setSort} sort={sort} />
+												<SortButton by="changed" onSort={setSort} sort={sort} />
+											</div>
+										)}
+										<ul className={styles.items}>{rows.map((item) => row(item, "all"))}</ul>
+									</>
+								)}
+							</>
+						)}
+						{source.cut && where !== undefined && side !== undefined ? (
+							<Button
+								hierarchy="tertiary"
+								onClick={() => side.open(FilesPane, { spot: { machine: where.machine, path: where.folder } })}
+							>
+								{t("moreInFolder")}
+							</Button>
+						) : null}
+					</section>
+					<LegacyMemory
 						save={edit === undefined ? undefined : (memory, was, ctx) => edit.setMemory({ memory, was }, ctx)}
-						title={t("memory")}
 						value={held.data.memory}
 					/>
 				</>
 			)}
-			{held === undefined ? null : (
-				<section aria-label={t("pinned")} className={styles.field} data-projects-pinned="">
-					<h3 className={styles.fieldTitle}>{t("pinned")}</h3>
-					{top.length === 0 ? null : <ul className={styles.items}>{top.map((item) => row(item, "pinned"))}</ul>}
-					{edit === undefined && top.length === 0 ? <Text className={styles.hint}>{t("none")}</Text> : null}
-					{edit === undefined || !(dragging || top.length === 0) ? null : (
-						// biome-ignore lint/a11y/noStaticElementInteractions: each row's Pin button does the same.
-						<div
-							className={styles.dropZone}
-							data-over={over || undefined}
-							data-projects-drop=""
-							onDragEnter={(event) => setOver(takes(event))}
-							onDragLeave={() => setOver(false)}
-							onDragOver={allow}
-							onDrop={(event) => drop(event, true)}
-						>
-							{t(dragging ? "dropToPin" : "dragToPin")}
-						</div>
-					)}
-				</section>
-			)}
-			<section aria-label={t("files")} className={styles.field} data-projects-files="">
-				<div className={styles.filesHead}>
-					<h3 className={styles.fieldTitle}>{t("files")}</h3>
-					{mayUpload ? (
-						<Menu.Root>
-							<Menu.Trigger
-								render={
-									<IconButton
-										aria-label={t("addToProject")}
-										data-projects-add=""
-										density="compact"
-										hierarchy="tertiary"
-									/>
-								}
-							>
-								<AddIcon />
-							</Menu.Trigger>
-							<Menu.Portal>
-								<Menu.Positioner align="end" sideOffset={4}>
-									<Menu.Popup>
-										<Menu.Item closeOnClick onClick={() => input.current?.click()}>
-											{t("uploadFiles")}
-										</Menu.Item>
-										<Menu.Item closeOnClick onClick={() => sheet.open(FILE_SHEET)}>
-											{t("addFile")}
-										</Menu.Item>
-										<Menu.Item closeOnClick onClick={() => sheet.open(FOLDER_SHEET)}>
-											{t("addFolder")}
-										</Menu.Item>
-										<Menu.Item closeOnClick onClick={source.refresh}>
-											{t("refresh")}
-										</Menu.Item>
-									</Menu.Popup>
-								</Menu.Positioner>
-							</Menu.Portal>
-						</Menu.Root>
-					) : null}
-					<input
-						aria-label={t("uploadFiles")}
-						data-projects-upload=""
-						hidden
-						multiple
-						onChange={(event) => {
-							upload([...(event.currentTarget.files ?? [])], false);
-							event.currentTarget.value = "";
-						}}
-						ref={input}
-						type="file"
-					/>
-				</div>
-				<ErrorLine text={action.error} />
-				{source.items.length < SEARCH_FROM && query === "" ? null : (
-					<div className={styles.searchField}>
-						<SearchField autoFocus={false} onChange={setQuery} placeholder={t("searchFiles")} value={query} />
-					</div>
-				)}
-				{rows.length === 0 && !searching && top.length > 0 ? null : rows.length === 0 ? (
-					<Text className={styles.hint}>{t(query.trim() === "" ? "noFiles" : "noFileMatch")}</Text>
-				) : (
-					<>
-						{rows.length === 1 ? null : (
-							<div className={styles.columns}>
-								<SortButton by="name" onSort={setSort} sort={sort} />
-								<SortButton by="changed" onSort={setSort} sort={sort} />
-							</div>
-						)}
-						<ul className={styles.items}>{rows.map((item) => row(item, "all"))}</ul>
-					</>
-				)}
-				{source.cut && where !== undefined && side !== undefined ? (
-					<Button
-						hierarchy="tertiary"
-						onClick={() => side.open(FilesPane, { spot: { machine: where.machine, path: where.folder } })}
-					>
-						{t("moreInFolder")}
-					</Button>
-				) : null}
-			</section>
 			{where !== undefined && sheet.isOpen(FOLDER_SHEET) ? (
 				<FolderPicker
 					machine={where.machine}
@@ -299,27 +398,110 @@ export function ContextView({
 	);
 }
 
-/** How long after the last key a text saves. */
-const SAVE_AFTER_MS = 800;
+/** The project's instructions: explanatory copy, an empty state with Add instructions for editors, and autosave. */
+function InstructionsSection({
+	value,
+	save,
+}: {
+	readonly value: string;
+	readonly save: ((text: string, was: string, ctx: Context) => Promise<unknown>) | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const [adding, setAdding] = useState(false);
+	const empty = value.trim() === "";
+	return (
+		<section aria-label={t("instructions")} className={styles.field} data-projects-instructions="">
+			<h3 className={styles.fieldTitle}>{t("instructions")}</h3>
+			<Text className={styles.hint}>{t("instructionsHelp")}</Text>
+			{empty && save !== undefined && !adding ? (
+				<div data-projects-instructions-empty="editor">
+					<Button
+						density="compact"
+						hierarchy="tertiary"
+						onClick={() => setAdding(true)}
+						data-projects-add-instructions=""
+					>
+						{t("addInstructions")}
+					</Button>
+				</div>
+			) : empty && save === undefined ? (
+				<div data-projects-instructions-empty="viewer">
+					<Text className={styles.hint}>{t("notSet")}</Text>
+				</div>
+			) : (
+				<TextEditor
+					ariaLabel={t("instructions")}
+					autoFocus={adding}
+					max={GOAL_MAX}
+					name="instructions"
+					placeholder={t("instructionsHint")}
+					save={save}
+					value={value}
+				/>
+			)}
+		</section>
+	);
+}
+
+/** The legacy shared memory, collapsed until opened, and editable by editors even when empty. */
+function LegacyMemory({
+	value,
+	save,
+}: {
+	readonly value: string;
+	readonly save: ((text: string, was: string, ctx: Context) => Promise<unknown>) | undefined;
+}) {
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState(false);
+	return (
+		<section aria-label={t("memory")} className={styles.field} data-projects-legacy="">
+			<button
+				aria-expanded={open}
+				className={styles.disclosure}
+				data-projects-legacy-toggle=""
+				onClick={() => setOpen(!open)}
+				type="button"
+			>
+				{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+				<span className={styles.fieldTitle}>{t("memory")}</span>
+			</button>
+			{open ? (
+				<>
+					<Text className={styles.hint}>{t("memoryHint")}</Text>
+					<TextEditor
+						ariaLabel={t("memory")}
+						max={MEMORY_MAX}
+						name="memory"
+						placeholder={t("memoryHint")}
+						save={save}
+						value={value}
+					/>
+				</>
+			) : null}
+		</section>
+	);
+}
 
 /**
  * A text of the project a person edits: saved a moment after they stop typing, or leave the field; what was typed stays
  * until it is. `save` gets the text the edit started from too, as agents may have added to it since.
  */
-function EditedText({
+function TextEditor({
 	name,
-	title,
-	hint,
+	ariaLabel,
+	placeholder,
 	value,
 	max,
 	save,
+	autoFocus = false,
 }: {
 	readonly name: string;
-	readonly title: string;
-	readonly hint: string;
+	readonly ariaLabel: string;
+	readonly placeholder: string;
 	readonly value: string;
 	readonly max: number;
 	readonly save: ((text: string, was: string, ctx: Context) => Promise<unknown>) | undefined;
+	readonly autoFocus?: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const action = useAction();
@@ -328,14 +510,19 @@ function EditedText({
 	const [cut, setCut] = useState(false);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const [draft, setDraft] = useState<{ readonly text: string; readonly was: string }>();
+	const [saved, setSaved] = useState(false);
 	const write = async () => {
 		// One write at a time: the next starts from the text this one saves.
 		if (save === undefined || draft === undefined || action.pending) return;
 		const { text, was } = draft;
 		if (text === was) return setDraft(undefined);
 		const result = await action.run((ctx) => save(text, was, ctx));
-		if (result.kind === "done")
+		if (result.kind === "done") {
+			setSaved(true);
 			setDraft((now) => (now === undefined || now.text === text ? undefined : { text: now.text, was: text }));
+		} else {
+			setSaved(false);
+		}
 	};
 	const writeNow = useEffectEvent(() => void write());
 	const text = draft?.text;
@@ -358,29 +545,28 @@ function EditedText({
 		observer.observe(field.current);
 		return () => observer.disconnect();
 	}, []);
+	const dirty = draft !== undefined && draft.text !== draft.was;
+	const status = action.error !== undefined ? "" : pending || dirty ? t("saving") : saved ? t("saved") : "";
 	return (
-		<section aria-label={title} className={styles.field}>
-			<h3 className={styles.fieldTitle}>{title}</h3>
-			{save === undefined && shown.trim() === "" ? (
-				<Text className={styles.hint}>{t("none")}</Text>
-			) : (
-				<TextArea
-					aria-label={title}
-					className={whole ? `${styles.instructions} ${styles.whole}` : styles.instructions}
-					data-projects-text={name}
-					maxLength={max}
-					onBlur={() => void write()}
-					onChange={(event) => {
-						const typed = event.currentTarget.value;
-						setDraft((now) => ({ text: typed, was: now?.was ?? value }));
-					}}
-					placeholder={hint}
-					readOnly={save === undefined}
-					ref={field}
-					rows={2}
-					value={shown}
-				/>
-			)}
+		<>
+			<TextArea
+				aria-label={ariaLabel}
+				autoFocus={autoFocus}
+				className={whole ? `${styles.instructions} ${styles.whole}` : styles.instructions}
+				data-projects-text={name}
+				maxLength={max}
+				onBlur={() => void write()}
+				onChange={(event) => {
+					const typed = event.currentTarget.value;
+					setSaved(false);
+					setDraft((now) => ({ text: typed, was: now?.was ?? value }));
+				}}
+				placeholder={placeholder}
+				readOnly={save === undefined}
+				ref={field}
+				rows={2}
+				value={shown}
+			/>
 			{cut || whole ? (
 				<button
 					aria-expanded={whole}
@@ -392,8 +578,13 @@ function EditedText({
 					{t(whole ? "less" : "more")}
 				</button>
 			) : null}
+			{save === undefined ? null : (
+				<span aria-live="polite" className={styles.saveState} data-projects-save={name}>
+					{status}
+				</span>
+			)}
 			<ErrorLine text={action.error} />
-		</section>
+		</>
 	);
 }
 
@@ -447,10 +638,48 @@ function SortButton({
 	);
 }
 
+/** A pin whose file or artifact can no longer be found: shown with its identity and an Unpin action. */
+function UnavailablePin({ pin, onUnpin }: { readonly pin: Pin; readonly onUnpin: (() => void) | undefined }) {
+	const { t } = useMessages(messages);
+	const name = pin.kind === "thing" ? pin.name : fileName(pin.file.path);
+	return (
+		<li className={styles.item} data-projects-item="unavailable" data-projects-pinned-unavailable="">
+			<div className={styles.itemBody}>
+				<div className={styles.itemOpenStatic}>
+					<span className={styles.thumbnail}>
+						<DescriptionIcon />
+					</span>
+					<span className={styles.itemName}>{name}</span>
+					<span className={styles.itemAbout}>
+						<span className={styles.chip} data-projects-chip="unavailable">
+							{t("chipUnavailable")}
+						</span>
+						{pin.kind === "file" ? <span className={styles.itemDetail}>{pin.file.path}</span> : null}
+					</span>
+				</div>
+			</div>
+			<span className={styles.itemActions}>
+				{onUnpin === undefined ? null : (
+					<IconButton
+						aria-label={t("unpin", name)}
+						data-projects-pin="pinned"
+						density="compact"
+						hierarchy="tertiary"
+						onClick={onUnpin}
+					>
+						<KeepOffIcon />
+					</IconButton>
+				)}
+			</span>
+		</li>
+	);
+}
+
 function ItemRow({
 	item,
 	list,
 	pinned,
+	markedPinned,
 	url,
 	onOpen,
 	onPin,
@@ -459,6 +688,7 @@ function ItemRow({
 	readonly item: Item;
 	readonly list: "pinned" | "all";
 	readonly pinned: boolean;
+	readonly markedPinned: boolean;
 	readonly url: Parameters<typeof Thumbnail>[0]["url"] | undefined;
 	readonly onOpen: (() => void) | undefined;
 	readonly onPin: (() => void) | undefined;
@@ -467,22 +697,33 @@ function ItemRow({
 	const { t } = useMessages(messages);
 	const names = useNames();
 	const iconOf = useKindIcon();
+	const [pathOpen, setPathOpen] = useState(false);
 	const missing = item.kind === "missing";
 	const Icon =
 		item.kind === "thing" ? iconOf(item.thingKind as never) : item.kind === "folder" ? FolderIcon : DescriptionIcon;
-	const about =
+	const chips: { readonly key: string; readonly label: string }[] = [];
+	if (item.kind === "folder") chips.push({ key: "folder", label: t("chipFolder") });
+	if (item.kind === "thing") chips.push({ key: "artifact", label: t("chipArtifact") });
+	if (item.kind === "missing") chips.push({ key: "unavailable", label: t("chipUnavailable") });
+	if (item.kind !== "thing" && item.added) chips.push({ key: "added", label: t("chipAdded") });
+	if (markedPinned) chips.push({ key: "pinned", label: t("chipPinned") });
+	const detail =
 		item.kind === "thing"
 			? names.kind(item.thingKind as never)
-			: item.kind === "missing"
-				? t("missing")
+			: item.kind === "file"
+				? [
+						item.name.includes(".") ? item.name.split(".").at(-1)?.toUpperCase() : t("fileItem"),
+						item.size > 0 ? formatBytes(item.size) : undefined,
+					]
+						.filter((part) => part !== undefined && part !== "")
+						.join(" · ")
 				: item.kind === "folder"
 					? t(item.own === true ? "projectFolder" : "folderItem")
-					: item.kind === "file"
-						? [
-								item.name.includes(".") ? item.name.split(".").at(-1)?.toUpperCase() : t("fileItem"),
-								formatBytes(item.size),
-							].join(" · ")
+					: missing
+						? t("missing")
 						: t("fileItem");
+	const path = item.kind === "thing" ? item.thing : item.file.path;
+	const machine = item.kind === "thing" ? undefined : item.file.machine;
 	return (
 		<li
 			className={styles.item}
@@ -490,25 +731,50 @@ function ItemRow({
 			draggable={onPin !== undefined}
 			onDragStart={(event) => event.dataTransfer.setData(DRAGGED, item.key)}
 		>
-			<button
-				className={styles.itemOpen}
-				disabled={onOpen === undefined || missing}
-				onClick={onOpen}
-				title={item.kind === "thing" ? item.name : item.file.path}
-				type="button"
-			>
-				{item.kind === "file" && url !== undefined && hasThumbnail(item.name, item.size) ? (
-					<Thumbnail url={url} version={`${item.key}:${item.at}`} />
-				) : (
-					<span className={styles.thumbnail}>
-						<Icon />
+			<div className={styles.itemBody}>
+				<button
+					className={styles.itemOpen}
+					disabled={onOpen === undefined || missing}
+					onClick={onOpen}
+					title={item.kind === "thing" ? item.name : item.file.path}
+					type="button"
+				>
+					{item.kind === "file" && url !== undefined && hasThumbnail(item.name, item.size) ? (
+						<Thumbnail url={url} version={`${item.key}:${item.at}`} />
+					) : (
+						<span className={styles.thumbnail}>
+							<Icon />
+						</span>
+					)}
+					<span className={styles.itemName}>{item.name}</span>
+					<span className={styles.itemAbout}>
+						{chips.map((chip) => (
+							<span className={styles.chip} data-projects-chip={chip.key} key={chip.key}>
+								{chip.label}
+							</span>
+						))}
+						{detail === "" ? null : <span className={styles.itemDetail}>{detail}</span>}
 					</span>
-				)}
-				<span className={styles.itemName}>{item.name}</span>
-				<span className={styles.itemAbout}>{about}</span>
-				{item.at === undefined ? null : <TimeAgo at={item.at} className={styles.itemTime} />}
-			</button>
+					{item.at === undefined ? null : <TimeAgo at={item.at} className={styles.itemTime} />}
+				</button>
+				{pathOpen ? (
+					<div className={styles.itemPath} data-projects-path={item.name}>
+						<span>{path}</span>
+						{machine === undefined ? null : <span className={styles.itemPathMachine}>{machine}</span>}
+					</div>
+				) : null}
+			</div>
 			<span className={styles.itemActions}>
+				<button
+					aria-expanded={pathOpen}
+					aria-label={t(pathOpen ? "hidePath" : "showPath")}
+					className={styles.pathToggle}
+					data-projects-path-toggle={item.name}
+					onClick={() => setPathOpen(!pathOpen)}
+					type="button"
+				>
+					{t(pathOpen ? "hidePath" : "showPath")}
+				</button>
 				{onRemove === undefined ? null : (
 					<IconButton
 						aria-label={t("remove", item.name)}

@@ -11,9 +11,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { type ModelRole, ProjectKind, VIEWS_KEPT } from "../contract.ts";
+import { KNOWLEDGE_ARCHIVED_KEPT, type KnowledgeEntry, type ModelRole, ProjectKind, VIEWS_KEPT } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server, { migrateRoles } from "../server.ts";
+import server, { migrateKnowledge, migrateRoles } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -311,25 +311,416 @@ it("records verification verdicts by author and typed knowledge by id", async ()
 		);
 		assert.match(id, /^[0-9a-f]{8}$/);
 		await until(ref.knowledge!, (all) => all.length === 1 && all[0]?.id === id, within("the entry", ctx));
-		assert.deepEqual(ref.knowledge!.value[0], {
-			id,
-			kind: "decision",
-			text: "Use bun",
-			evidence: "README",
-			by: "Research",
-			from: conversation,
-			at: ref.knowledge!.value[0]!.at,
-		});
-		// The newest 100 stay: a 101st drops the first.
-		for (let n = 0; n < 100; n++)
+		const first = ref.knowledge!.value[0]!;
+		assert.deepEqual(
+			{
+				id: first.id,
+				kind: first.kind,
+				text: first.text,
+				evidence: first.evidence,
+				by: first.by,
+				from: first.from,
+				at: first.at,
+				revision: first.revision,
+				updatedAt: first.updatedAt,
+				author: first.author,
+				source: first.source,
+			},
+			{
+				id,
+				kind: "decision",
+				text: "Use bun",
+				evidence: "README",
+				by: "Research",
+				from: conversation,
+				at: first.at,
+				revision: 1,
+				updatedAt: first.at,
+				author: { kind: "agent", session: session as SessionId },
+				source: { conversation },
+			},
+		);
+		// The same kind and normalized statement again is one entry: the first evidence and source stay.
+		const again = await ref.learn!(
+			{ kind: "decision", text: "  Use   bun ", evidence: "Other", by: "Other", from: conversation },
+			ctx,
+		);
+		assert.equal(again.id, id);
+		await until(ref.knowledge!, (all) => all.length === 1, within("no duplicate", ctx));
+		assert.equal(ref.knowledge!.value[0]!.evidence, "README");
+		assert.equal(ref.knowledge!.value[0]!.by, "Research");
+		// The active list keeps 100; a 101st is refused with the capacity message instead of silently evicting one.
+		for (let n = 0; n < 99; n++)
 			await ref.learn!({ kind: "fact", text: `Fact ${n}`, by: "Orchestrator", from: conversation }, ctx);
 		await until(
 			ref.knowledge!,
-			(all) => all.length === 100 && all[0]?.text === "Fact 0" && all.at(-1)?.text === "Fact 99",
-			within("the cap", ctx),
+			(all) => all.length === 100 && all[0]?.id === id && all.at(-1)?.text === "Fact 98",
+			within("the active cap", ctx),
 		);
+		await assert.rejects(
+			ref.learn!({ kind: "fact", text: "One too many", by: "Orchestrator", from: conversation }, ctx),
+			/archive one before adding another/i,
+		);
+		// unlearn archives the agent's own entry instead of deleting it; a repeat is a quiet no-op.
+		await ref.unlearn!({ id }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((entry) => entry.id === id)?.archivedAt !== undefined,
+			within("the archived entry", ctx),
+		);
+		assert.equal(ref.knowledge!.value.length, 100);
+		assert.equal(ref.knowledge!.value.find((entry) => entry.id === id)?.revision, 2);
+		await ref.unlearn!({ id }, ctx);
 		await ref.unlearn!({ id: ref.knowledge!.value[0]!.id }, ctx);
-		await until(ref.knowledge!, (all) => all.length === 99 && all[0]?.text === "Fact 1", within("the removal", ctx));
+	});
+});
+
+it("migrates stored knowledge of version 1 to revisions and provenance, preserving every record", () => {
+	assert.deepEqual(
+		migrateKnowledge(
+			[
+				{
+					id: "a1b2c3d4",
+					kind: "decision",
+					text: "Use bun, not npm",
+					by: "Research",
+					from: "19",
+					at: 100,
+					evidence: "README",
+				},
+				{ id: "beef1234", kind: "fact", text: "Films are 4K", by: "Orchestrator", from: "1", at: 200 },
+				{ id: "", kind: "fact", text: "No id", by: "X", from: "1", at: 1 },
+				{ id: "junk", kind: "rumour", text: "Bad kind", by: "X", from: "1", at: 1 },
+				"junk",
+			],
+			1,
+		),
+		[
+			{
+				id: "a1b2c3d4",
+				kind: "decision",
+				text: "Use bun, not npm",
+				by: "Research",
+				from: "19",
+				at: 100,
+				evidence: "README",
+				revision: 1,
+				updatedAt: 100,
+			},
+			{
+				id: "beef1234",
+				kind: "fact",
+				text: "Films are 4K",
+				by: "Orchestrator",
+				from: "1",
+				at: 200,
+				revision: 1,
+				updatedAt: 200,
+			},
+		],
+	);
+	assert.deepEqual(migrateKnowledge([], 2), []);
+	assert.deepEqual(migrateKnowledge("junk", 1), []);
+	assert.deepEqual(
+		migrateKnowledge([{ id: "a1b2c3d4", kind: "fact", text: "Films are 4K", by: "X", from: "1", at: 1 }], 3),
+		[],
+		"a value newer than this code's version migrates to none",
+	);
+});
+
+it("lets an editor add, correct, prioritize, archive and restore knowledge with revision checks", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const added = await ref.addKnowledge!({ kind: "requirement", text: "  Films are 4K  ", evidence: " Spec " }, ctx);
+		assert.match(added.id, /^[0-9a-f]{8}$/);
+		assert.equal(added.revision, 1);
+		await until(ref.knowledge!, (all) => all.length === 1 && all[0]?.id === added.id, within("the entry", ctx));
+		const entry = ref.knowledge!.value[0]!;
+		assert.equal(entry.text, "Films are 4K");
+		assert.equal(entry.evidence, "Spec");
+		assert.equal(entry.by, "Ann");
+		assert.equal(entry.from, undefined, "a person's entry is not a fake conversation");
+		assert.equal(entry.source, undefined);
+		assert.deepEqual(entry.author, { kind: "person", person: ann.person, name: "Ann" });
+		assert.equal(entry.revision, 1);
+		assert.equal(entry.updatedAt, entry.at);
+		// Identical retry (same kind, normalized text) answers the existing entry and changes nothing.
+		const same = await ref.addKnowledge!({ kind: "requirement", text: "Films   are 4K", evidence: "Other" }, ctx);
+		assert.deepEqual(same, { id: added.id, revision: 1 });
+		await until(ref.knowledge!, (all) => all.length === 1, within("no duplicate", ctx));
+		assert.equal(ref.knowledge!.value[0]!.evidence, "Spec");
+		// Same text of another kind is its own entry.
+		const other = await ref.addKnowledge!({ kind: "fact", text: "Films are 4K" }, ctx);
+		assert.notEqual(other.id, added.id);
+		await until(ref.knowledge!, (all) => all.length === 2, within("both entries", ctx));
+		// A stale revision is refused with the conflict message; a current one corrects the entry, keeping attribution.
+		await assert.rejects(
+			ref.correctKnowledge!({ id: added.id, revision: 2, text: "Too late" }, ctx),
+			/changed while you were editing|changed meanwhile|changed/i,
+		);
+		const corrected = await ref.correctKnowledge!(
+			{ id: added.id, revision: 1, text: "Films are 4K HDR", evidence: "" },
+			ctx,
+		);
+		assert.equal(corrected.revision, 2);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === added.id)?.text === "Films are 4K HDR",
+			within("the correction", ctx),
+		);
+		const edited = ref.knowledge!.value.find((one) => one.id === added.id)!;
+		assert.equal(edited.evidence, undefined, "an empty evidence clears it");
+		assert.equal(edited.by, "Ann", "creation attribution stays");
+		assert.deepEqual(edited.author, { kind: "person", person: ann.person, name: "Ann" });
+		assert.deepEqual(edited.editedBy, { kind: "person", person: ann.person, name: "Ann" });
+		assert.equal(edited.revision, 2);
+		assert.ok(edited.updatedAt >= edited.at);
+		// Editing into a duplicate of another active entry is refused.
+		await assert.rejects(
+			ref.correctKnowledge!(
+				{ id: other.id, revision: other.revision, kind: "requirement", text: "Films are 4K HDR" },
+				ctx,
+			),
+			/same kind and text/i,
+		);
+		await assert.rejects(ref.correctKnowledge!({ id: added.id, revision: 2, text: "   " }, ctx));
+		// Always included can be set and cleared, each with the current revision.
+		const marked = await ref.setKnowledgeAlwaysInclude!({ id: added.id, revision: 2, alwaysInclude: true }, ctx);
+		assert.equal(marked.revision, 3);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === added.id)?.alwaysInclude === true,
+			within("always included", ctx),
+		);
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: added.id, revision: 2, alwaysInclude: false }, ctx),
+			/changed/i,
+		);
+		const unmarked = await ref.setKnowledgeAlwaysInclude!({ id: added.id, revision: 3, alwaysInclude: false }, ctx);
+		assert.equal(unmarked.revision, 4);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === added.id)?.alwaysInclude === undefined,
+			within("not always included", ctx),
+		);
+		// Archiving needs the current revision, leaves the entry in the stored list, and refuses editing until restored.
+		await assert.rejects(ref.archiveKnowledge!({ id: added.id, revision: 3 }, ctx), /changed/i);
+		const archived = await ref.archiveKnowledge!({ id: added.id, revision: 4 }, ctx);
+		assert.equal(archived.revision, 5);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === added.id)?.archivedAt !== undefined,
+			within("archived", ctx),
+		);
+		assert.equal(ref.knowledge!.value.length, 2);
+		await assert.rejects(
+			ref.correctKnowledge!({ id: added.id, revision: 5, text: "Not while archived" }, ctx),
+			/restore/i,
+		);
+		await assert.rejects(ref.restoreKnowledge!({ id: added.id, revision: 4 }, ctx), /changed/i);
+		const restored = await ref.restoreKnowledge!({ id: added.id, revision: 5 }, ctx);
+		assert.equal(restored.revision, 6);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === added.id)?.archivedAt === undefined,
+			within("restored", ctx),
+		);
+		await assert.rejects(ref.archiveKnowledge!({ id: "missing!", revision: 1 }, ctx), /not found/i);
+	});
+});
+
+it("keeps agents' knowledge server-attributed, deduped, and archives only their own entries", async () => {
+	const sessionA = "01999999-0000-7000-8000-000000000107";
+	const sessionB = "01999999-0000-7000-8000-000000000108";
+	const principalA = { kind: "worker" as const, session: sessionA as SessionId };
+	const principalB = { kind: "worker" as const, session: sessionB as SessionId };
+	const where = await k.workspace(sessionA as SessionId);
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "agent", session: sessionB as SessionId }, "editor");
+	let decisionId = "";
+	await k.holding(principalA, where, project, async (ref, ctx) => {
+		const first = await ref.learn!(
+			{ kind: "decision", text: "Use bun", evidence: "README", by: "Research", from: "19" as never },
+			ctx,
+		);
+		decisionId = first.id;
+		await until(ref.knowledge!, (all) => all.length === 1, within("the entry", ctx));
+		const entry = ref.knowledge!.value[0]!;
+		assert.deepEqual(entry.author, { kind: "agent", session: sessionA as SessionId });
+		assert.deepEqual(entry.source, { conversation: "19" });
+		assert.equal(entry.from, "19");
+		assert.equal(entry.by, "Research");
+		assert.equal(entry.revision, 1);
+		// Same kind and normalized statement again: one entry, first evidence/source/author kept.
+		const again = await ref.learn!(
+			{ kind: "decision", text: "  Use   bun ", evidence: "Other", by: "Ann", from: "20" as never },
+			ctx,
+		);
+		assert.equal(again.id, decisionId);
+		assert.equal(ref.knowledge!.value.length, 1);
+		assert.equal(ref.knowledge!.value[0]!.evidence, "README");
+		assert.equal(ref.knowledge!.value[0]!.by, "Research");
+		assert.deepEqual(ref.knowledge!.value[0]!.author, { kind: "agent", session: sessionA as SessionId });
+		// Same text of another kind is its own entry.
+		const fact = await ref.learn!({ kind: "fact", text: "Use bun", by: "Orchestrator", from: "1" as never }, ctx);
+		assert.notEqual(fact.id, decisionId);
+		// A spoofed display label never changes the server-derived author variant.
+		const named = await ref.learn!({ kind: "preference", text: "Short replies", by: "Ann", from: "1" as never }, ctx);
+		await until(ref.knowledge!, (all) => all.some((one) => one.id === named.id), within("the named entry", ctx));
+		assert.deepEqual(ref.knowledge!.value.find((one) => one.id === named.id)?.author, {
+			kind: "agent",
+			session: sessionA as SessionId,
+		});
+		await ref.unlearn!({ id: named.id }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === named.id)?.archivedAt !== undefined,
+			within("archived", ctx),
+		);
+	});
+	// A second session's agent can read but may not archive the first session's entry.
+	await k.holding(principalB, where, project, async (ref, ctx) => {
+		assert.equal(ref.learn !== undefined, true, "agents have learn");
+		await until(ref.knowledge!, (all) => all.length === 3, within("the entries", ctx));
+		await assert.rejects(ref.unlearn!({ id: decisionId }, ctx), /only archive a knowledge entry it added itself/i);
+	});
+	await k.holding(principalA, where, project, async (ref, ctx) => {
+		// The editor person's entry also belongs to no agent.
+		await ref.unlearn!({ id: decisionId }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((entry) => entry.id === decisionId)?.archivedAt !== undefined,
+			within("archived by its author", ctx),
+		);
+	});
+	const ann = await k.person("Ann");
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref, ctx) => {
+		assert.equal(ref.learn, undefined, "learning is the agents'");
+		assert.notEqual(ref.addKnowledge, undefined, "curation is a person's");
+		const mine = await ref.addKnowledge!({ kind: "fact", text: "A person's fact" }, ctx);
+		await until(ref.knowledge!, (all) => all.some((one) => one.id === mine.id), within("added", ctx));
+		const mineEntry = ref.knowledge!.value.find((one) => one.id === mine.id)!;
+		assert.deepEqual(mineEntry.author, { kind: "person", person: ann.person, name: "Ann" });
+	});
+	await k.holding(principalA, where, project, async (ref, ctx) => {
+		await until(
+			ref.knowledge!,
+			(all) => all.some((one) => one.text === "A person's fact"),
+			within("the person's entry", ctx),
+		);
+		const mine = ref.knowledge!.value.find((one) => one.text === "A person's fact")!;
+		await assert.rejects(ref.unlearn!({ id: mine.id }, ctx), /only archive a knowledge entry it added itself/i);
+	});
+});
+
+it("keeps the knowledge role matrix: viewers read, editors curate, agents learn and archive", async () => {
+	const ann = await k.person("Ann");
+	const vic = await k.person("Vic");
+	const session = "01999999-0000-7000-8000-000000000109";
+	const principal = { kind: "worker" as const, session: session as SessionId };
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, project, { kind: "person", person: vic.person }, "viewer");
+	await k.holding(ann, k.pi, project, async (ref) => {
+		for (const name of [
+			"addKnowledge",
+			"correctKnowledge",
+			"archiveKnowledge",
+			"restoreKnowledge",
+			"setKnowledgeAlwaysInclude",
+		] as const)
+			assert.notEqual(ref[name], undefined, `an editor has ${name}`);
+		assert.equal(ref.learn, undefined);
+		assert.equal(ref.unlearn, undefined);
+	});
+	await k.holding(vic, k.pi, project, async (ref) => {
+		assert.deepEqual(ref.knowledge!.value, []);
+		for (const name of [
+			"addKnowledge",
+			"correctKnowledge",
+			"archiveKnowledge",
+			"restoreKnowledge",
+			"setKnowledgeAlwaysInclude",
+			"learn",
+			"unlearn",
+		] as const)
+			assert.equal(ref[name], undefined, `a viewer has no ${name}`);
+	});
+	const granted = await k.granted(vic, k.pi, project);
+	assert.equal(granted.includes("setGoal"), false, "a viewer has no edit tick");
+	assert.equal(granted.includes("learn"), false, "a viewer has no write tick");
+	assert.equal(granted.includes("knowledge"), true, "a viewer reads knowledge");
+	const where = await k.workspace(session as SessionId);
+	const agentProject = await k.thingIn(where);
+	await k.holding(principal, where, agentProject, async (ref) => {
+		assert.notEqual(ref.learn, undefined);
+		assert.notEqual(ref.unlearn, undefined);
+		assert.equal(ref.addKnowledge, undefined);
+		assert.equal(ref.correctKnowledge, undefined);
+		assert.equal(ref.archiveKnowledge, undefined);
+		assert.equal(ref.restoreKnowledge, undefined);
+		assert.equal(ref.setKnowledgeAlwaysInclude, undefined);
+	});
+});
+
+it("separately caps active and archived knowledge with capacity refusals and no silent eviction", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const added: { id: string; revision: number }[] = [];
+		for (let n = 0; n < 100; n++) added.push(await ref.addKnowledge!({ kind: "fact", text: `Fact ${n}` }, ctx));
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.archivedAt === undefined).length === 100,
+			within("full active", ctx),
+		);
+		await assert.rejects(
+			ref.addKnowledge!({ kind: "fact", text: "One too many" }, ctx),
+			/archive one before adding another/i,
+		);
+		for (const entry of added) await ref.archiveKnowledge!({ id: entry.id, revision: 1 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.archivedAt !== undefined).length === 100,
+			within("100 archived", ctx),
+		);
+		const restored = await ref.restoreKnowledge!({ id: added[0]!.id, revision: 2 }, ctx);
+		assert.equal(restored.revision, 3);
+		// Fill active again, then restoring another archived entry is refused while active is full.
+		for (let n = 0; n < 99; n++) await ref.addKnowledge!({ kind: "fact", text: `New fact ${n}` }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.archivedAt === undefined).length === 100,
+			within("full active again", ctx),
+		);
+		await assert.rejects(
+			ref.restoreKnowledge!({ id: added[1]!.id, revision: 2 }, ctx),
+			/archive one before adding another/i,
+		);
+		// Archive the 100 active ones: 199 archived, then one more fills the archive, and archiving past it is refused.
+		const fresh = ref.knowledge!.value.filter((one) => one.archivedAt === undefined);
+		for (const entry of fresh) await ref.archiveKnowledge!({ id: entry.id, revision: entry.revision }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.archivedAt !== undefined).length === KNOWLEDGE_ARCHIVED_KEPT - 1,
+			within("199 archived", ctx),
+		);
+		const last = await ref.addKnowledge!({ kind: "fact", text: "Last one" }, ctx);
+		await ref.archiveKnowledge!({ id: last.id, revision: 1 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.archivedAt !== undefined).length === KNOWLEDGE_ARCHIVED_KEPT,
+			within("the archive cap", ctx),
+		);
+		const overflow = await ref.addKnowledge!({ kind: "fact", text: "Overflow" }, ctx);
+		await assert.rejects(ref.archiveKnowledge!({ id: overflow.id, revision: 1 }, ctx), /archive holds 200 entries/i);
+		assert.ok(
+			ref.knowledge!.value.some((one: KnowledgeEntry) => one.id === overflow.id && one.archivedAt === undefined),
+		);
 	});
 });
 
