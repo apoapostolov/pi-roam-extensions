@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- **Ready-for-review threads can be resolved from the row circle**: the panel row's two-step Resolve/Reopen circle is now offered on **Ready for review** threads as well as idle ones, and its armed state stays valid across the idle/ready groups.
 - **Always included pill sits inline in the statement**: an always-included knowledge entry shows its **Always included** pill inside the paragraph right after the kind glyph instead of in a squeezed right-hand column.
 - **No silent loss of knowledge or hidden pins**: a 101st active knowledge entry or a 201st archived entry is refused with a capacity message instead of evicting the oldest; an agent can no longer remove another author's entry with `unlearn`; and a pinned reference whose file or artifact is gone stays visible in Pinned Files with an Unpin action instead of disappearing from the panel.
 - **Context file list and search**: file search now matches the full path and artifact titles, not just row names; adding/removing and pinning controls are labelled and reachable without hover or drag; the hidden file list no longer drops pinned matches silently or shows the same item twice in search.

@@ -297,11 +297,13 @@ function ThreadList({
 			),
 		[subagents, archivedSubagents, notes, outputs, pulls, reports, questions, main, query],
 	);
-	// A thread that moves out of its group (here or elsewhere) never keeps a stale armed circle.
+	// A thread that moves out of its group (here or elsewhere) never keeps a stale armed circle: resolving is offered
+	// to resting idle and ready-for-review threads, reopening to resolved ones.
 	useEffect(() => {
 		if (armed === undefined) return;
-		const group = armed.action === "resolve" ? "idle" : "resolved";
-		if (!groups.get(group)?.some((thread) => thread.conversation === armed.conversation)) setArmed(undefined);
+		const offered: readonly Group[] = armed.action === "resolve" ? ["idle", "ready"] : ["resolved"];
+		if (!offered.some((group) => groups.get(group)?.some((thread) => thread.conversation === armed.conversation)))
+			setArmed(undefined);
 	}, [armed, groups]);
 	usePullRefresh(held, outputs);
 	const own = main?.machine;
