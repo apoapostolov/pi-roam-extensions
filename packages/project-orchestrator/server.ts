@@ -86,6 +86,12 @@ const Memory = projectsPlugin.thingValue(ProjectKind, "memory", {
 
 const Reacts = projectsPlugin.thingValue(ProjectKind, "reacts", { version: 1, schema: bool(), empty: true });
 
+const ClassifierRouting = projectsPlugin.thingValue(ProjectKind, "classifier-routing", {
+	version: 1,
+	schema: bool(),
+	empty: false,
+});
+
 const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, schema: arr(Place), empty: [] });
 
 const Views = projectsPlugin.thingValue(ProjectKind, "views", { version: 1, schema: arr(View), empty: [] });
@@ -178,6 +184,7 @@ export default defineFacet((host) => {
 			StoredPulls,
 			Memory,
 			Reacts,
+			ClassifierRouting,
 			StoredWatch,
 			Places,
 			Views,
@@ -202,6 +209,7 @@ export default defineFacet((host) => {
 			const pulls = StoredPulls.at(self, thing);
 			const memory = Memory.at(self, thing);
 			const reacts = Reacts.at(self, thing);
+			const classifierRouting = ClassifierRouting.at(self, thing);
 			const places = Places.at(self, thing);
 			const views = Views.at(self, thing);
 			const roles = StoredRoles.at(self, thing);
@@ -231,6 +239,7 @@ export default defineFacet((host) => {
 				pulls: () => pulls.value,
 				memory: () => memory.value,
 				reacts: () => reacts.value,
+				classifierRouting: () => classifierRouting.value,
 				places: () => places.value,
 				views: () => views.value,
 				roles: () => roles.value,
@@ -358,6 +367,10 @@ export default defineFacet((host) => {
 				},
 				setReacts: async ({ reacts: on }, ctx) => {
 					await reacts.update(() => on, ctx);
+					return null;
+				},
+				setClassifierRouting: async ({ classifierRouting: on }, ctx) => {
+					await classifierRouting.update(() => on, ctx);
 					return null;
 				},
 				pullNews: async (_args, ctx) => {

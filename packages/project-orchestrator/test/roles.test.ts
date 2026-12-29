@@ -1,11 +1,23 @@
-// The project's model roles: what makes a list of roles valid, the thinking level a role's model can take, and the
-// roles suggested from the models offered.
+// The project's model roles: what makes a list of roles valid, the thinking level a role's model can take, the
+// roles suggested from the models offered, and the classifier's answer mapped back to a role.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import type { ModelRole } from "../contract.ts";
-import { nearestThinking, offeredRole, roleLine, roleProblem, suggestedRoles } from "../src/shared/roles.ts";
+import {
+	CLASSIFY_OTHER,
+	CLASSIFY_QUESTION,
+	CLASSIFY_TIMEOUT_MS,
+	type Classification,
+	classifiedRole,
+	classifierRequest,
+	nearestThinking,
+	offeredRole,
+	roleLine,
+	roleProblem,
+	suggestedRoles,
+} from "../src/shared/roles.ts";
 
 const choice = (provider: string, model: string, thinking: ThinkingLevel = "high"): ModelChoice =>
 	({ provider, model, thinking }) as ModelChoice;
@@ -107,3 +119,99 @@ it("writes a role as the prompt lists it, marking the default", () => {
 		"writing — Docs — model hy4-flash (thinking off)",
 	);
 });
+
+/** A `ClassifierResult`-like object for the role mapping: only the fields routing reads. */
+const classified = (
+	choice: string,
+	confidence: number,
+	probabilities: Record<string, unknown> | undefined,
+	stopReason = "stop",
+): Classification => ({
+	stopReason,
+	answers: {
+		[CLASSIFY_QUESTION]: { type: "choice", choice, confidence, ...(probabilities ? { probabilities } : {}) },
+	},
+});
+
+const roles: readonly ModelRole[] = [role("coding", { default: true }), role("research"), role("writing")];
+
+it("asks the classifier one choice question over the configured roles and other, with a short timeout", () => {
+	const request = classifierRequest({ task: "Read the docs", name: "Docs", goal: "Ship it", roles });
+	assert.equal(request.timeoutMs, CLASSIFY_TIMEOUT_MS);
+	assert.ok(CLASSIFY_TIMEOUT_MS <= 3_000, "never the full 10 second default");
+	assert.deepEqual(request.state, {
+		task: "Read the docs",
+		threadName: "Docs",
+		projectGoal: "Ship it",
+		roles: roles.map(({ name, description }) => ({ name, description })),
+	});
+	const question = request.questions[CLASSIFY_QUESTION];
+	assert.equal(question?.type, "choice");
+	assert.deepEqual(Object.keys(question?.type === "choice" ? question.criteria : {}), [
+		"coding",
+		"research",
+		"writing",
+		CLASSIFY_OTHER,
+	]);
+	const sparse = classifierRequest({ task: "Cut it", roles });
+	assert.equal(sparse.timeoutMs, CLASSIFY_TIMEOUT_MS);
+	assert.deepEqual(sparse.state, {
+		task: "Cut it",
+		threadName: "",
+		projectGoal: "",
+		roles: roles.map(({ name, description }) => ({ name, description })),
+	});
+});
+
+it("maps a confident classification to the configured role it names, in any case", () => {
+	const clear = classified("research", 0.85, { coding: 0.1, research: 0.85, other: 0.05 });
+	assert.equal(classifiedRole(clear, roles), "research");
+	assert.equal(classifiedRole(classified("Research", 0.85, { coding: 0.1, Research: 0.85 }), roles), "research");
+	// Tolerances are the caller's to tighten.
+	assert.equal(classifiedRole(clear, roles, { minConfidence: 0.9 }), undefined);
+	assert.equal(classifiedRole(clear, roles, { minLead: 0.8 }), undefined);
+});
+
+it("ignores a low confidence or a small lead over the next option", () => {
+	assert.equal(classifiedRole(classified("research", 0.5, { research: 0.9, coding: 0.1 }), roles), undefined);
+	assert.equal(classifiedRole(classified("research", 0.55, { research: 0.9, coding: 0.1 }), roles), "research");
+	assert.equal(
+		classifiedRole(classified("research", 0.9, { research: 0.5, coding: 0.45, other: 0.05 }), roles),
+		undefined,
+		"a lead of 0.05 is too small",
+	);
+	assert.equal(
+		classifiedRole(classified("research", 0.9, { research: 0.55, coding: 0.45 }), roles),
+		"research",
+		"a lead of 0.10 is enough",
+	);
+});
+
+it("ignores other, an unknown label, a non-stop result and missing probabilities", () => {
+	assert.equal(classifiedRole(classified("other", 0.95, { other: 0.95, coding: 0.05 }), roles), undefined);
+	assert.equal(classifiedRole(classified("other", 0.95, { OTHER: 0.95 }), roles), undefined);
+	assert.equal(classifiedRole(classified("design", 0.95, { design: 0.95 }), roles), undefined);
+	assert.equal(classifiedRole(classified("  ", 0.95, { research: 0.95 }), roles), undefined);
+	assert.equal(classifiedRole(classified("research", 0.9, { coding: 0.1 }, "error"), roles), undefined);
+	assert.equal(classifiedRole(classified("research", 0.9, { coding: 0.1 }, "aborted"), roles), undefined);
+	assert.equal(classifiedRole(undefined, roles), undefined);
+	assert.equal(classifiedRole(classified("research", 0.9, undefined), roles), undefined);
+	assert.equal(
+		classifiedRole(classified("research", 0.9, { coding: 0.1 }), roles),
+		undefined,
+		"chosen label has no probability",
+	);
+	assert.equal(classifiedRole(classified("research", 0.9, { research: Number.NaN, coding: 0.1 }), roles), undefined);
+	assert.equal(classifiedRole(classified("research", 0.9, {}), roles), undefined);
+	assert.equal(classifiedRole(clearButNoAnswer(), roles), undefined);
+	assert.equal(
+		classifiedRole({ stopReason: "stop", answers: { role: { type: "bool", confidence: 0.9 } } }, roles),
+		undefined,
+	);
+	assert.equal(classifiedRole(classified("research", 0.9, { research: 0.9 }), []), undefined, "no configured roles");
+});
+
+/** A stopped classification with no `role` answer at all. */
+function clearButNoAnswer(): Classification {
+	return { stopReason: "stop", answers: {} };
+}

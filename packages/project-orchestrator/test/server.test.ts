@@ -110,6 +110,26 @@ it("stores the model roles a person sets, and refuses duplicates, empty descript
 	});
 });
 
+it("keeps classifier routing off until a person turns it on, and leaves it to people", async () => {
+	const ann = await k.person("Ann");
+	const session = "01999999-0000-7000-8000-000000000106";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref, ctx) => {
+		await until(ref.classifierRouting!, (on) => on === false, within("off by default", ctx));
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("classification on", ctx));
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("classification off", ctx));
+		await assert.rejects(ref.setClassifierRouting!({ classifierRouting: "yes" as never }, ctx));
+	});
+	await k.holding(principal, where, project, async (ref) => {
+		assert.equal(ref.setClassifierRouting, undefined, "the agents only read it");
+		assert.equal(ref.classifierRouting?.value, false, "agents read it with the rest of the project");
+	});
+});
+
 /** A session's agents, Editor where `where` is the session's workspace. */
 async function agentOf(session: string): Promise<{
 	readonly principal: { kind: "worker"; session: SessionId };

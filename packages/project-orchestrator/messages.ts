@@ -114,6 +114,9 @@ export const messages = projectsPlugin.messages({
 		noticeVerify: "Verification",
 		reacts: "Follow up on pull requests",
 		reactsHint: "Threads act on failed checks, conflicts and reviews of the ones they open.",
+		classifierRouting: "Classify tasks into a model role",
+		classifierRoutingHint:
+			"Classify delegated tasks to choose a model role. When on, task text and project context are sent to the configured Decision API provider and may incur provider charges. Off by default.",
 		modelRoles: "Model roles",
 		modelRolesHint:
 			"A role names a kind of work and the model a thread given that role runs on. The orchestrator gives a thread its role by name on spawn; with no role, the default role's model is used, else a cheap one.",

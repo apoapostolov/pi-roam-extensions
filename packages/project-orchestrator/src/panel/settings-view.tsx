@@ -1,5 +1,6 @@
-// The project's settings: whether threads follow up on their pull requests, and the model roles a thread is given
-// on spawn (a role names a kind of work and the model its threads run on).
+// The project's settings: whether threads follow up on their pull requests, whether a classifier picks a thread's
+// role on spawn, and the model roles a thread is given on spawn (a role names a kind of work and the model its
+// threads run on).
 
 import { Button, IconButton, Input, Stack, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
@@ -15,7 +16,7 @@ import { roleProblem, suggestedRoles } from "../shared/roles.ts";
 import { NotProject } from "./not-project.tsx";
 import { Tick } from "./tick.tsx";
 
-const READ = ["reacts", "roles", "maxThreads"] as const;
+const READ = ["reacts", "classifierRouting", "roles", "maxThreads"] as const;
 
 /** One role as the form edits it: its model may still be unchosen; `id` is the row's key while it is edited. */
 type DraftRole = {
@@ -44,7 +45,12 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	const action = useAction(held);
 	const offered = useSessionModels(session, "own");
 	const models = offered.kind === "ready" ? offered.rows : undefined;
-	const { reacts, roles, maxThreads } = held?.data ?? { reacts: true, roles: [], maxThreads: 0 };
+	const { reacts, classifierRouting, roles, maxThreads } = held?.data ?? {
+		reacts: true,
+		classifierRouting: false,
+		roles: [],
+		maxThreads: 0,
+	};
 	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map(toDraft));
 	// The stored roles as one key: the drafts follow them when they change (a save, another reader).
 	const stored = JSON.stringify(roles);
@@ -101,6 +107,20 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 					/>
 				</div>
 				<Text className={styles.hint}>{t("reactsHint")}</Text>
+			</div>
+			<div data-projects-classifier="">
+				<div className={styles.machineLine}>
+					<Tick
+						checked={classifierRouting}
+						disabled={edit === undefined}
+						label={t("classifierRouting")}
+						onChange={(on) => {
+							if (edit !== undefined)
+								void action.overlap((ctx) => edit.setClassifierRouting({ classifierRouting: on }, ctx));
+						}}
+					/>
+				</div>
+				<Text className={styles.hint}>{t("classifierRoutingHint")}</Text>
 			</div>
 			<div className={styles.roles} data-projects-roles="">
 				<Text className={styles.rolesTitle}>{t("modelRoles")}</Text>

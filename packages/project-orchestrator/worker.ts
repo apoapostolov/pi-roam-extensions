@@ -2,6 +2,7 @@
 // conversation orchestrates, every other one is a thread) and the tool that sets a thread's note, and the orchestrator is
 // refused calls that wait for a thread: they would hold the person's messages back.
 
+import { Classifiers } from "@apoapostolov/pi-roam-decision/contract";
 import {
 	agentTool,
 	arr,
@@ -67,7 +68,7 @@ import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./sr
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { samePin } from "./src/shared/items.ts";
 import { reportNotice } from "./src/shared/notices.ts";
-import { offeredRole, roleLine } from "./src/shared/roles.ts";
+import { classifiedRole, classifierRequest, offeredRole, roleLine } from "./src/shared/roles.ts";
 
 const NOTE = agentTool(ProjectKind.name, "note");
 const REPORT = agentTool(ProjectKind.name, "report");
@@ -141,6 +142,36 @@ export default defineFacet((host) => {
 		let workspaceNow: () => WorkspaceId | undefined = () => undefined;
 		/** The project's model roles as held last: what a role name given to `spawn`/`update` resolves through. */
 		let rolesNow: () => readonly ModelRole[] = () => [];
+		/** Whether the project classifies a spawn without a model into a role. */
+		let classifyNow: () => boolean = () => false;
+		/** The project's goal, as the classifier reads it beside the task. */
+		let goalNow: () => string = () => "";
+		/**
+		 * The role `task` is classified into, only when the project asks for classification and the classifier is sure:
+		 * one bounded call to the Decision API's `Classifiers` remote, none of its failures (missing plugin, no provider,
+		 * error, timeout, low confidence, unknown role) ever reaching the caller.
+		 */
+		const classifiedRoleFor = async (
+			args: { readonly task?: unknown; readonly name?: unknown },
+			roles: readonly ModelRole[],
+			context: Context,
+		): Promise<string | undefined> => {
+			if (roles.length === 0 || typeof args.task !== "string" || args.task.trim() === "") return undefined;
+			const request = classifierRequest({
+				task: args.task,
+				name: typeof args.name === "string" ? args.name : "",
+				goal: goalNow(),
+				roles,
+			});
+			const result = await withinDeadline(
+				CLASSIFY_DEADLINE_MS,
+				chord(async (ctx) => {
+					const classifiers = await ctx.get(Classifiers, {});
+					return await classifiers.classify(request, ctx);
+				}, context),
+			);
+			return result === undefined ? undefined : classifiedRole(result, roles);
+		};
 		/** The models the session's agents are offered, or none while they can't be read. */
 		const offeredRows = async (context: Context): Promise<readonly ProviderRows[] | undefined> => {
 			const workspace = workspaceNow();
@@ -202,6 +233,15 @@ export default defineFacet((host) => {
 				if (Object.hasOwn(call.arguments ?? {}, "model")) return undefined;
 				// An update without a model changes none.
 				if (!isSpawn) return undefined;
+				// No model: classified into a role when the project asks for it and one fits with confidence.
+				if (classifyNow()) {
+					const chosen = await classifiedRoleFor(args, roles, context);
+					const role = chosen === undefined ? undefined : roles.find((one) => one.name === chosen);
+					if (role !== undefined) {
+						const resolved = await roleModel(role, context);
+						if ("model" in resolved) return { arguments: { ...call.arguments, model: resolved.model } };
+					}
+				}
 				// No model: the default role's model, when the session offers it.
 				const fallback = roles.find((one) => one.default === true);
 				if (fallback !== undefined) {
@@ -363,6 +403,8 @@ export default defineFacet((host) => {
 			projectNow = () => project?.thing;
 			workspaceNow = () => here.info.value.workspace;
 			rolesNow = () => read?.roles.value ?? [];
+			classifyNow = () => read?.classifierRouting.value === true;
+			goalNow = () => read?.goal.value ?? "";
 
 			return {
 				description:
@@ -408,6 +450,7 @@ export default defineFacet((host) => {
 									memory: read?.memory.value ?? "",
 									places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
 									roles: rolesNow().map(roleLine),
+									classifyRoles: read?.classifierRouting.value === true,
 									pins: (read?.pins.value ?? []).map(pinWords),
 									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
 									maxThreads: maxThreadsNow(),
@@ -436,6 +479,27 @@ export default defineFacet((host) => {
 		});
 	});
 });
+
+/** How long a role classification may hold a spawn: past the request's own 2 s timeout, still short. */
+const CLASSIFY_DEADLINE_MS = 3_000;
+
+/**
+ * Runs `work` with a deadline of `ms`: its answer, or `undefined` once the deadline passes or the work fails. The
+ * work's rejection is absorbed here, so a race it loses never leaves an unhandled rejection behind.
+ */
+function withinDeadline<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), ms);
+	});
+	const safe = work.then(
+		(value) => value as T | undefined,
+		() => undefined,
+	);
+	return Promise.race([safe, timeout]).finally(() => {
+		if (timer !== undefined) clearTimeout(timer);
+	});
+}
 
 /** Sets the calling conversation's line in the project's list, and its steps. */
 function noteTool(project: ProjectId) {

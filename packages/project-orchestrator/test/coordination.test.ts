@@ -218,3 +218,24 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 	assert.match(thread, /A verifier records its verdict with verify/);
 	assert.match(projectPrompt("orchestrator", nothing, names), /The project's knowledge[^\n]*\nIt is empty so far\./);
 });
+
+it("tells the orchestrator about classifier routing only when it is on and there are roles to pick", () => {
+	const roles = ["coding — Write code — model m (thinking off)"];
+	const on = projectPrompt("orchestrator", { ...nothing, roles, classifyRoles: true }, names);
+	assert.match(on, /A classifier also picks a role for a spawn that leaves `model` out/);
+	assert.match(on, /pass its name as `model`/);
+	assert.doesNotMatch(
+		projectPrompt("orchestrator", { ...nothing, roles, classifyRoles: false }, names),
+		/classifier/i,
+	);
+	assert.doesNotMatch(
+		projectPrompt("orchestrator", { ...nothing, classifyRoles: true }, names),
+		/classifier/i,
+		"nothing to classify into without roles",
+	);
+	assert.doesNotMatch(
+		projectPrompt("thread", { ...nothing, roles, classifyRoles: true }, names),
+		/classifier/i,
+		"only the orchestrator spawns",
+	);
+});
