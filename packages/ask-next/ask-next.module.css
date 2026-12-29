@@ -707,6 +707,114 @@ input.commentField:focus-visible {
 	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
 }
 
+/* The image/video thumbnail opens the 90% detail darkroom; the media button sits beneath the tile's overlay tools. */
+.artifactMediaButton {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 100%;
+	block-size: 100%;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: inherit;
+	cursor: zoom-in;
+	box-sizing: border-box;
+}
+
+.artifactMediaButton:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.artifactDarkroom {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 5vh 5vw;
+	background: var(--semantic-color-background-scrim);
+	box-sizing: border-box;
+}
+
+.artifactDarkroomPanel {
+	display: flex;
+	flex-direction: column;
+	inline-size: 100%;
+	block-size: 100%;
+	min-inline-size: 0;
+	min-block-size: 0;
+	max-inline-size: 90vw;
+	max-block-size: 90vh;
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-large);
+	background: var(--semantic-color-background-canvas);
+	box-shadow: var(--semantic-shadow-popup);
+	box-sizing: border-box;
+}
+
+.artifactDarkroomHead {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.artifactDarkroomTitle {
+	min-inline-size: 0;
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.artifactDarkroomClose {
+	flex: none;
+}
+
+.artifactDarkroomBody {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: 0;
+	min-block-size: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	overflow: hidden;
+}
+
+.artifactDarkroomMedia {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	max-inline-size: 100%;
+	max-block-size: 100%;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	object-fit: contain;
+}
+
+@media (pointer: coarse) {
+	.artifactDarkroomClose {
+		min-inline-size: var(--semantic-dimension-size-x-large);
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
+
 .artifactBody {
 	display: flex;
 	flex-direction: column;

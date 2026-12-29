@@ -1,7 +1,8 @@
 // The artifact choice card: 2 to 6 artifacts shown at the end of a reply (images as thumbnails, videos with a first
 // frame and Play, text documents as a readable paper preview, PDFs as a document cover, ZIP archives with their files
 // listed, audio with a waveform, other files with an extension card; PDFs, audio and other files open in the File
-// pane). Every tile has Download at the bottom right of its preview and, for images and text documents, Copy beside it.
+// pane). Clicking an image, or a video thumbnail outside its Play button, opens the darkroom overlay at 90% viewport.
+// Every tile has Download at the bottom right of its preview and, for images and text documents, Copy beside it.
 // The person picks one primary (the rest stay as backups) or ranks up to `max` artifacts, rank 1 highest.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
@@ -13,6 +14,7 @@ import {
 	ArchiveIcon,
 	CheckIcon,
 	CloseIcon,
+	createPortal,
 	DescriptionIcon,
 	DownloadIcon,
 	ErrorLine,
@@ -430,6 +432,94 @@ function OtherArt({ ext, label }: { readonly ext: string; readonly label: string
 	);
 }
 
+type Darkroom = { readonly index: number };
+
+/** The 90% fullscreen darkroom overlay for one image or video. A backdrop click, Escape or Close closes it. */
+function ArtifactDarkroom({
+	title,
+	flavor,
+	url,
+	closeLabel,
+	detailLabel,
+	loadingLabel,
+	onClose,
+}: {
+	readonly title: string;
+	readonly flavor: "image" | "video";
+	readonly url: string | undefined;
+	readonly closeLabel: string;
+	readonly detailLabel: string;
+	readonly loadingLabel: string;
+	readonly onClose: () => void;
+}) {
+	const closeRef = useRef<HTMLButtonElement>(null);
+	const onCloseRef = useRef(onClose);
+	onCloseRef.current = onClose;
+	useEffect(() => {
+		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+		closeRef.current?.focus();
+		const onKey = (event: globalThis.KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onCloseRef.current();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => {
+			window.removeEventListener("keydown", onKey);
+			previous?.focus();
+		};
+	}, []);
+	return (
+		// biome-ignore lint/a11y/useKeyWithClickEvents: the backdrop closes the detail view on click; Escape and the Close button do the same from the keyboard
+		<div
+			aria-label={detailLabel}
+			aria-modal="true"
+			className={styles.artifactDarkroom}
+			data-artifact-darkroom-dialog=""
+			data-flavor={flavor}
+			role="dialog"
+			onClick={(event) => {
+				if (event.target === event.currentTarget) onClose();
+			}}
+		>
+			<div className={styles.artifactDarkroomPanel} data-artifact-darkroom-panel="">
+				<header className={styles.artifactDarkroomHead}>
+					<span className={styles.artifactDarkroomTitle}>{title}</span>
+					<IconButton
+						ref={closeRef}
+						aria-label={closeLabel}
+						className={styles.artifactDarkroomClose}
+						data-artifact-darkroom-close=""
+						onClick={onClose}
+						title={closeLabel}
+						type="button"
+					>
+						<CloseIcon />
+					</IconButton>
+				</header>
+				<div className={styles.artifactDarkroomBody} data-artifact-darkroom-media={flavor}>
+					{url === undefined ? (
+						<p className={styles.hint}>{loadingLabel}</p>
+					) : flavor === "image" ? (
+						<img alt={title} className={styles.artifactDarkroomMedia} src={url} />
+					) : (
+						// biome-ignore lint/a11y/useMediaCaption: a file's own video stream, played as it is
+						<video
+							className={styles.artifactDarkroomMedia}
+							controls
+							autoPlay
+							playsInline
+							preload="metadata"
+							src={url}
+						/>
+					)}
+				</div>
+			</div>
+		</div>
+	);
+}
+
 type Viewer = { readonly index: number };
 
 function ArtifactsCard({
@@ -450,6 +540,7 @@ function ArtifactsCard({
 	const [archives, setArchives] = useState<Readonly<Record<string, Loadable<readonly ZipEntry[]>>>>({});
 	const [durations, setDurations] = useState<Readonly<Record<string, number>>>({});
 	const [viewer, setViewer] = useState<Viewer | undefined>(undefined);
+	const [darkroom, setDarkroom] = useState<Darkroom | undefined>(undefined);
 	const [copied, setCopied] = useState<string | undefined>(undefined);
 	const [failedPath, setFailedPath] = useState<string | undefined>(undefined);
 	const [actionError, setActionError] = useState<string | undefined>(undefined);
@@ -643,6 +734,15 @@ function ArtifactsCard({
 		if (flavor === "archive") requestArchive(path);
 		setViewer({ index });
 	};
+	const openDarkroom = (index: number) => {
+		const artifact = input.artifacts[index];
+		if (artifact === undefined) return;
+		const flavor = artifactFlavor(artifact.path);
+		if (flavor !== "image" && flavor !== "video") return;
+		requestUrl(artifact.path);
+		setViewer(undefined);
+		setDarkroom({ index });
+	};
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!canPick || event.metaKey || event.ctrlKey || event.altKey) return;
 		const target = event.target as HTMLElement | null;
@@ -663,6 +763,8 @@ function ArtifactsCard({
 	};
 	const opened = viewer === undefined ? undefined : input.artifacts[viewer.index];
 	const openedFlavor = opened === undefined ? undefined : artifactFlavor(opened.path);
+	const darkroomOpened = darkroom === undefined ? undefined : input.artifacts[darkroom.index];
+	const darkroomFlavor = darkroomOpened === undefined ? undefined : artifactFlavor(darkroomOpened.path);
 	const usedLabel = ranked ? t("artifactsUseCount", picked.length) : t("artifactsUse");
 	const chosen = picked[0];
 	const summary =
@@ -724,31 +826,56 @@ function ArtifactsCard({
 								: undefined;
 					let preview: ReactNode;
 					if (kind === "image") {
-						preview =
-							previewUrl === undefined ? (
-								<span className={styles.artifactPlaceholder}>
-									<ImageIcon />
-								</span>
-							) : (
-								<img className={styles.artifactShot} src={previewUrl} alt="" />
-							);
+						preview = (
+							<button
+								type="button"
+								className={styles.artifactMediaButton}
+								aria-label={t("artifactsOpenDetail", title)}
+								data-artifact-darkroom={index}
+								onClick={(event) => {
+									event.stopPropagation();
+									openDarkroom(index);
+								}}
+								title={t("artifactsOpenDetail", title)}
+							>
+								{previewUrl === undefined ? (
+									<span className={styles.artifactPlaceholder}>
+										<ImageIcon />
+									</span>
+								) : (
+									<img className={styles.artifactShot} src={previewUrl} alt="" />
+								)}
+							</button>
+						);
 					} else if (kind === "video") {
 						preview = (
 							<>
-								{previewUrl === undefined ? (
-									<span className={styles.artifactFilmArt} aria-hidden="true">
-										<FilmGlyph />
-									</span>
-								) : (
-									<VideoFrame
-										src={previewUrl}
-										onDuration={(seconds) =>
-											setDurations((before) =>
-												before[path] === seconds ? before : { ...before, [path]: seconds },
-											)
-										}
-									/>
-								)}
+								<button
+									type="button"
+									className={styles.artifactMediaButton}
+									aria-label={t("artifactsOpenDetail", title)}
+									data-artifact-darkroom={index}
+									onClick={(event) => {
+										event.stopPropagation();
+										openDarkroom(index);
+									}}
+									title={t("artifactsOpenDetail", title)}
+								>
+									{previewUrl === undefined ? (
+										<span className={styles.artifactFilmArt} aria-hidden="true">
+											<FilmGlyph />
+										</span>
+									) : (
+										<VideoFrame
+											src={previewUrl}
+											onDuration={(seconds) =>
+												setDurations((before) =>
+													before[path] === seconds ? before : { ...before, [path]: seconds },
+												)
+											}
+										/>
+									)}
+								</button>
 								<button
 									type="button"
 									className={styles.artifactPlay}
@@ -813,6 +940,7 @@ function ArtifactsCard({
 							tabIndex={canPick ? 0 : -1}
 							onClick={() => choose(index)}
 							onKeyDown={(event) => {
+								if (event.target !== event.currentTarget) return;
 								if (event.key === "Enter" || event.key === " ") {
 									event.preventDefault();
 									choose(index);
@@ -877,7 +1005,7 @@ function ArtifactsCard({
 									</IconButton>
 								</span>
 							</div>
-							<div className={styles.artifactBody}>
+							<div className={styles.artifactBody} data-artifact-body="">
 								<div className={styles.artifactNameRow}>
 									<span className={styles.artifactName}>{title}</span>
 									<Button
@@ -985,6 +1113,22 @@ function ArtifactsCard({
 					) : null}
 				</section>
 			)}
+			{darkroomOpened === undefined ||
+			(darkroomFlavor !== "image" && darkroomFlavor !== "video") ||
+			typeof document === "undefined"
+				? null
+				: createPortal(
+						<ArtifactDarkroom
+							closeLabel={t("artifactsClose")}
+							detailLabel={t("artifactsDetail", artifactTitle(darkroomOpened))}
+							flavor={darkroomFlavor}
+							loadingLabel={t("artifactsLoading")}
+							title={artifactTitle(darkroomOpened)}
+							url={urls[darkroomOpened.path]}
+							onClose={() => setDarkroom(undefined)}
+						/>,
+						document.body,
+					)}
 			{props.failed ? <ErrorLine text={t("stepsFailed")} /> : null}
 			{actionError === undefined ? null : <ErrorLine text={actionError} />}
 			<div className={styles.actions}>

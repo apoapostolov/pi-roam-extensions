@@ -53,6 +53,12 @@ const tile = (index: number): HTMLElement => {
 	return found;
 };
 
+const bodyOf = (index: number): HTMLElement => {
+	const found = tile(index).querySelector<HTMLElement>("[data-artifact-body]");
+	assert.ok(found !== null, `artifact ${index} has a body to pick it`);
+	return found;
+};
+
 const sendButton = (): HTMLButtonElement => {
 	const found = document.querySelector<HTMLButtonElement>("[data-artifacts-send]");
 	assert.ok(found !== null);
@@ -97,12 +103,12 @@ it("picks one primary, marks the rest backups, and sends the primary with the ba
 		<ArtifactsForm {...makeProps(page.team, makeInput(), { answer: async (value) => void sent.push(value) })} />,
 	);
 	await waitFor(() => assert.equal(document.querySelectorAll("[data-artifacts-option]").length, 4));
-	await page.user.click(tile(0));
+	await page.user.click(bodyOf(0));
 	await waitFor(() => assert.equal(tile(0).getAttribute("aria-checked"), "true"));
 	assert.equal(tile(0).dataset.selected, "");
 	assert.equal(tile(1).querySelector("[data-artifact-status]")?.textContent, "Backup");
 	assert.equal(sendButton().disabled, false);
-	await page.user.click(tile(2));
+	await page.user.click(bodyOf(2));
 	await waitFor(() => assert.equal(tile(2).getAttribute("aria-checked"), "true"));
 	assert.equal(tile(0).getAttribute("aria-checked"), "false", "one choice replaces the previous pick");
 	await page.user.click(sendButton());
@@ -119,14 +125,14 @@ it("ranks several artifacts up to max, in click order, and removes one to requeu
 	const input = makeInput({ mode: "ranked", max: 2 });
 	page.render(<ArtifactsForm {...makeProps(page.team, input, { answer: async (value) => void sent.push(value) })} />);
 	await waitFor(() => assert.equal(document.querySelectorAll("[data-artifacts-option]").length, 4));
-	await page.user.click(tile(2));
-	await page.user.click(tile(0));
+	await page.user.click(bodyOf(2));
+	await page.user.click(bodyOf(0));
 	await waitFor(() => assert.equal(tile(0).getAttribute("aria-checked"), "true"));
-	await page.user.click(tile(3));
+	await page.user.click(bodyOf(3));
 	await waitFor(() => assert.equal(tile(3).getAttribute("aria-checked"), "false")); // max reached: no third rank
 	assert.equal(tile(2).querySelector("[data-artifact-status]")?.textContent, "Rank 1");
 	assert.equal(tile(0).querySelector("[data-artifact-status]")?.textContent, "Rank 2");
-	await page.user.click(tile(2));
+	await page.user.click(bodyOf(2));
 	await waitFor(() => assert.equal(tile(2).getAttribute("aria-checked"), "false"));
 	assert.equal(
 		tile(0).querySelector("[data-artifact-status]")?.textContent,
@@ -139,4 +145,60 @@ it("ranks several artifacts up to max, in click order, and removes one to requeu
 		sent[0]?.text,
 		"Primary artifact (rank 1): hero.png (/tmp/hero.png)\nUnranked backups kept (3):\n- teaser.mp4 (/tmp/teaser.mp4)\n- notes.pdf (/tmp/notes.pdf)\n- brief.md (/tmp/brief.md)",
 	);
+});
+
+it("opens an image in the 90% darkroom overlay and closes it by button, Escape and backdrop", async () => {
+	const page = await componentPage({ as: "editor" });
+	page.render(<ArtifactsForm {...makeProps(page.team, makeInput())} />);
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-artifacts-option]").length, 4));
+	const media = document.querySelector<HTMLButtonElement>("[data-artifact-darkroom='0']");
+	assert.ok(media !== null, "the image preview is clickable in detail");
+	assert.match(media.getAttribute("aria-label") ?? "", /Open hero\.png in detail/);
+	await page.user.click(media);
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-darkroom-dialog]") !== null));
+	const dialog = document.querySelector<HTMLElement>("[data-artifact-darkroom-dialog]");
+	assert.equal(dialog?.getAttribute("role"), "dialog");
+	assert.equal(dialog?.getAttribute("aria-modal"), "true");
+	assert.equal(dialog?.getAttribute("data-flavor"), "image");
+	assert.equal(tile(0).getAttribute("aria-checked"), "false", "opening detail does not pick the artifact");
+	const panel = document.querySelector<HTMLElement>("[data-artifact-darkroom-panel]");
+	assert.ok(panel !== null);
+	const box = panel.getBoundingClientRect();
+	assert.ok(Math.abs(box.width - window.innerWidth * 0.9) < 2, `panel width ${box.width} is 90% of viewport`);
+	assert.ok(Math.abs(box.height - window.innerHeight * 0.9) < 2, `panel height ${box.height} is 90% of viewport`);
+	await page.user.click(document.querySelector("[data-artifact-darkroom-close]") ?? document.body);
+	await waitFor(() => assert.equal(document.querySelector("[data-artifact-darkroom-dialog]"), null));
+	await page.user.click(media);
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-darkroom-dialog]") !== null));
+	await page.user.keyboard("{Escape}");
+	await waitFor(() => assert.equal(document.querySelector("[data-artifact-darkroom-dialog]"), null));
+	await page.user.click(media);
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-darkroom-dialog]") !== null));
+	const backdrop = document.querySelector<HTMLElement>("[data-artifact-darkroom-dialog]");
+	assert.ok(backdrop !== null);
+	backdrop.click();
+	await waitFor(() => assert.equal(document.querySelector("[data-artifact-darkroom-dialog]"), null));
+});
+
+it("opens a video in the darkroom by clicking its thumbnail outside Play, while Play keeps inline playback", async () => {
+	const page = await componentPage({ as: "editor" });
+	page.render(<ArtifactsForm {...makeProps(page.team, makeInput())} />);
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-artifacts-option]").length, 4));
+	const media = document.querySelector<HTMLButtonElement>("[data-artifact-darkroom='1']");
+	const play = document.querySelector<HTMLButtonElement>("[data-artifact-play]");
+	assert.ok(media !== null, "the video thumbnail outside Play opens detail");
+	assert.ok(play !== null, "the Play button stays on the video");
+	assert.equal(tile(1).querySelector("[data-artifact-play]"), play);
+	// Click the thumbnail area itself (the center of the media button is covered by the Play button).
+	media.click();
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-darkroom-dialog]") !== null));
+	assert.equal(document.querySelector("[data-artifact-darkroom-dialog]")?.getAttribute("data-flavor"), "video");
+	assert.ok(document.querySelector("[data-artifact-darkroom-media='video']") !== null);
+	assert.equal(tile(1).getAttribute("aria-checked"), "false", "opening detail does not pick the video");
+	await page.user.click(document.querySelector("[data-artifact-darkroom-close]") ?? document.body);
+	await waitFor(() => assert.equal(document.querySelector("[data-artifact-darkroom-dialog]"), null));
+
+	await page.user.click(play);
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-viewer]") !== null));
+	assert.equal(document.querySelector("[data-artifact-darkroom-dialog]"), null, "Play does not open the darkroom");
 });

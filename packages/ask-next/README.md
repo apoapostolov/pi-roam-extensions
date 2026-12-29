@@ -91,7 +91,9 @@ All tools have their own switch on the Settings page and guidance paragraph show
   (name, size, `+N more`), audio the centred waveform with an in-place Play/Pause button, and other files an
   extension card. Every preview has **Download** at its bottom right and images/text documents **Copy** beside it
   (bare glyphs: image to the clipboard, text as text); PDFs, audio and other files open in the File pane, archives
-  list all entries inline. The footer names the primary and backups kept, and the settled card shows the answer sent.
+  list all entries inline. Clicking an image, or a video thumbnail outside its Play button, opens the **darkroom**
+  overlay at 90% of the viewport with the full image or video controls; Close, Escape or a backdrop click dismisses
+  it. The footer names the primary and backups kept, and the settled card shows the answer sent.
 - **The answer comes back to the agent as the tool's result**: both requests are `notice: false`, so settling one
   wakes the parked tool call (`RequestSettled`) instead of posting a separate message. The tool returns
   `{ status: "resolved", text }` and `text` is a proper prompt — for next steps the offer's title on its own line,
