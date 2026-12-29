@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.5]
+
+### Fixed
+
+- **Skills header and filter stay frozen**: the Skills tab no longer scrolls as a whole — only the skill list frame scrolls, so the **Skills** title with its counters and the filter search field remain fixed at the top while scrolling through the list to the bottom padding.
+
 ## [1.0.4]
 
 ### Added
