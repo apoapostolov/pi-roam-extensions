@@ -71,6 +71,7 @@ const EDIT_MEMORY = agentTool(ProjectKind.name, "edit-memory");
 const MAKE_WORKTREE = agentTool(ProjectKind.name, "make-worktree");
 const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
 
+const UPDATE_TOOL = agentTool(SubagentToolsKind.name, "update");
 const NAMES: ToolNames = {
 	spawn: agentTool(SubagentToolsKind.name, "spawn"),
 	send: agentTool(SubagentToolsKind.name, "send"),
@@ -125,12 +126,61 @@ export default defineFacet((host) => {
 		});
 		/** Where the session's agents work, for reading their offered models. */
 		let workspaceNow: () => WorkspaceId | undefined = () => undefined;
-		/** Threads the orchestrator spawns without a model start on a cheaper offered model. */
-		const cheapThreadModel = hook(ToolTask, {
+		/** Threads the orchestrator spawns without a model start on a cheaper offered model, or by a model role name. */
+		let rolesNow: () => readonly import("./contract.ts").ModelRole[] = () => [];
+		const threadModel = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
-				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
-				// A `model` given (or `null`, meaning "yours") is an explicit override.
-				if (call.arguments.model !== undefined) return undefined;
+				if ((call.name !== NAMES.spawn && call.name !== UPDATE_TOOL) || orchestrates(api.conversationId) !== true)
+					return undefined;
+				const roles = rolesNow();
+				const args = call.arguments as { model?: unknown };
+				const hasModel = Object.hasOwn(call.arguments ?? {}, "model");
+				const isSpawn = call.name === NAMES.spawn;
+				// role name string
+				if (typeof args.model === "string") {
+					const role = roles.find((r) => r.name.toLowerCase() === String(args.model).trim().toLowerCase());
+					if (!role) {
+						const names = roles.map((r) => r.name).join(", ");
+						return {
+							block: `projects: no model role "${args.model}" in this project. Its model roles are: ${names || "none yet"}. Leave \`model\` out to use the default role or a cheaper model.`,
+						};
+					}
+					const now = settings.value;
+					const workspace = workspaceNow();
+					let rows: readonly ProviderRows[] | undefined;
+					try {
+						if (now?.known === true && workspace !== undefined) {
+							rows = await chord(async (ctx) => {
+								const models = await ctx.get(SessionModels, { workspace, agents: "own" });
+								return models.list === undefined ? undefined : await models.list({}, ctx);
+							}, context);
+						}
+					} catch {
+						rows = undefined;
+					}
+					if (rows !== undefined) {
+						const ok = rows.some(
+							(row) =>
+								row.provider === role.model.provider && row.models.some((m) => m.model === role.model.model),
+						);
+						if (!ok) {
+							return {
+								block: `projects: the model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session; ask the person to pick another model for that role in Settings.`,
+							};
+						}
+					}
+					return { arguments: { ...call.arguments, model: role.model } };
+				}
+				// explicit object or null: leave unchanged
+				if (hasModel && (typeof args.model === "object" || args.model === null)) return undefined;
+				// omitted: only spawn
+				if (!isSpawn || hasModel) return undefined;
+				// default role
+				const def = roles.find((r) => r.default === true);
+				if (def) {
+					return { arguments: { ...call.arguments, model: def.model } };
+				}
+				// cheap default
 				const now = settings.value;
 				const workspace = workspaceNow();
 				if (now?.known !== true || workspace === undefined) return undefined;
@@ -215,10 +265,12 @@ export default defineFacet((host) => {
 			const read = withTicks(project.ref, "read");
 			placesNow = () => read?.places.value ?? [];
 			workspaceNow = () => here.info.value.workspace;
+			rolesNow = () => read?.roles.value ?? [];
+
 			return {
 				description:
 					"This session's project: the line each thread shows in the person's list, the project's files and shared memory, and worktrees for threads.",
-				hooks: [neverWait, onlyPlaces, sharedFolder, pullsOpened, cheapThreadModel],
+				hooks: [neverWait, onlyPlaces, sharedFolder, pullsOpened, threadModel],
 				tools: [
 					noteTool(project.thing),
 					reportTool(project.thing, () => settings.value),
