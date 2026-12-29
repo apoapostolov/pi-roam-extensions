@@ -5,12 +5,12 @@
 import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
-	CallSplitIcon,
 	CheckIcon,
 	CloseSmallIcon,
 	ComputerIcon,
 	DescriptionIcon,
 	Menu,
+	SubdirectoryArrowRightIcon,
 	UndoIcon,
 	useMessages,
 	WarningIcon,
@@ -121,7 +121,7 @@ export function ThreadRow({
 							data-projects-worktree={worktree.name}
 							title={worktree.folder}
 						>
-							<CallSplitIcon />
+							<SubdirectoryArrowRightIcon />
 							<span className={styles.threadWorktreeName}>{worktree.name}</span>
 						</span>
 					)}
