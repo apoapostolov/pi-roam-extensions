@@ -110,6 +110,8 @@
 	background: transparent;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
+	font-size: 0.625rem;
+	line-height: 1;
 	font-weight: var(--semantic-font-weight-ui-selected);
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
