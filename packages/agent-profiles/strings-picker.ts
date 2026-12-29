@@ -5,6 +5,9 @@ export const pickerEn = {
 	pickerUpdated: "This profile has changed. Select it again to apply the latest version.",
 	pickerRemoved: "This profile was disabled or removed. The saved copy is still active.",
 	pickerUnavailable: "Profiles are unavailable. Profile instructions are not in effect.",
+	pickerProfilesUnavailable: "Agent profiles are unavailable here.",
+	pickerAgentProfilesLocked:
+		"This session's agent can only use a different, nearer profile list. Share that list with the agent or manage profiles in this session.",
 	pickerConfirm: (name: string) => `Switch to ${name}?`,
 	pickerConfirmReset: "Stop using this profile?",
 	pickerCancel: "Cancel",
@@ -53,6 +56,9 @@ export const pickerZh = {
 	pickerUpdated: "预设已更新，重新选择以应用最新版本。",
 	pickerRemoved: "角色已停用或移除，当前仍保留快照。",
 	pickerUnavailable: "角色配置不可用，角色指令暂不生效。",
+	pickerProfilesUnavailable: "此处无法使用角色预设。",
+	pickerAgentProfilesLocked:
+		"此会话的 Agent 只能使用另一份更近的角色列表。请将该列表共享给 Agent，或在此会话中管理角色。",
 	pickerConfirm: (name: string) => `切换至 ${name}？`,
 	pickerConfirmReset: "停止使用当前角色？",
 	pickerCancel: "取消",

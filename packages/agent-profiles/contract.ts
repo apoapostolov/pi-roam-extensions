@@ -96,3 +96,15 @@ export const SessionBindings = profilesPlugin.remote("session-bindings", {
 	methods: { switchProfile: method(SwitchProfile, nul()) },
 	ticks: { edit: { gives: ["switchProfile"] } },
 });
+
+/**
+ * The profile catalog this session's agent party is actually given (`use` on the nearest list). The picker compares
+ * it with the person's nearest list: when they differ, no offered profile can satisfy the binding's access check.
+ */
+export const SessionAgentCatalog = profilesPlugin.remote("session-agent-catalog", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { thing: union([ThingId, nul()]) },
+});
