@@ -225,6 +225,35 @@ test("real worker: writes need admin, CRUD and disabled discovery work, snapshot
 					assert.match(row.error ?? "", expectedErrors[row.label]!, `${row.label} error`);
 				}
 
+				// Export includes disabled profiles and its JSON imports back through the same validated catalog rules.
+				const roundtrip = await runCode(
+					h,
+					`const p = tools.apo__agent_profiles__profiles;
+					 const out = await p.export({});
+					 const doc = JSON.parse(out.json);
+					 const got = await p.import({ json: out.json });
+					 let bad = null;
+					 try { await p.import({ json: "{}" }); } catch (e) { bad = String(e && e.message || e); }
+					 return JSON.stringify({ format: doc.format, version: doc.version, ids: doc.profiles.map(x => x.id), hasDisabled: doc.profiles.some(x => x.id === "agent_made" && x.enabled === false), defaultId: doc.defaultId, imported: got.defaultId, bad });`,
+				);
+				assert.equal(roundtrip.isError, false, roundtrip.text);
+				const rt = outputJson(roundtrip.text) as {
+					format: string;
+					version: number;
+					ids: string[];
+					hasDisabled: boolean;
+					defaultId: string;
+					imported: string;
+					bad: string;
+				};
+				assert.equal(rt.format, "apo.agent-profiles.catalog");
+				assert.equal(rt.version, 1);
+				assert.ok(rt.ids.includes("agent_made"));
+				assert.equal(rt.hasDisabled, true);
+				assert.equal(rt.defaultId, "developer");
+				assert.equal(rt.imported, "developer");
+				assert.match(rt.bad, /invalid format/);
+
 				// Bound snapshot still carries the original profile after catalog update and delete.
 				const readBindings = await client.get(SessionBindings, { session: h.session }, ctx);
 				try {

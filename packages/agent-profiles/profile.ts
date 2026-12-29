@@ -2,12 +2,15 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { messages, type Translate } from "./messages.ts";
 export type Thinking = ModelChoice["thinking"];
+export type ModelRef = { provider: string; model: string };
 export type Profile = {
 	id: string;
 	name: string;
 	description: string;
 	rolePrompt: string;
-	model?: { provider: string; model: string };
+	model?: ModelRef;
+	/** Used by resolve when the primary model is not offered in the session. */
+	fallbackModel?: ModelRef;
 	thinking?: Thinking;
 	main: boolean;
 	subagent: boolean;
@@ -26,6 +29,9 @@ export function validateProfile(p: Profile, t: Translate = messages.in(undefined
 	if (!p.main && !p.subagent) throw new Error(t("missingUsage"));
 	if (p.model && [p.model.provider, p.model.model].some((s) => !s.trim() || s.length > 200))
 		throw new Error(t("invalidModel"));
+	if (p.fallbackModel && [p.fallbackModel.provider, p.fallbackModel.model].some((s) => !s.trim() || s.length > 200))
+		throw new Error(t("invalidFallbackModel"));
+	if (p.fallbackModel && !p.model) throw new Error(t("fallbackNeedsModel"));
 	if (p.subagent && p.policy === "fresh-only" && p.context === "fork") throw new Error(t("freshFork"));
 	if (
 		p.tools &&
@@ -34,6 +40,31 @@ export function validateProfile(p: Profile, t: Translate = messages.in(undefined
 			p.tools.some((tool) => !tool.trim() || /\s/.test(tool) || tool.length > 128))
 	)
 		throw new Error(t("invalidTools"));
+}
+
+const THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+function thinkingRank(level: Thinking): number {
+	const index = THINKING_ORDER.indexOf(level);
+	return index < 0 ? 0 : index;
+}
+/** The level `wanted` runs at on a model with `levels`: nearest offered level, the next higher one first. */
+export function clampThinking(levels: readonly Thinking[], wanted: Thinking): Thinking {
+	if (levels.length === 0 || levels.includes(wanted)) return wanted;
+	const target = thinkingRank(wanted);
+	let best = levels[0]!;
+	let bestDistance = Number.POSITIVE_INFINITY;
+	let bestHigher = Number.POSITIVE_INFINITY;
+	for (const level of levels) {
+		const rank = thinkingRank(level);
+		const distance = Math.abs(rank - target);
+		const higher = rank >= target ? 0 : 1;
+		if (distance < bestDistance || (distance === bestDistance && higher < bestHigher)) {
+			best = level;
+			bestDistance = distance;
+			bestHigher = higher;
+		}
+	}
+	return best;
 }
 
 export function applyModel(
@@ -55,6 +86,55 @@ export function applyModel(
 		model: info.model,
 		thinking: info.reasoning ? (profile.thinking ?? current?.thinking ?? "medium") : "off",
 	};
+}
+
+export type ResolvedModel = {
+	choice: ModelChoice;
+	/** Set when the profile's primary model was not offered and fallbackModel was used. */
+	fallback?: { from: ModelRef; requestedThinking: Thinking; thinkingClamped: boolean };
+};
+
+/** Model for a resolved spawn: the primary model, else the profile's fallback when offered, with thinking clamped. */
+export function resolveModel(
+	profile: Profile,
+	current: ModelChoice | null,
+	models: readonly ProviderRows[] | undefined,
+	t: Translate = messages.in(undefined),
+): ResolvedModel {
+	const next = profile.model ?? current;
+	if (!next) throw new Error(t("chooseModel"));
+	if (!models) throw new Error(t("loadingModels"));
+	const primary = models.find((row) => row.provider === next.provider);
+	const info = primary?.models.find((m) => m.model === next.model);
+	if (primary && info) {
+		if (!info.reasoning && profile.thinking && profile.thinking !== "off") throw new Error(t("noThinking"));
+		return {
+			choice: {
+				provider: primary.provider,
+				model: info.model,
+				thinking: info.reasoning ? (profile.thinking ?? current?.thinking ?? "medium") : "off",
+			},
+		};
+	}
+	if (profile.model && profile.fallbackModel) {
+		const provider = models.find((row) => row.provider === profile.fallbackModel!.provider);
+		const fallback = provider?.models.find((m) => m.model === profile.fallbackModel!.model);
+		if (!provider || !fallback)
+			throw new Error(t("fallbackUnavailable", profile.model.model, profile.fallbackModel.model));
+		const requestedThinking = profile.thinking ?? current?.thinking ?? "medium";
+		const thinking = fallback.reasoning
+			? clampThinking(fallback.thinkingLevels as readonly Thinking[], requestedThinking)
+			: "off";
+		return {
+			choice: { provider: provider.provider, model: fallback.model, thinking },
+			fallback: {
+				from: { ...profile.model },
+				requestedThinking,
+				thinkingClamped: thinking !== requestedThinking,
+			},
+		};
+	}
+	throw new Error(t("modelUnavailable", next.model));
 }
 
 /** Never infer a default from ordering, role name or the presence of built-in presets. */
@@ -114,12 +194,12 @@ Conclude with a clear verdict (approve or request changes), the scope reviewed, 
 	},
 ];
 
-export function validateProfiles(profiles: Profile[]): Profile[] {
-	if (profiles.length > 100) throw new Error("A list can contain at most 100 profiles.");
+export function validateProfiles(profiles: Profile[], t: Translate = messages.in(undefined)): Profile[] {
+	if (profiles.length > 100) throw new Error(t("listFull"));
 	const used = new Set<string>();
 	for (const p of profiles) {
-		validateProfile(p);
-		if (p.id === "main" || used.has(p.id)) throw new Error(`The ID ${p.id} is reserved or already in use.`);
+		validateProfile(p, t);
+		if (p.id === "main" || used.has(p.id)) throw new Error(t("duplicateId", p.id));
 		used.add(p.id);
 	}
 	return profiles;

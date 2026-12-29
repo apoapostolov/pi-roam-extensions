@@ -9,7 +9,7 @@ import { HISTORY_LIMIT, ProfilesKind } from "../contract.ts";
 import { profilesPlugin } from "../plugin.ts";
 import { defaultProfiles } from "../profile.ts";
 import server from "../server.ts";
-import { nextBinding } from "../storage.ts";
+import { migrateCatalog, nextBinding } from "../storage.ts";
 
 // kindServer includes Things, not Sessions. Only its cleanup registry is needed to serve a catalog.
 const sessions = {
@@ -76,6 +76,34 @@ test("profile settings validate writes, survive reload, and reject stale or unau
 	} finally {
 		await k.close();
 	}
+});
+
+test("catalog migration accepts version 1 seeds and version 2 lists and keeps profile fields", () => {
+	const seed = defaultProfiles.find((p) => p.id === "developer")!;
+	const old = {
+		...seed,
+		description: "实现功能并执行验证，说明代码改动和剩余风险。",
+		rolePrompt:
+			"你是开发工程师。阅读相关代码并遵循项目约定，按需求完成最小且完整的改动，补充测试并实际执行验证，说明影响范围、测试结果和剩余风险。",
+	};
+	assert.deepEqual(migrateCatalog({ profiles: [old], defaultId: "developer" }, 1), {
+		profiles: [seed],
+		defaultId: "developer",
+	});
+	const custom = {
+		...seed,
+		name: "Custom",
+		description: "edited",
+		fallbackModel: { provider: "p", model: "m" },
+		tools: ["read"],
+	};
+	assert.deepEqual(migrateCatalog({ profiles: [custom], defaultId: "developer" }, 2), {
+		profiles: [custom],
+		defaultId: "developer",
+	});
+	assert.deepEqual(migrateCatalog({ profiles: [], defaultId: "" }, 2), { profiles: [], defaultId: "" });
+	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 0), /Unsupported profile catalog version 0/);
+	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 3), /Unsupported profile catalog version 3/);
 });
 
 test("binding preserves even a null baseline until reset and keeps only the newest changes in order", () => {

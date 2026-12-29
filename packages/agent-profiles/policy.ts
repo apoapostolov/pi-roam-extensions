@@ -56,6 +56,8 @@ export function sameProfile(a: Profile, b: Profile) {
 		a.thinking === b.thinking &&
 		a.model?.provider === b.model?.provider &&
 		a.model?.model === b.model?.model &&
+		a.fallbackModel?.provider === b.fallbackModel?.provider &&
+		a.fallbackModel?.model === b.fallbackModel?.model &&
 		a.policy === b.policy &&
 		a.context === b.context &&
 		a.main === b.main &&

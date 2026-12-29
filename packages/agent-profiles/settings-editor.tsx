@@ -61,6 +61,12 @@ function Details({ profile: p }: { profile: Profile }) {
 				<ValueRow label={t("settingsPolicy")} value={policies(t).find((v) => v.value === p.policy)?.label} />
 				<ValueRow label={t("settingsModel")} value={p.model?.model ?? t("settingsCurrentModel")} />
 				{p.model && <ValueRow label={t("settingsProviderId")} value={p.model.provider} />}
+				{p.fallbackModel && (
+					<ValueRow
+						label={t("settingsFallbackModel")}
+						value={`${p.fallbackModel.provider} · ${p.fallbackModel.model}`}
+					/>
+				)}
 				<ValueRow label={t("settingsThinking")} value={p.thinking ?? t("settingsCurrentThinking")} />
 				{p.subagent && (
 					<>
@@ -143,6 +149,7 @@ export function ProfileEditor({
 	if (restricted) profile.tools = tools.split(/[\s,，]+/).filter(Boolean);
 	// Optional Chord fields must be absent, not present with the value undefined.
 	if (!profile.model) delete profile.model;
+	if (!profile.fallbackModel) delete profile.fallbackModel;
 	if (!profile.thinking) delete profile.thinking;
 	if (!restricted) delete profile.tools;
 	const dirty = !sameProfile(initial ?? EMPTY, profile);

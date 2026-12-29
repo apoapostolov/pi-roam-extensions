@@ -22,15 +22,19 @@ import { ModelChoice, ThinkingLevel, ToolsAllowlist } from "@earendil-works/pi-r
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, type HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
-import { ProfileSchema, ProfilesKind } from "./contract.ts";
+import { CATALOG_MAX_CHARS, exportCatalog, importCatalog } from "./catalog-io.ts";
+import { DefaultId, ProfileSchema, Profiles, ProfilesKind } from "./contract.ts";
 import { sameProfile } from "./policy.ts";
-import { applyModel, type Profile, validateProfiles } from "./profile.ts";
+import { type Profile, resolveModel, validateProfiles } from "./profile.ts";
+import { unknownTools, unknownToolsMessage } from "./tool-allowlist.ts";
 
 export const resolveName = agentTool(ProfilesKind.name, "resolve");
 const listName = agentTool(ProfilesKind.name, "list");
 const createName = agentTool(ProfilesKind.name, "create");
 const updateName = agentTool(ProfilesKind.name, "update");
 const deleteName = agentTool(ProfilesKind.name, "delete");
+const exportName = agentTool(ProfilesKind.name, "export");
+const importName = agentTool(ProfilesKind.name, "import");
 const id = described(str({ min: 1, max: 64 }), `Profile ID from the profiles array returned by ${listName}.`);
 const context = oneOf("fresh", "fork");
 const policy = oneOf("allow-switch", "prefer-fresh", "fresh-only");
@@ -57,6 +61,7 @@ const changesSchema = obj({
 	description: opt(str({ max: 500 })),
 	rolePrompt: opt(str({ min: 1, max: 24000 })),
 	model: opt(union([modelPatch, nul()])),
+	fallbackModel: opt(union([modelPatch, nul()])),
 	thinking: opt(union([ThinkingLevel, nul()])),
 	main: opt(bool()),
 	subagent: opt(bool()),
@@ -190,6 +195,10 @@ export function patchProfile(profile: Profile, changes: Changes): Profile {
 		if (changes.model === null) delete next.model;
 		else next.model = { ...changes.model };
 	}
+	if (changes.fallbackModel !== undefined) {
+		if (changes.fallbackModel === null) delete next.fallbackModel;
+		else next.fallbackModel = { ...changes.fallbackModel };
+	}
 	if (changes.thinking !== undefined) {
 		if (changes.thinking === null) delete next.thinking;
 		else next.thinking = changes.thinking;
@@ -222,9 +231,14 @@ export function resolveSpawn(
 				"This profile prefers fresh context. Pass confirmFork: true only after the user confirms that the subagent should inherit conversation history.",
 			);
 	}
-	const model = profile.model || profile.thinking ? applyModel(profile, current, models) : null;
+	const resolved = profile.model || profile.thinking ? resolveModel(profile, current, models) : undefined;
+	const model = resolved?.choice ?? null;
+	const fallback = resolved?.fallback
+		? `Model fallback: the profile's model ${resolved.fallback.from.provider}/${resolved.fallback.from.model} is not available in this session. This subagent uses ${model!.provider}/${model!.model} at thinking level ${model!.thinking}${resolved.fallback.thinkingClamped ? ` (clamped from ${resolved.fallback.requestedThinking})` : ""}.`
+		: undefined;
 	const task = [
 		`Subagent role: ${profile.name} (${profile.id})`,
+		...(fallback ? [fallback] : []),
 		...(mode === "fork"
 			? ["The main agent's role in the conversation history is background information, not your role."]
 			: []),
@@ -339,6 +353,54 @@ function writeTools(editor: ProfileEditor) {
 				return answered({ id: targetId });
 			},
 		}),
+		defineTool({
+			name: exportName,
+			scope: "main",
+			replay: "safe",
+			description:
+				"Export the current profile list, including disabled profiles, as a validated JSON catalog string. Requires live edit permission on this list.",
+			parameters: obj({}),
+			prepareArguments: strictArguments(obj({})),
+			structuredOutputSchema: obj({ json: str() }),
+			execute: async () => {
+				const ref = editor.ref();
+				try {
+					return answered({
+						json: exportCatalog({ profiles: ref.profiles.value, defaultId: ref.defaultId.value }),
+					});
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Invalid agent profile catalog.");
+				}
+			},
+		}),
+		defineTool({
+			name: importName,
+			scope: "main",
+			description:
+				"Validate and import a JSON catalog exported by the export tool, replacing the current profile list and its default. Requires live edit permission; fails on validation errors or concurrent list or default changes.",
+			parameters: obj({ json: str({ min: 1, max: CATALOG_MAX_CHARS }) }),
+			prepareArguments: strictArguments(obj({ json: str({ min: 1, max: CATALOG_MAX_CHARS }) })),
+			structuredOutputSchema: obj({ profiles: Profiles, defaultId: DefaultId }),
+			execute: async ({ json }, _api, context) => {
+				const ref = editor.ref();
+				let parsed: ReturnType<typeof importCatalog>;
+				try {
+					parsed = importCatalog(json);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Invalid agent profile catalog.");
+				}
+				await ref.setProfiles(
+					{
+						profiles: parsed.profiles,
+						expected: [...ref.profiles.value],
+						defaultId: parsed.defaultId,
+						expectedDefaultId: ref.defaultId.value,
+					},
+					context,
+				);
+				return answered(parsed);
+			},
+		}),
 	];
 }
 
@@ -398,21 +460,28 @@ export function profileTools(read: () => readonly Profile[], workspace: Workspac
 			scope: "main",
 			replay: "safe",
 			description:
-				"Prepare arguments for pi__subagents__tools__spawn without starting a subagent. Unspecified model, thinking level, and tools default to the main agent's settings. Native permissions still govern tool access.",
+				"Prepare arguments for pi__subagents__tools__spawn without starting a subagent. Unspecified model, thinking level, and tools default to the main agent's settings. Uses the profile's fallbackModel with clamped thinking when its primary model is unavailable here, and refuses tool names this session cannot grant. Native permissions still govern tool access.",
 			parameters: resolveInput,
 			structuredOutputSchema: spawnArgs,
 			execute: async (args, api, context) => {
 				const profile = lookup(read(), args.id);
-				if (!profile.subagent || !(profile.model || profile.thinking))
+				const needsModel = Boolean(profile.model || profile.thinking);
+				if (!profile.subagent || (!needsModel && profile.tools === undefined))
 					return answered(resolveSpawn(profile, args, null));
 				// The worker loads model definitions lazily. SessionModels lists even models never used here.
-				const rows = await chord(async (ctx) => {
-					const models = withTicks(await ctx.get(SessionModels, { workspace, agents: "own" }), "worker");
-					if (!models) throw forbidden("Cannot read the list of models available in this session.");
-					await until(models.complete, (complete) => complete, context);
-					return models.list({}, ctx);
-				}, context);
+				const rows = needsModel
+					? await chord(async (ctx) => {
+							const models = withTicks(await ctx.get(SessionModels, { workspace, agents: "own" }), "worker");
+							if (!models) throw forbidden("Cannot read the list of models available in this session.");
+							await until(models.complete, (complete) => complete, context);
+							return models.list({}, ctx);
+						}, context)
+					: undefined;
 				const caller = await api.agent(context);
+				if (profile.tools !== undefined) {
+					const unavailable = unknownTools(profile.tools, caller);
+					if (unavailable?.length) throw invalid("args", unknownToolsMessage(profile.id, unavailable));
+				}
 				const current = caller.model
 					? ({
 							provider: caller.model.provider,

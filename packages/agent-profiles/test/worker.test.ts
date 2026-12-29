@@ -122,7 +122,11 @@ test("resolve compares the re-read profile by value after loading models and rej
 		},
 	];
 	// Every read() call returns fresh deep-equal objects, as a Durable re-render does.
-	const resolveWith = async (initial: Profile[], whileLoading?: (source: Profile[]) => Profile[]) => {
+	const resolveWith = async (
+		initial: Profile[],
+		whileLoading?: (source: Profile[]) => Profile[],
+		providedRows: ProviderRows[] = rows,
+	) => {
 		let source = structuredClone(initial);
 		const read = () => structuredClone(source);
 		const models = {
@@ -132,7 +136,7 @@ test("resolve compares the re-read profile by value after loading models and rej
 			},
 			list: async () => {
 				if (whileLoading) source = whileLoading(source);
-				return rows;
+				return providedRows;
 			},
 		};
 		const host = { root: async (fn: (ctx: unknown) => Promise<unknown>) => fn({ get: async () => models }) };
@@ -171,6 +175,111 @@ test("resolve compares the re-read profile by value after loading models and rej
 			return true;
 		},
 	);
+});
+
+test("resolve uses the profile fallback model when the primary is unavailable, clamping thinking and reporting it in the task", async () => {
+	const provider = ids.thing("provider", ModelProvider);
+	const model = (name: string, reasoning: boolean, thinkingLevels: ("off" | "low" | "medium" | "high")[]) => ({
+		model: ids.model(name),
+		name,
+		reasoning,
+		thinkingLevels,
+		contextWindow: 16000,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	const rows: ProviderRows[] = [
+		{
+			provider,
+			name: "P",
+			providerName: "P",
+			models: [model("backup", true, ["off", "low", "medium"])],
+		},
+	];
+	const profileWithFallback: Profile = {
+		...profile,
+		model: { provider, model: ids.model("missing") },
+		fallbackModel: { provider, model: ids.model("backup") },
+		thinking: "high",
+	};
+	const res = resolveSpawn(profileWithFallback, args, null, rows);
+	assert.deepEqual(res.model, { provider, model: ids.model("backup"), thinking: "medium" });
+	assert.match(
+		res.task,
+		/Model fallback: the profile's model .*missing.*backup.*thinking level medium \(clamped from high\)/,
+	);
+	assert.throws(
+		() =>
+			resolveSpawn(
+				{ ...profileWithFallback, fallbackModel: { provider, model: ids.model("none") } },
+				args,
+				null,
+				rows,
+			),
+		/fallback .*none.* unavailable/,
+	);
+	const availableRows: ProviderRows[] = [
+		{ ...rows[0]!, models: [...rows[0]!.models, model("present", true, ["off", "medium", "high"])] },
+	];
+	const primary = resolveSpawn(
+		{ ...profileWithFallback, model: { provider, model: ids.model("present") } },
+		args,
+		null,
+		availableRows,
+	);
+	assert.equal(primary.model?.model, ids.model("present"));
+	assert.doesNotMatch(primary.task, /Model fallback/);
+});
+
+test("resolve validates profile tools against the calling agent's available tools and refuses unknown names", async () => {
+	const namespace = (name: string) => ({ name, description: name });
+	const withTools: Profile = { ...profile, tools: ["read", "pi__things__workspace"] };
+	const tool = profileTools(() => [withTools], ids.session("s")).find((t) => t.name === resolveName)!;
+	const api = {
+		agent: async () => ({
+			model: { provider: ids.thing("provider", ModelProvider), modelId: ids.model("current") },
+			thinkingLevel: "off",
+			callable: [
+				{ name: "read" },
+				{
+					name: "pi__things__workspace__things",
+					callers: ["tools"],
+					namespace: namespace("pi__things__workspace"),
+				},
+				{ name: "pi__subagents__tools__spawn", callers: ["tools"], scope: "main" },
+			],
+			extensions: [
+				{
+					name: "things",
+					tools: [
+						{
+							name: "pi__things__workspace__things",
+							callers: ["tools"],
+							namespace: namespace("pi__things__workspace"),
+						},
+					],
+				},
+			],
+		}),
+	};
+	const ok = await tool.execute(args as never, api as never, BACKGROUND_CONTEXT);
+	assert.deepEqual((ok as { structuredOutput: { tools?: string[] } }).structuredOutput.tools, withTools.tools);
+	for (const [tools, expected] of [
+		[["read", "missing"], /"missing"/],
+		[["read", "pi__things__workspace__things"], /pi__things__workspace__things/],
+		[["pi__subagents__tools__spawn"], /pi__subagents__tools__spawn/],
+	] as const) {
+		const toolsProfile: Profile = { ...profile, tools: [...tools] };
+		const next = profileTools(() => [toolsProfile], ids.session("s")).find((t) => t.name === resolveName)!;
+		await assert.rejects(next.execute(args as never, api as never, BACKGROUND_CONTEXT), (error: unknown) => {
+			assert.equal((error as { code?: string }).code, "invalid");
+			assert.match(String((error as Error).message), expected);
+			assert.match(String((error as Error).message), /__update/);
+			return true;
+		});
+	}
+	// An older agent shape with no tool list is not refused.
+	const legacy = { agent: async () => ({ model: undefined, thinkingLevel: "off" }) };
+	await tool.execute(args as never, legacy as never, BACKGROUND_CONTEXT);
 });
 
 test("spawn arguments include the role and task and distinguish inherited tools, no tools and an allowlist", () => {
