@@ -10,6 +10,7 @@
    field stay frozen at the top while the list scrolls to the bottom padding. `.root.root` outranks the shared
    `.context` overflow-y: auto regardless of stylesheet order. */
 .root.root {
+	flex: 0 0 auto;
 	overflow: hidden;
 }
 

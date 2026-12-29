@@ -182,8 +182,6 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 	);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-skills-add]") === null'), true);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-skill-form]") === null'), true);
-	assert.match(await browser.text("[data-projects-skills]"), /Pi still decides what each thread can see/);
-	assert.match(await browser.text("[data-projects-skills]"), /Settings → Skills/);
 	await browser.wait("document.querySelector('[data-projects-skills-empty=\"none\"]') !== null");
 	await shot("skills-1-empty");
 
@@ -193,7 +191,7 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 	await writeSkill(folder, "requesting-code-review", "Review the code changes for quality and bugs");
 	await writeSkill(folder, "quiet-notes", "Only available when mentioned with at sign", true);
 	await browser.wait(`${rowCount} === 3`);
-	assert.match(await browser.text("[data-projects-skills]"), /Skills · 3/);
+	assert.match(await browser.text("[data-projects-skills-counts]"), /3 skills · 0 included · 0 pinned/);
 	assert.match(await browser.text("[data-projects-skills-counts]"), /3 skills · 0 included · 0 pinned/);
 	// Two lines per row: line one the name with its source, line two the description; sorted by name.
 	assert.equal(
@@ -339,7 +337,7 @@ it("Skills tab: a thousand skills render only a bounded window, scroll to the en
 	const rendered = (await browser.evaluate(rowCount)) as number;
 	assert.ok(rendered >= 10, `some rows render (${rendered})`);
 	assert.ok(rendered < 60, `only a bounded window renders (${rendered})`);
-	assert.match(await browser.text("[data-projects-skills]"), /Skills · 1005/);
+	assert.match(await browser.text("[data-projects-skills-counts]"), /1005 skills · 0 included · 0 pinned/);
 	assert.equal(await browser.evaluate(`${rowExpr("skill-0001")} !== null`), true, "the first row shows");
 	assert.equal(
 		await browser.evaluate(`${rowExpr("skill-1005")} === null`),

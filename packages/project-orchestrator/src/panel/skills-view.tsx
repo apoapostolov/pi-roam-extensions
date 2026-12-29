@@ -16,6 +16,7 @@ import {
 	type UIEvent as ReactUIEvent,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -132,6 +133,27 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 		[edit],
 	);
 
+	// The tab fills the remaining viewport height (the panel around it grows with its content otherwise), so the
+	// header/filter stay fixed while only the list scrolls to the bottom with its small padding.
+	const rootRef = useRef<HTMLDivElement>(null);
+	const [frameHeight, setFrameHeight] = useState<number | undefined>(undefined);
+	useLayoutEffect(() => {
+		const node = rootRef.current;
+		if (node === null) return;
+		const measure = () => {
+			const height = Math.max(120, window.innerHeight - node.getBoundingClientRect().top);
+			setFrameHeight((now) => (now === height ? now : height));
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		if (node.parentElement !== null) observer.observe(node.parentElement);
+		window.addEventListener("resize", measure);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("resize", measure);
+		};
+	}, []);
+
 	// Windowing: the scroll container's visible slice only, with ResizeObserver measuring its height.
 	const scrollRef = useRef<HTMLElement>(null);
 	const [scrollTop, setScrollTop] = useState(0);
@@ -225,7 +247,12 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 		: t("skillsCounts", counts.total, counts.included, counts.pinned);
 
 	return (
-		<div className={`${styles.context} ${skillStyles.root}`} data-projects-skills="">
+		<div
+			className={`${styles.context} ${skillStyles.root}`}
+			data-projects-skills=""
+			ref={rootRef}
+			style={frameHeight === undefined ? undefined : { blockSize: `${frameHeight}px` }}
+		>
 			{project.kind === "none" ? <NotProject session={session} /> : null}
 			{project.kind === "failed" ? <ErrorLine text={project.error} /> : null}
 			{project.kind === "unavailable" ? <ErrorLine text={project.why ?? t("unavailableContext")} /> : null}
