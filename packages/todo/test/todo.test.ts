@@ -18,7 +18,9 @@ import {
 	nextTask,
 	reorderTasks,
 	storyWeight,
+	subtaskProgress,
 	todoProgress,
+	todoTree,
 	updateTask,
 } from "../todo.ts";
 
@@ -40,6 +42,7 @@ function refusal(result: { readonly ok: true } | { readonly ok: false; readonly 
 function item(id: number, subject: string, extra: Partial<TodoItem> = {}): TodoItem {
 	return {
 		id,
+		parentId: null,
 		subject,
 		description: "",
 		activeForm: "",
@@ -566,4 +569,283 @@ it("weights story points by the highest tag weight and builds progress excluding
 		total: 0,
 		percent: 0,
 	});
+});
+
+it("nests subtasks under their parent, orders siblings locally and lists them in tree pre-order", () => {
+	let list = made(EMPTY_LIST, { subject: "Root A" });
+	list = made(list, { subject: "Root B" });
+	list = made(list, { subject: "Child 1", parentId: 1 });
+	list = made(list, { subject: "Child 2", parentId: 1 });
+	list = made(list, { subject: "Grandchild", parentId: 3 });
+	assert.deepEqual(
+		listTasks(list, {}).map((task) => [task.id, task.parentId, task.order]),
+		[
+			[1, null, 0],
+			[3, 1, 0],
+			[5, 3, 0],
+			[4, 1, 1],
+			[2, null, 1],
+		],
+	);
+	const inserted = createTasks(list, { subject: "Child 1.5", parentId: 1, insertAfterId: 3 }, T1);
+	assert.equal(inserted.ok, true);
+	if (!inserted.ok) return;
+	assert.deepEqual(
+		listTasks(inserted.data, {}).map((task) => task.id),
+		[1, 3, 5, 6, 4, 2],
+	);
+	assert.deepEqual(
+		listTasks(inserted.data, {})
+			.filter((task) => task.parentId === 1)
+			.map((task) => [task.id, task.order]),
+		[
+			[3, 0],
+			[6, 1],
+			[4, 2],
+		],
+	);
+	const batch = createTasks(
+		inserted.data,
+		{ parentId: 2, tasks: [{ subject: "B child 1" }, { subject: "B child 2" }] },
+		T2,
+	);
+	assert.equal(batch.ok, true);
+	if (!batch.ok) return;
+	assert.deepEqual(
+		batch.created.map((task) => [task.id, task.parentId, task.order]),
+		[
+			[7, 2, 0],
+			[8, 2, 1],
+		],
+	);
+	assert.equal(refusal(createTasks(list, { subject: "Orphan", parentId: 9 })), "parentId: #9 not found");
+	assert.equal(
+		refusal(createTasks(list, { tasks: [{ subject: "A" }, { subject: "B", parentId: 6 }] })),
+		"tasks[1]: parentId: #6 is another item in this batch; create the parent first, then the child with parentId",
+	);
+	assert.match(
+		refusal(createTasks(list, { subject: "Wrong sibling", parentId: 1, insertAfterId: 2 })),
+		/insertAfterId: #2 is under another parent/,
+	);
+});
+
+it("enforces the tree depth limit", () => {
+	let list = made(EMPTY_LIST, { subject: "Depth 0" });
+	for (let depth = 1; depth <= 8; depth++) {
+		const madeNext = createTasks(list, { subject: `Depth ${depth}`, parentId: depth }, T0);
+		assert.equal(madeNext.ok, true, `depth ${depth} is allowed`);
+		if (!madeNext.ok) return;
+		list = madeNext.data;
+	}
+	assert.equal(refusal(createTasks(list, { subject: "Too deep", parentId: 9 }, T0)), "parentId: tree depth exceeds 8");
+});
+
+it("reparents a task with its subtree, anchors it among siblings and refuses cycles or bad anchors", () => {
+	let list = made(EMPTY_LIST, { subject: "Root A" });
+	list = made(list, { subject: "Root B" });
+	list = made(list, { subject: "Child 1", parentId: 1 });
+	list = made(list, { subject: "Child 2", parentId: 1 });
+	list = made(list, { subject: "Grandchild", parentId: 3 });
+	const moved = updateTask(list, { id: 3, parentId: 2 }, T1);
+	assert.equal(moved.ok, true);
+	if (!moved.ok) return;
+	assert.equal(moved.changed, true);
+	assert.deepEqual(
+		listTasks(moved.data, {}).map((task) => [task.id, task.parentId, task.order]),
+		[
+			[1, null, 0],
+			[4, 1, 0],
+			[2, null, 1],
+			[3, 2, 0],
+			[5, 3, 0],
+		],
+	);
+	const beforeSibling = updateTask(moved.data, { id: 4, parentId: 2, insertBeforeId: 3 }, T2);
+	assert.equal(beforeSibling.ok, true);
+	if (!beforeSibling.ok) return;
+	assert.deepEqual(
+		listTasks(beforeSibling.data, {})
+			.filter((task) => task.parentId === 2)
+			.map((task) => task.id),
+		[4, 3],
+	);
+	const within = updateTask(beforeSibling.data, { id: 3, insertBeforeId: 4 }, T2);
+	assert.equal(within.ok, true);
+	if (!within.ok) return;
+	assert.deepEqual(
+		listTasks(within.data, {})
+			.filter((task) => task.parentId === 2)
+			.map((task) => task.id),
+		[3, 4],
+	);
+	assert.equal(refusal(updateTask(list, { id: 1, parentId: 1 }, T1)), "a task cannot be its own parent");
+	assert.equal(refusal(updateTask(list, { id: 1, parentId: 5 }, T1)), "parentId: #5 is a descendant of #1");
+	assert.equal(
+		refusal(updateTask(list, { id: 3, insertAfterId: 2 }, T1)),
+		"insertAfterId: #2 is not under the destination parent",
+	);
+	assert.equal(
+		refusal(updateTask(list, { id: 3, insertAfterId: 3 }, T1)),
+		"cannot move a task relative to itself (#3)",
+	);
+	assert.equal(
+		refusal(updateTask(list, { id: 3, insertAfterId: 4, insertBeforeId: 2 }, T1)),
+		"update takes insertAfterId or insertBeforeId, not both",
+	);
+});
+
+it("cascades deletion through a subtree and reparents surviving children on cleanup", () => {
+	let list = made(EMPTY_LIST, { subject: "Root" });
+	list = made(list, { subject: "Branch", parentId: 1 });
+	list = made(list, { subject: "Leaf", parentId: 2 });
+	list = made(list, { subject: "Sibling", parentId: 1 });
+	const deleted = deleteTask(list, 2, T1);
+	assert.equal(deleted.ok, true);
+	if (!deleted.ok) return;
+	assert.equal(deleted.task.status, "deleted");
+	assert.deepEqual(
+		listTasks(deleted.data, {}).map((task) => task.id),
+		[1, 4],
+	);
+	assert.deepEqual(
+		listTasks(deleted.data, { status: "deleted" }).map((task) => [task.id, task.parentId]),
+		[
+			[2, 1],
+			[3, 2],
+		],
+	);
+	assert.equal(refusal(deleteTask(deleted.data, 2, T1)), "#2 is already deleted");
+	const statusList = made(made(EMPTY_LIST, { subject: "Status branch" }), {
+		subject: "Status leaf",
+		parentId: 1,
+	});
+	const statusDeleted = updateTask(statusList, { id: 1, status: "deleted" }, T1);
+	assert.equal(statusDeleted.ok, true);
+	if (statusDeleted.ok) {
+		assert.deepEqual(listTasks(statusDeleted.data, {}), []);
+		assert.deepEqual(
+			listTasks(statusDeleted.data, { status: "deleted" }).map((task) => task.id),
+			[1, 2],
+		);
+	}
+
+	let cleanedList = made(EMPTY_LIST, { subject: "Root" });
+	cleanedList = made(cleanedList, { subject: "Done parent", parentId: 1 });
+	cleanedList = made(cleanedList, { subject: "Open child", parentId: 2 });
+	cleanedList = made(cleanedList, { subject: "Done root" });
+	const done = updateTask(cleanedList, { id: 2, status: "completed" }, T1);
+	if (!done.ok) throw new Error(done.message);
+	const doneRoot = updateTask(done.data, { id: 4, status: "completed" }, T1);
+	if (!doneRoot.ok) throw new Error(doneRoot.message);
+	const cleaned = cleanupTasks(doneRoot.data, {}, T2);
+	assert.equal(cleaned.ok, true);
+	if (!cleaned.ok) return;
+	assert.equal(cleaned.cleared, 2);
+	assert.deepEqual(
+		listTasks(cleaned.data, {}).map((task) => [task.id, task.parentId, task.order]),
+		[
+			[1, null, 0],
+			[3, 1, 0],
+		],
+	);
+});
+
+it("reorders only a valid tree pre-order and keeps sibling-local orders", () => {
+	let list = made(EMPTY_LIST, { subject: "Root 1" });
+	list = made(list, { subject: "Root 2" });
+	list = made(list, { subject: "Child 1", parentId: 1 });
+	list = made(list, { subject: "Child 2", parentId: 1 });
+	list = made(list, { subject: "Grandchild", parentId: 3 });
+	const reordered = reorderTasks(list, [2, 1, 4, 3, 5], T1);
+	assert.equal(reordered.ok, true);
+	if (!reordered.ok) return;
+	assert.deepEqual(
+		reordered.tasks.map((task) => [task.id, task.order]),
+		[
+			[2, 0],
+			[1, 1],
+			[4, 0],
+			[3, 1],
+			[5, 0],
+		],
+	);
+	assert.deepEqual(
+		listTasks(reordered.data, {}).map((task) => task.id),
+		[2, 1, 4, 3, 5],
+	);
+	assert.match(refusal(reorderTasks(list, [1, 3, 4, 5, 2], T1)), /valid tree pre-order/);
+});
+
+it("picks next in tree pre-order and computes per-parent subtask progress", () => {
+	let list = made(EMPTY_LIST, { subject: "Root 1" });
+	list = made(list, { subject: "Root 2" });
+	list = made(list, { subject: "Child 1", parentId: 1 });
+	list = made(list, { subject: "Child 2", parentId: 1 });
+	list = made(list, { subject: "Grandchild", parentId: 3 });
+	assert.equal(nextTask(list).task?.id, 1);
+	const rootDone = updateTask(list, { id: 1, status: "completed" }, T1);
+	if (!rootDone.ok) throw new Error(rootDone.message);
+	list = rootDone.data;
+	assert.equal(nextTask(list).task?.id, 3, "children follow their parent in tree pre-order");
+	const childDone = updateTask(list, { id: 3, status: "completed" }, T1);
+	if (!childDone.ok) throw new Error(childDone.message);
+	list = childDone.data;
+	assert.equal(nextTask(list).task?.id, 5, "a grandchild comes before the next root");
+	const marked = updateTask(list, { id: 2, important: true }, T1);
+	if (!marked.ok) throw new Error(marked.message);
+	assert.equal(nextTask(marked.data).task?.id, 2, "an important task comes before the tree order");
+	const markedChild = updateTask(marked.data, { id: 4, important: true }, T1);
+	if (!markedChild.ok) throw new Error(markedChild.message);
+	assert.equal(
+		nextTask(markedChild.data).task?.id,
+		4,
+		"important child is chosen before its non-important sibling/tree order",
+	);
+	assert.deepEqual(
+		todoTree(list.items).map((row) => [row.task.id, row.depth, row.hasChildren]),
+		[
+			[1, 0, true],
+			[3, 1, true],
+			[5, 2, false],
+			[4, 1, false],
+			[2, 0, false],
+		],
+	);
+	assert.deepEqual(subtaskProgress(list.items, 1, false), { done: 1, total: 3, percent: 33 });
+	const weighted = updateTask(list, { id: 4, tags: [{ name: "feature", weight: 3 }] }, T1);
+	if (!weighted.ok) throw new Error(weighted.message);
+	assert.deepEqual(subtaskProgress(weighted.data.items, 1, true), { done: 1, total: 5, percent: 20 });
+	assert.deepEqual(subtaskProgress(list.items, 4, false), { done: 0, total: 0, percent: 0 });
+});
+
+it("moves sibling subtrees and cascades bulk deletes", () => {
+	let list = made(EMPTY_LIST, { subject: "Root" });
+	list = made(list, { subject: "A", parentId: 1 });
+	list = made(list, { subject: "B", parentId: 1 });
+	list = made(list, { subject: "A child", parentId: 2 });
+	const moved = bulkTasks(list, { ids: [3], parentId: 2 }, T1);
+	assert.equal(moved.ok, true);
+	if (!moved.ok) return;
+	assert.deepEqual(
+		listTasks(moved.data, {}).map((task) => [task.id, task.parentId]),
+		[
+			[1, null],
+			[2, 1],
+			[4, 2],
+			[3, 2],
+		],
+	);
+	const mixed = bulkTasks(moved.data, { ids: [2, 3], insertBeforeId: 1 }, T1);
+	assert.match(refusal(mixed), /share one parentId/);
+	const deleted = bulkTasks(moved.data, { ids: [2], delete: true }, T2);
+	assert.equal(deleted.ok, true);
+	if (!deleted.ok) return;
+	assert.deepEqual(
+		listTasks(deleted.data, {}).map((task) => task.id),
+		[1],
+	);
+	assert.deepEqual(
+		listTasks(deleted.data, { status: "deleted" }).map((task) => task.id),
+		[2, 4, 3],
+	);
 });

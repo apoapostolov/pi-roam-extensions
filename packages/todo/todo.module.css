@@ -194,6 +194,19 @@
 	gap: 0;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-small);
+	padding-inline-start: calc(var(--semantic-dimension-space-padding-medium) * var(--todo-depth, 0));
+}
+
+.task[data-todo-depth]:not([data-todo-depth="0"]) {
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.taskMain {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
 }
 
 .task[data-todo-stack] {
@@ -261,16 +274,59 @@
 .taskLine {
 	position: relative;
 	display: flex;
-	flex: 1;
+	flex: none;
 	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-x-small);
+	inline-size: 100%;
 	min-inline-size: 0;
-	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
 	white-space: nowrap;
 }
 
 .task[data-todo-stack] .taskLine {
 	flex-wrap: wrap;
+}
+
+/* A parent's hairline subtask progress: one equal lane per depth, with a fixed trailing count slot. */
+.parentProgress {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-x-small);
+	margin-block-start: 1px;
+	order: 5;
+}
+
+.parentProgressTrack {
+	flex: 1 1 0;
+	min-inline-size: 0;
+	block-size: var(--semantic-dimension-border-width-medium);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+	overflow: hidden;
+}
+
+.parentProgressTrack > i {
+	display: block;
+	block-size: 100%;
+	border-radius: inherit;
+	background: var(--semantic-color-text-primary);
+}
+
+.parentProgressCount {
+	flex: none;
+	inline-size: 5.5em;
+	text-align: end;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .taskId {
@@ -355,6 +411,10 @@
 
 .task[data-todo-stack] .sublines {
 	flex-basis: 100%;
+}
+
+.task[data-todo-parent] .sublines {
+	order: 6;
 }
 
 /* After the subject on one line, a middle dot sets the sublines apart; stacked under it they need none. The

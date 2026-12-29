@@ -23,7 +23,9 @@ import {
 	Server,
 	SessionId,
 	sqliteBackend,
+	str,
 } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { todoPlugin } from "../plugin.ts";
@@ -31,13 +33,17 @@ import {
 	ListsV1,
 	ListsV2,
 	ListsV3,
+	ListsV4,
 	migrateTodoItems,
 	migrateTodoItemsV3,
 	migrateTodoItemsV4,
+	migrateTodoItemsV5,
 	serveStore,
+	ThreadsV1,
 	TodoItemV1,
 	TodoItemV2,
 	TodoItemV3,
+	TodoItemV4,
 	TodoStore,
 } from "../store.ts";
 
@@ -107,6 +113,52 @@ const oldFacetV3 = defineFacet((host) => {
 	});
 });
 
+/** The store object at version 4: it writes a row of the version 4 table and nothing else. */
+const OldStoreV4 = todoPlugin.local("store", {
+	version: 4,
+	params: {},
+	members: {
+		put: method(obj({ session: SessionId, items: arr(TodoItemV4), nextId: int() })),
+	},
+});
+
+const oldFacetV4 = defineFacet((host) => {
+	host.serve(OldStoreV4, (_params, self) => {
+		const rows = self.table(ListsV4);
+		return {
+			put: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(rows, row);
+					return null;
+				}, ctx),
+		};
+	});
+});
+
+/** The old thread store at version 5: it writes a row of the version 1 thread table and nothing else. */
+const OldThreadStore = todoPlugin.local("store", {
+	version: 5,
+	params: {},
+	members: {
+		put: method(
+			obj({ session: SessionId, conversation: str<ConversationKey>(), items: arr(TodoItemV4), nextId: int() }),
+		),
+	},
+});
+
+const oldThreadFacet = defineFacet((host) => {
+	host.serve(OldThreadStore, (_params, self) => {
+		const rows = self.table(ThreadsV1);
+		return {
+			put: (row, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(rows, row);
+					return null;
+				}, ctx),
+		};
+	});
+});
+
 const newFacet = defineFacet((host) => {
 	serveStore(host);
 });
@@ -155,7 +207,8 @@ const MIGRATED_TASK = {
 	cancelledAt: null,
 };
 
-const TAGGED_TASK = { ...MIGRATED_TASK, tags: [] };
+const TAGGED_TASK: TodoItemV4 = { ...MIGRATED_TASK, tags: [] };
+const CURRENT_TASK = { ...TAGGED_TASK, parentId: null };
 
 it("migrates a version 1 task list: every task gains important: false and nothing else changes", () => {
 	const old = [OLD_TASK];
@@ -198,7 +251,7 @@ it("opens a version 1 store and reads its tasks migrated through versions 2 and 
 	await on(path, newFacet, async (host) => {
 		const store = await host.get(TodoStore, {}, context);
 		const listed = await store.list({ session }, context);
-		assert.deepEqual(listed, { tasks: [TAGGED_TASK] });
+		assert.deepEqual(listed, { tasks: [CURRENT_TASK] });
 	});
 });
 
@@ -262,7 +315,7 @@ it("opens a version 3 store and reads its tasks with tags: []", async () => {
 	await on(path, newFacet, async (host) => {
 		const store = await host.get(TodoStore, {}, context);
 		const listed = await store.list({ session }, context);
-		assert.deepEqual(listed, { tasks: [TAGGED_TASK] });
+		assert.deepEqual(listed, { tasks: [CURRENT_TASK] });
 	});
 });
 
@@ -328,5 +381,50 @@ it("keeps each conversation's list in a row of its own and forgets them all with
 			["Another session's thread"],
 		);
 		assert.equal((await store.create({ session, conversation: two, subject: "Fresh" }, context)).tasks[0]?.id, 1);
+	});
+});
+
+it("migrates a version 4 task list: every task gains parentId null and keeps its order", () => {
+	const old: TodoItemV4 = { ...TAGGED_TASK, order: 2 };
+	const migrated = migrateTodoItemsV5([old]);
+	assert.deepEqual(migrated, [{ ...old, parentId: null }]);
+	assert.equal("parentId" in old, false);
+	assert.deepEqual(migrateTodoItemsV5([]), []);
+});
+
+it("opens a version 4 store and reads its tasks with parentId null, then creates a child", async () => {
+	const path = join(await mkdtemp(join(tmpdir(), "todo-")), "store.db");
+	const session = "01a2b90e-d3d6-72a0-88e0-f8f04b3221dc" as SessionId;
+	await on(path, oldFacetV4, async (host) => {
+		const old = await host.get(OldStoreV4, {}, context);
+		await old.put({ session, items: [TAGGED_TASK], nextId: 2 }, context);
+	});
+	await on(path, newFacet, async (host) => {
+		const store = await host.get(TodoStore, {}, context);
+		assert.deepEqual(await store.list({ session }, context), { tasks: [CURRENT_TASK] });
+		const child = await store.create({ session, subject: "Child", parentId: 1 }, context);
+		assert.equal(child.tasks[0]?.parentId, 1);
+		const listed = await store.list({ session }, context);
+		assert.deepEqual(
+			listed.tasks.map((task) => [task.id, task.parentId, task.order]),
+			[
+				[1, null, 0],
+				[2, 1, 0],
+			],
+		);
+	});
+});
+
+it("opens a version 1 thread store and reads its tasks with parentId null", async () => {
+	const path = join(await mkdtemp(join(tmpdir(), "todo-")), "store.db");
+	const session = "01a2b90e-d3d6-72a0-88e0-f8f04b3221dc" as SessionId;
+	const conversation = ids.conversation("2");
+	await on(path, oldThreadFacet, async (host) => {
+		const old = await host.get(OldThreadStore, {}, context);
+		await old.put({ session, conversation, items: [TAGGED_TASK], nextId: 2 }, context);
+	});
+	await on(path, newFacet, async (host) => {
+		const store = await host.get(TodoStore, {}, context);
+		assert.deepEqual(await store.list({ session, conversation }, context), { tasks: [CURRENT_TASK] });
 	});
 });

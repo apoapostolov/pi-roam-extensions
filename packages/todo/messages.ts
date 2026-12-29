@@ -36,20 +36,23 @@ export const messages = todoPlugin.messages({
 		updateSwitch: "Update tasks",
 		updateSwitchLine: "Change a task's status, fields or dependencies; invalid transitions and cycles are refused.",
 		reorderSwitch: "Reorder tasks",
-		reorderSwitchLine: "Set the order of every non-deleted task atomically.",
+		reorderSwitchLine: "Set the order of every non-deleted task atomically in tree pre-order.",
 		listSwitch: "List tasks",
-		listSwitchLine: "Read the conversation's tasks in list order, with optional status and deleted-task filters.",
+		listSwitchLine: "Read the conversation's tasks in tree pre-order, with optional status and deleted-task filters.",
 		nextSwitch: "Read next task",
 		nextSwitchLine:
-			"Read the first unblocked task, important first then list order; cancelled and deleted are skipped.",
+			"Read the first unblocked task, important first then tree pre-order; cancelled and deleted are skipped.",
 		getSwitch: "Read a task",
 		getSwitchLine: "Read one task with what it waits on and the tasks that wait on it.",
 		bulkSwitch: "Bulk edit tasks",
-		bulkSwitchLine: "Change status, reason, importance or delete, or move several tasks atomically.",
+		bulkSwitchLine:
+			"Change status, reason, importance or delete a subtree, or move several tasks atomically under a parent.",
 		cleanupSwitch: "Clear completed tasks",
-		cleanupSwitchLine: "Remove completed tasks (or cancelled/deleted ones) so long sessions stay small.",
+		cleanupSwitchLine:
+			"Remove completed tasks (or cancelled/deleted ones), reparenting surviving children, so long sessions stay small.",
 		deleteSwitch: "Delete a task",
-		deleteSwitchLine: "Keep a task as a hidden tombstone so historic blockedBy references still resolve.",
+		deleteSwitchLine:
+			"Keep a task and its subtree as hidden tombstones so historic blockedBy references still resolve.",
 		clearSwitch: "Clear the list",
 		clearSwitchLine: "Empty the conversation's list; ids start again at 1.",
 		panelTitle: "Todos",
@@ -80,6 +83,11 @@ export const messages = todoPlugin.messages({
 		reopenTask: (subject: string) => `Reopen “${subject}”`,
 		cleanupCompleted: (count: number) => `Clear ${count} completed`,
 		progressLabel: (percent: number) => `Progress: ${percent}%`,
+		subtaskCount: (done: number, total: number) => `${done}/${total}`,
+		subtaskProgress: (done: number, total: number, percent: number) =>
+			`Subtasks: ${done} of ${total} done, ${percent}%`,
+		subtaskProgressPoints: (done: number, total: number, percent: number) =>
+			`Subtask story points: ${done} of ${total} done, ${percent}%`,
 		// The tools' lines in a run.
 		creating: "Adding todos",
 		created: "Added todos",
@@ -137,23 +145,24 @@ export const messages = todoPlugin.messages({
 		updateSwitchLine:
 			"Status, Felder oder Abhängigkeiten einer Aufgabe ändern; ungültige Übergänge und Zyklen werden abgelehnt.",
 		reorderSwitch: "Aufgaben umsortieren",
-		reorderSwitchLine: "Die Reihenfolge aller nicht gelöschten Aufgaben atomar setzen.",
+		reorderSwitchLine: "Die Reihenfolge aller nicht gelöschten Aufgaben atomar in Baum-Vorordnung setzen.",
 		listSwitch: "Aufgaben auflisten",
 		listSwitchLine:
-			"Die Aufgaben des Gesprächs in Listenreihenfolge lesen, wahlweise nach Status und gelöschten Aufgaben gefiltert.",
+			"Die Aufgaben des Gesprächs in Baum-Vorordnung lesen, wahlweise nach Status und gelöschten Aufgaben gefiltert.",
 		nextSwitch: "Nächste Aufgabe lesen",
 		nextSwitchLine:
-			"Die erste freie Aufgabe lesen, Wichtiges zuerst, dann Listenreihenfolge; Abgebrochenes und Gelöschtes wird übersprungen.",
+			"Die erste freie Aufgabe lesen, Wichtiges zuerst, dann Baum-Vorordnung; Abgebrochenes und Gelöschtes wird übersprungen.",
 		getSwitch: "Aufgabe lesen",
 		getSwitchLine: "Eine Aufgabe mit ihren Abhängigkeiten und den Aufgaben, die auf sie warten, lesen.",
 		bulkSwitch: "Aufgaben gebündelt ändern",
-		bulkSwitchLine: "Status, Grund, Wichtigkeit oder Löschen ändern oder mehrere Aufgaben atomar verschieben.",
+		bulkSwitchLine:
+			"Status, Grund, Wichtigkeit oder einen Teilbaum löschen ändern oder mehrere Aufgaben atomar unter einen Elternteil verschieben.",
 		cleanupSwitch: "Erledigte Aufgaben entfernen",
 		cleanupSwitchLine:
-			"Erledigte Aufgaben (oder abgebrochene/gelöschte) entfernen, damit lange Sitzungen klein bleiben.",
+			"Erledigte Aufgaben (oder abgebrochene/gelöschte) entfernen und überlebende Kinder umhängen, damit lange Sitzungen klein bleiben.",
 		deleteSwitch: "Aufgabe löschen",
 		deleteSwitchLine:
-			"Eine Aufgabe als versteckten Grabstein behalten, damit ältere blockedBy-Verweise gültig bleiben.",
+			"Eine Aufgabe mit ihrem Teilbaum als versteckte Grabsteine behalten, damit ältere blockedBy-Verweise gültig bleiben.",
 		clearSwitch: "Liste leeren",
 		clearSwitchLine: "Die Liste des Gesprächs leeren; IDs beginnen wieder bei 1.",
 		panelTitle: "Aufgaben",
@@ -184,6 +193,11 @@ export const messages = todoPlugin.messages({
 		reopenTask: (subject: string) => `„${subject}“ wieder öffnen`,
 		cleanupCompleted: (count: number) => `${count} erledigte löschen`,
 		progressLabel: (percent: number) => `Fortschritt: ${percent}%`,
+		subtaskCount: (done: number, total: number) => `${done}/${total}`,
+		subtaskProgress: (done: number, total: number, percent: number) =>
+			`Unteraufgaben: ${done} von ${total} erledigt, ${percent}%`,
+		subtaskProgressPoints: (done: number, total: number, percent: number) =>
+			`Unteraufgaben-Story-Points: ${done} von ${total} erledigt, ${percent}%`,
 		creating: "Fügt Aufgaben hinzu",
 		created: "Aufgaben hinzugefügt",
 		taskCount: (count: number) => `${count} ${count === 1 ? "Aufgabe" : "Aufgaben"}`,

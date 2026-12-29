@@ -1,4 +1,4 @@
-// The Todo plugin's thread board remote (`apo.todo.thread-board`, version 1) as Project Orchestrator reads it.
+// The Todo plugin's thread board remote (`apo.todo.thread-board`, version 2) as Project Orchestrator reads it.
 //
 // A local copy of the contract's declaration (kept in sync with packages/todo/contract.ts, the plugin that serves it):
 // Project Orchestrator imports no runtime code from that workspace package, because the Chord bundler refuses an
@@ -59,6 +59,7 @@ export type TodoTag = Static<typeof TodoTag>;
  * or cancelled. */
 export const TodoItem = obj({
 	id: TodoId,
+	parentId: union([TodoId, nul()]),
 	subject: str({ min: 1, max: 400 }),
 	description: str({ max: 4000 }),
 	activeForm: str({ max: 400 }),
@@ -86,6 +87,7 @@ export type TodoListData = Static<typeof TodoListData>;
 /** The fields a new task carries besides its id and status. */
 export const NewTaskFields = {
 	subject: str({ min: 1, max: 400 }),
+	parentId: opt(union([TodoId, nul()])),
 	description: opt(str({ max: 4000 })),
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
@@ -98,6 +100,7 @@ export type NewTask = Static<typeof NewTask>;
 /** What a create takes: one task (`subject` and fields) or a batch (`tasks[]`), never both. */
 export const CreateFields = {
 	subject: opt(str({ min: 1, max: 400 })),
+	parentId: opt(union([TodoId, nul()])),
 	description: opt(str({ max: 4000 })),
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
@@ -113,6 +116,9 @@ export type CreateArgs = Static<typeof CreateArgs>;
 /** What an update takes: the task's id and at least one field to change, each field changed only as named. */
 export const UpdateFields = {
 	id: TodoId,
+	parentId: opt(union([TodoId, nul()])),
+	insertAfterId: opt(TodoId),
+	insertBeforeId: opt(TodoId),
 	subject: opt(str({ min: 1, max: 400 })),
 	description: opt(str({ max: 4000 })),
 	activeForm: opt(str({ max: 400 })),
@@ -160,6 +166,7 @@ export type NextArgs = Static<typeof NextArgs>;
 /** What a bulk change takes: the tasks, and the status, reason, importance, delete or move to apply to all of them. */
 export const BulkFields = {
 	ids: arr(TodoId, { max: BATCH_MAX }),
+	parentId: opt(union([TodoId, nul()])),
 	status: opt(TodoStatus),
 	cancelReason: opt(str({ max: 400 })),
 	important: opt(bool()),
@@ -250,7 +257,7 @@ const BoardTicks = { edit: { gives: BOARD_EDIT_GIVES } };
  * it; the session's pages, the `/todo` command and the `TODO.md` handoff stay on `TodoBoard`.
  */
 export const TodoThreadBoard = todoContractPlugin.remote("thread-board", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: () => Server(),
 	admission: obj({}),

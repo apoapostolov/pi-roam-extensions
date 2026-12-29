@@ -14,6 +14,7 @@ import { TodoTasks } from "../todo-tasks.tsx";
 
 const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoItem => ({
 	id,
+	parentId: null,
 	subject,
 	description: "",
 	activeForm: "",
@@ -710,4 +711,115 @@ it("picks the session's list for the main conversation's composer and a conversa
 		"a composer naming no conversation keeps showing the session's list",
 	);
 	assert.deepEqual(pillList(undefined, undefined), { kind: "main" });
+});
+
+it("renders nested tasks in tree pre-order with indentation and per-parent subtask progress bars", async () => {
+	const page = await componentPage({ as: "editor" });
+	const nested = [
+		TASK(1, "Root A", { status: "in_progress", activeForm: "coordinating", owner: "ann", order: 0 }),
+		TASK(2, "Parent open", { parentId: 1, order: 0 }),
+		TASK(3, "Done child", { parentId: 2, order: 0, status: "completed" }),
+		TASK(4, "Parent done", { parentId: 1, order: 1, status: "completed" }),
+		TASK(5, "Open child", { parentId: 4, order: 0 }),
+		TASK(6, "Leaf", { parentId: 1, order: 2 }),
+		TASK(7, "Parent weighted", { parentId: 1, order: 3 }),
+		TASK(8, "Weighted done", {
+			parentId: 7,
+			order: 0,
+			status: "completed",
+			tags: [{ name: "feature", weight: 3 }],
+		}),
+		TASK(9, "Weighted open", { parentId: 7, order: 1, tags: [{ name: "epic", weight: 5 }] }),
+	];
+	page.render(
+		<div style={{ inlineSize: "520px" }}>
+			<TodoTasks tasks={nested} onImportant={() => {}} onStatus={() => {}} />
+		</div>,
+	);
+	await page.loaded();
+	await waitFor(() => assert.ok(document.querySelector('[data-todo-item="1"] [data-todo-parent-progress]')));
+	const rows = [...document.querySelectorAll<HTMLElement>("[data-todo-item]")];
+	assert.deepEqual(
+		rows.map((row) => [row.dataset.todoItem, row.dataset.todoDepth]),
+		[
+			["1", "0"],
+			["2", "1"],
+			["3", "2"],
+			["4", "1"],
+			["5", "2"],
+			["6", "1"],
+			["7", "1"],
+			["8", "2"],
+			["9", "2"],
+		],
+	);
+	const progress = (id: number) =>
+		document.querySelector<HTMLElement>(`[data-todo-item="${id}"] [data-todo-parent-progress]`);
+	assert.equal(progress(6), null, "a leaf has no bar");
+	assert.equal(progress(3), null, "a leaf child has no bar");
+	assert.equal(progress(2)?.dataset.todoParentProgressDone, "1");
+	assert.equal(progress(2)?.dataset.todoParentProgressTotal, "1");
+	assert.equal(progress(2)?.dataset.todoParentProgressPercent, "100");
+	assert.equal(progress(4)?.dataset.todoParentProgressDone, "0");
+	assert.equal(progress(4)?.dataset.todoParentProgressTotal, "1");
+	assert.equal(progress(4)?.dataset.todoParentProgressPercent, "0");
+	assert.equal(progress(7)?.dataset.todoParentProgressDone, "1");
+	assert.equal(progress(7)?.dataset.todoParentProgressTotal, "2");
+	assert.equal(progress(7)?.dataset.todoParentProgressPercent, "50");
+	assert.equal(progress(1)?.dataset.todoParentProgressDone, "3");
+	assert.equal(progress(1)?.dataset.todoParentProgressTotal, "8");
+	assert.equal(progress(1)?.dataset.todoParentProgressPercent, "38");
+	assert.equal(progress(1)?.getAttribute("aria-label"), "Subtasks: 3 of 8 done, 38%");
+	assert.equal(progress(1)?.getAttribute("aria-valuemax"), "8");
+	assert.equal(progress(1)?.getAttribute("aria-valuenow"), "3");
+	assert.equal(progress(1)?.querySelector("i")?.style.inlineSize, "38%");
+	assert.equal(progress(1)?.querySelector("[aria-hidden]")?.textContent, "3/8");
+	// The bar sits under the parent name and before the parent's sublines.
+	const rootSubject = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-subject]');
+	const rootProgress = progress(1);
+	const rootSubline = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-sublines]');
+	assert.ok(rootSubject !== null && rootProgress !== null && rootSubline !== null);
+	assert.ok(rootProgress.getBoundingClientRect().top >= rootSubject.getBoundingClientRect().bottom - 1);
+	assert.ok(rootSubline.getBoundingClientRect().top >= rootProgress.getBoundingClientRect().bottom - 1);
+
+	// Same-depth parent bars share one length even when one row has one action icon and another has three.
+	const barBox = (id: number) => progress(id)!.getBoundingClientRect();
+	const trackBox = (id: number) =>
+		progress(id)!.querySelector<HTMLElement>("span > span")?.getBoundingClientRect() ?? null;
+	for (const id of [4, 7]) {
+		assert.ok(Math.abs(barBox(2).left - barBox(id).left) <= 1, `same left edge for depth-1 parent ${id}`);
+		assert.ok(Math.abs(barBox(2).width - barBox(id).width) <= 1, `same width for depth-1 parent ${id}`);
+		const t2 = trackBox(2);
+		const ti = trackBox(id);
+		assert.ok(t2 !== null && ti !== null);
+		assert.ok(Math.abs(t2.width - ti.width) <= 1, `same track length for depth-1 parent ${id}`);
+	}
+	assert.ok(barBox(1).width > barBox(2).width + 5, "the root bar has the root's wider lane");
+
+	// Story-point mode weights each descendant by its highest tag weight, and the count has no pts suffix.
+	page.render(
+		<div style={{ inlineSize: "520px" }}>
+			<TodoTasks tasks={nested} projectManagement onImportant={() => {}} onStatus={() => {}} />
+		</div>,
+	);
+	await waitFor(() =>
+		assert.equal(
+			document.querySelector<HTMLElement>('[data-todo-item="7"] [data-todo-parent-progress]')?.dataset
+				.todoParentProgressDone,
+			"3",
+		),
+	);
+	const weightedRoot = progress(1);
+	const weightedSeven = progress(7);
+	assert.ok(weightedRoot !== null && weightedSeven !== null);
+	assert.equal(weightedRoot.dataset.todoParentProgressDone, "5");
+	assert.equal(weightedRoot.dataset.todoParentProgressTotal, "14");
+	assert.equal(weightedRoot.dataset.todoParentProgressPercent, "36");
+	assert.equal(weightedRoot.getAttribute("aria-label"), "Subtask story points: 5 of 14 done, 36%");
+	assert.equal(weightedRoot.querySelector("[aria-hidden]")?.textContent, "5/14");
+	assert.equal(weightedSeven.dataset.todoParentProgressDone, "3");
+	assert.equal(weightedSeven.dataset.todoParentProgressTotal, "8");
+	assert.equal(weightedSeven.dataset.todoParentProgressPercent, "38");
+	assert.equal(weightedSeven.querySelector("[aria-hidden]")?.textContent, "3/8");
+	assert.equal(weightedSeven.textContent?.includes("pts"), false, "no pts suffix in story-point mode");
 });

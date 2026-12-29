@@ -1,5 +1,5 @@
-// The todo plugin (`apo.todo`) in the page tests, stood in for: the real board contracts (`TodoBoard`, version 4, for
-// the session's own list, and `TodoThreadBoard`, version 1, for each conversation's own, from
+// The todo plugin (`apo.todo`) in the page tests, stood in for: the real board contracts (`TodoBoard`, version 5, for
+// the session's own list, and `TodoThreadBoard`, version 2, for each conversation's own, from
 // `@apoapostolov/pi-roam-todo`) served with fixed lists. The thread board has seven tasks, three done; the session's
 // board holds a different count (nine tasks, five done), so a row reading the session list instead of its own would
 // show `5/9`, not `3/7`. No tools and no page of its own: the panel holds the boards as it holds the plugin's own.
@@ -13,6 +13,7 @@ const AT = 1 as TodoItem["createdAt"];
 function task(id: number, status: TodoStatus): TodoItem {
 	return {
 		id,
+		parentId: null,
 		subject: `Task ${id}`,
 		description: "",
 		activeForm: "",

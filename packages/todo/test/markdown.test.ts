@@ -7,6 +7,7 @@ import { renderTodoMarkdown } from "../markdown.ts";
 
 const TASK = (id: number, subject: string, extra: Partial<TodoItem> = {}): TodoItem => ({
 	id,
+	parentId: null,
 	subject,
 	description: "",
 	activeForm: "",
@@ -72,4 +73,29 @@ it("shows tag names with their weights in the handoff when Project Management is
 	const plain = ["# Todos (0/1)", "", "- [ ] Epic task", ""].join("\n");
 	assert.equal(renderTodoMarkdown(tagged, true), shown);
 	assert.equal(renderTodoMarkdown(tagged, false), plain);
+});
+
+it("renders nested tasks in tree pre-order with nested checkboxes and indented metadata", () => {
+	const nested = [
+		TASK(1, "Root", { order: 0 }),
+		TASK(5, "Other root", { order: 1 }),
+		TASK(3, "First child", { parentId: 1, order: 0, owner: "ann" }),
+		TASK(2, "Second child", { parentId: 1, order: 1, status: "completed" }),
+		TASK(4, "Grandchild", { parentId: 3, order: 0, status: "in_progress", activeForm: "working" }),
+	];
+	assert.equal(
+		renderTodoMarkdown(nested),
+		[
+			"# Todos (1/5)",
+			"",
+			"- [ ] Root",
+			"  - [ ] First child",
+			"    - For ann",
+			"    - [ ] Grandchild",
+			"      - In progress: working",
+			"  - [x] Second child",
+			"- [ ] Other root",
+			"",
+		].join("\n"),
+	);
 });
