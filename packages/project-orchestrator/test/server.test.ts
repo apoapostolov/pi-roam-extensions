@@ -27,6 +27,7 @@ import {
 	ProjectKindV2,
 	ProjectKindV3,
 	ProjectKindV4,
+	ProjectKindV5,
 	ProjectSettingsKind,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
@@ -1467,12 +1468,13 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep working after reload", async () => {
+it("evolves the project kind to version 6 so version 1, 2, 3, 4 and 5 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
-	// (4f1b7d9f1f4fc7d0, live on main); version 5 evolves version 4 with the hardened worktree members and never rewrites
-	// any earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
-	// `accepts`, so old members keep their exact shapes.
+	// (4f1b7d9f1f4fc7d0, live on main), version 5 the hardened worktree members (2d6f5ce4f296ec53, live on main before
+	// this branch); version 6 adds the metadata-only trace ledger and never rewrites any earlier shape. Roles-with-skills
+	// and the worktree claim/removal fields are mapped for older holders with `accepts`, so old members keep their exact
+	// shapes; a version 5 holder simply does not see the added trace state and method.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1481,14 +1483,17 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKindV4.contract.version, 4);
 	assert.equal(ProjectKindV4.contract.fingerprint, "4f1b7d9f1f4fc7d0");
-	assert.equal(ProjectKind.contract.version, 5);
-	assert.equal(ProjectKind.contract.fingerprint, "2d6f5ce4f296ec53");
-	assert.equal(ProjectKind.info.versions.length, 5);
+	assert.equal(ProjectKindV5.contract.version, 5);
+	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKind.contract.version, 6);
+	assert.equal(ProjectKind.contract.fingerprint, "6764073aab0ba367");
+	assert.equal(ProjectKind.info.versions.length, 6);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
-	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1715,6 +1720,22 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 		context,
 		{ principal: agent.principal },
 	);
+	// A holder built against version 5 (hardened worktrees, live on main before this branch) keeps its exact shape:
+	// it reads the worktree state and has none of version 6's trace state or recordTrace method.
+	await k.host.root(
+		async (ctx) => {
+			const v5 = await ctx.get(ProjectKindV5.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v5 as unknown as { readonly trace?: unknown; readonly recordTrace?: unknown };
+				assert.equal(loose.trace, undefined, "version 6's trace state is not given to a v5 holder");
+				assert.equal(loose.recordTrace, undefined, "version 6's recordTrace method is not given to a v5 holder");
+			} finally {
+				v5.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -1739,6 +1760,11 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 		assert.equal(ref.setProjectSkill === undefined, false, "the current holder still has the new edit");
 		assert.equal(ref.maxExecuting!.value, 0);
 		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
+		assert.deepEqual(
+			ref.trace!.value.events,
+			[],
+			"the current holder reads the trace ledger, empty until an event is recorded",
+		);
 	});
 	// The worktree claim written before the reload is still the current holder's to see.
 	await k.holding(agent.principal, agent.where, agentProject, async (ref) => {

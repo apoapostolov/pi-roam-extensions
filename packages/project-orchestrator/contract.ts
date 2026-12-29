@@ -53,6 +53,7 @@ import {
 } from "./src/shared/admission.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
+import { TraceEvent, TraceLedger } from "./src/shared/trace.ts";
 
 export { messages } from "./messages.ts";
 
@@ -1256,7 +1257,7 @@ export const ReleaseWorktreeClaimArgs = obj({
  * holders keep their exact contracts apart from the worktree members changed here, which `accepts` on the server maps
  * back for versions 1 through 4.
  */
-export const ProjectKind = ProjectKindV4.evolve((e) =>
+export const ProjectKindV5 = ProjectKindV4.evolve((e) =>
 	e
 		.state("worktrees", Worktrees)
 		.args("reserveWorktree", obj({ worktree: Worktree }))
@@ -1313,6 +1314,102 @@ export const ProjectKind = ProjectKindV4.evolve((e) =>
 				"beginWorktreeRemoval",
 				"cancelWorktreeRemoval",
 				"renewWorktreeRemoval",
+			],
+		}),
+);
+
+/**
+ * Version 6 adds the project's local, metadata-only trace ledger: the `trace` state member (a bounded, versioned list
+ * of `TraceEvent`s with drop counters) and the `recordTrace` method, given to the write tick (agents and the server).
+ * The read tick exposes the ledger read-only for diagnostics. Version 1 to 5 holders keep their exact contracts apart
+ * from the added members, which they do not see; `thingServer` accepts versions 1 through 5.
+ */
+export const ProjectKind = ProjectKindV5.evolve((e) =>
+	e
+		.addState("trace", TraceLedger)
+		.addMethod("recordTrace", obj({ event: TraceEvent }), obj({ recorded: bool() }))
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"rolesSource",
+				"effectiveRoles",
+				"piRolesState",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"maxExecuting",
+				"admissions",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+				"trace",
+			],
+		})
+		.changeTick("write", {
+			gives: [
+				"read",
+				"setNote",
+				"setPlan",
+				"setReport",
+				"addFiles",
+				"addPulls",
+				"remember",
+				"editMemory",
+				"pullNews",
+				"newsTold",
+				"showArtifact",
+				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
+				"nudgeTold",
+				"admitSpawn",
+				"attachAdmission",
+				"failAdmission",
+				"releaseAdmission",
+				"cancelIntent",
+				"promoteQueued",
+				"reconcileAdmission",
+				"claimStart",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
+				"claimWorktree",
+				"releaseWorktreeClaim",
+				"beginWorktreeRemoval",
+				"cancelWorktreeRemoval",
+				"renewWorktreeRemoval",
+				"recordTrace",
 			],
 		}),
 );

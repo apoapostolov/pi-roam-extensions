@@ -51,6 +51,7 @@ import {
 } from "./shared/notices.ts";
 import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxWireRequestId } from "./shared/outbox.ts";
 import { missedRuns, roomFreed, settledQuestions } from "./shared/sweep.ts";
+import { noticeAttemptEvent } from "./shared/trace.ts";
 
 /** How often the sweep runs; `PROJECT_ORCHESTRATOR_SWEEP_MS` for tests. */
 const EVERY_MS = Number(process.env.PROJECT_ORCHESTRATOR_SWEEP_MS) || 30_000;
@@ -208,17 +209,39 @@ async function project(
 		const control = await ctx.get(SessionControl, { session });
 		/** Sends the orchestrator one notice and remembers it on the project for the panel. */
 		const tell = async (text: string, id: string, kind: NoticeKind, about?: ConversationKey): Promise<void> => {
-			await control.send(
-				{
-					conversation: now.main,
-					text,
-					author: AUTHOR,
-					// The same notice again (a restart between the two steps) is taken once.
-					requestId: `projects:${id}`,
-					whenBusy: "followUp",
-				},
-				ctx,
-			);
+			try {
+				await control.send(
+					{
+						conversation: now.main,
+						text,
+						author: AUTHOR,
+						// The same notice again (a restart between the two steps) is taken once.
+						requestId: `projects:${id}`,
+						whenBusy: "followUp",
+					},
+					ctx,
+				);
+			} catch (error) {
+				// A failed send is recorded as a transient notice attempt (metadata only) before the caller's own handling.
+				try {
+					await write.recordTrace?.(
+						{
+							event: noticeAttemptEvent({
+								noticeId: id,
+								notice: kind,
+								attempt: 1,
+								outcome: "transient_failure",
+								at: Date.now(),
+								...(about === undefined ? {} : { conversation: about }),
+							}),
+						},
+						ctx,
+					);
+				} catch {
+					// A trace failure never hides or changes the send failure.
+				}
+				throw error;
+			}
 			await write.notice(
 				{ id, kind, ...(about === undefined ? {} : { conversation: about }), text: noticeText(text) },
 				ctx,

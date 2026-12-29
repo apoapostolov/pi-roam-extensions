@@ -11,9 +11,11 @@ session's subagents. This is separate from Pi's own projects, which are folders 
 - [Machines](#machines)
 - [Coordination](#coordination)
 - [Classifier routing](#classifier-routing)
+- [Trace ledger and usage](#trace-ledger-and-usage)
 - [What agents are told](#what-agents-are-told)
 - [Tools for agents](#tools-for-agents)
 - [Known limits](#known-limits)
+- [Behavioral regression corpus](#behavioral-regression-corpus)
 - [Develop](#develop)
 
 ## The sidebar
@@ -452,6 +454,67 @@ context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `marg
 unless given, `reserved` the task's estimate (a quarter of a character's count is a token, plus 2,000 for the prompt
 and reply). A candidate whose budget can't hold the task is skipped. The helper is in `src/agents/budget.ts`.
 
+## Trace ledger and usage
+
+A project keeps a local, metadata-only trace of what the orchestrator decided and what happened to it: a bounded,
+versioned list of events, stored on the project as the `trace` thing value (version 1; trace event schema version 1,
+carried as `v: 1` on the ledger and every event). Project kind version 6 adds the `trace` state member and the
+`recordTrace` method (write tick: the session's agents and the server; people editors cannot call it), and the read
+tick exposes `trace` read-only with the rest of the project. The server stamps each stored event's `project` with the
+project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
+state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
+
+**Events** (one event = one bounded `kind` and `outcome`; ids are stable, so recording the same id again is an
+idempotent upsert that replaces the stored event in place):
+
+| Event | When it is recorded | Fields |
+| --- | --- | --- |
+| `spawn_requested` | The orchestrator's `spawn` call starts, before any gate or routing decides | `task` = the call id; `cause` = the dispatch intent id for a nested spawn `start_intent` launched |
+| `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
+| `spawn_settled` | Durable settles the spawn call | `outcome`: `started`, `queued` (blocked as an admission intent), `blocked` (a hook refused it) or `failed`; `subject` = the new thread's conversation when started; `cause` = the `spawn_requested` event |
+| `run_settled` | Durable's `GenerationTask.onRunEnd` reports a run end | `conversation`; `task` and `run` = the generation task id; `outcome`: `answered` or `unanswered`; `reason`: the bounded failure reason (`model_error`, `no_model`, `aborted`, `reset`, `faulted`, `orphaned`, `interrupted`, `restart_limit`, `nothing_to_answer`, `turn_limit`); `responses`; `durationMs`; `usage` |
+| `notice` | One notice delivery attempt: the outbox acknowledgement (`sent`) or failure (`transient_failure`, `permanent_failure`, `dead`), a recorded notice (`notice`, one sent attempt), or a sweep send that threw (`transient_failure`) | `notice` = the notice kind (`report`, `nudge`, `room`, `question`, `verify`, `review`); `attempt` (1-based); `task` = the notice/outbox id; `conversation` = the thread it is about when there is one |
+| `question_settled` | `questionSettled` removes the exact question id whose generation matches (a wrong id or generation removes and records nothing) | `conversation` = the asking thread; `task` = the question id; `durationMs` = how long it waited |
+| `verify_invalidated` | The resolve gate finds a passed verdict stale for the thread's current revision, or a new verdict replaces a passed verdict bound to another fingerprint | `conversation` = the acting conversation (orchestrator or new verifier); `subject` = the thread whose pass went stale |
+| `stop_refused` | The resolve gate refuses `stop` with `archive: true` | `outcome`: `none` (never verified), `stale` or `failed`; `conversation` = the orchestrator; `subject` = the thread; `cause` = the `verify_invalidated` event when stale |
+
+**Usage and charge are measurements, never guesses.** `run_settled.usage` is `{ known, input, output, cacheRead,
+cacheWrite, reasoning?, total, costBasis, costMicros? }`. `known: false` means no response was measured (a run that
+failed before any response, or a worker that restarted before its hook ran): no token or cost number is present and
+none is inferred, never zero. When it is known, `input`/`output`/`cacheRead`/`cacheWrite`/`total` are the sum of the
+tokens the provider reported over the run's terminal responses (and `responses` counts them); a missing or malformed
+field makes the whole usage unknown, and a run with one unmeasured response is unknown rather than partially reported.
+`costBasis` is `billed` only when the provider reported the billed total (`totalFromProvider: true`), `estimated` when
+it is the catalog estimate, and `unknown` when no cost was reported (`costMicros` is then absent).
+
+**Durable hook limits, stated plainly.** `GenerationTask.afterResponse` observes each terminal provider response to sum
+usage into a bounded process-local map; `GenerationTask.onRunEnd` records the `run_settled` event. Both are
+post-commit, unawaited observation only: `onRunEnd` is never replayed after a crash, can be lost when the process stops
+before the call, and is not durable delivery. Nothing here claims exactly-once usage, and hidden provider retries,
+the Decision classifier's own token usage and nested tool usage are not captured (they stay unknown, not zero).
+
+**Retention, cap and drops.** The ledger keeps at most `TRACE_EVENT_MAX` (400) events, the newest by time then id;
+events older than `TRACE_TTL_MS` (7 days) are dropped when the next event is recorded (an idle project's last events
+stay until one is recorded or the project is deleted). Every drop increments a counter in `trace.drops`: `expired`,
+`capped` or `rejected` (a schema-valid but semantically malformed event, e.g. a kind with the wrong outcome). Nothing
+is dropped silently; `summarizeTrace(ledger)` reports the counters and the counts by kind, outcome, route, fallback,
+spawn, notice, settled question, stop refusal and usage (measured sums beside the unknown run count).
+
+**Privacy by construction, not by masking.** An event has no field for prompt or task text, file paths, tool arguments
+or results, headers, shell traces, error messages or secrets. Every string field is an internal id bounded and
+validated by `traceRef` (at most 200 characters, no whitespace or control characters; a longer internal id keeps a
+stable hash suffix) or a bounded enum; the closed Chord schema refuses unknown fields at the boundary, and
+`traceEventProblem` refuses malformed combinations before storage. Caller text (a notice's text, a report's details, a
+question, verification evidence, names) is never copied into an event; the canary tests inject it and assert the
+stored ledger and summary do not contain it. The trace is per project and follows the project's access: people with
+Viewer or Editor read it, only the session's agents (write tick) and the server record events, and another session has
+no access. Trace recording is diagnostic: `traceNow` (worker) and `appendTrace` (server) swallow every failure, so a
+refused tick, a Chord error or a full ledger can never block or fail the orchestration it describes.
+
+The trace can answer questions about routing and fallback rates, notice attempts, question waits, stale
+verification passes and measured token/latency usage (with an explicit unknown count); it is not a cost ledger, not a
+transcript and not a security attestation.
+
 ## What agents are told
 
 The orchestrator is told to give work to threads and stay free to talk. Calls that would make it wait for a thread are
@@ -813,6 +876,27 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   from Pi's live inventory and are never stored. The builtin Skills settings remain the place for Pi's own switches,
   full paths and skipped files; the tab only names the navigation hint because no public link target for that settings
   part is exposed. Per-role skill lists in the role editor are deferred to a typed Pi Prompt integration.
+
+## Behavioral regression corpus
+
+`test/fixtures/eval/corpus.json` is a frozen, deterministic, no-network behavioral regression corpus: each scenario
+names a family, inputs and an oracle (its expected classification and signals), and a driver in
+`test/eval-corpus.test.ts` runs it against the real plugin — `kindServer` for server transitions, `testServer` +
+`testHarness` with the real subagents plugin and the fixture's faux model provider for worker flows, fake sinks
+(enqueued outbox rows, a manually sent request then the sweep), or a pure function for routing, skills, budget and
+usage math. Nothing calls a model or a remote service. The six families are handoff and recovery (crash after
+enqueue, duplicate retry, dead-letter, transient backoff, fresh unlimited nudge), person in the loop (exact
+question generation, stale id), verification (self refused, stale refused, fresh resolves), context/skills/admission
+(small-window cheap routing, escaped exact skill names, admission queue), route and billing (role backup index,
+classifier abstention categories, unknown usage) and access/privacy (canary-free ledger, cross-session refusal).
+
+Every run classifies each scenario as `policy_pass`, `incorrect_output`, `stale`, `orchestration_failure` or
+`invalid_environment` (in that priority order; see `classifyOutcome` in `test/eval-corpus.ts`), compares the observed
+signals with the frozen oracle and asserts the aggregate oracle (scenario total, family counts and classification
+distribution) so no scenario disappears silently. The report printed by the test shows passed/total and each
+classification count — never only the passes. `test/fixtures/eval/README.md` explains how to add a scenario and driver.
+Run it alone with `node --import @earendil-works/pi-roam/v1/testing/register --test test/eval-corpus.test.ts` from this
+folder, or with `npm test` (it is one of the `test/*.test.ts` files).
 
 ## Develop
 

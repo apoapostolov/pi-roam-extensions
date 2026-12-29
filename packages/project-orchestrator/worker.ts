@@ -40,7 +40,7 @@ import {
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
-import { chord, defineExtension, hold, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import { chord, defineExtension, GenerationTask, hold, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
@@ -130,15 +130,28 @@ import { activeKnowledge } from "./src/shared/knowledge.ts";
 import { reportNotice } from "./src/shared/notices.ts";
 import { classifyOutboxError, outboxErrorMessage, outboxSubmissionRequestId } from "./src/shared/outbox.ts";
 import {
-	classifiedRole,
+	type Classification,
 	classifierRequest,
-	defaultModel,
+	classifierVerdict,
 	offeredRole,
 	roleLine,
 	roleProfile,
 	roleSkillsPrompt,
 	withRoleTask,
 } from "./src/shared/roles.ts";
+import {
+	runSettledEvent,
+	spawnRoutedEvent,
+	sumUsage,
+	TRACE_SCHEMA_VERSION,
+	type TraceEvent,
+	type TraceFallback,
+	type TraceRoute,
+	type TraceUsage,
+	traceRef,
+	UNKNOWN_USAGE,
+	usageOf,
+} from "./src/shared/trace.ts";
 
 const NOTE = agentTool(ProjectKind.name, "note");
 const REPORT = agentTool(ProjectKind.name, "report");
@@ -237,6 +250,44 @@ export default defineFacet((host) => {
 			string,
 			{ readonly project: ProjectId; readonly id: string; readonly dispatchId: string }
 		>();
+		/** Spawn calls the admission gate queued as an intent: their settled trace outcome is `queued`, not `blocked`. */
+		const pendingSpawnQueued = new Set<string>();
+		const PENDING_SPAWN_QUEUED_KEPT = 128;
+		/**
+		 * What the current run of each conversation has measured so far, from `GenerationTask.afterResponse`: its provider
+		 * responses summed into one usage (unknown if any response was unmeasured) and the responses seen. Process-local,
+		 * bounded, and gone if the worker restarts: an unmeasured run records its usage as unknown, never as zero.
+		 */
+		const runUsage = new Map<
+			ConversationKey,
+			{ readonly responses: number; readonly usage: TraceUsage; readonly durationMs?: number }
+		>();
+		const RUN_USAGE_KEPT = 64;
+		/**
+		 * Records one metadata-only trace event on the project. Trace recording is diagnostic: a failure (a refused tick,
+		 * a Chord error, a full or failed ledger) is swallowed here and never turns the hook or tool it describes into a
+		 * failure or holds up its answer.
+		 */
+		const traceNow = async (project: ProjectId, event: TraceEvent, context: Context): Promise<void> => {
+			try {
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, project, "write", ctx);
+					await write.recordTrace({ event }, ctx);
+				}, context);
+			} catch {
+				// Diagnostic only: a trace failure never propagates into orchestration.
+			}
+		};
+		/** Remembers how many spawn calls were queued, keeping the set bounded (an unsettled call cannot grow it). */
+		const rememberQueuedSpawn = (callId: string) => {
+			pendingSpawnQueued.delete(callId);
+			while (pendingSpawnQueued.size >= PENDING_SPAWN_QUEUED_KEPT) {
+				const oldest = pendingSpawnQueued.values().next().value;
+				if (oldest === undefined) break;
+				pendingSpawnQueued.delete(oldest);
+			}
+			pendingSpawnQueued.add(callId);
+		};
 		/**
 		 * The worktree claim a spawn's location took on the server, keyed by the spawn call's id: the after-tool hook binds
 		 * the new thread to it when the spawn settles and drops the claim when the spawn failed or returned no thread. The
@@ -317,26 +368,38 @@ export default defineFacet((host) => {
 		 * one bounded call to the Decision API's `Classifiers` remote, none of its failures (missing plugin, no provider,
 		 * error, timeout, low confidence, unknown role) ever reaching the caller.
 		 */
+		/**
+		 * The role `task` is classified into, only when the project asks for classification and the classifier is sure,
+		 * with the bounded fallback category when it is not (so the trace says why a spawn fell back). One short call to
+		 * the Decision API's `Classifiers` remote; none of its failures ever reaches the caller.
+		 */
 		const classifiedRoleFor = async (
 			args: { readonly task?: unknown; readonly name?: unknown },
 			roles: readonly ModelRole[],
 			context: Context,
-		): Promise<string | undefined> => {
-			if (roles.length === 0 || typeof args.task !== "string" || args.task.trim() === "") return undefined;
+		): Promise<{ readonly role?: string; readonly category: TraceFallback }> => {
+			if (roles.length === 0 || typeof args.task !== "string" || args.task.trim() === "")
+				return { category: "none" };
 			const request = classifierRequest({
 				task: args.task,
 				name: typeof args.name === "string" ? args.name : "",
 				goal: goalNow(),
 				roles,
 			});
-			const result = await withinDeadline(
-				CLASSIFY_DEADLINE_MS,
-				chord(async (ctx) => {
-					const classifiers = await ctx.get(Classifiers, {});
-					return await classifiers.classify(request, ctx);
-				}, context),
-			);
-			return result === undefined ? undefined : classifiedRole(result, roles);
+			let result: Classification | undefined;
+			try {
+				result = await withinDeadline(
+					CLASSIFY_DEADLINE_MS,
+					chord(async (ctx) => {
+						const classifiers = await ctx.get(Classifiers, {});
+						return await classifiers.classify(request, ctx);
+					}, context),
+				);
+			} catch {
+				// The Decision plugin is absent, off or refused the call: a bounded category, never a thrown refusal.
+				return { category: "classifier_unavailable" };
+			}
+			return classifierVerdict(result, roles);
 		};
 		/** The models the session's agents are offered, or none while they can't be read. */
 		const offeredRows = async (context: Context): Promise<readonly ProviderRows[] | undefined> => {
@@ -353,17 +416,19 @@ export default defineFacet((host) => {
 		};
 		/**
 		 * Role `role`'s model as the session offers it: its own model when the session offers it, else its first offered
-		 * backup, in order, the thinking clamped to a level the model has. A refusal naming the role when the session offers
-		 * none of its models. No offered rows to check against: the role's own choice, as given.
+		 * backup, in order, the thinking clamped to a level the model has; `backup` is that backup's index when one ran. A
+		 * refusal naming the role when the session offers none of its models. No offered rows to check against: the role's
+		 * own choice, as given (and no backup index is known).
 		 */
 		const roleModel = async (
 			role: ModelRole,
 			context: Context,
-		): Promise<{ readonly model: ModelRole["model"] } | { readonly block: string }> => {
+		): Promise<{ readonly model: ModelRole["model"]; readonly backup?: number } | { readonly block: string }> => {
 			const rows = await offeredRows(context);
 			if (rows === undefined) return { model: role.model };
 			const offered = offeredRole(rows, role);
-			if (offered !== undefined) return { model: offered.model };
+			if (offered !== undefined)
+				return { model: offered.model, ...(offered.backup === undefined ? {} : { backup: offered.backup }) };
 			const backups = role.fallbacks?.length ?? 0;
 			const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
 			return {
@@ -375,7 +440,8 @@ export default defineFacet((host) => {
 		 * becomes that role's model — its own when the session offers it, else its first offered backup; no `model` on
 		 * `spawn` is the default role's model the same way, else the cheapest offered model cheaper than the orchestrator's;
 		 * an explicit model (or `null`) is left as given. A spawn given a role whose profile has a playbook also gets that
-		 * playbook appended to its task.
+		 * playbook appended to its task. Every spawn routing decision records one metadata-only `spawn_routed` trace event
+		 * (route source, backup index, bounded fallback category); a refused routing records it with outcome `refused`.
 		 */
 		const threadModel = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
@@ -387,6 +453,28 @@ export default defineFacet((host) => {
 				const refuse = async (block: string) => {
 					await dropWorktreeClaim(call.id, context);
 					return { block };
+				};
+				const project = projectNow();
+				const caller = conversationKey(api.conversationId);
+				const traceRoute = async (fields: {
+					readonly route: TraceRoute;
+					readonly outcome: "routed" | "refused" | "none";
+					readonly fallback: TraceFallback;
+					readonly backupIndex?: number;
+				}) => {
+					if (!isSpawn || project === undefined) return;
+					await traceNow(
+						project,
+						spawnRoutedEvent({ callId: call.id, conversation: caller, at: Date.now(), ...fields }),
+						context,
+					);
+				};
+				const refuseRoute = async (
+					block: string,
+					route: { readonly route: TraceRoute; readonly fallback: TraceFallback; readonly backupIndex?: number },
+				) => {
+					await traceRoute({ ...route, outcome: "refused" });
+					return await refuse(block);
 				};
 				const args = (call.arguments ?? {}) as { readonly model?: unknown; readonly task?: unknown };
 				const roles = rolesNow();
@@ -402,13 +490,21 @@ export default defineFacet((host) => {
 					const role = roles.find((one) => one.name.toLowerCase() === given.toLowerCase());
 					if (role === undefined) {
 						const names = roles.map((one) => one.name).join(", ");
-						return await refuse(
+						return await refuseRoute(
 							`projects: no model role "${args.model}" in this project. Its model roles are: ${names || "none yet"}. Leave \`model\` out to use the default role or a cheaper model.`,
+							{ route: "explicit", fallback: "unknown_role" },
 						);
 					}
 					const resolved = await roleModel(role, context);
-					if ("block" in resolved) return await refuse(resolved.block);
+					if ("block" in resolved)
+						return await refuseRoute(resolved.block, { route: "explicit", fallback: "role_primary_unoffered" });
 					pendingRoles.set(call.id, role.name);
+					await traceRoute({
+						route: "explicit",
+						outcome: "routed",
+						fallback: resolved.backup === undefined ? "none" : "role_primary_unoffered",
+						...(resolved.backup === undefined ? {} : { backupIndex: resolved.backup }),
+					});
 					return { arguments: { ...forRole(role), model: resolved.model } };
 				}
 				// `null`: the thread follows the orchestrator's model; left as given. On `update` an explicit model
@@ -416,6 +512,7 @@ export default defineFacet((host) => {
 				if (Object.hasOwn(call.arguments ?? {}, "model")) {
 					if (args.model === null) {
 						if (isUpdate) pendingRoles.set(call.id, undefined);
+						await traceRoute({ route: "inherit", outcome: "routed", fallback: "none" });
 						return undefined;
 					}
 					// A model object while the project has roles is refused: roles are how this project gives a thread its
@@ -423,50 +520,81 @@ export default defineFacet((host) => {
 					if (roles.length > 0) {
 						const example = roles[0]?.name ?? "coding";
 						const names = roles.map((one) => one.name).join(", ");
-						return await refuse(
+						return await refuseRoute(
 							`projects: this project gives threads their models by role, not by a model object — pass \`model\` as a role's name (a string, e.g. \`model: "${example}"\`) or leave it out, or \`null\` to follow your own model. Its model roles are: ${names}. A person can pick another model in a thread's composer.`,
+							{ route: "explicit", fallback: "model_object_refused" },
 						);
 					}
 					// No roles configured: an explicit model object is allowed, as before.
 					if (isUpdate) pendingRoles.set(call.id, undefined);
+					await traceRoute({ route: "explicit", outcome: "routed", fallback: "none" });
 					return undefined;
 				}
 				// An update without a model changes none.
 				if (!isSpawn) return undefined;
+				// Why this route had to fall back (classifier failure, unoffered default): one bounded category.
+				let fallbackBecause: TraceFallback | undefined;
 				// No model: classified into a role when the project asks for it and one fits with confidence.
 				if (classifyNow()) {
-					const chosen = await classifiedRoleFor(args, roles, context);
-					const role = chosen === undefined ? undefined : roles.find((one) => one.name === chosen);
+					const verdict = await classifiedRoleFor(args, roles, context);
+					const role = verdict.role === undefined ? undefined : roles.find((one) => one.name === verdict.role);
 					if (role !== undefined) {
 						const resolved = await roleModel(role, context);
 						if ("model" in resolved) {
 							pendingRoles.set(call.id, role.name);
+							await traceRoute({
+								route: "classifier",
+								outcome: "routed",
+								fallback: resolved.backup === undefined ? "none" : "role_primary_unoffered",
+								...(resolved.backup === undefined ? {} : { backupIndex: resolved.backup }),
+							});
 							return { arguments: { ...forRole(role), model: resolved.model } };
 						}
+						fallbackBecause = "classifier_role_unoffered";
+					} else if (verdict.category !== "none") {
+						fallbackBecause = verdict.category;
 					}
 				}
 				// No model: the default role's model, when the session offers it (or as configured while inventory is unknown).
-				const fallback = roles.find((one) => one.default === true);
-				if (fallback !== undefined) {
-					const model = defaultModel(fallback, await offeredRows(context));
+				const fallbackRole = roles.find((one) => one.default === true);
+				if (fallbackRole !== undefined) {
+					const rows = await offeredRows(context);
+					const offered = rows === undefined ? undefined : offeredRole(rows, fallbackRole);
+					const model = rows === undefined ? fallbackRole.model : offered?.model;
 					if (model !== undefined) {
-						pendingRoles.set(call.id, fallback.name);
-						return { arguments: { ...forRole(fallback), model } };
+						pendingRoles.set(call.id, fallbackRole.name);
+						await traceRoute({
+							route: "default",
+							outcome: "routed",
+							fallback: fallbackBecause ?? (offered?.backup === undefined ? "none" : "role_primary_unoffered"),
+							...(offered?.backup === undefined ? {} : { backupIndex: offered.backup }),
+						});
+						return { arguments: { ...forRole(fallbackRole), model } };
 					}
 					// The default role has no offered model and the session's inventory is known: this project may refuse
 					// rather than let the spawn fall through to the cheapest offered model.
-					if (unavailableDefaultNow() === "refuse") return await refuse(unavailableDefaultBlock(fallback, roles));
+					if (unavailableDefaultNow() === "refuse")
+						return await refuseRoute(unavailableDefaultBlock(fallbackRole, roles), {
+							route: "default",
+							fallback: "default_refused",
+						});
+					fallbackBecause = fallbackBecause ?? "default_unoffered";
 				}
 				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
-				if (now?.known !== true) return undefined;
-				const current = now.conversations.get(now.main)?.model ?? now.model;
-				if (current === undefined || current === null) return undefined;
-				const rows = await offeredRows(context);
-				if (rows === undefined) return undefined;
+				const current = now?.known === true ? (now.conversations.get(now.main)?.model ?? now.model) : undefined;
+				const rows = current === undefined || current === null ? undefined : await offeredRows(context);
 				const needed = spawnTokens(typeof args.task === "string" ? args.task : "");
-				const model = cheaperModel(rows, current, needed);
-				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
+				const model =
+					current === undefined || current === null || rows === undefined
+						? undefined
+						: cheaperModel(rows, current, needed);
+				if (model === undefined) {
+					await traceRoute({ route: "inherit", outcome: "none", fallback: fallbackBecause ?? "cheap_none" });
+					return undefined;
+				}
+				await traceRoute({ route: "cheap", outcome: "routed", fallback: fallbackBecause ?? "none" });
+				return { arguments: { ...call.arguments, model } };
 			},
 		});
 		/**
@@ -496,6 +624,127 @@ export default defineFacet((host) => {
 						);
 				}, context);
 				return undefined;
+			},
+		});
+		/**
+		 * Records a metadata-only trace for every orchestrator spawn: `spawn_requested` when the call starts and
+		 * `spawn_settled` once Durable settles it (started with its new thread, queued as an admission intent, blocked by
+		 * a hook, or failed). Trace failures never block the spawn: `traceNow` swallows them. A nested spawn dispatched by
+		 * `start_intent` links its request to the dispatch intent's id as `cause`.
+		 */
+		const spawnTrace = hook(ToolTask, {
+			beforeTool: async (call, api, context) => {
+				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
+				const project = projectNow();
+				if (project === undefined) return undefined;
+				pendingSpawnQueued.delete(call.id);
+				const dispatched = call.parent === undefined ? undefined : pendingDispatch.get(call.parent.callId);
+				await traceNow(
+					project,
+					{
+						v: TRACE_SCHEMA_VERSION,
+						id: traceRef(`spawn_requested:${call.id}`),
+						at: Date.now() as EpochMs,
+						kind: "spawn_requested",
+						conversation: conversationKey(api.conversationId),
+						task: traceRef(call.id),
+						outcome: "requested",
+						...(dispatched === undefined ? {} : { cause: traceRef(dispatched.intentId) }),
+					},
+					context,
+				);
+				return undefined;
+			},
+			afterTool: async (call, result, api, context) => {
+				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
+				const project = projectNow();
+				const queued = pendingSpawnQueued.delete(call.id);
+				if (project === undefined) return undefined;
+				const error = result.isError === true;
+				const conversation = error ? undefined : spawnConversation(result);
+				const outcome: "started" | "queued" | "blocked" | "failed" =
+					conversation !== undefined
+						? "started"
+						: queued
+							? "queued"
+							: error && isBlockedResult(result)
+								? "blocked"
+								: "failed";
+				await traceNow(
+					project,
+					{
+						v: TRACE_SCHEMA_VERSION,
+						id: traceRef(`spawn_settled:${call.id}`),
+						at: Date.now() as EpochMs,
+						kind: "spawn_settled",
+						conversation: conversationKey(api.conversationId),
+						...(conversation === undefined ? {} : { subject: conversation }),
+						task: traceRef(call.id),
+						outcome,
+						cause: traceRef(`spawn_requested:${call.id}`),
+					},
+					context,
+				);
+				return undefined;
+			},
+		});
+		/**
+		 * Durable's generation hooks, used only as the observation points they are: `afterResponse` measures each terminal
+		 * provider message's usage into a bounded process-local map (never awaited work, never stored there), and
+		 * `onRunEnd` records one `run_settled` event per run end (post-commit, never awaited, not replayed after a crash)
+		 * with the run's summed usage or explicit unknown usage. Nothing here is claimed to be durable delivery, and every
+		 * failure is swallowed so a trace can never affect the run.
+		 */
+		const traceGeneration = hook(GenerationTask, {
+			afterResponse: (message, api) => {
+				try {
+					const key = conversationKey(api.conversationId);
+					const usage = usageOf((message as { readonly usage?: unknown }).usage);
+					const duration = typeof message.durationMs === "number" ? message.durationMs : undefined;
+					const before = runUsage.get(key);
+					const next =
+						before === undefined
+							? { responses: 1, usage, ...(duration === undefined ? {} : { durationMs: duration }) }
+							: {
+									responses: before.responses + 1,
+									usage: sumUsage(before.usage, usage),
+									...(before.durationMs === undefined && duration === undefined
+										? {}
+										: { durationMs: (before.durationMs ?? 0) + (duration ?? 0) }),
+								};
+					runUsage.delete(key);
+					while (runUsage.size >= RUN_USAGE_KEPT) {
+						const oldest = runUsage.keys().next().value;
+						if (oldest === undefined) break;
+						runUsage.delete(oldest);
+					}
+					runUsage.set(key, next);
+				} catch {
+					// Usage observation is best-effort and never affects the generation.
+				}
+			},
+			onRunEnd: (end, api, context) => {
+				try {
+					const project = projectNow();
+					if (project === undefined) return;
+					const conversation = conversationKey(api.conversationId);
+					const measured = runUsage.get(conversation);
+					runUsage.delete(conversation);
+					const event = runSettledEvent({
+						taskId: String(end.taskId),
+						conversation,
+						kind: end.kind,
+						...(end.kind === "unanswered" ? { reason: end.reason } : {}),
+						at: Date.now(),
+						usage: measured?.usage ?? { ...UNKNOWN_USAGE },
+						...(measured === undefined ? {} : { responses: measured.responses }),
+						...(measured?.durationMs === undefined ? {} : { durationMs: measured.durationMs }),
+					});
+					// Post-commit and unawaited: best-effort observation, never durable delivery and never replayed.
+					void traceNow(project, event, context);
+				} catch {
+					// Observation only: a trace failure never affects the run.
+				}
 			},
 		});
 		// One hook for the plugin's life: it applies only while the session holds a project.
@@ -745,6 +994,7 @@ export default defineFacet((host) => {
 					});
 					return answerArgs();
 				}
+				if (decision.queued) rememberQueuedSpawn(call.id);
 				return {
 					block: decision.queued
 						? queuedBlock(decision.reason, name, decision.id)
@@ -835,6 +1085,42 @@ export default defineFacet((host) => {
 							).fingerprint;
 				const status = verdictState(fresh.verified[thread.conversation] as Verdict | undefined, current);
 				if (status === "fresh-pass") return undefined;
+				const at = Date.now();
+				const caller = conversationKey(api.conversationId);
+				const staleId = traceRef(
+					`verify_invalidated:${thread.conversation}:${fresh.verified[thread.conversation]?.at ?? 0}`,
+				);
+				if (status === "stale") {
+					await traceNow(
+						project,
+						{
+							v: TRACE_SCHEMA_VERSION,
+							id: staleId,
+							at: at as EpochMs,
+							kind: "verify_invalidated",
+							conversation: caller,
+							subject: thread.conversation,
+							task: traceRef(call.id),
+							outcome: "stale",
+						},
+						context,
+					);
+				}
+				await traceNow(
+					project,
+					{
+						v: TRACE_SCHEMA_VERSION,
+						id: traceRef(`stop_refused:${call.id}`),
+						at: at as EpochMs,
+						kind: "stop_refused",
+						conversation: caller,
+						subject: thread.conversation,
+						task: traceRef(call.id),
+						outcome: status,
+						...(status === "stale" ? { cause: staleId } : {}),
+					},
+					context,
+				);
 				return { block: needsVerification(args.name, status) };
 			},
 		});
@@ -1041,6 +1327,8 @@ export default defineFacet((host) => {
 					);
 				},
 				hooks: [
+					spawnTrace,
+					traceGeneration,
 					neverWait,
 					onlyPlaces,
 					admissionGate,
@@ -1974,6 +2262,11 @@ function resultErrorText(result: unknown): string {
 	if (typeof value.structuredOutput === "string" && value.structuredOutput.trim() !== "")
 		return value.structuredOutput.trim().slice(0, ADMISSION_REASON_MAX);
 	return "the spawn failed";
+}
+
+/** Whether a failed tool result was blocked by a hook (`Tool call blocked: …`) rather than failing while running. */
+function isBlockedResult(result: unknown): boolean {
+	return resultErrorText(result).startsWith("Tool call blocked:");
 }
 
 /** What `start_intent` reads and does with the project and the worker. */

@@ -148,6 +148,17 @@ import {
 import { planned } from "./src/shared/plan.ts";
 import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
+import {
+	EMPTY_TRACE,
+	noticeAttemptEvent,
+	recordTraceEvent,
+	rejectTraceEvent,
+	TRACE_SCHEMA_VERSION,
+	type TraceEvent,
+	TraceLedger,
+	traceEventProblem,
+	traceRef,
+} from "./src/shared/trace.ts";
 import { serveSweep } from "./src/sweep.ts";
 
 /** How many threads' notes a project keeps, the newest: a long project's old ones go. */
@@ -733,6 +744,12 @@ const StoredSkills = projectsPlugin.thingValue(ProjectKind, "skills", {
 	schema: ProjectSkills,
 	empty: [],
 });
+/** A project's local, metadata-only trace ledger: trace schema version 1, bounded events and drop counters. */
+const StoredTrace = projectsPlugin.thingValue(ProjectKind, "trace", {
+	version: 1,
+	schema: TraceLedger,
+	empty: EMPTY_TRACE,
+});
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -1019,6 +1036,8 @@ export default defineFacet((host, facet) => {
 				state: { worktrees: worktreeAccepts.state.worktrees },
 				methods: { ...worktreeAccepts.methods },
 			},
+			// Version 6 only adds the `trace` state and `recordTrace` method, which a version 5 holder does not see.
+			5: {},
 		},
 		values: [
 			Goal,
@@ -1051,6 +1070,7 @@ export default defineFacet((host, facet) => {
 			Knowledge,
 			Notices,
 			StoredWorktrees,
+			StoredTrace,
 		],
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
@@ -1084,7 +1104,26 @@ export default defineFacet((host, facet) => {
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
 			const worktrees = StoredWorktrees.at(self, thing);
+			const trace = StoredTrace.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
+			/**
+			 * Appends metadata-only trace events to the project's ledger, stamped with this project's id. A trace failure
+			 * never blocks the transition that recorded it: it is swallowed here and the transition's answer stands.
+			 */
+			const appendTrace = async (events: readonly TraceEvent[], ctx: Parameters<typeof trace.update>[1]) => {
+				if (events.length === 0) return;
+				try {
+					const now = Date.now();
+					await trace.update((before) => {
+						let ledger = before;
+						for (const event of events)
+							ledger = recordTraceEvent(ledger, { ...event, project: thing }, now).ledger;
+						return ledger;
+					}, ctx);
+				} catch {
+					// The trace is diagnostic: a failed append is never turned into a failed transition.
+				}
+			};
 			/** Changes one thread's outputs. */
 			const change = (
 				conversation: string,
@@ -1126,6 +1165,7 @@ export default defineFacet((host, facet) => {
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
 				worktrees: () => worktrees.value,
+				trace: () => trace.value,
 				goal: () => goal.value,
 				instructions: () => instructions.value,
 				notes: () => notes.value,
@@ -1458,11 +1498,48 @@ export default defineFacet((host, facet) => {
 						}, ctx);
 					}
 					await outbox.update((before) => succeedOutbox(before, id, now).outbox, ctx);
+					if (entry !== undefined)
+						await appendTrace(
+							[
+								noticeAttemptEvent({
+									noticeId: entry.id,
+									notice: entry.kind,
+									attempt: entry.attempts + 1,
+									outcome: "sent",
+									at: now,
+									...(entry.conversation === undefined ? {} : { conversation: entry.conversation }),
+								}),
+							],
+							ctx,
+						);
 					return null;
 				},
 				outboxFail: async ({ id, error, permanent }, ctx) => {
 					const now = Date.now();
-					await outbox.update((before) => failOutbox(before, id, { now, error, permanent }).outbox, ctx);
+					const entry = outbox.value.value.find((one) => one.id === id);
+					let failed: ReturnType<typeof failOutbox> | undefined;
+					await outbox.update((before) => {
+						failed = failOutbox(before, id, { now, error, permanent });
+						return failed.outbox;
+					}, ctx);
+					if (entry !== undefined && entry.state === "pending" && failed?.found === true) {
+						const attempt = entry.attempts + 1;
+						const outcome =
+							failed.state === "dead" ? (permanent ? "permanent_failure" : "dead") : "transient_failure";
+						await appendTrace(
+							[
+								noticeAttemptEvent({
+									noticeId: entry.id,
+									notice: entry.kind,
+									attempt,
+									outcome,
+									at: now,
+									...(entry.conversation === undefined ? {} : { conversation: entry.conversation }),
+								}),
+							],
+							ctx,
+						);
+					}
 					return null;
 				},
 				nudgeTold: async ({ conversation, at }, ctx) => {
@@ -1653,13 +1730,33 @@ export default defineFacet((host, facet) => {
 				},
 				questionSettled: async ({ id, at }, ctx) => {
 					let removed = false;
+					let settled: { readonly conversation: ConversationKey; readonly at: number } | undefined;
 					await asked.update((before) => {
 						const entry = before[id];
 						if (entry === undefined || entry.at !== at) return before;
 						removed = true;
+						settled = { conversation: entry.conversation, at: entry.at };
 						const { [id]: _, ...rest } = before;
 						return rest;
 					}, ctx);
+					if (removed && settled !== undefined) {
+						const now = Date.now();
+						await appendTrace(
+							[
+								{
+									v: TRACE_SCHEMA_VERSION,
+									id: traceRef(`question_settled:${id}`),
+									at: now as EpochMs,
+									kind: "question_settled",
+									conversation: settled.conversation,
+									task: traceRef(id),
+									outcome: "settled",
+									durationMs: Math.max(0, Math.min(86_400_000, now - settled.at)),
+								},
+							],
+							ctx,
+						);
+					}
 					return { removed };
 				},
 				setVerified: async ({ conversation, verdict, evidence, by, verifier, fingerprint }, ctx) => {
@@ -1670,6 +1767,7 @@ export default defineFacet((host, facet) => {
 							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
 						);
 					const at = Date.now() as EpochMs;
+					const previous = verified.value.value[conversation];
 					await verified.update(
 						(before) => ({
 							...before,
@@ -1677,6 +1775,27 @@ export default defineFacet((host, facet) => {
 						}),
 						ctx,
 					);
+					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
+					if (
+						previous !== undefined &&
+						previous.verdict === "passed" &&
+						previous.fingerprint !== undefined &&
+						previous.fingerprint !== fingerprint
+					)
+						await appendTrace(
+							[
+								{
+									v: TRACE_SCHEMA_VERSION,
+									id: traceRef(`verify_invalidated:${conversation}:${previous.at}`),
+									at,
+									kind: "verify_invalidated",
+									conversation: verifier,
+									subject: conversation,
+									outcome: "stale",
+								},
+							],
+							ctx,
+						);
 					return null;
 				},
 				learn: async ({ kind, text, evidence, by, from }, ctx) => {
@@ -1886,7 +2005,47 @@ export default defineFacet((host, facet) => {
 							{ id, kind, ...(conversation === undefined ? {} : { conversation }), text, at },
 						].slice(-50);
 					}, ctx);
+					await appendTrace(
+						[
+							noticeAttemptEvent({
+								noticeId: id,
+								notice: kind,
+								attempt: 1,
+								outcome: "sent",
+								at,
+								...(conversation === undefined ? {} : { conversation }),
+							}),
+						],
+						ctx,
+					);
 					return null;
+				},
+				/**
+				 * Records one metadata-only trace event in the project's ledger: idempotent on the event's stable id, bounded
+				 * by time-to-live and cap with drop counters. A malformed event is counted as rejected and never stored, and no
+				 * trace failure is ever thrown back to the caller. The project id is stamped by the server.
+				 */
+				recordTrace: async ({ event }, ctx) => {
+					const now = Date.now();
+					if (traceEventProblem(event) !== undefined) {
+						try {
+							await trace.update((before) => rejectTraceEvent(before), ctx);
+						} catch {
+							// A failed counter update never turns a rejected trace event into a failed call.
+						}
+						return { recorded: false };
+					}
+					let recorded = false;
+					try {
+						await trace.update((before) => {
+							const done = recordTraceEvent(before, { ...event, project: thing as unknown as ThingId }, now);
+							recorded = done.recorded;
+							return done.ledger;
+						}, ctx);
+					} catch {
+						recorded = false;
+					}
+					return { recorded };
 				},
 				reserveWorktree: async ({ worktree: wanted }, ctx) => {
 					const now = Date.now() as EpochMs;
