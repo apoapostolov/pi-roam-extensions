@@ -5,6 +5,7 @@ import { projectsPlugin } from "./plugin.ts";
 export const messages = projectsPlugin.messages({
 	en: {
 		kindTitle: "Project",
+		settingsKindTitle: "Project Orchestrator",
 		tickRead: "Read",
 		tickNote: "Update notes and add files",
 		tickEdit: "Change instructions, files and pins",
@@ -257,6 +258,52 @@ export const messages = projectsPlugin.messages({
 			`Default role “${role}” has no offered model${backups > 0 ? ` and none of its ${backups} backup${backups === 1 ? "" : "s"} is offered` : ""}: spawns without a model currently fall back to the cheapest offered model. Pick an available model for it, or mark another role as default.`,
 		roleHealthBrokenRefuse: (role: string, backups: number) =>
 			`Default role “${role}” has no offered model${backups > 0 ? ` and none of its ${backups} backup${backups === 1 ? "" : "s"} is offered` : ""}: spawns without a model are refused until you pick an available model for it or mark another role as default.`,
+		roleHealthBrokenPi: (role: string, backups: number) =>
+			`Default role “${role}” has no offered model${backups > 0 ? ` and none of its ${backups} backup${backups === 1 ? "" : "s"} is offered` : ""}: projects following Pi defaults fall back to the cheapest offered model, or refuse spawns, per their own setting. Pick an available model for it or mark another role as default.`,
+		roleSettingsHeading: "Default model roles",
+		roleSettingsNote:
+			"Default model roles. Projects that use Pi defaults follow changes here. Projects with their own roles are unaffected.",
+		roleSettingsWarn:
+			"Saving changes here affects every project that uses Pi defaults — including projects that never saved roles of their own — from its next routing decision on. Threads already running keep their model and task.",
+		rolesProjectNote:
+			"This project uses its own model roles. Saving an empty list leaves threads without roles; the orchestrator can then name models itself.",
+		rolesUsingPi:
+			"This project uses Pi's default model roles. They are shown read-only; edit a copy to change roles for this project only.",
+		rolesDefaultsLoading: "Reading Pi's default model roles…",
+		rolesDefaultsFailed:
+			"Pi's default model roles couldn't be read right now, so this project has no roles for now. It tries again on its own.",
+		rolesEditCopy: "Edit a project copy",
+		rolesCancelCopy: "Cancel",
+		rolesCopyNote: "Editing a copy for this project. Until you save, this project keeps using Pi defaults.",
+		rolesResetToPi: "Reset to Pi defaults",
+		rolesResetConfirm:
+			"Reset to Pi defaults? This project's own model roles are removed, and it follows Pi's defaults again.",
+		rolesResetConfirmYes: "Reset to Pi defaults",
+		rolesPreviewLabel: "Effective roles now",
+		rolesModelsLoading: "Loading the models available here…",
+		rolesModelsFailed: (message: string) =>
+			`The models available here couldn't be read (${message}). Stored models are kept; fix model providers in Pi Settings to change them.`,
+		rolesModelsUnavailable: (why: string) =>
+			`The models available here aren't known here (${why}). Stored models are kept; check model providers in Pi Settings.`,
+		rolesNoModelsOffered:
+			"No model is offered here yet. Add a model provider in Pi Settings to pick models for roles.",
+		rolesConflict:
+			"These roles changed elsewhere while you were editing. Your edits are kept until you choose Reload.",
+		rolesReload: "Reload",
+		rolesKeepMine: "Keep my edits",
+		roleReadOnly: "Only project editors can change these roles.",
+		roleSkillsEntry: (count: number, max: number) => `Skill name (${count} of ${max})`,
+		roleSkillsPlaceholder: "Exact skill name, then Enter",
+		roleSkillAdd: "Add skill name",
+		roleSkillRemove: (name: string) => `Remove skill ${name}`,
+		roleSkillsNote:
+			"Exact skill names only, up to 12. Names are matched where each thread runs; a skill must be offered there. A missing skill is reported to the orchestrator.",
+		roleSuggestReplace:
+			"Use suggested roles? This replaces the roles currently in the draft; nothing is saved until you save roles.",
+		roleSuggestConfirm: "Replace draft",
+		roleSuggestNone: "No suggested role's model is offered here, so suggested roles can't be used.",
+		roleBackupUp: "Move backup up",
+		roleBackupDown: "Move backup down",
 		pinned: "Pinned Files",
 		searchFiles: "Search files and artifacts",
 		addToProject: "Add to the project",

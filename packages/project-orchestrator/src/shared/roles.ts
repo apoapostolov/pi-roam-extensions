@@ -5,8 +5,16 @@
 
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
-import { type ModelRole, ROLE_FALLBACKS_MAX, ROLE_PROMPT_MAX, ROLE_TOOL_MAX, ROLE_TOOLS_MAX } from "../../contract.ts";
+import {
+	type ModelRole,
+	ROLE_FALLBACKS_MAX,
+	ROLE_PROMPT_MAX,
+	ROLE_SKILLS_MAX,
+	ROLE_TOOL_MAX,
+	ROLE_TOOLS_MAX,
+} from "../../contract.ts";
 import type { ClassifyInput } from "./decision-contract.ts";
+import { canonicalSkillName, skillNameProblem, unsafeSkillChar } from "./skills.ts";
 
 /** Thinking levels, cheapest first: what a model's offered levels and a role's asked one are compared in. */
 const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -15,10 +23,47 @@ const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "
 const ROLE_NAME = /^[a-z][a-z0-9_-]*$/;
 
 /**
+ * `roles` as stored: role names and descriptions, playbook, tool names and skill names trimmed; blank playbooks, empty
+ * tool or skill lists and empty backup lists left out (so an empty skills list is never saved). A blank skill name stays
+ * in the list so `roleProblem` can report it, and duplicates stay so it can flag them.
+ */
+export function normaliseRole(role: ModelRole): ModelRole {
+	const prompt = role.prompt?.trim() ?? "";
+	const tools = (role.tools ?? []).map((tool) => tool.trim());
+	const fallbacks = role.fallbacks ?? [];
+	const skills = (role.skills ?? []).map((skill) => skill.trim());
+	return {
+		name: role.name.trim(),
+		description: role.description.trim(),
+		model: role.model,
+		...(role.default === true ? { default: true } : {}),
+		...(prompt === "" ? {} : { prompt }),
+		...(tools.length === 0 ? {} : { tools }),
+		...(fallbacks.length === 0 ? {} : { fallbacks: [...fallbacks] }),
+		...(skills.length === 0 ? {} : { skills }),
+	};
+}
+
+/** `roles` through `normaliseRole`, a new array (see `normaliseRole`). */
+export function normaliseRoles(roles: readonly ModelRole[]): ModelRole[] {
+	return roles.map(normaliseRole);
+}
+
+/** What is wrong with one of a role's skill names, or none (the shared skill-name rule, worded for a role). */
+function roleSkillProblem(role: string, raw: string): string | undefined {
+	const problem = skillNameProblem(raw);
+	return problem === undefined
+		? undefined
+		: `projects: the model role "${role}" names the skill "${canonicalSkillName(raw)}": ${problem.replace(/^projects: /, "")}`;
+}
+
+/**
  * What is wrong with `roles` as a project's model roles, or none: each name a role name and unique, each description
  * given, at most one default, at most twelve; and each profile within its bounds — a playbook of at most
  * `ROLE_PROMPT_MAX` characters, at most `ROLE_TOOLS_MAX` named tools each at most `ROLE_TOOL_MAX` characters and not
- * blank, and at most `ROLE_FALLBACKS_MAX` backups. Said in words the person reading the settings can act on.
+ * blank, at most `ROLE_FALLBACKS_MAX` backups, and at most `ROLE_SKILLS_MAX` exact skill names, each a plain skill name
+ * (not a path, no line break or control character), case-sensitively unique. A skill name is never rejected because it
+ * is not offered on this machine. Said in words the person reading the settings can act on.
  */
 export function roleProblem(roles: readonly ModelRole[]): string | undefined {
 	if (roles.length > 12) return "projects: a project keeps at most 12 model roles";
@@ -43,6 +88,18 @@ export function roleProblem(roles: readonly ModelRole[]): string | undefined {
 		}
 		if ((role.fallbacks ?? []).length > ROLE_FALLBACKS_MAX)
 			return `projects: the model role "${name}" has more than ${ROLE_FALLBACKS_MAX} backup models`;
+		const skills = role.skills ?? [];
+		if (skills.length > ROLE_SKILLS_MAX)
+			return `projects: the model role "${name}" names more than ${ROLE_SKILLS_MAX} skills`;
+		const seenSkills = new Set<string>();
+		for (const raw of skills) {
+			const skill = raw.trim();
+			if (skill === "") return `projects: the model role "${name}" names a skill with no name`;
+			const problem = roleSkillProblem(name, skill);
+			if (problem !== undefined) return problem;
+			if (seenSkills.has(skill)) return `projects: the model role "${name}" names the skill "${skill}" twice`;
+			seenSkills.add(skill);
+		}
 	}
 	if (roles.filter((role) => role.default === true).length > 1)
 		return "projects: only one model role can be the default";
@@ -154,6 +211,8 @@ export type RoleProfile = {
 	readonly tools: readonly string[] | null;
 	/** The role's playbook: how a thread of this role should work, or null when it has none. */
 	readonly prompt: string | null;
+	/** The exact skill names the role's threads are told to read first, always present (empty when none). */
+	readonly skills: readonly string[];
 };
 
 /**
@@ -163,6 +222,7 @@ export type RoleProfile = {
 export function roleProfile(role: ModelRole, rows: readonly ProviderRows[] | undefined): RoleProfile {
 	const prompt = role.prompt?.trim() ?? "";
 	const tools = role.tools !== undefined && role.tools.length > 0 ? [...role.tools] : null;
+	const skills = (role.skills ?? []).map((skill) => skill.trim()).filter((skill) => skill !== "");
 	const fallbacks = role.fallbacks ?? [];
 	const base = {
 		role: role.name,
@@ -170,6 +230,7 @@ export function roleProfile(role: ModelRole, rows: readonly ProviderRows[] | und
 		default: role.default === true,
 		tools,
 		prompt: prompt === "" ? null : prompt,
+		skills,
 	};
 	if (rows === undefined) return { ...base, model: role.model, offered: true, fallbacks: [...fallbacks] };
 	const offered = offeredRole(rows, role);
@@ -289,30 +350,92 @@ export function classifiedRole(
 	return role.name;
 }
 
-/** A role as the prompt lists it: its name, what it is for, its model and thinking, its backups, and whether it is the default. */
+/** A role as the prompt lists it: its name, what it is for, its backups, skills, and whether it is the default. */
 export function roleLine(role: ModelRole): string {
 	const backups = role.fallbacks?.length ?? 0;
 	const more = backups === 0 ? "" : ` (+${backups} backup${backups === 1 ? "" : "s"})`;
+	const skills = role.skills?.length ?? 0;
+	const skillWords = skills === 0 ? "" : ` (+${skills} skill${skills === 1 ? "" : "s"})`;
 	const fallback = role.default === true ? " — default" : "";
 	// Never the model id here: the orchestrator gives a thread its role by name, and the plugin resolves the model
 	// (resolve_role reports it when the orchestrator needs to know). A model id in the prompt could be copied into a
 	// spawn and go stale when a person changes the role in Settings.
-	return `${role.name} — ${role.description}${more}${fallback}`;
+	return `${role.name} — ${role.description}${more}${skillWords}${fallback}`;
+}
+
+/** How many skill names the shared skill instruction names before the list ends, for one inline line. */
+function inlineSkills(skills: readonly string[]): string {
+	return skills
+		.map((skill) => {
+			// Every whitespace, control or bidi character inside one name becomes a single joining space, so a name can
+			// never break the line or add instructions of its own.
+			let out = "";
+			let gap = false;
+			for (const ch of skill) {
+				if (/\s/.test(ch) || unsafeSkillChar(ch)) {
+					if (out !== "") gap = true;
+					continue;
+				}
+				if (gap) {
+					out += " ";
+					gap = false;
+				}
+				out += ch;
+			}
+			return out;
+		})
+		.filter((skill) => skill !== "")
+		.join(", ");
+}
+
+/** What a thread told to read skills must do: exact names, missing reporting, no guessed paths or bypassed limits. */
+export const ROLE_SKILLS_NOTE =
+	"Match each exact name in your available skills and read its SKILL.md at the listed location before starting.\nIf a skill is not listed or cannot be read, tell the orchestrator which skill is missing; do not guess a path or bypass restrictions.";
+
+/**
+ * The skills instruction lines for `names`: the names as one inline list (`Skills to load first: a, b`) and the
+ * shared note under them. Empty when there are no names. Each name is data on one line: line breaks and control
+ * characters inside one are made spaces, so a name can never add a line of instructions of its own.
+ */
+export function roleSkillsLines(names: readonly string[]): readonly string[] {
+	const words = inlineSkills(names);
+	if (words === "") return [];
+	return [`Skills to load first: ${words}`, ...ROLE_SKILLS_NOTE.split("\n")];
 }
 
 /**
- * The section a spawn's task gains for `role` when its profile carries a playbook: a `---` line, the role's name and
- * what it is for, the playbook itself and, when the role names tools, the tools it reaches for (`---` after). None when
- * the role has no playbook.
+ * The section a spawn's task gains for `role` when any of its playbook, skills or tools is set: a `---` line, the
+ * role's name and what it is for, the playbook, the skills to load first (exact names, the shared instruction) and the
+ * tools it reaches for (`---` after). None when the role has none of them.
  */
 export function roleTask(role: ModelRole): string | undefined {
 	const prompt = role.prompt?.trim() ?? "";
-	if (prompt === "") return undefined;
-	const tools =
-		role.tools === undefined || role.tools.length === 0
-			? ""
-			: `\nTools this role reaches for: ${role.tools.join(", ")}`;
-	return `\n\n---\nYour role: ${role.name} — ${role.description}\n${prompt}${tools}\n---`;
+	const skillLines = roleSkillsLines(role.skills ?? []);
+	const tools = role.tools === undefined || role.tools.length === 0 ? "" : role.tools.join(", ");
+	if (prompt === "" && skillLines.length === 0 && tools === "") return undefined;
+	const lines = ["", "", "---", `Your role: ${role.name} — ${role.description}`];
+	if (prompt !== "") lines.push(prompt);
+	lines.push(...skillLines);
+	if (tools !== "") lines.push(`Tools this role reaches for: ${tools}`);
+	lines.push("---");
+	return lines.join("\n");
+}
+
+/**
+ * The prompt section a thread gets on every turn after the spawn for its assigned `role`: the required skills to load
+ * first (when the role names any) and the reminder to read any not yet loaded for this assignment and re-check when
+ * its location changes. None when the role names no skills. The playbook stays on the spawn task; this only keeps the
+ * skills instruction in force for the whole assignment.
+ */
+export function roleSkillsPrompt(role: ModelRole): string | undefined {
+	const words = inlineSkills(role.skills ?? []);
+	if (words === "") return undefined;
+	return [
+		`Your assigned role: ${role.name} — ${role.description}`,
+		`Required skills for this assignment: ${words}`,
+		"Read any required skills not yet loaded for this assignment, and re-check when your location changes.",
+		...ROLE_SKILLS_NOTE.split("\n"),
+	].join("\n");
 }
 
 /** `task` with `role`'s playbook section appended when it has one; the task itself is kept as given. */

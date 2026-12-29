@@ -12,6 +12,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type EpochMs,
 	idOf,
+	PI_WORKSPACE,
 	ThingsList,
 	until,
 	type WithTicks,
@@ -20,6 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	owner,
@@ -32,7 +34,14 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { type KnowledgeEntry, type ModelRole, ProjectKind, type ProjectSkill, type Worktree } from "../contract.ts";
+import {
+	type KnowledgeEntry,
+	type ModelRole,
+	ProjectKind,
+	ProjectSettingsKind,
+	type ProjectSkill,
+	type Worktree,
+} from "../contract.ts";
 import { outboxWireRequestId } from "../src/shared/outbox.ts";
 import { nearestThinking } from "../src/shared/roles.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
@@ -294,11 +303,39 @@ async function setRoles(thing: string, roles: readonly ModelRole[]): Promise<voi
 	await h.held(
 		thing as never,
 		({ ref }) => {
-			const held = (ref as { roles?: { value: readonly ModelRole[] } }).roles?.value ?? [];
+			const held = (ref as { effectiveRoles?: { value: readonly ModelRole[] } }).effectiveRoles?.value ?? [];
 			return (
 				held.length === roles.length &&
-				held.every((one, at) => one.name === roles[at]?.name && one.prompt === roles[at]?.prompt)
+				held.every(
+					(one, at) =>
+						one.name === roles[at]?.name &&
+						one.prompt === roles[at]?.prompt &&
+						(one.skills ?? []).join(",") === (roles[at]?.skills ?? []).join(","),
+				)
 			);
+		},
+		context,
+	);
+}
+
+/** Sets Pi's default model roles as its owner, waiting until the worker's project holds them as effective roles. */
+async function setPiRoles(thing: string, roles: readonly ModelRole[]): Promise<void> {
+	await asOwner(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: ProjectSettingsKind.name });
+		const id = await until(one.thing, (value) => value !== "", within("Pi's settings thing", ctx));
+		const settings = await ctx.get(ProjectSettingsKind.contract, { workspace: PI_WORKSPACE, thing: id as never });
+		try {
+			await settings.setRoles!({ roles: [...roles] }, ctx);
+		} finally {
+			settings.release();
+			one.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => {
+			const held = (ref as { effectiveRoles?: { value: readonly ModelRole[] } }).effectiveRoles?.value ?? [];
+			return held.length === roles.length && held.every((one, at) => one.name === roles[at]?.name);
 		},
 		context,
 	);
@@ -1090,6 +1127,7 @@ it("resolve_role answers a role's delegation profile as the session offers it, a
 		default: true,
 		prompt: "Run the tests before you answer.",
 		tools: ["read", "bash"],
+		skills: ["requesting-code-review", "systematic-debugging"],
 		fallbacks: [stale(), backup],
 	};
 	const ghost: ModelRole = {
@@ -1116,6 +1154,7 @@ it("resolve_role answers a role's delegation profile as the session offers it, a
 		readonly fallbacks: readonly ModelChoice[];
 		readonly tools: readonly string[] | null;
 		readonly prompt: string | null;
+		readonly skills: readonly string[];
 	};
 	const answer = lastOutput<{ readonly coding: Profile; readonly ghost: Profile; readonly unknown: string }>();
 
@@ -1135,6 +1174,7 @@ it("resolve_role answers a role's delegation profile as the session offers it, a
 	]);
 	assert.deepEqual(answer.coding.tools, ["read", "bash"]);
 	assert.equal(answer.coding.prompt, "Run the tests before you answer.");
+	assert.deepEqual(answer.coding.skills, ["requesting-code-review", "systematic-debugging"]);
 
 	// None of its models is offered: no model, not offered; no tools and no playbook when it has none.
 	assert.equal(answer.ghost.role, "ghost");
@@ -1143,6 +1183,7 @@ it("resolve_role answers a role's delegation profile as the session offers it, a
 	assert.deepEqual(answer.ghost.fallbacks, [stale("also-gone")]);
 	assert.equal(answer.ghost.tools, null, "absent tools: inherit all");
 	assert.equal(answer.ghost.prompt, null, "no playbook");
+	assert.deepEqual(answer.ghost.skills, [], "skills is always present, empty when none");
 	assert.equal(answer.ghost.default, false);
 
 	// An unknown role names the project's roles.
@@ -1604,5 +1645,187 @@ it("tells the orchestrator and every thread the project's curated skills, escape
 	);
 	assert.match(JSON.stringify(forkTranscript.messages), /Read first if offered here/);
 	assert.match(JSON.stringify(forkTranscript.messages), /requesting-code-review/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("writes a role's exact skills into its spawn task and reminds the thread on later turns after an update", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const model: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const review: ModelRole = {
+		name: "review",
+		description: "Check another thread's work",
+		model,
+		default: true,
+		prompt: "Cite the evidence.",
+		tools: ["read", "bash"],
+		skills: ["requesting-code-review", "systematic-debugging"],
+	};
+	const writing: ModelRole = {
+		name: "writing",
+		description: "Docs and summaries",
+		model,
+		skills: ["docs-style"],
+	};
+	await setRoles(thing, [review, writing]);
+	const open = await h.harness(context);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Reviewer", task: "Review the change.", model: "review" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a reviewer.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	assert.ok(thread !== undefined, "the thread's conversation exists");
+	const transcript = await eventually(
+		() => thread.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: review"),
+	);
+	const task = JSON.stringify(transcript.messages.filter((message) => message.role === "user"));
+	assert.match(task, /Review the change./);
+	assert.match(task, /Your role: review — Check another thread's work/);
+	assert.match(task, /Cite the evidence./);
+	assert.match(task, /Skills to load first: requesting-code-review, systematic-debugging/);
+	assert.match(
+		task,
+		/Match each exact name in your available skills and read its SKILL\.md at the listed location before starting./,
+	);
+	assert.match(task, /tell the orchestrator which skill is missing; do not guess a path or bypass restrictions/);
+	assert.match(task, /Tools this role reaches for: read, bash/);
+
+	// Update the thread's role: its next turn carries the new role's skills, not the old ones, without rewriting the task.
+	h.respond([
+		script('return await tools.pi__subagents__tools__update({ name: "Reviewer", model: "writing" });'),
+		fauxAssistantMessage([fauxText("Updated.")]),
+	]);
+	assert.equal((await h.ask("Switch it to writing.", context)).status, "done");
+	// The update does not interrupt it; its next turn (a message sent to it) gets the new role's skills.
+	h.respond([
+		script('return await tools.pi__subagents__tools__send({ to: "Reviewer", message: "Write the notes." });'),
+		fauxAssistantMessage([fauxText("Noted.")]),
+		fauxAssistantMessage([fauxText("Sent.")]),
+	]);
+	assert.equal((await h.ask("Ask it to write the notes.", context)).status, "done");
+	const systemOf = (now: { readonly messages: readonly unknown[] }) => {
+		const systems = now.messages.filter(
+			(message): message is { role: string } => (message as { role?: string }).role === "system",
+		);
+		return JSON.stringify(systems.at(-1) ?? {});
+	};
+	const updated = await eventually(
+		() => thread.context(context),
+		(now) => systemOf(now).includes("Required skills for this assignment: docs-style"),
+	);
+	const latestSystem = systemOf(updated);
+	assert.match(latestSystem, /Your assigned role: writing — Docs and summaries/);
+	assert.match(latestSystem, /Required skills for this assignment: docs-style/);
+	assert.match(
+		latestSystem,
+		/Read any required skills not yet loaded for this assignment, and re-check when your location changes\./,
+	);
+	assert.match(latestSystem, /tell the orchestrator which skill is missing/);
+	assert.doesNotMatch(latestSystem, /requesting-code-review/, "the old role's skills are no longer required");
+	// The spawn task in the transcript is untouched by the update.
+	assert.match(JSON.stringify(updated.messages.filter((message) => message.role === "user")), /Review the change\./);
+
+	// Clearing the assignment (an explicit null model) removes the reminder on the next turn.
+	h.respond([
+		script('return await tools.pi__subagents__tools__update({ name: "Reviewer", model: null });'),
+		fauxAssistantMessage([fauxText("Cleared.")]),
+	]);
+	assert.equal((await h.ask("Let it follow yours.", context)).status, "done");
+	h.respond([
+		script('return await tools.pi__subagents__tools__send({ to: "Reviewer", message: "Carry on." });'),
+		fauxAssistantMessage([fauxText("Carrying on.")]),
+		fauxAssistantMessage([fauxText("Sent again.")]),
+	]);
+	assert.equal((await h.ask("Send it on.", context)).status, "done");
+	const cleared = await eventually(
+		() => thread.context(context),
+		(now) => !systemOf(now).includes("Required skills for this assignment"),
+	);
+	assert.doesNotMatch(systemOf(cleared), /Your assigned role:/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("uses Pi's default roles live for a project that follows them, and stops once the project saves its own list", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const model: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model,
+		default: true,
+		prompt: "Run the tests before you answer.",
+		skills: ["requesting-code-review"],
+	};
+	await setPiRoles(thing, [coding]);
+	const open = await h.harness(context);
+	// A spawn without a model takes Pi's default role: its playbook and skill instruction follow the task.
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Fix it." });'),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a coder.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	const transcript = await eventually(
+		() => thread!.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: coding"),
+	);
+	const task = JSON.stringify(transcript.messages);
+	assert.match(task, /Run the tests before you answer\./);
+	assert.match(task, /Skills to load first: requesting-code-review/);
+	// A raw model object is refused while the project inherits nonempty roles.
+	h.respond([
+		script(
+			`try { await tools.pi__subagents__tools__spawn({ name: "Raw", task: "Go.", model: ${JSON.stringify(model)} }); return "ran"; } catch (error) { return String(error); }`,
+		),
+		fauxAssistantMessage([fauxText("Blocked.")]),
+	]);
+	assert.equal((await h.ask("Raw model?", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /gives threads their models by role/);
+
+	// Editing Pi's defaults shows live: the project's effective roles follow, and the default role changes.
+	const writing: ModelRole = {
+		name: "writing",
+		description: "Docs and summaries",
+		model,
+		default: true,
+		prompt: "Write clearly.",
+		skills: ["docs-style"],
+	};
+	await setPiRoles(thing, [writing]);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Writer", task: "Document it." });'),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a writer.", context)).status, "done");
+	const writerSpawn = lastOutput<{ readonly conversation: string }>();
+	const writer = await open.durable.conversation(conversationId(writerSpawn.conversation as ConversationKey), context);
+	const writerTranscript = await eventually(
+		() => writer!.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: writing"),
+	);
+	const writerTask = JSON.stringify(writerTranscript.messages);
+	assert.match(writerTask, /Write clearly\./);
+	assert.match(writerTask, /Skills to load first: docs-style/);
+	assert.doesNotMatch(writerTask, /requesting-code-review/, "the replaced default role's skills are gone");
+
+	// Saving the project's own empty list stops following Pi: the effective roles are empty.
+	await setRoles(thing, []);
+	await h.held(
+		thing as never,
+		({ ref }) =>
+			(ref as { rolesSource?: { value: string } }).rolesSource?.value === "project" &&
+			((ref as { effectiveRoles?: { value: readonly ModelRole[] } }).effectiveRoles?.value?.length ?? -1) === 0,
+		context,
+	);
 	assert.deepEqual(h.errors, []);
 });

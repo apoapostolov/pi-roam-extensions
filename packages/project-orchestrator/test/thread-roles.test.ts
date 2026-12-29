@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, PI_WORKSPACE, until, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import {
 	owner,
 	TEST_MODEL_PROVIDER,
@@ -21,7 +22,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { type ModelRole, ProjectKind, ThreadRoles } from "../contract.ts";
+import { type ModelRole, ProjectKind, ProjectSettingsKind, ThreadRoles } from "../contract.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
 
 const SUBAGENTS = join(installed("@earendil-works/pi-roam"), "plugins", "subagents");
@@ -228,6 +229,110 @@ it("prunes recorded roles that are renamed or removed from the project's roles",
 		{ principal: by },
 	);
 	await roles((all) => all[conversation] === undefined);
+});
+
+it("prunes assigned thread roles on a project save and on a reset to Pi defaults, never on a global save alone", async () => {
+	const setPiRoles = (roles: readonly ModelRole[]) =>
+		t.host.root(
+			async (ctx) => {
+				const one = await ctx.get(OneThing, { kind: ProjectSettingsKind.name });
+				const id = await until(one.thing, (value) => value !== "", within("Pi's settings thing", ctx));
+				const settings = await ctx.get(ProjectSettingsKind.contract, {
+					workspace: PI_WORKSPACE,
+					thing: id as never,
+				});
+				try {
+					await settings.setRoles!({ roles: [...roles] }, ctx);
+				} finally {
+					settings.release();
+					one.release();
+				}
+			},
+			context,
+			{ principal: by },
+		);
+	const effectiveNames = (done: (names: readonly string[]) => boolean) =>
+		h.held(
+			project as never,
+			({ ref }) => {
+				const now = ref as {
+					readonly effectiveRoles?: { readonly value: readonly ModelRole[] };
+					readonly rolesSource?: { readonly value: string };
+				};
+				return now.effectiveRoles !== undefined && done(now.effectiveRoles.value.map((role) => role.name));
+			},
+			context,
+		);
+	const codingRole: ModelRole = { name: "coding", description: "Write code", model: coding, default: true };
+	const reviewRole: ModelRole = { name: "review", description: "Check work", model: review };
+	const writingRole: ModelRole = { name: "writing", description: "Docs", model: review };
+	// Pi's defaults: coding (default) and review; the project follows them.
+	await setPiRoles([codingRole, reviewRole]);
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project as never });
+			try {
+				// biome-ignore lint/correctness/useHookAtTopLevel: usePiRoles is the project kind's reset method, not a React hook.
+				await withTicks(ref, "edit")!.usePiRoles({}, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: by },
+	);
+	await effectiveNames((names) => names.join(",") === "coding,review");
+	await h.held(
+		project as never,
+		({ ref }) => (ref as { rolesSource?: { value: string } }).rolesSource?.value === "pi",
+		context,
+	);
+	// A thread spawned with review is recorded by name.
+	const reviewer = await run(
+		'return await tools.pi__subagents__tools__spawn({ name: "Reviewer", task: "Check it.", model: "review" });',
+	);
+	const reviewerKey = reviewer.conversation as ConversationKey;
+	await roles((all) => all[reviewerKey] === "review");
+	// A global save changes nothing in existing sessions: a name Pi no longer has stays recorded (inactive for routing).
+	await setPiRoles([codingRole, writingRole]);
+	await roles((all) => all[reviewerKey] === "review");
+	// A project's own list without the name prunes it.
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project as never });
+			try {
+				await withTicks(ref, "edit")!.setRoles({ roles: [codingRole] }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: by },
+	);
+	await roles((all) => all[reviewerKey] === undefined);
+	// A thread on the project's own coding role stays assigned when Pi's defaults change; a reset to Pi prunes it.
+	const coder = await run(
+		'return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Write it.", model: "coding" });',
+	);
+	const coderKey = coder.conversation as ConversationKey;
+	await roles((all) => all[coderKey] === "coding");
+	await setPiRoles([writingRole]);
+	await roles((all) => all[coderKey] === "coding");
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project as never });
+			try {
+				// biome-ignore lint/correctness/useHookAtTopLevel: usePiRoles is the project kind's reset method, not a React hook.
+				await withTicks(ref, "edit")!.usePiRoles({}, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: by },
+	);
+	await roles((all) => all[coderKey] === undefined);
+	assert.deepEqual(h.errors, []);
 });
 
 it("lets session readers hold the roles, without giving them the agents' write tick", async () => {

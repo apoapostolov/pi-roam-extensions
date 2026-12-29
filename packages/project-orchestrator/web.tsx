@@ -6,13 +6,14 @@ import { contribute, defineFacet, MyMarks, Translations } from "@earendil-works/
 import { KeepOffIcon, thingPage, ViewAgendaIcon } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { Listed, ProjectKind } from "./contract.ts";
+import { Listed, ProjectKind, ProjectSettingsKind } from "./contract.ts";
 import { ThreadsPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { Starters } from "./src/chat/starters.tsx";
 import { threadLines } from "./src/chat/thread-lines.tsx";
 import { OpenThreads } from "./src/panel/open-threads.tsx";
+import { RolesSettings } from "./src/panel/roles-settings.tsx";
 import { threadsRoute } from "./src/panel/route.ts";
 import { ThreadsPaneView } from "./src/panel/threads-pane.tsx";
 import { ProjectsHead, ProjectsSection } from "./src/rail.tsx";
@@ -24,6 +25,15 @@ export default defineFacet((host, self) => {
 		icon: ViewAgendaIcon,
 		configuration: true,
 		views: [],
+	});
+	// Pi's Project Orchestrator defaults: the seeded settings thing's standard face, in Pi Settings (no separate
+	// PiSettings row, route or title bar).
+	thingPage(self, ProjectSettingsKind, {
+		title: messages.message("settingsKindTitle"),
+		icon: ViewAgendaIcon,
+		configuration: true,
+		views: [],
+		settings: { component: RolesSettings },
 	});
 	self.contribute(CodingRailSections, [
 		{ slot: "header", part: projectsPlugin.id("projects-head"), order: 4, component: ProjectsHead },

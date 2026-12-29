@@ -256,9 +256,11 @@ neither filter Pi's discovery nor remove a skill from Pi's prompt: an unincluded
 mention-only skill may never reach the automatic list, a person's `@skill` mention still expands its body, and file
 reads stay possible wherever Pi permits them. Real selective discovery needs a typed Pi Prompt catalog/policy API; the
 plugin-internal `pi.prompt.skills-list` version 2 contract copied locally is read-only and must be kept in step with
-Pi's declaration (its fingerprint matches the real prompt plugin in the end-to-end test). Per-role skill lists
-(`ModelRole.skills` in the role editor and their union with the worker-start list) are deferred to that typed Pi
-Prompt integration; the builtin Skills settings remain the place for Pi's own switches, full paths and skipped files.
+Pi's declaration (its fingerprint matches the real prompt plugin in the end-to-end test). A model role can also name
+up to 12 exact skill names (`ModelRole.skills`, see [Model roles](#model-roles)): they are sent to that role's
+threads as exact-name instructions (never as paths, a union with the project's worker-start list, or a check that the
+skill is offered there); the builtin Skills settings remain the place for Pi's own switches, full paths and skipped
+files.
 
 ## Files
 
@@ -451,23 +453,78 @@ offers at spawn) and one role marked **Default**. **Use suggested roles** starts
 (OpenCode Go, thinking high, the default), research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and
 testing → Qwen3.8 Flash, built only from the models the session is offered; edit them before saving.
 
-### Delegation profiles: playbook, tools and backups
+### Pi default roles and a project's own
+
+The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 1, named **Project
+Orchestrator**) at Pi, fixed there, with the default model roles **empty** until a person saves roles. Its standard
+Settings face is in Pi Settings → Things (no session open), rendering the same shared roles editor as a project's
+Settings under the place's real new-session model offer (`useSessionModels(workspace, "new")`); it is read by
+Viewers, edited with Edit by people, and has no agent tool. Saving roles there affects every project that uses Pi
+defaults from its next routing decision on (threads already running keep their model and task); a project list is
+never copied at make time, and editing Pi's defaults changes the live list of every inheriting project at once.
+
+A project either **uses Pi defaults** (`rolesSource: "pi"`, its stored `roles` list empty) or **uses its own model
+roles** (`rolesSource: "project"`, its saved list, including an intentionally empty `[]` that disables roles). The
+project's read tick gives `roles` (its stored project list), `rolesSource`, `effectiveRoles` (its own list when
+`project`, else Pi's current defaults, live) and `piRolesState` (`ready`, `loading` or `failed` for the server's
+live read of Pi's defaults). The server holds the seeded settings thing from the root as the server, follows its id
+and roles live, and derives every project's `effectiveRoles` from that one projection, so the worker and the page use
+one precedence. A missing seed reads no defaults while loading (and the page says so); a failed or refused read logs
+once, reads no defaults, never throws from a spawn or bypasses an unreadable project, and retries until healthy.
+
+Settings → **Model roles** for a project shows Pi's defaults read-only with the effective roles preview while it
+inherits; **Edit a project copy** stages a draft starting from them (editable and savable as the project's own list,
+which may be saved empty) and **Reset to Pi defaults** (with confirmation) discards the project's list and follows Pi
+again (`usePiRoles`, people edit tick). `setRoles` still saves the project's list and now selects `project` mode even
+for `[]`. Stored roles are a version 3 value `{ source, roles }`: version 1 or 2 arrays migrate through
+`migrateRoles` — a nonempty list becomes `project`, an empty one follows `pi` — so upgrading changes no project's
+routing until a person saves Pi roles. Each role's optional `skills` list (up to 12 exact names, 1–100 characters
+each after trimming, ordered, case-sensitively unique, no line breaks, control or bidi characters, and never a path)
+joins its name, description, model, default, playbook, tools and backups; unknown names are kept because names are
+matched where each thread runs. Roles are validated and normalised by the same `normaliseRoles` and `roleProblem`
+in `src/shared/roles.ts` for both setters and drafts. A nonempty effective list (inherited or own) refuses a raw model
+object on the orchestrator's `spawn`/`update`; `null` still follows the orchestrator's model. The project kind
+evolved to contract version 4 (`ProjectKindV3.evolve(...)`, fingerprint `4f1b7d9f1f4fc7d0`): `roles`'s schema
+is `ModelRole` with skills, the new state members are `rolesSource`, `effectiveRoles` and `piRolesState`, and
+`usePiRoles` is a people-only method; versions 1, 2 and 3 keep their exact fingerprints
+(`d5185cb727958890`, `51a61601724133f4`, `d0cdb195810306f6`) and older holders map `setRoles` arguments and
+`roles` both ways through `accepts`. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
+plugin leaves it as an unavailable row, like any uninstalled kind.
+
+### Delegation profiles: playbook, tools, skills and backups
 
 A role can carry more than its model — its **delegation profile**, edited in the same role row in Settings:
 
 - **Playbook** (`prompt`, at most 2,000 characters): how a thread of that role should work. When a spawn is given a
-  role whose profile has a non-empty playbook, the plugin's model hook appends it to the spawn's `task` as a
-  delimited section right after the task the orchestrator wrote:
+  role whose profile has a non-empty playbook, skills or tools, the plugin's model hook appends a delimited section to
+  the spawn's `task` right after the task the orchestrator wrote, with the playbook (when set), the required skill
+  names (when set) and the tools it reaches for (when set), in that order:
 
   ```text
   ---
   Your role: coding — Write, change and fix code
   <the playbook>
+  Skills to load first: requesting-code-review, systematic-debugging
+  Match each exact name in your available skills and read its SKILL.md at the listed location before starting.
+  If a skill is not listed or cannot be read, tell the orchestrator which skill is missing; do not guess a path or bypass restrictions.
   Tools this role reaches for: read, bash
   ---
   ```
 
   The orchestrator's own task is kept as given. Updates never get a playbook appended.
+- **Skills** (`skills`, up to 12 exact Pi skill names): names only, never paths, descriptions or bodies, and never
+  rejected because the skill isn't offered on this machine. Each name is collapsed to one line of data and listed
+  after the playbook under `Skills to load first: …` with the instruction above: the thread matches the exact name in
+  its own available skills, reads that `SKILL.md` at the path Pi lists for it before starting, reports a missing
+  skill to the orchestrator, and never guesses a path or bypasses restrictions. The instruction rides on the spawn
+  task (first turn); on every later turn a thread-only prompt section (`thread-role`) reads the assigned role name
+  live from the session's `ThreadRoles` hold, resolves it against `effectiveRoles`, and — only when the role names
+  skills — states the role, the required names and reminds it to read any not yet loaded for this assignment and
+  re-check when its location changes. An `update` to another role leaves the task history untouched and gives the
+  next turn the new role's skills; clearing the assignment with an explicit `null` model removes the section; an
+  unknown or deleted role name is skipped. The orchestrator's own conversation never gets that section. This is a
+  prompt-level instruction, not a mechanical proof of a read: a role that names skills should keep `read` in its
+  advisory tools.
 - **Tools** (`tools`, at most 40 names, each at most 100 characters): the allowlist a thread of that role reaches for,
   named as the subagents `spawn` `tools` takes them (a direct tool, `codemode`, or a whole code-mode namespace). Absent
   means inherit all of the orchestrator's. **Advisory for now**: the plugin does not set a thread's tools from the
@@ -476,13 +533,14 @@ A role can carry more than its model — its **delegation profile**, edited in t
 - **Backups** (`fallbacks`, at most 5 model choices, in the order they are tried): the models a spawn falls back to
   when the session does not offer the role's own model.
 
-The server trims each field, leaves an empty playbook, tools list or backups list out, and refuses a profile out of
-bounds with a message naming the role (see `roleProblem` in `src/shared/roles.ts`). Roles saved before profiles
-existed stay valid as they are.
+The server trims each field, leaves an empty playbook, tools list, skills list or backups list out, and refuses a
+profile out of bounds with a message naming the role (see `roleProblem` in `src/shared/roles.ts`). Duplicate skill
+names are refused case-sensitively; blank names and paths are refused with a message naming the role and the skill.
+Roles saved before profiles existed stay valid as they are.
 
 ### Resolving a role: fallback-aware
 
-The orchestrator's prompt lists the roles by name, description, backup count and default — never their model ids — and
+The orchestrator's prompt lists the roles by name, description, backup count, skill count and default — never their model ids — and
 tells it to pass the role's name as `model` on `spawn` (a string, e.g. `model: "coding"`); the plugin's worker hook
 swaps the name for the role's model before the subagents tool runs. While the project has roles, the hook also
 **refuses a raw model object** on the orchestrator's `spawn` and `update`: a role's name, no `model`, or `null` (the
@@ -504,25 +562,30 @@ when the project sets `unavailableDefault: "refuse"`; see "Default role health a
 a role's name too, to move a running thread to another role's model (its first offered one). `null` (the thread
 follows the orchestrator's model) or a model the person picks in a thread's composer is never rewritten, and no
 playbook is appended then; with no roles set an explicit model object is left as given. A role name the project has
-not is refused with the project's role names listed. Agents read the roles; only people change them.
+not is refused with the project's role names listed. The orchestrator is told the plugin sends a role's playbook and
+skill instruction with the thread itself, on spawn and on later turns, so it must not copy skill paths into the task.
+Agents read the roles; only people change them.
 
 ### `resolve_role`: the exact profile before spawning
 
 The orchestrator can call `resolve_role({ name })` (the project namespace's `resolve_role` tool) to read one role's
 delegation profile as the session offers it now: `{ role, description, default, model, offered, fallbacks, tools,
-prompt }`. `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
+prompt, skills }`. `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
 offered, else its first offered backup, thinking clamped) or `null` with `offered: false` when the session offers none
 of the role's models (a spawn given the role by name would then be refused); `fallbacks` are the role's backups in
 order, each clamped where the session offers it; `tools` is the allowlist, or `null` to inherit all; `prompt` is the
-playbook, or `null` when the role has none. An unknown role is refused with the project's role names listed. It is
+playbook, or `null` when the role has none; `skills` is always present, the exact skill names the role's threads are
+told to load first (empty when none). An unknown role is refused with the project's role names listed. It is
 read-only (`replay: "safe"`) and uses the same resolution the spawn hook does, so there is one source of truth. The
-orchestrator's prompt tells it that roles can carry a playbook, tools and backups, and to call `resolve_role` when it
-needs the exact profile.
+orchestrator's prompt tells it that roles can carry a playbook, skills, tools and backups, that the plugin sends the
+skill instruction itself (so don't copy skill paths into the task), and to call `resolve_role` when it needs the exact
+profile.
 
 ### Default role health and refusal
 
-Settings → **Model roles** shows how the project's default role stands against the models the session offers right now
-(`defaultHealth` in `src/shared/roles.ts`):
+Settings → **Model roles** (and Pi's Project Orchestrator defaults page, whose broken wording names projects following
+Pi defaults rather than a project's refusal setting) shows how the default role being edited stands against the models
+offered here right now (`defaultHealth` in `src/shared/roles.ts`):
 
 - **healthy** — its own model is offered; it runs the thread.
 - **backup in use** — its own model is not offered, but a backup is; the first offered backup runs the thread. Shown as
@@ -578,8 +641,13 @@ The `apo.project-orchestrator.thread-roles` remote (`ThreadRoles`, version 1, de
 the server) keeps each thread's assigned model role by conversation for one session. The worker writes it when a
 `spawn` or `update` runs on a role — by explicit role name, by classifier, or by the default role — and clears it when
 an `update` replaces the role's model with an explicit choice. Only the session's own worker has the `write` tick;
-people who can read the session get `read`. Roles that are renamed or removed are pruned from the snapshot by
-`setRoles`, and a session's snapshot is retired when the session is removed.
+people who can read the session get `read`. Assignments are by role name, not profile snapshots: a name a project
+saves and no longer has, or a reset to Pi defaults no longer has among `effectiveRoles`, is pruned from the
+snapshot by `setRoles` and `usePiRoles` (the reset prunes against Pi's current default names), and a session's
+snapshot is retired when the session is removed. Editing Pi's defaults alone never scans or rewrites sessions: an
+inherited name Pi removed is inactive for runtime lookup (the worker skips an assigned role it cannot find) though its
+composer label may remain historical until a project save or reassignment; reusing the same name re-binds that
+assignment.
 
 Agent Profiles reads this remote (keeping a local copy of its declaration in
 `packages/agent-profiles/thread-roles-contract.ts`, as this plugin does for the Decision API) to show the role's name
@@ -604,7 +672,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
-| `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; read-only |
+| `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
 
 ## Known limits
