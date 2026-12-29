@@ -21,15 +21,27 @@ import { modelChanged, type SwitchState, sameProfile, switchPlan } from "./polic
 import type { Profile } from "./profile.ts";
 
 export function useProfiles(workspace: WorkspaceId) {
+	const { t } = useMessages(messages);
 	const list = useThings(workspace, { kind: ProfilesKind });
 	const row = list.kind === "ready" ? list.rows.findLast((r) => !r.hidden) : undefined;
 	const thing = row ? idOf(ProfilesKind, row) : undefined;
 	const hold = useThing(ProfilesKind, workspace, thing, ["profiles", "defaultId"]);
 	const profiles = hold.kind === "ready" ? hold.held.data.profiles.filter((p) => p.main && p.enabled) : [];
+	const failureText =
+		list.kind === "failed"
+			? list.error
+			: list.kind === "unavailable"
+				? list.why
+				: thing && hold.kind === "failed"
+					? hold.error
+					: thing && hold.kind === "unavailable"
+						? hold.why
+						: undefined;
+	const failure = failureText === undefined ? undefined : failureText || t("pickerProfilesUnavailable");
 	return {
 		profiles,
 		defaultId: hold.kind === "ready" ? hold.held.data.defaultId : undefined,
-		failure: list.kind === "failed" ? list.error : thing && hold.kind === "failed" ? hold.error : undefined,
+		failure,
 		thing,
 		loading: list.kind === "loading" || (!!thing && hold.kind === "loading"),
 		home: row?.from ?? workspace,
@@ -52,7 +64,7 @@ export function ProfilePicker({ workspace, value, model, onChange, state, onNew,
 		"prefer-fresh": t("pickerPreferFresh"),
 		"allow-switch": "",
 	};
-	const { profiles, thing, loading, home } = useProfiles(workspace);
+	const { profiles, thing, loading, home, failure } = useProfiles(workspace);
 	const links = useLinks();
 	const popup = usePopup();
 	const [search, query] = useState("");
@@ -165,6 +177,7 @@ export function ProfilePicker({ workspace, value, model, onChange, state, onNew,
 								{state?.blocked ? (
 									<span className={styles.note}>{t("pickerLocked", state.blocked)}</span>
 								) : null}
+								{failure ? <span className={styles.note}>{failure}</span> : null}
 								{changed ? <span className={styles.note}>{hint}</span> : null}
 								{updated ? (
 									<span className={styles.note}>

@@ -5,8 +5,10 @@ import {
 	type Context,
 	type Ctx,
 	constant,
+	createLanguage,
 	defineFacet,
 	deny,
+	LocaleChoice,
 	NO_TIME,
 	type PiRoamPrincipal,
 	type SessionId,
@@ -18,7 +20,8 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, callerOfPrincipal, givesTo, SessionAccess, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentConversation, AgentKind, ConversationChoice, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
-import { ProfilesKind, SessionBindings, type SwitchProfile } from "./contract.ts";
+import { ProfilesKind, SessionAgentCatalog, SessionBindings, type SwitchProfile } from "./contract.ts";
+import { messages, type Translate } from "./messages.ts";
 import { profilesPlugin } from "./plugin.ts";
 import { activity, modelChanged, sameProfile, switchPlan } from "./policy.ts";
 import { defaultMain, defaultProfiles, type Profile, validateProfiles } from "./profile.ts";
@@ -34,6 +37,7 @@ function checked(profiles: Profile[]) {
 }
 
 const refused: Admission<never> = deny("agent-profiles: no access to these session bindings");
+const anyone: Admit<typeof SessionAgentCatalog, PiRoamPrincipal> = () => constant(allow({}));
 const admit: Admit<typeof SessionBindings, PiRoamPrincipal> = ({ session }, principal, self) => {
 	if (principal.kind !== "person" && !(principal.kind === "worker" && principal.session === session))
 		return constant(refused);
@@ -46,10 +50,10 @@ const admit: Admit<typeof SessionBindings, PiRoamPrincipal> = ({ session }, prin
 };
 
 /** Override kinds have at most one thing per depth. Never fall back past a nearer inaccessible list. */
-function nearest(given: ReturnType<typeof givesTo>, tick: "read" | "use" | "edit") {
+function nearest(given: ReturnType<typeof givesTo>["value"], tick: "read" | "use" | "edit") {
 	let nearest: ThingId | undefined;
 	let depth = Infinity;
-	for (const [thing, answer] of Object.entries(given.value)) {
+	for (const [thing, answer] of Object.entries(given)) {
 		if (answer.kind !== ProfilesKind.name || answer.depth >= depth) continue;
 		depth = answer.depth;
 		nearest = answer.ticks.includes(tick) ? (thing as ThingId) : undefined;
@@ -64,11 +68,20 @@ async function checkProfile(
 	agents: ReturnType<typeof givesTo>,
 	ctx: Ctx<PiRoamPrincipal>,
 ) {
-	const thing = nearest(caller, "read");
-	if (!thing || nearest(agents, "use") !== thing) refuse("serverAccess");
+	const thing = nearest(caller.value, "read");
+	if (!thing || nearest(agents.value, "use") !== thing) refuse("serverAccess");
 	const catalog = withTicks(await ctx.get(ProfilesKind.contract, { workspace: session, thing }), "read");
 	const current = catalog?.profiles.value.find((row) => row.id === profile.id);
 	if (!current?.enabled || !current.main || !sameProfile(current, profile)) refuse("serverProfileChanged");
+}
+
+/** Gate failures are plain strings, so they are rendered in the caller's language rather than English. */
+async function readerFor(ctx: Ctx<PiRoamPrincipal>): Promise<Translate> {
+	const pick = (await ctx.get(LocaleChoice, {})).pick.value;
+	const language = pick
+		? createLanguage(pick, { catalogs: new Map(), own: new Map(), locales: [] }, () => {})
+		: undefined;
+	return messages.reading(() => language);
 }
 
 function sameModel(a: ModelChoice | null, b: ModelChoice | null) {
@@ -76,7 +89,13 @@ function sameModel(a: ModelChoice | null, b: ModelChoice | null) {
 }
 
 /** First binding must not start a worker before creation finishes. Active histories have a live feed. */
-async function applyChange(session: SessionId, thing: ThingId, change: SwitchProfile, ctx: Ctx<PiRoamPrincipal>) {
+async function applyChange(
+	session: SessionId,
+	thing: ThingId,
+	change: SwitchProfile,
+	ctx: Ctx<PiRoamPrincipal>,
+	t: Translate,
+) {
 	const { conversation, profile, model } = change;
 	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing });
 	const [main, conversations, subagents] = await Promise.all([
@@ -90,14 +109,18 @@ async function applyChange(session: SessionId, thing: ThingId, change: SwitchPro
 	const busy = row?.run.kind === "busy";
 	if (busy) refuse("serverBusy");
 	const status = row?.lastActivityAt
-		? activity((await ctx.get(AgentConversation, { session, conversation })).view?.value, false, true)
+		? activity((await ctx.get(AgentConversation, { session, conversation })).view?.value, false, true, t)
 		: { started: false };
-	const plan = switchPlan(profile, {
-		...status,
-		running: subagents.rows.filter(
-			(item) => item.run.kind === "busy" || (item.run.kind === "idle" && item.lastActivityAt === NO_TIME),
-		).length,
-	});
+	const plan = switchPlan(
+		profile,
+		{
+			...status,
+			running: subagents.rows.filter(
+				(item) => item.run.kind === "busy" || (item.run.kind === "idle" && item.lastActivityAt === NO_TIME),
+			).length,
+		},
+		t,
+	);
 	if (plan.kind === "blocked" || (plan.kind === "confirm" && !change.confirmFresh)) reject(plan.message);
 	const configure = withTicks(agent, "configure");
 	if (!configure) refuse("serverConfigure");
@@ -145,7 +168,7 @@ export default defineFacet((host, facet) => {
 			const checkWorkerNearest = () => {
 				if (
 					workerAnswers !== undefined &&
-					(nearest(workerAnswers, "use") !== thing || nearest(workerAnswers, "edit") !== thing)
+					(nearest(workerAnswers.value, "use") !== thing || nearest(workerAnswers.value, "edit") !== thing)
 				)
 					refuse("serverAccess");
 			};
@@ -189,7 +212,7 @@ export default defineFacet((host, facet) => {
 						const previous = snapshot.value.bindings.find((row) => row.conversation === change.conversation);
 						const binding = nextBinding(previous, change);
 						if (change.profile) await checkProfile(session, change.profile, caller, agents, ctx);
-						const rollback = await applyChange(session, agentThing, change, ctx);
+						const rollback = await applyChange(session, agentThing, change, ctx, await readerFor(ctx));
 						try {
 							return await store.write({ session, binding }, ctx);
 						} catch (error) {
@@ -206,5 +229,15 @@ export default defineFacet((host, facet) => {
 			};
 		},
 		{ admit },
+	);
+	host.serve(
+		SessionAgentCatalog,
+		({ session }, _principal, _admitted, self) => ({
+			thing: self.derive(
+				[givesTo(self, session, { kind: "agent", session })],
+				([answers]) => nearest(answers, "use") ?? null,
+			),
+		}),
+		{ admit: anyone },
 	);
 });

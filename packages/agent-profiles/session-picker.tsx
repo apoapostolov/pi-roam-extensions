@@ -4,12 +4,24 @@ import { AgentConversation, ConversationChoice } from "@earendil-works/pi-roam/v
 import { useAction, useHeld, useHost, useLinks, useMessages, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useMainConversation, useNearestDefaults, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import { SessionBindings } from "./contract.ts";
-import { messages } from "./messages.ts";
+import { SessionAgentCatalog, SessionBindings } from "./contract.ts";
+import { messages, type Translate } from "./messages.ts";
 import { ProfilePicker, useProfiles } from "./picker.tsx";
 import { activity, sameProfile, switchPlan } from "./policy.ts";
 import { applyModel, type Profile } from "./profile.ts";
 import { newSession } from "./start.tsx";
+
+/** A refused parent catalog is the reason a session-only profile cannot be copied, not the fallback message. */
+export function createBlocked(
+	parent: { readonly loading: boolean; readonly failure: string | undefined; readonly profiles: readonly Profile[] },
+	profile: Profile,
+	t: Translate,
+): string | undefined {
+	if (parent.loading) return t("pickerNoParent");
+	if (parent.failure) return parent.failure;
+	if (!parent.profiles.some((p) => sameProfile(p, profile))) return t("pickerSessionOnly");
+	return undefined;
+}
 
 export function SessionPicker({ session }: { session: SessionId }) {
 	const current = useMainConversation(session);
@@ -32,6 +44,8 @@ function BoundPicker({ session, conversation }: { session: SessionId; conversati
 	const feed = useHeld(AgentConversation, { session, conversation }, ["view"]);
 	const choice = useHeld(ConversationChoice, { session, conversation }, ["model"]);
 	const sessions = useHeld(SessionBindings, { session }, ["bindings"]);
+	const agentCatalog = useHeld(SessionAgentCatalog, { session }, ["thing"]);
+	const offeredCatalog = useProfiles(session);
 	const held = sessions.kind === "ready" ? sessions.held : undefined;
 	const action = useAction(held?.can.edit);
 	if (!held || agent.kind !== "ready" || choice.kind !== "ready") return null;
@@ -48,6 +62,12 @@ function BoundPicker({ session, conversation }: { session: SessionId; conversati
 	};
 	const edit = held.can.edit;
 	if (!edit) state.blocked = t("pickerNoPermission");
+	else if (
+		agentCatalog.kind === "ready" &&
+		offeredCatalog.thing !== undefined &&
+		agentCatalog.held.data.thing !== offeredCatalog.thing
+	)
+		state.blocked = t("pickerAgentProfilesLocked");
 	const choose = async (profile: Profile | null) => {
 		const plan = switchPlan(profile, state, t);
 		if (!edit || plan.kind === "blocked") throw new Error(plan.message);
@@ -73,7 +93,8 @@ function BoundPicker({ session, conversation }: { session: SessionId; conversati
 	const create = async (profile: Profile) => {
 		if (!parent || defaults.kind !== "ready" || nextOffered.kind !== "ready" || parentProfiles.loading)
 			throw new Error(t("pickerNoParent"));
-		if (!parentProfiles.profiles.some((p) => sameProfile(p, profile))) throw new Error(t("pickerSessionOnly"));
+		const blocked = createBlocked(parentProfiles, profile, t);
+		if (blocked) throw new Error(blocked);
 		const baseline = defaults.defaults?.model ?? firstOffered(nextOffered.rows);
 		const model = applyModel(profile, baseline, nextOffered.rows, t);
 		if (!model) throw new Error(t("pickerNoModel"));

@@ -130,6 +130,16 @@ type Picks = {
 
 type Request = { error: string } | { options: SessionOptions };
 
+/** A refused catalog must never let the start screen send with no profile. */
+export function startReady(
+	catalog: { readonly loading: boolean; readonly failure: string | undefined },
+	parentReady: boolean,
+	defaults: unknown,
+	models: unknown,
+) {
+	return parentReady && defaults !== undefined && models !== undefined && !catalog.loading && !catalog.failure;
+}
+
 /** A send during initial loading waits for the same selection. Closing or changing it returns the draft. */
 function useStartSend(
 	picks: Picks,
@@ -213,11 +223,11 @@ function Start({ place, onStarted }: StartComposerProps) {
 	const failure = [parent, nearest, offered].find((answer) => answer.kind === "failed");
 	const error =
 		failure?.error ?? (offered.kind === "unavailable" ? offered.why : undefined) ?? catalog.failure ?? presetError;
-	const ready = parent.kind === "ready" && defaults !== undefined && models !== undefined && !catalog.loading;
+	const ready = startReady(catalog, parent.kind === "ready", defaults, models);
 	const request = (): Request | undefined => {
 		if (denied) return { error: t("chromeCannotStart") };
 		if (error) return { error };
-		if (!ready) return undefined;
+		if (!ready || !defaults) return undefined;
 		if (role && !catalog.profiles.some((p) => sameProfile(p, role.profile))) return { error: t("chromeRoleChanged") };
 		if (!model || modelNotice) return { error: modelNotice ?? t("chooseModel") };
 		return {
