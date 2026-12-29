@@ -4,10 +4,20 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { noRoom, openThreads, refused } from "../src/agents/backpressure.ts";
+import {
+	noRoom,
+	openThreadKeys,
+	openThreadNames,
+	openThreads,
+	queuedBlock,
+	refused,
+	refusedBlock,
+} from "../src/agents/backpressure.ts";
 import { projectPrompt, type ToolNames } from "../src/agents/prompt.ts";
 import { byOf, needsVerification, threadNamed } from "../src/agents/verify.ts";
 import {
+	admissionFailedNotice,
+	admissionNotice,
 	NOTICE_MAX,
 	noticeText,
 	nudgeNotice,
@@ -15,6 +25,7 @@ import {
 	reportNotice,
 	reviewNotice,
 	roomNotice,
+	roomOpenNotice,
 } from "../src/shared/notices.ts";
 import { missedRuns, roomFreed, settledQuestions } from "../src/shared/sweep.ts";
 
@@ -80,7 +91,11 @@ it("frees a room for only the refused threads that fit, keyed by each refusal's 
 		name: "Cut it",
 	});
 	assert.equal(roomFreed(refusals, 2, 2), undefined, "still full");
-	assert.equal(roomFreed(refusals, 1, 0), undefined, "no limit");
+	assert.deepEqual(
+		roomFreed(refusals, 1, 0)?.names,
+		["Cut it", "Trim it"],
+		"a limit turned off (0) lets every refusal start again",
+	);
 	assert.equal(roomFreed([], 0, 2), undefined, "nothing refused");
 });
 
@@ -129,6 +144,8 @@ it("counts the open thread rooms: named, not archived, never the main conversati
 		[key("d"), { name: "Research" }],
 	]);
 	assert.equal(openThreads(conversations, key("main")), 2);
+	assert.deepEqual(openThreadNames(conversations, key("main")), ["Cut it", "Research"]);
+	assert.deepEqual(openThreadKeys(conversations, key("main")), ["a", "d"]);
 	assert.equal(refused(2, 2), true);
 	assert.equal(refused(2, 1), false);
 	assert.equal(refused(0, 99), false, "0 is no limit");
@@ -152,6 +169,27 @@ it("words each notice once and clips what the project keeps", () => {
 		'Room is free: 1 of 2 threads run now. Start again the thread(s) you tried before: "Cut it", "Trim it".',
 	);
 	assert.match(questionNotice("Cut it"), /Thread "Cut it" asked the person a question, and it is settled now/);
+	assert.match(admissionNotice([{ name: "Cut it", id: "op-1" }]), /"Cut it" — start_intent\(\{ id: "op-1" \}\)\./);
+	assert.match(
+		admissionFailedNotice([{ name: "Cut it", reason: 'its prerequisite "Build" failed' }]),
+		/Queued work failed and will not start: "Cut it" \(its prerequisite "Build" failed\)/,
+	);
+	assert.equal(
+		roomOpenNotice(["Cut it"]),
+		'The project\'s open-thread limit is off now: start again the thread(s) you tried before: "Cut it".',
+	);
+	assert.match(
+		queuedBlock("all 1 executing slot is in use (1 executing)", "Cut it", "op-1"),
+		/queued durably as intent op-1/,
+	);
+	assert.match(
+		queuedBlock("all 1 executing slot is in use (1 executing)", "Cut it", "op-1"),
+		/start_intent\(\{ id: "op-1" \}\)/,
+	);
+	assert.equal(
+		refusedBlock("the admission queue is full", "Cut it"),
+		'projects: "Cut it" was not started: the admission queue is full',
+	);
 	assert.equal(noticeText("short"), "short");
 	const long = noticeText("x".repeat(NOTICE_MAX + 50));
 	assert.equal(long.length, NOTICE_MAX);
@@ -190,6 +228,7 @@ const names: ToolNames = {
 	learn: "learn",
 	unlearn: "unlearn",
 	resolveRole: "resolve-role",
+	startIntent: "start-intent",
 };
 const nothing = { instructions: "", memory: "", places: [], roles: [], pins: [], files: [] };
 
@@ -211,7 +250,10 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 	assert.match(orchestrator, /resolves \(archives\) the thread automatically/);
 	assert.match(orchestrator, /a thread can never verify itself/);
 	assert.match(orchestrator, /you are told once a thread's question is settled \(do not re-ask or duplicate it\)/);
-	assert.match(orchestrator, /runs at most 2 threads at once/);
+	assert.match(orchestrator, /limits threads: at most 2 open threads/);
+	assert.match(orchestrator, /start-intent/);
+	assert.match(orchestrator, /priority/);
+	assert.match(orchestrator, /after/);
 	assert.match(orchestrator, /Record anything another thread will rely on with learn/);
 	assert.match(orchestrator, /Do not add new notes to it: record durable context with learn instead/);
 	assert.doesNotMatch(orchestrator, /Add a line with remember/);
@@ -220,8 +262,13 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 		/decision:\n- \[decision\] Use bun, not npm — by Research \(evidence: README\) \[a1b2c3d4\]/,
 	);
 	assert.match(orchestrator, /preference:\n- \[preference\] Short replies — by Orchestrator \[abcd1234\]/);
-	const thread = projectPrompt("thread", { ...nothing, maxThreads: 2 }, names);
-	assert.doesNotMatch(thread, /runs at most 2 threads at once/, "only the orchestrator is told the limit");
+	const thread = projectPrompt("thread", { ...nothing, maxThreads: 2, maxExecuting: 1 }, names);
+	assert.doesNotMatch(thread, /limits threads/, "only the orchestrator is told the limits");
+	// The executing limit is told honestly beside the open-thread inventory; zero says nothing about it.
+	const executing = projectPrompt("orchestrator", { ...nothing, maxExecuting: 1 }, names);
+	assert.match(executing, /at most 1 executing slot \(threads admitted and working, plus any thread a person started/);
+	assert.doesNotMatch(executing, /open threads/);
+	assert.doesNotMatch(projectPrompt("orchestrator", nothing, names), /limits threads/);
 	assert.match(thread, /Record what another thread will rely on with learn/);
 	assert.match(thread, /A verifier records its verdict with verify/);
 	assert.match(projectPrompt("orchestrator", nothing, names), /The project's knowledge[^\n]*\nIt is empty so far\./);

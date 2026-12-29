@@ -2,7 +2,13 @@
 // which the worker's model hook swaps for the role's model; a string no hook swapped is refused with a plain message.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { roleModelWrap, withRoleModel, wrapRoleModel } from "../src/agents/role-model-args.ts";
+import {
+	roleModelWrap,
+	spawnRoleModelWrap,
+	withRoleModel,
+	wrapRoleModel,
+	wrapSpawnRoleModel,
+} from "../src/agents/role-model-args.ts";
 
 /** A tool as a wrap sees it: its parameter schema and an `execute` that records what it was called with. */
 function tool(parameters: unknown) {
@@ -78,4 +84,44 @@ it("names the wrap of a tool for the always-installed extension", () => {
 		tool: "pi__subagents__tools__spawn",
 		wrap: wrapRoleModel,
 	});
+	assert.deepEqual(spawnRoleModelWrap("pi__subagents__tools__spawn"), {
+		kind: "tool",
+		tool: "pi__subagents__tools__spawn",
+		wrap: wrapSpawnRoleModel,
+	});
+});
+
+it("adds the optional admission arguments priority and after to the spawn tool's parameters only", async () => {
+	const spawn = withRoleModel(parameters, true) as {
+		readonly properties: {
+			readonly model: { readonly anyOf: readonly unknown[] };
+			readonly priority: { readonly type: string; readonly minimum: number; readonly maximum: number };
+			readonly after: {
+				readonly type: string;
+				readonly maxItems: number;
+				readonly items: { readonly type: string; readonly minLength: number; readonly maxLength: number };
+			};
+		};
+	};
+	assert.equal(spawn.properties.model.anyOf.length, 3, "the role-name widening stays");
+	assert.equal(spawn.properties.priority.type, "integer");
+	assert.equal(spawn.properties.priority.minimum, -10);
+	assert.equal(spawn.properties.priority.maximum, 10);
+	assert.equal(spawn.properties.after.type, "array");
+	assert.equal(spawn.properties.after.maxItems, 8);
+	assert.deepEqual(spawn.properties.after.items, { type: "string", minLength: 1, maxLength: 200 });
+	// The update wrap (no admission arguments) leaves the schema without them.
+	const update = withRoleModel(parameters) as { readonly properties: Record<string, unknown> };
+	assert.equal(update.properties.priority, undefined);
+	assert.equal(update.properties.after, undefined);
+	// The spawn wrap runs the tool with both extra arguments passed through, and still refuses an unresolved role name.
+	const base = tool(parameters);
+	const wrapped = wrapSpawnRoleModel(base as never);
+	const widened = wrapped.parameters as { readonly properties: Record<string, unknown> };
+	assert.notEqual(widened.properties.priority, undefined);
+	assert.notEqual(widened.properties.after, undefined);
+	const args = { name: "Cut it", task: "Start.", priority: 4, after: ["Build"] };
+	const ran = await wrapped.execute(args as never, {} as never, {} as never);
+	assert.deepEqual(ran, { output: [{ type: "text", text: "ran" }], structuredOutput: { ok: true } });
+	assert.deepEqual(base.calls, [args], "the hook strips them; the wrap itself does not");
 });

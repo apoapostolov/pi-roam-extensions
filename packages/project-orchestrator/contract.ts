@@ -35,6 +35,22 @@ import { ConversationKey, InputAuthor, ModelChoice } from "@earendil-works/pi-ro
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
+import {
+	ADMISSION_DISPATCH_ID_MAX,
+	ADMISSION_ID_MAX,
+	ADMISSION_REASON_MAX,
+	AdmissionSnapshot,
+	Admissions,
+	AdmitResult,
+	AdmitSpawnArgs,
+	AttachResult,
+	CancelResult,
+	ClaimStartResult,
+	FailResult,
+	PromoteResult,
+	ReconcileResult,
+	ReleaseResult,
+} from "./src/shared/admission.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
 
@@ -749,7 +765,7 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
  * adding the member maps nothing and older holders keep working.
  */
 
-export const ProjectKind = ProjectKindV1.evolve((e) =>
+export const ProjectKindV2 = ProjectKindV1.evolve((e) =>
 	e
 		.addState("skills", ProjectSkills)
 		.addMethod(
@@ -813,6 +829,166 @@ export const ProjectKind = ProjectKindV1.evolve((e) =>
 				"setRoles",
 				"setProjectSkill",
 				"setThreadLimit",
+				"reviewThread",
+			],
+		}),
+);
+
+/**
+ * Version 3 adds durable admission: `maxExecuting` (executing slots, separate from the open-thread inventory
+ * `maxThreads`) and `admissions` (reservations and the bounded dispatch-intent queue), their methods, and gives the
+ * new members to the existing ticks (read: both; write: the agent/server admission transitions; edit: the
+ * people-only executing limit). Version 1 and 2's members, ticks and methods are unchanged, so their holders keep
+ * working (`accepts: { 1: {}, 2: {} }` on the server).
+ */
+export const ProjectKind = ProjectKindV2.evolve((e) =>
+	e
+		.addState("maxExecuting", int({ min: 0, max: 50 }))
+		.addState("admissions", Admissions)
+		.addMethod("setExecutingLimit", obj({ limit: int({ min: 0, max: 50 }) }), nul())
+		.addMethod("admitSpawn", AdmitSpawnArgs, AdmitResult)
+		.addMethod(
+			"attachAdmission",
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				conversation: ConversationKey,
+			}),
+			AttachResult,
+		)
+		.addMethod(
+			"failAdmission",
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				reason: str({ max: ADMISSION_REASON_MAX }),
+			}),
+			FailResult,
+		)
+		.addMethod(
+			"releaseAdmission",
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				reason: str({ max: ADMISSION_REASON_MAX }),
+			}),
+			ReleaseResult,
+		)
+		.addMethod(
+			"cancelIntent",
+			obj({
+				id: str({ min: 1, max: ADMISSION_ID_MAX }),
+				dispatchId: str({ min: 1, max: ADMISSION_DISPATCH_ID_MAX }),
+				reason: opt(str({ max: ADMISSION_REASON_MAX })),
+			}),
+			CancelResult,
+		)
+		.addMethod(
+			"promoteQueued",
+			obj({ snapshot: AdmissionSnapshot, upTo: opt(int({ min: 1, max: 50 })) }),
+			PromoteResult,
+		)
+		.addMethod("reconcileAdmission", obj({ snapshot: AdmissionSnapshot }), ReconcileResult)
+		.addMethod("claimStart", obj({ id: str({ min: 1, max: ADMISSION_ID_MAX }) }), ClaimStartResult)
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"maxExecuting",
+				"admissions",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+			],
+		})
+		.changeTick("write", {
+			gives: [
+				"read",
+				"setNote",
+				"setPlan",
+				"setReport",
+				"addFiles",
+				"addPulls",
+				"remember",
+				"editMemory",
+				"pullNews",
+				"newsTold",
+				"showArtifact",
+				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
+				"nudgeTold",
+				"admitSpawn",
+				"attachAdmission",
+				"failAdmission",
+				"releaseAdmission",
+				"cancelIntent",
+				"promoteQueued",
+				"reconcileAdmission",
+				"claimStart",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
+			],
+		})
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"setGoal",
+				"setInstructions",
+				"addFiles",
+				"removeFile",
+				"setPin",
+				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
+				"setReacts",
+				"setClassifierRouting",
+				"setUnavailableDefault",
+				"setPlace",
+				"addView",
+				"setView",
+				"removeView",
+				"setRoles",
+				"setProjectSkill",
+				"setThreadLimit",
+				"setExecutingLimit",
 				"reviewThread",
 			],
 		}),

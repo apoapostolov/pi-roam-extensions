@@ -205,9 +205,17 @@ export const messages = projectsPlugin.messages({
 		placeGone: "Removed from Pi",
 		placeFolder: (folder: string) => `Threads start in ${folder}`,
 		concurrency: "Concurrency",
-		threadLimit: "Most threads at once",
+		threadLimit: "Open threads",
 		threadLimitHint:
-			"0 means no limit. A thread past the limit is refused, remembered, and you are told when a room is free.",
+			"0 means no limit. Named, unresolved threads at once (idle and ready-for-review ones count too). A spawn past the limit is queued with its task and options, and the orchestrator is told when it can start.",
+		executingLimit: "Executing threads",
+		executingLimitHint:
+			"0 means no limit. Threads admitted and working at once: reserved or attached slots plus busy threads started outside admission. Idle threads free a slot; a spawn past the limit is queued durably until one is free.",
+		admissionExecutingCount: (count: number) => `Executing · ${count}`,
+		admissionWaitingCount: (count: number) => `Queued · ${count}`,
+		admissionFailedCount: (count: number) => `Failed · ${count}`,
+		admissionCountsHint:
+			"Executing counts this project's reserved and attached slots (busy threads started outside admission count too while they run); queued intents wait for a slot or their prerequisites.",
 		noticeReport: "Report",
 		noticeNudge: "Missed run",
 		noticeRoom: "Room free",

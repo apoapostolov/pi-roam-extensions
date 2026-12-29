@@ -37,7 +37,7 @@ import {
 	ModelChoice,
 } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
+import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import { chord, defineExtension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -71,12 +71,12 @@ import {
 	type Worktree,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
-import { noRoom, openThreads, refused } from "./src/agents/backpressure.ts";
+import { openThreadKeys, openThreadNames, openThreads, queuedBlock, refusedBlock } from "./src/agents/backpressure.ts";
 import { spawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
-import { roleModelWrap } from "./src/agents/role-model-args.ts";
+import { roleModelWrap, spawnRoleModelWrap } from "./src/agents/role-model-args.ts";
 import { resolveThread, sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
 import { projectSkillsPrompt } from "./src/agents/skills-prompt.ts";
 import {
@@ -100,6 +100,22 @@ import {
 	worktreeStructureProblem,
 } from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
+import {
+	ADMISSION_AFTER_MAX,
+	ADMISSION_ID_MAX,
+	ADMISSION_NAME_MAX,
+	ADMISSION_PRIORITY_MAX,
+	ADMISSION_PRIORITY_MIN,
+	ADMISSION_REASON_MAX,
+	ADMISSION_TASK_MAX,
+	ADMISSION_TOOL_MAX,
+	ADMISSION_TOOLS_MAX,
+	type AdmissionLimits,
+	type Admissions,
+	dispatchKeyOf,
+	EMPTY_ADMISSIONS,
+	type IntentPlace,
+} from "./src/shared/admission.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { samePin } from "./src/shared/items.ts";
@@ -128,6 +144,7 @@ const VERIFY = agentTool(ProjectKind.name, "verify");
 const LEARN = agentTool(ProjectKind.name, "learn");
 const UNLEARN = agentTool(ProjectKind.name, "unlearn");
 const RESOLVE_ROLE = agentTool(ProjectKind.name, "resolve-role");
+const START_INTENT = agentTool(ProjectKind.name, "start-intent");
 
 const UPDATE_TOOL = agentTool(SubagentToolsKind.name, "update");
 const NAMES: ToolNames = {
@@ -147,6 +164,7 @@ const NAMES: ToolNames = {
 	learn: LEARN,
 	unlearn: UNLEARN,
 	resolveRole: RESOLVE_ROLE,
+	startIntent: START_INTENT,
 };
 
 export default defineFacet((host) => {
@@ -157,7 +175,7 @@ export default defineFacet((host) => {
 		self.contribute(HarnessPlugins, [
 			defineExtension({
 				name: projectsPlugin.id("role-model"),
-				wraps: [roleModelWrap(NAMES.spawn), roleModelWrap(UPDATE_TOOL)],
+				wraps: [spawnRoleModelWrap(NAMES.spawn), roleModelWrap(UPDATE_TOOL)],
 			}),
 		]);
 		const settings = self.registry(SessionSettings);
@@ -201,6 +219,16 @@ export default defineFacet((host) => {
 		let sessionNow: () => SessionId | undefined = () => undefined;
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
 		const pendingRoles = new Map<string, string | undefined>();
+		/** The dispatch intents start_intent launched a nested spawn for, by that start_intent call's own id. */
+		const pendingDispatch = new Map<
+			string,
+			{ readonly project: ProjectId; readonly intentId: string; readonly dispatchId: string }
+		>();
+		/** The admission reservation an admitted spawn's result attaches (or its failure cancels), by the spawn call's id. */
+		const pendingAdmission = new Map<
+			string,
+			{ readonly project: ProjectId; readonly id: string; readonly dispatchId: string }
+		>();
 		/** The worktree a spawn's location claims once the spawn succeeds. */
 		const pendingWorktreeClaims = new Map<
 			string,
@@ -503,26 +531,133 @@ export default defineFacet((host) => {
 				return undefined;
 			},
 		});
-		/** A spawn past the project's thread limit is refused and remembered; the orchestrator is told when a room is free. */
-		const roomLimit = hook(ToolTask, {
+		/**
+		 * Admission before an orchestrator spawn: while the project has an open-thread or executing limit, each spawn is
+		 * decided atomically by the server first. An admitted spawn holds a reservation (the call id is its operation id)
+		 * that the afterTool hook below attaches to the new thread; a spawn past a limit is not started and its full
+		 * intent stays durably queued (the block names the intent id, to start later with start_intent). A nested spawn
+		 * that start_intent dispatched skips admission: its reservation was made for that intent. The wrap's optional
+		 * `priority` and `after` arguments are read here and stripped before the subagents tool runs.
+		 */
+		const admissionGate = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
 				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
-				const limit = maxThreadsNow();
-				const now = settings.value;
 				const project = projectNow();
-				if (limit <= 0 || now?.known !== true || project === undefined) return undefined;
-				if (!refused(limit, openThreads(now.conversations, now.main))) return undefined;
-				const args = call.arguments as { readonly name?: unknown };
-				const name =
-					typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim().slice(0, 200) : "thread";
+				if (project === undefined) return undefined;
+				const raw = (call.arguments ?? {}) as Record<string, unknown>;
+				const hasExtras = Object.hasOwn(raw, "priority") || Object.hasOwn(raw, "after");
+				const stripped: Record<string, unknown> = hasExtras
+					? Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "priority" && key !== "after"))
+					: raw;
+				const answerArgs = () => (hasExtras ? { arguments: stripped as never } : undefined);
+				const parent = call.parent;
+				if (parent !== undefined) {
+					const dispatched = pendingDispatch.get(parent.callId);
+					const marker = call.id.startsWith(`${parent.callId}/start:`);
+					if (dispatched !== undefined || marker) {
+						if (dispatched !== undefined)
+							pendingAdmission.set(call.id, {
+								project,
+								id: dispatched.intentId,
+								dispatchId: dispatched.dispatchId,
+							});
+						return answerArgs();
+					}
+				}
+				const limits = admissionLimitsNow();
+				if (limits.maxThreads <= 0 && limits.maxExecuting <= 0) return answerArgs();
+				const now = settings.value;
 				const caller = conversationKey(api.conversationId);
-				if (!refusalsNow().some((one) => one.name === name))
-					await chord(
-						async (ctx) =>
-							(await getThingWith(ProjectKind, project, "write", ctx)).refuseThread({ name, by: caller }, ctx),
-						context,
+				const name =
+					typeof raw.name === "string" && raw.name.trim() !== ""
+						? raw.name.trim().slice(0, ADMISSION_NAME_MAX)
+						: "thread";
+				const task = typeof raw.task === "string" ? raw.task.slice(0, ADMISSION_TASK_MAX) : "";
+				const contextMode = raw.context === "fork" ? "fork" : "fresh";
+				const role = typeof raw.model === "string" ? raw.model.trim().slice(0, 60) : undefined;
+				const chosen =
+					raw.model === undefined || role !== undefined ? undefined : (raw.model as ModelChoice | null);
+				const place = now?.known === true ? spawnedPlace(now, caller, raw.location, namedMachine) : undefined;
+				const tools = Array.isArray(raw.tools)
+					? raw.tools
+							.filter((one): one is string => typeof one === "string" && one !== "")
+							.map((one) => one.slice(0, ADMISSION_TOOL_MAX))
+							.slice(0, ADMISSION_TOOLS_MAX)
+					: raw.tools === null
+						? null
+						: undefined;
+				const observed = await observedInventory(context);
+				const decision = await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, project, "write", ctx);
+					return await write.admitSpawn(
+						{
+							id: call.id.slice(0, ADMISSION_ID_MAX),
+							name,
+							caller,
+							task,
+							context: contextMode,
+							...(role === undefined ? {} : { role }),
+							...(chosen === undefined ? {} : { model: chosen }),
+							...(place === undefined
+								? {}
+								: {
+										location: {
+											machine: place.machine as IntentPlace["machine"],
+											folder: place.folder as IntentPlace["folder"],
+										},
+									}),
+							...(tools === undefined ? {} : { tools }),
+							dependsOn: readAfter(raw.after),
+							priority: clampPriority(raw.priority),
+							claim: "spawn",
+							observedOpen: observed.open,
+							observedNames: [...observed.names],
+							observedBusy: [...observed.busy],
+							observedConversations: [...observed.conversations],
+						},
+						ctx,
 					);
-				return { block: noRoom(limit, name) };
+				}, context);
+				if (decision.admitted) {
+					pendingAdmission.set(call.id, {
+						project,
+						id: decision.id,
+						dispatchId: decision.dispatchId,
+					});
+					return answerArgs();
+				}
+				return {
+					block: decision.queued
+						? queuedBlock(decision.reason, name, decision.id)
+						: refusedBlock(decision.reason, name),
+				};
+			},
+		});
+		/**
+		 * Once an admitted spawn settles, its reservation is attached to the new thread's conversation (details or
+		 * structured output), or failed (freeing the slot) when the spawn did not create one.
+		 */
+		const admissionAttached = hook(ToolTask, {
+			afterTool: async (call, result, _api, context) => {
+				const pending = pendingAdmission.get(call.id);
+				if (pending === undefined) return undefined;
+				pendingAdmission.delete(call.id);
+				const failure = result.isError === true ? resultErrorText(result) : undefined;
+				const conversation = failure === undefined ? spawnConversation(result) : undefined;
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, pending.project, "write", ctx);
+					if (failure !== undefined || conversation === undefined)
+						await write.failAdmission(
+							{
+								id: pending.id,
+								dispatchId: pending.dispatchId,
+								reason: failure ?? "the spawn returned no conversation",
+							},
+							ctx,
+						);
+					else await write.attachAdmission({ id: pending.id, dispatchId: pending.dispatchId, conversation }, ctx);
+				}, context);
+				return undefined;
 			},
 		});
 		/** A thread's question to people is recorded, so the server can tell the orchestrator once it is settled. */
@@ -586,16 +721,55 @@ export default defineFacet((host) => {
 		});
 		let placesNow: () => readonly Place[] = () => [];
 		let maxThreadsNow: () => number = () => 0;
-		let refusalsNow: () => readonly { readonly name: string }[] = () => [];
+		let maxExecutingNow: () => number = () => 0;
 		/** All of the project's read ticks, for the hooks that check the project's state before a call. */
 		let projectNow: () => ProjectId | undefined = () => undefined;
 		/** The live registry rows of the session's subagents, read from the session's agent thing. */
 		let readAgentRows:
 			| ((context: Context) => Promise<{
+					readonly main: ConversationKey | undefined;
 					readonly subagents: readonly SubagentRow[];
 					readonly archivedSubagents: readonly SubagentRow[];
+					readonly conversations: readonly ConversationInfo[];
 			  }>)
 			| undefined;
+		/** The project's two admission limits as the worker holds them: 0 is unlimited for that quota. */
+		const admissionLimitsNow = (): AdmissionLimits => ({
+			maxThreads: maxThreadsNow(),
+			maxExecuting: maxExecutingNow(),
+		});
+		/**
+		 * The inventory the worker observes for admission (the fallback when the server cannot read the session's agent
+		 * thing): the open threads from the session's settings (or the agent rows), and the conversations busy now.
+		 */
+		const observedInventory = async (
+			context: Context,
+		): Promise<{
+			readonly open: number;
+			readonly names: readonly string[];
+			readonly busy: readonly string[];
+			readonly conversations: readonly string[];
+		}> => {
+			const now = settings.value;
+			const rows = readAgentRows === undefined ? undefined : await readAgentRows(context);
+			const known = now?.known === true;
+			const open = known ? openThreads(now.conversations, now.main) : (rows?.subagents.length ?? 0);
+			const names = known
+				? openThreadNames(now.conversations, now.main)
+				: (rows?.subagents.map((row) => row.name) ?? []);
+			const conversations = known
+				? openThreadKeys(now.conversations, now.main)
+				: (rows?.subagents.map((row) => row.conversation as string) ?? []);
+			const main = known ? now.main : rows?.main;
+			const busy = [
+				...new Set(
+					(rows?.conversations ?? [])
+						.filter((row) => row.conversation !== main && row.run.kind === "busy")
+						.map((row) => row.conversation as string),
+				),
+			];
+			return { open, names, busy, conversations };
+		};
 		/** Archives a thread through the session's agent archive tick. */
 		let archiveThreadNow: ((conversation: ConversationKey, context: Context) => Promise<void>) | undefined;
 		/** The thread's live registry row and whether it is archived; `undefined` before the session reports it. */
@@ -665,16 +839,24 @@ export default defineFacet((host) => {
 			const read = withTicks(project.ref, "read");
 			placesNow = () => read?.places.value ?? [];
 			maxThreadsNow = () => read?.maxThreads.value ?? 0;
-			refusalsNow = () => read?.refusals.value ?? [];
+			maxExecutingNow = () => read?.maxExecuting.value ?? 0;
 			projectNow = () => project?.thing;
 			readAgentRows = async (context) => {
 				const agentRead = withTicks(agent, "read");
-				if (agentRead === undefined) return { subagents: [], archivedSubagents: [] };
-				const [subagents, archivedSubagents] = await Promise.all([
+				if (agentRead === undefined)
+					return { main: undefined, subagents: [], archivedSubagents: [], conversations: [] };
+				const [main, subagents, archivedSubagents, conversations] = await Promise.all([
+					until(agentRead.main, (value) => value !== undefined && value !== null, context),
 					until(agentRead.subagents, () => true, context),
 					until(agentRead.archivedSubagents, () => true, context),
+					until(agentRead.conversations, () => true, context),
 				]);
-				return { subagents: subagents.rows, archivedSubagents: archivedSubagents.rows };
+				return {
+					main: main ?? undefined,
+					subagents: subagents.rows,
+					archivedSubagents: archivedSubagents.rows,
+					conversations: conversations.rows,
+				};
 			};
 			archiveThreadNow = async (conversation, context) => {
 				const archive = withTicks(agent, "archive");
@@ -719,13 +901,14 @@ export default defineFacet((host) => {
 				hooks: [
 					neverWait,
 					onlyPlaces,
-					roomLimit,
+					admissionGate,
 					sharedFolder,
 					worktreePlacement,
 					pullsOpened,
 					threadModel,
 					roleRecorded,
 					worktreeClaimed,
+					admissionAttached,
 					askedRecord,
 					verifiedFirst,
 				],
@@ -746,6 +929,26 @@ export default defineFacet((host) => {
 					}),
 					...knowledgeTools(project.thing, () => settings.value),
 					resolveRoleTool(rolesNow, offeredRows),
+					startIntentTool({
+						project: project.thing,
+						settings: () => settings.value,
+						observe: observedInventory,
+						dispatch: pendingDispatch,
+						read: async (context) =>
+							await chord(async (ctx) => {
+								const ref = await getThingWith(ProjectKind, project.thing, "read", ctx);
+								const [admissions, maxThreads, maxExecuting] = await Promise.all([
+									until(ref.admissions, (value) => value !== undefined, ctx),
+									until(ref.maxThreads, (value) => value !== undefined, ctx),
+									until(ref.maxExecuting, (value) => value !== undefined, ctx),
+								]);
+								return {
+									admissions: (admissions ?? EMPTY_ADMISSIONS) as Admissions,
+									maxThreads: maxThreads ?? 0,
+									maxExecuting: maxExecuting ?? 0,
+								};
+							}, context),
+					}),
 					...worktreeTools({
 						project: project.thing,
 						settings: () => settings.value,
@@ -771,6 +974,7 @@ export default defineFacet((host) => {
 									pins: (read?.pins.value ?? []).map(pinWords),
 									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
 									maxThreads: maxThreadsNow(),
+									maxExecuting: maxExecutingNow(),
 									knowledge: activeKnowledge(read?.knowledge.value ?? []),
 								},
 								NAMES,
@@ -1432,6 +1636,231 @@ function resolveRoleTool(
 				tools: profile.tools === null ? null : [...profile.tools],
 				prompt: profile.prompt,
 			});
+		},
+	});
+}
+
+/** A spawn's optional `priority`, clamped to its bounds (not a finite number: 0). */
+function clampPriority(value: unknown): number {
+	const number = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : 0;
+	return Math.max(ADMISSION_PRIORITY_MIN, Math.min(ADMISSION_PRIORITY_MAX, number));
+}
+
+/** A spawn's optional `after`: prerequisite thread names, trimmed, bounded, without blanks. */
+function readAfter(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const names: string[] = [];
+	for (const one of value) {
+		if (typeof one !== "string") continue;
+		const name = one.trim().slice(0, ADMISSION_NAME_MAX);
+		if (name === "" || names.includes(name)) continue;
+		names.push(name);
+		if (names.length >= ADMISSION_AFTER_MAX) break;
+	}
+	return names;
+}
+
+/** The conversation named in `value` (a spawn result's details or structured output), when it carries one. */
+function conversationIn(value: unknown): ConversationKey | undefined {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+	const conversation = (value as { readonly conversation?: unknown }).conversation;
+	return typeof conversation === "string" && conversation !== "" ? (conversation as ConversationKey) : undefined;
+}
+
+/** The conversation a spawn result created: from its details first, then from its structured output. */
+function spawnConversation(result: unknown): ConversationKey | undefined {
+	if (typeof result !== "object" || result === null) return undefined;
+	const outcome = result as { readonly details?: unknown; readonly structuredOutput?: unknown };
+	return conversationIn(outcome.details) ?? conversationIn(outcome.structuredOutput);
+}
+
+/** A failed tool result's reason as text: its diagnostics first, then its output text, then its structured output. */
+function resultErrorText(result: unknown): string {
+	const value =
+		typeof result === "object" && result !== null
+			? (result as {
+					readonly diagnostics?: unknown;
+					readonly output?: unknown;
+					readonly structuredOutput?: unknown;
+				})
+			: {};
+	const diagnostics = Array.isArray(value.diagnostics) ? value.diagnostics : [];
+	const messages = diagnostics
+		.map((one) =>
+			typeof one === "object" && one !== null ? (one as { readonly message?: unknown }).message : undefined,
+		)
+		.filter((one): one is string => typeof one === "string" && one !== "");
+	if (messages.length > 0) return messages.join("; ").slice(0, ADMISSION_REASON_MAX);
+	const output = value.output;
+	if (Array.isArray(output)) {
+		const text = output
+			.map((one) =>
+				typeof one === "object" && one !== null && (one as { readonly type?: unknown }).type === "text"
+					? ((one as { readonly text?: unknown }).text ?? "")
+					: "",
+			)
+			.filter((one): one is string => typeof one === "string")
+			.join(" ")
+			.trim();
+		if (text !== "") return text.slice(0, ADMISSION_REASON_MAX);
+	}
+	if (typeof value.structuredOutput === "string" && value.structuredOutput.trim() !== "")
+		return value.structuredOutput.trim().slice(0, ADMISSION_REASON_MAX);
+	return "the spawn failed";
+}
+
+/** What `start_intent` reads and does with the project and the worker. */
+type StartIntentDeps = {
+	readonly project: ProjectId;
+	readonly settings: () => SessionSettings | undefined | null;
+	readonly read: (context: Context) => Promise<{
+		readonly admissions: Admissions;
+		readonly maxThreads: number;
+		readonly maxExecuting: number;
+	}>;
+	readonly observe: (context: Context) => Promise<{
+		readonly open: number;
+		readonly names: readonly string[];
+		readonly busy: readonly string[];
+		readonly conversations: readonly string[];
+	}>;
+	readonly dispatch: Map<
+		string,
+		{ readonly project: ProjectId; readonly intentId: string; readonly dispatchId: string }
+	>;
+};
+
+/**
+ * Starts one queued dispatch intent the project admitted into a reserved slot: a waiting intent first tries admission
+ * again (with the worker's observed inventory), then the tool spawns the thread as a nested call of the subagents'
+ * spawn tool with the intent's saved name, task, context, role or model, location and tools. The nested call skips
+ * admission (its reservation is this intent's) and the afterTool hook attaches it; a failed spawn releases the slot and
+ * marks the intent failed.
+ */
+function startIntentTool(deps: StartIntentDeps) {
+	return defineTool({
+		name: START_INTENT,
+		description:
+			"Starts a queued thread the project admitted into a reserved slot, by its intent id (named in the admission notice). It spawns the thread with the intent's saved name, task, context, role or model, location and tools; a still-waiting intent first tries admission again. Never spawn admitted queued work a second time with spawn.",
+		parameters: obj({ id: str({ min: 1, max: ADMISSION_ID_MAX }) }),
+		structuredOutputSchema: obj({ started: bool(), id: str(), name: str(), conversation: str() }),
+		execute: async ({ id }, api, context) => {
+			const now = deps.settings();
+			if (now?.known !== true || conversationKey(api.conversationId) !== now.main)
+				throw forbidden("projects: only the orchestrator starts queued work");
+			const first = await deps.read(context);
+			const queued = first.admissions.queue.find((one) => one.id === id);
+			if (queued === undefined) throw invalid("args", `projects: no queued intent ${id} in this project`);
+			let dispatchId: string;
+			if (queued.state === "waiting") {
+				// A still-waiting intent tries admission again, claiming the new attempt for start_intent atomically. A
+				// concurrent direct admission that claimed it first wins: this call dispatches nothing and fails nothing.
+				const observed = await deps.observe(context);
+				const admitted = await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					return await write.admitSpawn(
+						{
+							id: queued.id,
+							name: queued.name,
+							caller: queued.by,
+							task: queued.task,
+							context: queued.context,
+							...(queued.role === undefined ? {} : { role: queued.role }),
+							...(queued.model === undefined ? {} : { model: queued.model }),
+							...(queued.location === undefined ? {} : { location: queued.location }),
+							...(queued.tools === undefined ? {} : { tools: queued.tools }),
+							dependsOn: queued.dependsOn,
+							priority: queued.priority,
+							claim: "start",
+							observedOpen: observed.open,
+							observedNames: [...observed.names],
+							observedBusy: [...observed.busy],
+							observedConversations: [...observed.conversations],
+						},
+						ctx,
+					);
+				}, context);
+				if (!admitted.admitted) {
+					if (admitted.state === "attached" && admitted.conversation !== undefined)
+						return answered({ started: true, id, name: queued.name, conversation: admitted.conversation });
+					throw invalid("args", `projects: intent ${id} cannot start: ${admitted.reason}`);
+				}
+				dispatchId = admitted.dispatchId;
+			} else {
+				// A promoted (reserved) attempt is claimed atomically before any spawn: one claim wins per attempt. A
+				// concurrent direct admission or start_intent finds the claim and dispatches nothing, never releasing the
+				// winner's slot; an already attached intent answers its existing conversation without spawning again.
+				const claim = await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					return await write.claimStart({ id }, ctx);
+				}, context);
+				if (!claim.claimed) {
+					if (claim.state === "attached" && claim.conversation !== undefined)
+						return answered({ started: true, id, name: claim.name, conversation: claim.conversation });
+					throw invalid("args", `projects: intent ${id} cannot start: ${claim.reason}`);
+				}
+				dispatchId = claim.dispatchId;
+			}
+			const fresh = await deps.read(context);
+			const intent = fresh.admissions.queue.find((one) => one.id === id);
+			if (intent === undefined) throw invalid("args", `projects: no queued intent ${id} in this project`);
+			const spawnArgs: Record<string, unknown> = {
+				name: intent.name,
+				task: intent.task,
+				context: intent.context,
+				...(intent.model === undefined
+					? intent.role === undefined
+						? {}
+						: { model: intent.role }
+					: { model: intent.model }),
+				...(intent.location === undefined ? {} : { location: intent.location }),
+				...(intent.tools === undefined ? {} : { tools: intent.tools }),
+			};
+			deps.dispatch.set(api.callId, { project: deps.project, intentId: intent.id, dispatchId });
+			let outcome: {
+				readonly isError?: boolean;
+				readonly structuredOutput?: unknown;
+				readonly details?: unknown;
+				readonly diagnostics?: unknown;
+			};
+			try {
+				outcome = (await api.executeTool(NAMES.spawn, spawnArgs as never, context, {
+					key: dispatchKeyOf(dispatchId),
+				})) as typeof outcome;
+			} catch (error) {
+				const why = (error instanceof Error ? error.message : String(error)).slice(0, ADMISSION_REASON_MAX);
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					await write.failAdmission({ id: intent.id, dispatchId, reason: why }, ctx);
+				}, context);
+				throw error;
+			} finally {
+				deps.dispatch.delete(api.callId);
+			}
+			if (outcome.isError === true) {
+				const why = resultErrorText(outcome);
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					await write.failAdmission({ id: intent.id, dispatchId, reason: why }, ctx);
+				}, context);
+				throw new Error(`projects: could not start intent ${intent.id}: ${why}`);
+			}
+			const conversation = spawnConversation(outcome);
+			if (conversation === undefined) {
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					await write.failAdmission(
+						{ id: intent.id, dispatchId, reason: "the spawn returned no conversation" },
+						ctx,
+					);
+				}, context);
+				throw new Error(`projects: could not start intent ${intent.id}: the spawn returned no conversation`);
+			}
+			await chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+				await write.attachAdmission({ id: intent.id, dispatchId, conversation }, ctx);
+			}, context);
+			return answered({ started: true, id: intent.id, name: intent.name, conversation });
 		},
 	});
 }

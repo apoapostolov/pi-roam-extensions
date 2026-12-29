@@ -298,13 +298,81 @@ keep running.
 
 ## Coordination
 
-**Thread limit.** Settings has **Most threads at once** (0, the default, is no limit; at most 50). When the limit is
-reached, a spawn from the orchestrator is refused with a message saying so, and the refused name is remembered on the
-project (20 at most, each with its own id and time). Every 30 seconds the server's sweep inspects every project
-(including a fresh default one) and, when there is room, tells the orchestrator once about only the refusals that fit
-the free slots (oldest first), then clears each of those exact refusal ids (checked by id, so an out-of-date clear
-never removes a newer refusal). The orchestrator is told the limit in its prompt and to start everything anyway: the
-system holds the rest.
+**Admission: open threads and executing slots.** Settings → **Concurrency** has two honest quotas, each 0 (the
+default) for no limit and at most 50:
+
+- **Open threads** (`maxThreads`) is the inventory of named, unresolved conversations other than the main one: idle,
+  waiting and ready-for-review threads count too. It caps how many threads a project keeps open.
+- **Executing threads** (`maxExecuting`) is capacity: active reservations (reserved or attached) plus busy threads
+  that no attached reservation covers — threads a person or another plugin started while they run (unmanaged busy).
+  An idle or ready thread frees its executing slot; its open-thread inventory stays.
+
+While either limit is set, every orchestrator spawn asks the server for admission first. The server decides atomically
+on the project's stored `admissions` value (the spawn's operation id is its tool call id, stable across Durable
+replays), using the session's live agent inventory when it can read it and the worker's observation otherwise:
+
+- A slot is free: a `reserved` reservation is recorded (lease 2 minutes) and the spawn runs; its after-tool hook
+  attaches the reservation to the new thread's conversation. A spawn that fails cancels its reservation and marks its
+  intent failed, freeing the slot.
+- A limit is reached, or a prerequisite (`after`) is still waiting: the spawn is blocked with a message naming the
+  limit, and its **dispatch intent** — name, task, context (fresh or fork), role or model as given, location, tool
+  allowlist, prerequisites, priority, attempts — is kept durably in the project's bounded queue (at most 50 waiting
+  intents; a spawn past that is refused as queue full, never silently dropped). A later spawn of the same thread name
+  reuses the waiting intent instead of duplicating it; a spawn whose operation id already has a reservation replays its
+  answer.
+- Optional on `spawn`: `priority` (-10..10, default 0; higher starts first) and `after` (up to 8 thread or queued-work
+  names the spawn waits to start after). Waiting intents are ordered by priority plus aging (one point per minute
+  waited, up to 3), then queue time, then id. Open-thread capacity counts attached reservations authoritatively: the
+  attached thread's conversation is counted even when a stale observation no longer lists it (and never twice when it
+  does), so neither admission nor promotion can overshoot the open-thread limit from a stale snapshot. Composed
+  reasons are clamped to the 300-character bound the stored values and RPC results allow.
+- A prerequisite is satisfied once that name's newest intent is attached (its thread started) or an open thread has
+  that name; a waiting or reserved prerequisite keeps the dependent waiting; a failed or cancelled one fails it; a name
+  that is neither a thread nor queued work fails it at once with a reason.
+
+Every 30 seconds the server's sweep reconciles and promotes. Reconciliation matches a reserved submission whose attach
+never happened to an open thread of the same name active at or after the reservation (a restart between the native
+spawn and the attach), releases an attached slot once its thread rested past the grace (10 seconds), was archived or is
+gone (5 minutes without session evidence it releases nothing), and expires a reserved lease after its minute: the
+reservation is cancelled and the intent requeued for another attempt, up to 3 attempts, then failed. Promotion then
+gives waiting intents whose prerequisites are met a reserved slot in the deterministic order while capacity allows.
+The orchestrator is told once per batch: admitted intents by an admission notice naming each intent id and
+`start_intent({ id })`, failed intents by a failure notice with the reason (both are kept on the project as `room`
+notices). Timing can be tuned for tests with `PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS`,
+`PROJECT_ORCHESTRATOR_ADMISSION_REST_MS`, `PROJECT_ORCHESTRATOR_ADMISSION_GONE_MS` and
+`PROJECT_ORCHESTRATOR_ADMISSION_AGE_MS`.
+
+Every admission or promotion is an attempt with its own generation and fresh fence `start:<intentId>:<generation>`
+(`generation` and `dispatchId` on the intent, `dispatchId` on its reservation). `attachAdmission`,
+`failAdmission`, `releaseAdmission` and `cancelIntent` take the expected `dispatchId` and change only the attempt
+whose fence matches: an older attempt (after a lease expiry and re-promotion) cannot attach, fail, release or cancel
+the newer one, and a late fail while the expired attempt waits for re-promotion changes nothing. `admitSpawn` returns
+the attempt's fence, which the worker passes on its attach and fail calls.
+
+Each attempt is **claimed once** before anything spawns: a direct spawn admission claims the reservation atomically in
+the decision that grants it (`claimedAt`, `claimedBy: "spawn"`), while the sweep's promotion leaves the attempt
+unclaimed for `start_intent` to claim (`claimStart`, `claimedBy: "start"`). A promoted attempt therefore cannot be
+dispatched by both a direct spawn retry and `start_intent`: the first claims it, the loser gets "already being started
+(dispatch …)" and neither spawns nor attaches, fails or releases anything (so a losing call never releases the winner's
+reservation). `admitSpawn` also takes `claim: "start"` for `start_intent`'s still-waiting re-admission, which claims
+the new attempt in the same call. An already attached attempt answers its existing conversation to either side without
+spawning again (`admitSpawn` answers not admitted, state `attached`, with the conversation; `start_intent` answers
+`{ started: true, conversation }`). A direct retry of an attempt that is claimed but not yet attached is refused as
+already being started; if that attempt never attaches, lease expiry requeues it.
+
+`start_intent({ id })` (orchestrator only) starts an admitted intent as a nested subagents spawn with its saved task and
+options; a still-waiting intent first tries admission again (claiming it for start); an expired lease is refused (the
+sweep requeues it). Before spawning a promoted attempt it claims it atomically (`claimStart`): a concurrent or
+repeated call finds the claim ("already being started") and neither spawns a second thread nor releases the winner's
+slot, and a call on an already attached intent answers the started thread's conversation (from its reservation, which
+keeps the receipt after the slot rests or is released) without spawning again. The nested spawn's call key is derived
+from that dispatch id, so concurrent or replayed starts never collide. The
+orchestrator's prompt explains both quotas, the queue, `priority` and `after`, and tells it to start admitted work only
+with `start_intent` — never to spawn it again.
+
+The older name-only `refusals` value stays for projects upgraded from version 2: the sweep still drains it, now also
+when the open-thread limit is turned off (0), telling the orchestrator that the limit is off and clearing each refusal
+by its exact id. New spawns never write it.
 
 **Missed runs.** The same sweep nudges the orchestrator about each thread that rested (not busy) with activity newer
 than the orchestrator's own last activity and newer than its last nudge for that thread, when the orchestrator isn't
@@ -537,6 +605,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; read-only |
+| `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
 
 ## Known limits
 
@@ -579,9 +648,20 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 - **Sweep deadline**: Pi's per-handler `Ctx` does not accept a derived abort signal (`withAbortSignal` returns a plain
   chord Context without `get`), so each project's deadline races the work rather than aborting it; a stalled read can
   finish late in the background but no longer blocks the next project.
-- The thread limit counts the session's named, unarchived conversations other than the main one, as the worker sees
-  them in the session's settings; a conversation named later counts from then. The limit is enforced for the
-  orchestrator's `spawn` calls only, not for a thread's own tools or a person's.
+- **Admission limits are cooperative, not a global bound.** They are enforced for the orchestrator's `spawn` calls
+  (including spawns from codemode scripts) through a server-side reservation; a person, another plugin or a direct
+  subagents call outside the project's orchestrator is never blocked. Such unmanaged threads are counted as busy
+  executing slots while they run when the session's inventory is readable, but that read is a snapshot, and a spawn
+  whose reservation was cancelled or expired after its native spawn still attaches honestly (an overshoot of one is
+  recorded, never hidden). Open threads count the live agent inventory plus reserved submissions; the worker's
+  observation (session settings and agent rows) is only a fallback when the server cannot read the session's agent
+  thing in time. The native spawn is not a single transaction with the reservation: a crash between them is recovered
+  by the sweep matching an open thread of the same name active at or after the reservation (a row reporting no
+  activity counts as unknown). Prerequisites (`after`) are staged — a thread counts as started once its spawn
+  attached, or failed once its intent failed or was cancelled — not by the thread's completion outcome; automatic
+  dispatch of queued work without the orchestrator calling `start_intent` is not implemented (Pi has no idempotent
+  automatic spawn-to-operation correlation). The panel shows counts, not individual queued intents; the orchestrator
+  starts admitted ones with `start_intent`.
 - A notice's kept text is cut at 400 characters; a report's message to the orchestrator keeps its full details (4,000
   at most), while the panel strip shows the shorter kept text.
 - Classifier routing sends a spawn task's text, the thread's name, the project goal and the role descriptions to the

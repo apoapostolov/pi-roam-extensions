@@ -40,6 +40,24 @@ export function roomNotice(free: number, limit: number, names: readonly string[]
 	return `Room is free: ${free} of ${limit} threads run now. Start again the thread(s) you tried before: ${listed}.`;
 }
 
+/** The notice the server sends once refused threads can start again because the open-thread limit was turned off. */
+export function roomOpenNotice(names: readonly string[]): string {
+	const listed = names.map((name) => `"${name}"`).join(", ");
+	return `The project's open-thread limit is off now: start again the thread(s) you tried before: ${listed}.`;
+}
+
+/** The notice the server sends once queued dispatch intents hold a reserved slot and can be started. */
+export function admissionNotice(entries: readonly { readonly name: string; readonly id: string }[]): string {
+	const listed = entries.map(({ name, id }) => `"${name}" — start_intent({ id: "${id}" })`).join("; ");
+	return `A slot is free again and queued work is admitted: ${listed}. Each reserved slot lasts a short while; start the work with start_intent and do not spawn it again.`;
+}
+
+/** The notice the server sends once queued dispatch intents will not start (a prerequisite failed or attempts ran out). */
+export function admissionFailedNotice(entries: readonly { readonly name: string; readonly reason: string }[]): string {
+	const listed = entries.map(({ name, reason }) => `"${name}" (${reason})`).join("; ");
+	return `Queued work failed and will not start: ${listed}. Spawn it again if you still need it.`;
+}
+
 /** The notice the server sends once a thread's question to a person is settled. */
 export function questionNotice(name: string): string {
 	return `Thread "${name}" asked the person a question, and it is settled now (answered or closed): the thread carries on with it. Open the thread to see what was decided.`;

@@ -22,6 +22,8 @@ export type ToolNames = {
 	readonly unlearn: string;
 	/** The tool that reads a model role's delegation profile: its model now, backups, tools and playbook. */
 	readonly resolveRole: string;
+	/** The tool that starts a queued dispatch intent the project admitted into a reserved slot. */
+	readonly startIntent: string;
 };
 
 /** The tool listing the session's offered models with their prices, for choosing a cheap one deliberately. */
@@ -61,8 +63,10 @@ export type ProjectContext = {
 	readonly roles: readonly string[];
 	readonly pins: readonly string[];
 	readonly files: readonly string[];
-	/** The most threads the project runs at once; 0 or absent: no limit. */
+	/** The most open threads (named, unresolved conversations) the project keeps; 0 or absent: no limit. */
 	readonly maxThreads?: number;
+	/** The most executing slots (reserved or attached threads plus busy unmanaged ones) the project allows; 0 or absent: no limit. */
+	readonly maxExecuting?: number;
 	/** Durable facts, decisions, requirements, pitfalls and preferences, each with who said it. */
 	readonly knowledge?: readonly KnowledgeLine[];
 	/** Whether the project classifies a spawn without a model into one of its roles. */
@@ -95,11 +99,21 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 		`This project also has a legacy shared memory that you and all its other agents still read. Do not add new notes to it: record durable context with ${names.learn} instead. ${names.remember} and ${names.editMemory} remain only for correcting old notes. Leave out progress, and what the code or the instructions say already.`,
 		memory.trim() === "" ? "It is empty so far." : `The legacy shared memory now:\n${memory.trim()}`,
 	);
-	if (role === "orchestrator" && context.maxThreads !== undefined && context.maxThreads > 0)
+	if (role === "orchestrator" && ((context.maxThreads ?? 0) > 0 || (context.maxExecuting ?? 0) > 0)) {
+		const limits: string[] = [];
+		if ((context.maxThreads ?? 0) > 0)
+			limits.push(
+				`at most ${context.maxThreads} open threads (named, unresolved conversations — idle and ready-for-review ones still count)`,
+			);
+		if ((context.maxExecuting ?? 0) > 0)
+			limits.push(
+				`at most ${context.maxExecuting} executing slot${context.maxExecuting === 1 ? "" : "s"} (threads admitted and working, plus any thread a person started while it is busy)`,
+			);
 		lines.push(
 			"",
-			`This project runs at most ${context.maxThreads} threads at once. Start every thread you need anyway: one past the limit is refused and remembered, and you are told when a room is free to start it again.`,
+			`This project limits threads: ${limits.length === 2 ? `${limits[0]} and ${limits[1]}` : limits[0]}. Start every thread you need anyway: one past a limit is refused with a message and kept durably in a queue with its task and options (a waiting intent). You are told when one is admitted; then start it with ${names.startIntent} and its intent id — never spawn it again yourself. Optional on ${names.spawn}: \`priority\` (-10..10; higher starts first, and aging raises old intents by up to 3) and \`after\` (thread or queued-work names this one starts after; it waits while they run, and fails if one fails).`,
 		);
+	}
 	if (role === "orchestrator" && places.length > 0)
 		lines.push(
 			"",

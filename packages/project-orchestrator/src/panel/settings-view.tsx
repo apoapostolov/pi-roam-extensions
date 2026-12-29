@@ -16,7 +16,15 @@ import { defaultHealth, roleProblem, suggestedRoles } from "../shared/roles.ts";
 import { NotProject } from "./not-project.tsx";
 import { Tick } from "./tick.tsx";
 
-const READ = ["reacts", "classifierRouting", "unavailableDefault", "roles", "maxThreads"] as const;
+const READ = [
+	"reacts",
+	"classifierRouting",
+	"unavailableDefault",
+	"roles",
+	"maxThreads",
+	"maxExecuting",
+	"admissions",
+] as const;
 
 /** One backup model as the form edits it: its model may still be unchosen; `id` is the row's key while edited. */
 type DraftBackup = {
@@ -84,13 +92,21 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	const action = useAction(held);
 	const offered = useSessionModels(session, "own");
 	const models = offered.kind === "ready" ? offered.rows : undefined;
-	const { reacts, classifierRouting, unavailableDefault, roles, maxThreads } = held?.data ?? {
-		reacts: true,
-		classifierRouting: false,
-		unavailableDefault: "continue" as const,
-		roles: [],
-		maxThreads: 0,
-	};
+	const { reacts, classifierRouting, unavailableDefault, roles, maxThreads, maxExecuting, admissions } =
+		held?.data ?? {
+			reacts: true,
+			classifierRouting: false,
+			unavailableDefault: "continue" as const,
+			roles: [],
+			maxThreads: 0,
+			maxExecuting: 0,
+			admissions: { reservations: [], queue: [] },
+		};
+	const executingCount = admissions.reservations.filter(
+		(one) => one.state === "reserved" || one.state === "attached",
+	).length;
+	const waitingCount = admissions.queue.filter((one) => one.state === "waiting").length;
+	const failedCount = admissions.queue.filter((one) => one.state === "failed").length;
 	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map((role) => toDraft(role)));
 	// The stored roles as one key: the drafts follow them when they change (a save, another reader). Each row keeps the
 	// key it had, so a save re-renders the same inputs in place instead of remounting them (no redraw, no scroll jump).
@@ -346,7 +362,9 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 				<div className={styles.limitRow}>
 					<Text>{t("threadLimit")}</Text>
 					<Input
+						aria-label={t("threadLimit")}
 						className={styles.limitInput}
+						data-projects-open-threads=""
 						disabled={edit === undefined}
 						inputMode="numeric"
 						onChange={(event) => {
@@ -359,6 +377,34 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 					/>
 				</div>
 				<Text className={styles.hint}>{t("threadLimitHint")}</Text>
+				<div className={styles.limitRow}>
+					<Text>{t("executingLimit")}</Text>
+					<Input
+						aria-label={t("executingLimit")}
+						className={styles.limitInput}
+						data-projects-executing-threads=""
+						disabled={edit === undefined}
+						inputMode="numeric"
+						onChange={(event) => {
+							if (edit === undefined) return;
+							const digits = event.currentTarget.value.replace(/[^0-9]/g, "");
+							const value = Math.max(0, Math.min(50, Number(digits) || 0));
+							if (value !== maxExecuting)
+								void action.overlap((ctx) => edit.setExecutingLimit({ limit: value }, ctx));
+						}}
+						value={String(maxExecuting)}
+					/>
+				</div>
+				<Text className={styles.hint}>{t("executingLimitHint")}</Text>
+				<div
+					className={styles.limitCounts}
+					data-projects-admission-counts={[executingCount, waitingCount, failedCount].join(":")}
+				>
+					<span data-projects-admission-executing="">{t("admissionExecutingCount", executingCount)}</span>
+					<span data-projects-admission-waiting="">{t("admissionWaitingCount", waitingCount)}</span>
+					<span data-projects-admission-failed="">{t("admissionFailedCount", failedCount)}</span>
+				</div>
+				<Text className={styles.hint}>{t("admissionCountsHint")}</Text>
 			</div>
 			<ErrorLine text={action.error} />
 		</div>

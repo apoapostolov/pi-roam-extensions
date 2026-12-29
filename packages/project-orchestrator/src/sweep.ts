@@ -38,7 +38,17 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { ProjectKind, Projects } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import { type NoticeKind, noticeText, nudgeNotice, questionNotice, roomNotice } from "./shared/notices.ts";
+import type { AdmissionEvent, AdmissionSnapshot } from "./shared/admission.ts";
+import {
+	admissionFailedNotice,
+	admissionNotice,
+	type NoticeKind,
+	noticeText,
+	nudgeNotice,
+	questionNotice,
+	roomNotice,
+	roomOpenNotice,
+} from "./shared/notices.ts";
 import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxWireRequestId } from "./shared/outbox.ts";
 import { missedRuns, roomFreed, settledQuestions } from "./shared/sweep.ts";
 
@@ -133,6 +143,7 @@ type Session = {
 	readonly main: ConversationKey;
 	readonly conversations: readonly ConversationInfo[];
 	readonly subagents: readonly SubagentRow[];
+	readonly archivedSubagents: readonly SubagentRow[];
 };
 
 /** The session's main conversation, its conversations and its open subagents, from its agent thing. */
@@ -151,13 +162,19 @@ async function sessionNow(
 		if (agentThing === undefined) return undefined;
 		const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: agentThing });
 		try {
-			const [main, conversations, subagents] = await Promise.all([
+			const [main, conversations, subagents, archivedSubagents] = await Promise.all([
 				until(agent.main, (value) => value !== undefined && value !== null, ctx),
 				until(agent.conversations, (value) => value !== undefined, ctx),
 				until(agent.subagents, (value) => value !== undefined, ctx),
+				until(agent.archivedSubagents, (value) => value !== undefined, ctx),
 			]);
 			if (main === undefined || main === null) return undefined;
-			return { main, conversations: conversations.rows, subagents: subagents.rows };
+			return {
+				main,
+				conversations: conversations.rows,
+				subagents: subagents.rows,
+				archivedSubagents: archivedSubagents.rows,
+			};
 		} finally {
 			agent.release();
 		}
@@ -177,12 +194,13 @@ async function project(
 		const read = withTicks(ref, "read");
 		const write = withTicks(ref, "write");
 		if (read === undefined || write === undefined) return;
-		const [nudged, limit, refusals, asked, outbox] = await Promise.all([
+		const [nudged, limit, refusals, asked, outbox, admissions] = await Promise.all([
 			until(read.nudged, (value) => value !== undefined, ctx),
 			until(read.maxThreads, (value) => value !== undefined, ctx),
 			until(read.refusals, (value) => value !== undefined, ctx),
 			until(read.asked, (value) => value !== undefined, ctx),
 			until(read.outbox, (value) => value !== undefined, ctx),
+			until(read.admissions, (value) => value !== undefined, ctx),
 		]);
 		const session = sessionOf(workspace);
 		const now = await sessionNow(session, workspace, ctx);
@@ -272,14 +290,84 @@ async function project(
 				ctx.abortSignal?.throwIfAborted();
 				reportError(`projects: the missed-run sweep of ${thing} failed`, error, ctx);
 			}
-			// 2. A room is free again for the refused threads that fit: tell them and clear each exact refusal.
+			// 2. Durable admission: reconcile reservations against the session (rest, archive, recovery, lease expiry), let
+			// queued intents whose prerequisites are met take free slots, and tell the orchestrator once per batch.
+			try {
+				const live =
+					(admissions?.reservations ?? []).some((one) => one.state === "reserved" || one.state === "attached") ||
+					(admissions?.queue ?? []).some((one) => one.state === "waiting" || one.state === "reserved");
+				if (live) {
+					const snapshot: AdmissionSnapshot = {
+						known: true,
+						open: now.subagents.map((row) => ({
+							conversation: row.conversation as string,
+							name: row.name,
+							busy: row.run.kind === "busy",
+							lastActivityAt: row.lastActivityAt,
+						})),
+						archived: now.archivedSubagents.map((row) => ({
+							conversation: row.conversation as string,
+							name: row.name,
+							busy: false,
+							lastActivityAt: row.lastActivityAt,
+						})),
+						busy: [
+							...new Set([
+								...now.conversations
+									.filter((row) => row.conversation !== now.main && row.run.kind === "busy")
+									.map((row) => row.conversation as string),
+								...now.subagents
+									.filter((row) => row.run.kind === "busy")
+									.map((row) => row.conversation as string),
+							]),
+						],
+					};
+					const reconciled = await write.reconcileAdmission({ snapshot }, ctx);
+					const promoted = await write.promoteQueued({ snapshot, upTo: 20 }, ctx);
+					const failures: AdmissionEvent[] = [
+						...reconciled.events.filter((one) => one.kind === "failed"),
+						...promoted.failed,
+					];
+					if (failures.length > 0) {
+						const first = failures[0]!;
+						try {
+							await tell(
+								admissionFailedNotice(failures),
+								`admitfail:${first.id}:${first.at}`.slice(0, 160),
+								"room",
+							);
+						} catch (error) {
+							ctx.abortSignal?.throwIfAborted();
+							reportError(`projects: the sweep could not announce failed queued work of ${thing}`, error, ctx);
+						}
+					}
+					if (promoted.promoted.length > 0) {
+						const first = promoted.promoted[0]!;
+						try {
+							await tell(
+								admissionNotice(promoted.promoted),
+								`admit:${first.id}:${first.at}`.slice(0, 160),
+								"room",
+							);
+						} catch (error) {
+							ctx.abortSignal?.throwIfAborted();
+							reportError(`projects: the sweep could not announce admitted queued work of ${thing}`, error, ctx);
+						}
+					}
+				}
+			} catch (error) {
+				ctx.abortSignal?.throwIfAborted();
+				reportError(`projects: the admission sweep of ${thing} failed`, error, ctx);
+			}
+			// 3. A room is free again for the refused threads that fit (legacy name-only refusals): tell them and clear
+			// each exact refusal.
 			try {
 				const room = roomFreed(refusals, now.subagents.length, limit);
 				if (room !== undefined) {
 					const newest = room.entries.reduce((last, one) => (one.at >= last.at ? one : last));
 					try {
 						await tell(
-							roomNotice(now.subagents.length, limit, room.names),
+							limit <= 0 ? roomOpenNotice(room.names) : roomNotice(now.subagents.length, limit, room.names),
 							`room:${newest.id}`.slice(0, 160),
 							"room",
 						);
