@@ -246,7 +246,9 @@ export function ContextView({
 				</div>
 				<ErrorLine text={action.error} />
 				{source.items.length < SEARCH_FROM && query === "" ? null : (
-					<SearchField autoFocus={false} onChange={setQuery} placeholder={t("searchFiles")} value={query} />
+					<div className={styles.searchField}>
+						<SearchField autoFocus={false} onChange={setQuery} placeholder={t("searchFiles")} value={query} />
+					</div>
 				)}
 				{rows.length === 0 && !searching && top.length > 0 ? null : rows.length === 0 ? (
 					<Text className={styles.hint}>{t(query.trim() === "" ? "noFiles" : "noFileMatch")}</Text>

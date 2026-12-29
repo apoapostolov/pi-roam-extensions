@@ -210,6 +210,19 @@
 	padding: var(--semantic-dimension-space-padding-small);
 }
 
+/* The files search spans the context panel edge to edge: the shared search field's focus-ring padding is dropped so
+   the field lines up with the panel's other rows instead of looking indented. */
+.searchField {
+	display: flex;
+	min-inline-size: 0;
+}
+
+.searchField > div {
+	flex: 1;
+	min-inline-size: 0;
+	padding: 0;
+}
+
 .list,
 .context {
 	display: flex;
