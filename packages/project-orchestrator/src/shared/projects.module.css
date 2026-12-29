@@ -861,6 +861,15 @@
 	margin-inline-start: auto;
 }
 
+/* Row actions (copy, remove, pin) sit dim until used; a pinned row's pin stays bright. */
+.itemActions .rowAction {
+	color: var(--semantic-color-icon-secondary);
+}
+
+.itemActions .rowActionActive {
+	color: var(--semantic-color-icon-primary);
+}
+
 /* Actions stay reachable without hover; a pointer gets a row's hover fill only. */
 @media (hover: hover) {
 	.item:hover {
@@ -1588,8 +1597,10 @@
 	background: var(--semantic-color-background-fill-secondary);
 }
 
-/* The Knowledge Active / Archive switch sits centred over a full-width hairline merged into its bottom. */
-.knowledgeTabs {
+/* Centred segmented switches (Knowledge Active / Archive, Files All / Files / Artifacts) over a full-width hairline
+   merged into their bottom. */
+.knowledgeTabs,
+.segmentedTabs {
 	display: flex;
 	justify-content: center;
 	inline-size: 100%;

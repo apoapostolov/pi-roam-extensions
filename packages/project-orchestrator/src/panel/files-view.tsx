@@ -309,25 +309,27 @@ export function FilesView({
 										/>
 									</div>
 								</div>
-								<div className={styles.segmented}>
-									{(
-										[
-											["all", "filesAll"],
-											["files", "filesOnly"],
-											["artifacts", "artifactsOnly"],
-										] as const
-									).map(([value, key]) => (
-										<button
-											aria-pressed={filter === value}
-											className={styles.filterButton}
-											data-projects-files-filter={value}
-											key={value}
-											onClick={() => setFilter(value)}
-											type="button"
-										>
-											{t(key)}
-										</button>
-									))}
+								<div className={styles.segmentedTabs} data-projects-files-tabs="">
+									<div className={styles.segmented}>
+										{(
+											[
+												["all", "filesAll"],
+												["files", "filesOnly"],
+												["artifacts", "artifactsOnly"],
+											] as const
+										).map(([value, key]) => (
+											<button
+												aria-pressed={filter === value}
+												className={styles.filterButton}
+												data-projects-files-filter={value}
+												key={value}
+												onClick={() => setFilter(value)}
+												type="button"
+											>
+												{t(key)}
+											</button>
+										))}
+									</div>
 								</div>
 								{rows.length === 0 ? (
 									<div
@@ -470,6 +472,7 @@ function UnavailablePin({ pin, onUnpin }: { readonly pin: Pin; readonly onUnpin:
 				{onUnpin === undefined ? null : (
 					<IconButton
 						aria-label={t("unpin", name)}
+						className={styles.rowActionActive}
 						data-projects-pin="pinned"
 						density="compact"
 						hierarchy="tertiary"
@@ -577,6 +580,7 @@ function ItemRow({
 				<CopyButton
 					{...{ "data-projects-copy-path": item.name }}
 					aria-label={t("copyPath")}
+					className={styles.rowAction}
 					copiedLabel={t("copied")}
 					density="compact"
 					hierarchy="tertiary"
@@ -586,6 +590,7 @@ function ItemRow({
 				{onRemove === undefined ? null : (
 					<IconButton
 						aria-label={t("remove", item.name)}
+						className={styles.rowAction}
 						density="compact"
 						hierarchy="tertiary"
 						onClick={onRemove}
@@ -597,6 +602,7 @@ function ItemRow({
 				{onPin === undefined ? null : (
 					<IconButton
 						aria-label={t(pinned ? "unpin" : "pin", item.name)}
+						className={pinned ? styles.rowActionActive : styles.rowAction}
 						data-projects-pin={list}
 						density="compact"
 						hierarchy="tertiary"

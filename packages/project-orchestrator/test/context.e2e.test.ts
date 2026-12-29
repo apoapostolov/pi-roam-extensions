@@ -418,6 +418,20 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 		input.dispatchEvent(new Event("change", { bubbles: true }));
 	})()`);
 	await browser.wait(listed("notes.md"));
+	// All / Files / Artifacts is a centered segmented switch with a full-width hairline below it, like Active / Archive.
+	const fileTabs = await browser.evaluate<{ centered: boolean; fullWidth: boolean; hairline: boolean }>(`(() => {
+		const row = document.querySelector('[data-projects-files-tabs]');
+		const track = row.firstElementChild;
+		const section = row.parentElement;
+		const rr = row.getBoundingClientRect(), tr = track.getBoundingClientRect(), sr = section.getBoundingClientRect();
+		const style = getComputedStyle(row);
+		return {
+			centered: Math.abs((tr.left + tr.right) / 2 - (rr.left + rr.right) / 2) < 1,
+			fullWidth: Math.abs(rr.left - sr.left) < 1 && Math.abs(rr.right - sr.right) < 1,
+			hairline: style.borderBottomStyle === 'solid' && parseFloat(style.borderBottomWidth) > 0,
+		};
+	})()`);
+	assert.deepEqual(fileTabs, { centered: true, fullWidth: true, hairline: true });
 	await browser.evaluate("document.querySelector('[aria-label=\"Pin notes.md\"]').click()");
 	await browser.wait(listed("notes.md", "pinned"));
 	await browser.wait("document.querySelector('[data-projects-pinned]').textContent.includes('Pinned Files · 1')");
