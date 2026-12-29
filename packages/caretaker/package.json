@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-caretaker",
-	"version": "1.1.0",
+	"version": "1.1.1",
 	"description": "Small polishes for Pi Roam: deletes archived sessions older than a chosen number of days when switched on, and gives the sessions without a project a Sessions heading and a project's indentation in the sidebar.",
 	"keywords": [
 		"pi-roam-plugin",

@@ -1,3 +1,20 @@
+## [1.1.1]
+
+### Fixed
+
+- The **Send menu** over the send button (a right click, or a long press) now follows the **Enter and Option+Enter**
+  option. Pi Roam writes the menu's key hints as fixed words (Steer on Enter, Queue on Option/Alt+Enter), so while the
+  option was swapped the menu still showed the old keys; it now shows Steer on Option/Alt+Enter and Queue on Enter, and
+  Pi Roam's own hints again back at the default (the Send to Pi / Send to people hint is never changed).
+
+### Verified
+
+- The swap is proved end to end in a real page on a real Pi Roam server (`test/keys-e2e.test.ts`): with an agent
+  working, Pi Roam's own roles queue a message as **Queued (steer)** on Enter and **Queued (follow-up)** on Option+Enter,
+  and with the option swapped, live in the open page, Enter queues it and Option+Enter steers it; the Send menu's two
+  key hints cross while swapped and come back at the default. Pi Roam 1.12 draws no key hint on the send button itself:
+  its keys are the Send menu's.
+
 ## [1.1.0]
 
 ### Added

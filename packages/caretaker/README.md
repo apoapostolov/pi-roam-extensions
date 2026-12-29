@@ -32,8 +32,17 @@ queue the message until the run ends. Picked **swapped**, Enter queues and Optio
 The choice is applied to the signed-in person's keys, the same `pi.commands.keys` preference the keys editor writes:
 while swapped, the composer's Send is on `alt+enter` and Queue on `enter`; back to the default, those entries are taken
 out again. Any other key the person changed (on these two commands or others) stays as it is. Cmd/Ctrl+Enter (chat
-mode's other way) is unchanged, and Pi Roam's Send menu keeps its own key hints. The swap takes effect at the next
-press; the keys editor shows the person's Send and Queue keys as Yours while it applies.
+mode's other way) is unchanged. The swap takes effect at the next press; the keys editor shows the person's Send and
+Queue keys as Yours while it applies.
+
+The **Send menu** over the send button (a right click, or a long press on a touch screen) shows Pi Roam's own key
+hints next to Steer and Queue. Pi Roam writes those hints as fixed words, so while the option is swapped Caretaker
+crosses them with the keys: Steer on Option/Alt+Enter and Queue on Enter, and Pi Roam's own hints come back with the
+default (the Send to Pi / Send to people hint is never changed). Pi Roam 1.12 draws no key hint on the send button
+itself; its keys are shown in that menu.
+
+Turning the plugin off while the option is swapped leaves the person's keys as they are (the keys editor shows Send
+and Queue as Yours); picking the default first puts Pi Roam's own keys back.
 
 ### The Sessions heading in the sidebar
 
