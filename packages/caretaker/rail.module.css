@@ -1,0 +1,66 @@
+/* The "Sessions" heading of the coding rail: a group's label as "Pinned" and "Global" are, above the sessions without a
+ * project that the Places section right below draws. Its glyph makes the label's text start one lead column in, the
+ * column an indented root session's name starts at. The label is the group's fold (a press closes and opens those
+ * sessions); a + at its end makes a new thing at the rail's root. */
+
+.root {
+	/* Tucks the heading to the rows that follow it, as a group's label sits above its own rows. */
+	margin-block-end: calc(var(--semantic-dimension-space-gap-x-small) - var(--semantic-dimension-space-gap-small));
+}
+
+/* The rail supplies the spacing between groups, not Elanor's group padding. */
+.group {
+	gap: 0;
+	padding-block-end: 0;
+}
+
+.head {
+	gap: 0;
+	min-inline-size: 0;
+	padding-inline-end: var(--rail-row-end);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The label as the rail's group label: the rows' secondary ink and type, starting in the tree's column, its label
+ * text one lead column in (under the indented sessions' names) with the fold's chevron at its end. */
+.head .toggle {
+	flex: 1;
+	justify-content: flex-start;
+	gap: var(--semantic-dimension-space-control-gap-large);
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding-inline: var(--rail-row-start) 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-label);
+	background: transparent;
+}
+
+.head .toggle > span:last-child {
+	rotate: 0deg;
+	transition: rotate var(--semantic-transition-movement-disclosure);
+}
+
+/* Folded: the chevron turns as the rail's fold chevrons do (› folded, ⌄ open). */
+.head .toggle[aria-expanded="false"] > span:last-child {
+	rotate: -90deg;
+}
+
+.text {
+	display: block;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The + making a new thing at the root, in the heading's ink. */
+.add {
+	flex: none;
+	color: var(--semantic-color-icon-secondary);
+}
+
+@media (width < 48rem) {
+	.head .toggle {
+		min-block-size: var(--semantic-dimension-size-large);
+	}
+}

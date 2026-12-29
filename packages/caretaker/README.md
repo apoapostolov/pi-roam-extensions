@@ -1,0 +1,56 @@
+# Caretaker
+
+Small polishes for Pi Roam: it cleans up archived sessions that have grown old, and it gives the sessions without a
+project a **Sessions** heading and a project's indentation in the sidebar.
+
+## What it does
+
+### Automatically Clean Archived Threads
+
+A switch in Global Settings deletes archived sessions older than a chosen number of days. It is **off by default**. The
+age is a dropdown of 3, 7, 14, 30, 60 and 90 days, **30 days** until another is picked.
+
+The setting is the plugin's seeded configuration thing (`apo.caretaker.settings`) in Pi, so it shows in **Global
+Settings → Things → Caretaker** like any other plugin's settings; Edit turns the switch and changes the age, a reader
+sees both without an edit control.
+
+While the switch is on and Pi's page is open, the page reads Pi's archive list, takes the archived **sessions** whose
+archive is at least the chosen age old, and removes them through the live workspace above each (its parent's Move, as
+the rail's Delete of an archived row does), as the person the page is signed in as. Only the main archived sessions
+are deleted: archived projects and the sessions inside them are left alone. A deleted session cannot be restored.
+
+The archive list is a remote Pi Roam serves to a person only (server code has no list of archived rows, only whether a
+given workspace is archived), so the cleanup checks when the page mounts and once an hour after; it does not run while
+no page is open, and a person without Move where an archived session lives cannot remove it.
+
+### The Sessions heading in the sidebar
+
+The coding app's sidebar draws the sessions without a project directly in its tree, at the tree's root, with no
+heading of their own and no indentation. Caretaker adds a **Sessions** heading above them, styled as the rail's other
+group labels ("Pinned", "Global") with a glyph in the rail's lead column, and indents those rows one level, exactly
+as the sessions inside a project are indented. The heading shows only while the sidebar lists a session at its root:
+no heading when there are none, none while the level loads, and none for sessions that the Pinned section lists
+instead.
+
+- **Click the heading** to fold its sessions closed and click it again to reveal them; the chevron turns while
+they are folded, and the fold is kept per person on this device.
+- **The + at the heading's end** opens the rail's own add sheet at the rail's root (the "+ New" section's New Thing…
+sheet), to make a new session, document or other thing without a project: a session picked there opens the start
+screen, a document its make form. It shows only while the reader may make something at the root.
+
+The sidebar offers a plugin no hook into its tree, so the heading is a rail section just above Places, and the
+indentation and the fold are adopted style rules over the tree's own rows (the page's content policy takes no style
+element).
+
+## What it runs, downloads and connects to
+
+Nothing: no programs, no downloads, no network connections and no secrets. Its only data is the one settings thing in
+Pi, which lives in Pi Roam's own things store.
+
+## Install
+
+```sh
+pi-roam plugin install npm:@apoapostolov/pi-roam-caretaker
+```
+
+From this repository, add the repository as a plugin source and run Apply. Requires Pi Roam 1.12 or newer.
