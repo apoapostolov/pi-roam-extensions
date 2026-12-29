@@ -1909,9 +1909,14 @@ try { await remove({ folder }); return { removed: true }; } catch (error) { retu
 		// Drop the claim and take the server's removal hold, the orchestrator's `main` verified in a real session.
 		await writeProject(thing, async (write, ctx) => {
 			await write.releaseWorktreeClaim!({ id: record.id, claim: "spawn-live", by: "1" as never }, ctx);
-			await write.beginWorktreeRemoval!({ id: record.id, by: "1" as never, main: "1" as never }, ctx);
+			await write.beginWorktreeRemoval!(
+				{ id: record.id, by: "1" as never, token: "worker-removal", main: "1" as never },
+				ctx,
+			);
 		});
-		assert.equal((await worktreeHeld(thing, record.id, (one) => one.removal !== undefined))?.removal?.by, "1");
+		const holding = await worktreeHeld(thing, record.id, (one) => one.removal !== undefined);
+		assert.equal(holding?.removal?.by, "1");
+		assert.equal(holding?.removal?.token, "worker-removal");
 		// While the removal hold is live a spawn into that folder is refused before any thread starts.
 		h.respond([
 			script(`const spawn = tools.pi__subagents__tools__spawn;
@@ -1933,8 +1938,14 @@ try { await spawn({ name: "Alpha", task: "Start.", location: { machine: ${JSON.s
 				/being removed by another conversation/,
 			),
 		);
-		// Dropping the hold frees the worktree for the next spawn.
-		await writeProject(thing, (write, ctx) => write.cancelWorktreeRemoval!({ id: record.id, by: "1" as never }, ctx));
+		// Dropping the hold frees the worktree for the next spawn; a wrong token does not.
+		await writeProject(thing, (write, ctx) =>
+			write.cancelWorktreeRemoval!({ id: record.id, by: "1" as never, token: "wrong-token" }, ctx),
+		);
+		assert.equal((await projectValue(thing, "worktrees"))[0]?.removal?.token, "worker-removal");
+		await writeProject(thing, (write, ctx) =>
+			write.cancelWorktreeRemoval!({ id: record.id, by: "1" as never, token: "worker-removal" }, ctx),
+		);
 		await worktreeHeld(thing, record.id, (one) => one.removal === undefined);
 		h.respond([
 			script(`const spawn = tools.pi__subagents__tools__spawn;

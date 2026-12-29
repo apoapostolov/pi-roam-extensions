@@ -14,8 +14,8 @@ import { WORKTREE_CLAIM_TTL_MS, WORKTREE_REMOVAL_TTL_MS } from "../../contract.t
 /** What a branch may be called: nothing git, a shell or a path would read as something else. */
 export const BRANCH_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$";
 
-/** Long enough for a first clone. */
-const TIMEOUT_SECONDS = 600;
+/** Long enough for a first clone; also the worst case of any git run here (the removal hold's TTL is longer). */
+export const GIT_TIMEOUT_SECONDS = 600;
 const OUTPUT_MAX = 8_000;
 
 /** How long a spawn's claim on a worktree stays live; `PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS` for tests. */
@@ -28,6 +28,38 @@ export function worktreeClaimTtlMs(): number {
 export function worktreeRemovalTtlMs(): number {
 	const given = Number(process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS);
 	return Number.isFinite(given) && given > 0 ? given : WORKTREE_REMOVAL_TTL_MS;
+}
+
+/**
+ * How often a running removal renews its hold on the server: well under the hold's TTL, and at most a minute, so a slow
+ * git never loses it; `PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_RENEW_MS` for tests.
+ */
+export function worktreeRemovalRenewMs(): number {
+	const given = Number(process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_RENEW_MS);
+	if (Number.isFinite(given) && given > 0) return given;
+	return Math.max(50, Math.min(60_000, Math.floor(worktreeRemovalTtlMs() / 3)));
+}
+
+/**
+ * Runs `work` while calling `renew` every `intervalMs` until it settles: a removal hold is renewed while git runs, so a
+ * live git operation's hold cannot expire mid-flight. The timer is always cleared, on success and on failure.
+ */
+export async function keepingAlive<R>(
+	work: () => Promise<R>,
+	renew: () => Promise<void>,
+	intervalMs: number,
+): Promise<R> {
+	const timer = setInterval(
+		() => {
+			void renew().catch(() => undefined);
+		},
+		Math.max(1, intervalMs),
+	);
+	try {
+		return await work();
+	} finally {
+		clearInterval(timer);
+	}
 }
 
 /** A repository's address, for one that isn't on the machine yet: GitHub's, by https or ssh. */
@@ -133,10 +165,10 @@ printf '%s\\n' \\
  * Creates or adopts the inspected worktree under a lock on the same repository and branch. `$1` canonical common
  * directory, `$2` repository root, `$3` branch, `$4` folder, `$5` expected base SHA, `$6` allow ahead (yes/no).
  * Refuses any mismatch; never overwrites a folder or branch. Prints result=created|adopted, head, folder, branch.
- * The lock's owner file records its process id, a unique token and when it was taken: a live owner is waited for (past
- * the wait it is refused by name) and never reclaimed; a lock whose owner is gone, or whose owner file was never
- * written past a short grace (a kill between mkdir and the write), is taken over by one waiter at a time; only the
- * owner holding the lock's token removes it.
+ * The lock is a symbolic link to the owner record (process id and a random token), taken with one atomic `ln -s`, so
+ * it never exists without its owner; a live owner is waited for (past the wait refused by name) and never reclaimed,
+ * a dead owner's lock is taken over by one waiter at a time, the critical section re-checks ownership before acting,
+ * and only the owner holding its exact record removes it.
  */
 const APPLY = `set -e
 die() { printf '%s\\n' "$1" >&2; exit 1; }
@@ -153,56 +185,86 @@ branch_part=\${rest#*/}
 case "$repo_part" in ""|.*) die "not a worktree made here" ;; esac
 case "$branch_part" in ""|.*|*/*) die "not a worktree made here" ;; esac
 lock="$HOME/.pi-projects/.locks/$(printf '%s\\n%s' "$common" "$branch" | git hash-object --stdin | cut -c1-16)"
-owner_file="$lock/owner"
 lock_tries=\${PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES:-100}
 case "$lock_tries" in ''|*[!0-9]*) lock_tries=100 ;; esac
 lock_rand=$(od -A n -N 4 -t u4 /dev/urandom 2>/dev/null | tr -d ' \\t\\n' || true)
 [ -n "$lock_rand" ] || lock_rand=0
-owner_token="$$.$lock_rand"
+owner_record="$$.$lock_rand"
 lock_stamp() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'; }
-owner_field() { sed -n "s/^$2=//p" "$1/owner" 2>/dev/null | head -n 1; }
-release_lock() {
-	[ -d "$lock" ] || return 0
-	[ "$(owner_field "$lock" token)" = "$owner_token" ] || return 0
-	# Move our lock aside and check it is still ours before removing it: a lock that changed hands is put back.
-	tomb="$lock.released.$$.$lock_rand"
-	if mv "$lock" "$tomb" 2>/dev/null; then
-		if [ "$(owner_field "$tomb" token)" = "$owner_token" ]; then rm -rf "$tomb" 2>/dev/null || true
-		else mv "$tomb" "$lock" 2>/dev/null || true; fi
-	fi
-}
+lock_owner() { readlink "$lock" 2>/dev/null || true; }
+owner_pid_of() { printf '%s' "$1" | cut -d. -f1; }
+# The lock is a symbolic link whose target is this attempt's owner record (pid.random): taking the lock and publishing
+# its owner are one atomic ln -s, so there is no ownerless lock to take over. A directory left by older code is read
+# through its owner file, or (without one) only past a short grace.
 lock_is_stale() {
-	holder=$(owner_field "$lock" pid)
-	case "$holder" in ''|*[!0-9]*) holder=0 ;; esac
-	if [ "$holder" -gt 0 ]; then
-		# A live owner is never reclaimed, however long it holds the lock; a dead owner's lock is stale at once.
+	link=$(lock_owner)
+	if [ -n "$link" ]; then
+		holder=$(owner_pid_of "$link")
+		case "$holder" in ''|*[!0-9]*) return 1 ;; esac
 		kill -0 "$holder" 2>/dev/null && return 1
 		return 0
 	fi
-	# No owner recorded yet (mkdir and the owner write are back to back): only a short grace, then it is stale.
+	[ -e "$lock" ] || return 1
+	holder=$(sed -n 's/^pid=//p' "$lock/owner" 2>/dev/null | head -n 1)
+	case "$holder" in ''|*[!0-9]*) holder=0 ;; esac
+	if [ "$holder" -gt 0 ]; then
+		kill -0 "$holder" 2>/dev/null && return 1
+		return 0
+	fi
 	mtime=$(lock_stamp "$lock")
 	case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
 	[ "$mtime" -gt 0 ] && [ $(($(date +%s) - mtime)) -ge 2 ] && return 0
 	return 1
 }
 take_over() {
-	# One waiter at a time takes a stale lock over: a second gate makes the check and the rename one step.
+	# One waiter at a time takes a stale lock over: a second gate makes the check and the rename one step, so two
+	# waiters never remove one another's lock or a successor's.
 	if ! mkdir "$lock.gate" 2>/dev/null; then
 		gate_at=$(lock_stamp "$lock.gate")
 		case "$gate_at" in ''|*[!0-9]*) gate_at=0 ;; esac
 		if [ "$gate_at" -gt 0 ] && [ $(($(date +%s) - gate_at)) -gt 5 ]; then rm -rf "$lock.gate" 2>/dev/null || true; fi
 		return 0
 	fi
-	if [ -d "$lock" ] && lock_is_stale; then
-		tomb="$lock.stale.$$.$lock_rand"
-		if mv "$lock" "$tomb" 2>/dev/null; then rm -rf "$tomb" 2>/dev/null || true; fi
+	if [ -e "$lock" ] || [ -L "$lock" ]; then
+		if lock_is_stale; then
+			tomb="$lock.stale.$$.$lock_rand"
+			if mv "$lock" "$tomb" 2>/dev/null; then rm -rf "$tomb" 2>/dev/null || true; fi
+		fi
 	fi
 	rmdir "$lock.gate" 2>/dev/null || true
 }
+lock_is_mine() { [ -L "$lock" ] && [ "$(lock_owner)" = "$owner_record" ]; }
+release_lock() {
+	# Only the exact owner record this attempt published is ever removed: move aside, re-read, put a lock that changed
+	# hands back untouched.
+	lock_is_mine || return 0
+	tomb="$lock.released.$$.$lock_rand"
+	if mv "$lock" "$tomb" 2>/dev/null; then
+		if [ "$(readlink "$tomb" 2>/dev/null || true)" = "$owner_record" ]; then rm -f "$tomb" 2>/dev/null || true
+		else mv "$tomb" "$lock" 2>/dev/null || true; fi
+	fi
+}
+pause_at() {
+	[ -n "$1" ] || return 0
+	: > "$1"
+	while [ ! -e "$1.go" ]; do sleep 0.05; done
+	rm -f "$1.go"
+}
 mkdir -p "$(dirname "$lock")"
+# Test-only pause points (PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_*): let a test hold an APPLY shell before it takes
+# the lock or while it owns it, and release it by creating the matching .go file.
+pause_at "\${PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_ACQUIRE:-}"
 tries=0
 stale_tries=0
-while ! mkdir "$lock" 2>/dev/null; do
+while :; do
+	# Taking the lock publishes the owner in the same atomic ln -s; only try it when nothing is there (an existing
+	# directory an older code left would get a link inside it instead, and the attempt itself would refresh its mtime).
+	if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
+		if ln -s "$owner_record" "$lock" 2>/dev/null; then
+			if lock_is_mine; then break; fi
+			rm -f "$lock/$owner_record" 2>/dev/null || true
+		fi
+	fi
 	if lock_is_stale; then
 		stale_tries=$((stale_tries + 1))
 		if [ "$stale_tries" -ge 200 ]; then die "another worktree operation is in progress for $branch (a stale lock could not be removed)"; fi
@@ -211,17 +273,21 @@ while ! mkdir "$lock" 2>/dev/null; do
 		continue
 	fi
 	tries=$((tries + 1))
-	holder=$(owner_field "$lock" pid)
+	holder=$(lock_owner)
+	if [ -z "$holder" ]; then holder=$(sed -n 's/^pid=//p' "$lock/owner" 2>/dev/null | head -n 1); fi
+	holder=$(owner_pid_of "$holder")
 	case "$holder" in ''|*[!0-9]*) holder=unknown ;; esac
 	if [ "$tries" -ge "$lock_tries" ]; then die "another worktree operation is in progress for $branch (held by pid $holder)"; fi
 	sleep 0.1
 done
-owner_tmp="$lock/owner.$$"
-if printf 'pid=%s\\ntoken=%s\\nat=%s\\n' "$$" "$owner_token" "$(date +%s)" > "$owner_tmp" 2>/dev/null && mv "$owner_tmp" "$owner_file" 2>/dev/null; then :; else rm -rf "$lock" 2>/dev/null || true; die "could not record the worktree lock owner"; fi
+# Fence the critical section: the lock must still be the exact link this attempt published before any git runs.
+lock_is_mine || die "the worktree lock was lost before acting for $branch"
 trap 'release_lock' EXIT
 trap 'release_lock; exit 130' INT
 trap 'release_lock; exit 143' TERM
 trap 'release_lock; exit 129' HUP
+pause_at "\${PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_OWNER:-}"
+lock_is_mine || die "the worktree lock was lost before acting for $branch"
 cd "$root" || die "no repository at $root"
 now=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "$root is not a git repository"
 now=$(cd "$now" && pwd -P)
@@ -513,7 +579,7 @@ async function run(env: ExecutionEnv, script: string, args: readonly string[], c
 	const result = await env.exec(
 		["sh", "-c", script, "sh", ...args],
 		{
-			timeout: TIMEOUT_SECONDS,
+			timeout: GIT_TIMEOUT_SECONDS,
 			// Never a question nobody can answer: a password, an editor.
 			env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -oBatchMode=yes" },
 			onOutput: (text, _context, { stream }) => {

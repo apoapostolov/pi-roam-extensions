@@ -1815,7 +1815,7 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
-				beginWorktreeRemoval: async ({ id, by, main }, ctx) => {
+				beginWorktreeRemoval: async ({ id, by, main, token }, ctx) => {
 					const orchestrator = await orchestratorOf(workspace, main, ctx);
 					const now = Date.now() as EpochMs;
 					let result!: Worktree;
@@ -1839,34 +1839,50 @@ export default defineFacet((host, facet) => {
 							);
 						const held = liveRemoval(record, now);
 						if (held !== undefined) {
-							if (held.by === by) {
+							// Only the exact same attempt (its own token) may resume; a duplicate attempt, even from the same
+							// conversation, is refused rather than sharing the hold.
+							if (held.by === by && held.token === token) {
 								result = cloneWorktree(record);
 								return before;
 							}
-							if (!(orchestrator && by === orchestrator))
-								throw forbidden(
-									`projects: the worktree at ${record.folder} is already being removed by another conversation`,
-								);
+							throw forbidden(
+								`projects: the worktree at ${record.folder} is already being removed by another attempt; try again when it settles`,
+							);
 						}
 						if (record.owner !== undefined && record.owner !== by && !(orchestrator && by === orchestrator))
 							throw forbidden(
 								`projects: the worktree at ${record.folder} belongs to another thread; only the orchestrator or its thread can remove it`,
 							);
-						const next: Worktree = cloneWorktree({ ...record, removal: { by, at: now } });
+						const next: Worktree = cloneWorktree({ ...record, removal: { by, token, at: now } });
 						delete next.claim;
 						result = next;
 						return before.with(at, next);
 					}, ctx);
 					return result;
 				},
-				cancelWorktreeRemoval: async ({ id, by }, ctx) => {
+				cancelWorktreeRemoval: async ({ id, by, token }, ctx) => {
 					await worktrees.update((before) => {
 						const at = before.findIndex((one) => one.id === id && one.state !== "released");
 						if (at === -1) return before;
 						const record = before[at]!;
-						if (record.removal === undefined || record.removal.by !== by) return before;
+						if (record.removal === undefined || record.removal.by !== by || record.removal.token !== token)
+							return before;
 						const next: Worktree = cloneWorktree(record);
 						delete next.removal;
+						return before.with(at, next);
+					}, ctx);
+					return null;
+				},
+				renewWorktreeRemoval: async ({ id, by, token }, ctx) => {
+					const now = Date.now() as EpochMs;
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) return before;
+						const record = before[at]!;
+						if (record.removal === undefined || record.removal.by !== by || record.removal.token !== token)
+							return before;
+						// A slow git attempt renews its own hold, live or just expired: it stays alive until it settles.
+						const next: Worktree = cloneWorktree({ ...record, removal: { by, token, at: now } });
 						return before.with(at, next);
 					}, ctx);
 					return null;
@@ -1920,7 +1936,7 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return result;
 				},
-				releasedWorktree: async ({ id, by, main }, ctx) => {
+				releasedWorktree: async ({ id, by, removal, main }, ctx) => {
 					if (by === undefined || by === "")
 						throw forbidden("projects: releasing a worktree needs the calling conversation (`by`)");
 					const orchestrator = await orchestratorOf(workspace, main, ctx);
@@ -1933,10 +1949,14 @@ export default defineFacet((host, facet) => {
 							throw forbidden(
 								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
 							);
-						const held = liveRemoval(record, now);
-						if (held !== undefined && held.by !== by && !(orchestrator && by === orchestrator))
+						// A removal hold (live or not yet cleaned up) names the one attempt that may finish the removal: a
+						// stale or wrong token, or another conversation without it, cannot complete someone else's removal.
+						if (
+							record.removal !== undefined &&
+							(removal === undefined || record.removal.token !== removal || record.removal.by !== by)
+						)
 							throw forbidden(
-								`projects: the worktree at ${record.folder} is being removed by another conversation`,
+								`projects: the worktree at ${record.folder} is being removed by another attempt; only that removal can release it`,
 							);
 						if (record.owner !== undefined && record.owner !== by && !(orchestrator && by === orchestrator))
 							throw forbidden(
@@ -2079,7 +2099,9 @@ function cloneWorktree(record: Worktree): Worktree {
 		...(record.claim === undefined
 			? {}
 			: { claim: { call: record.claim.call, by: record.claim.by, at: record.claim.at } }),
-		...(record.removal === undefined ? {} : { removal: { by: record.removal.by, at: record.removal.at } }),
+		...(record.removal === undefined
+			? {}
+			: { removal: { by: record.removal.by, token: record.removal.token, at: record.removal.at } }),
 		by: record.by,
 		at: record.at,
 		...(record.boundAt === undefined ? {} : { boundAt: record.boundAt }),

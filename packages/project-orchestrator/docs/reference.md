@@ -76,18 +76,22 @@ Provisioning is resumable rather than blindly replayable. Before acting, `make_w
 registered worktrees: an exact existing worktree with the same repository, branch, folder and expected base commits is
 adopted idempotently; a branch left at the expected base without its folder is checked out again; any other existing
 branch, folder or worktree is refused with the conflict named, never overwritten. Acting on a repository and branch
-holds a lock in `~/.pi-projects/.locks` whose owner file records its process id, a unique token and start time: a live
-owner's lock is waited for briefly (`PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES` for tests) and then refused by name and
-is never reclaimed; a lock whose owner is gone (a hard kill) or whose owner file was never written past a short grace
-is taken over by one waiter at a time, and only the owner holding the lock's token removes it. The project keeps a
+holds a lock in `~/.pi-projects/.locks` that is a symbolic link to its owner record (the owner's process id and a
+unique token): taking the lock and publishing its owner are one atomic `ln -s`, so a lock never exists without its
+owner. A live owner's lock is waited for briefly (`PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES` for tests) and then
+refused by name and is never reclaimed; a lock whose owner is gone (a hard kill) is taken over by one waiter at a time
+through a gate, and a directory lock an older code left is read through its owner file or, without one, only past a
+short grace. The critical section re-checks that the lock is still this attempt's exact record before any git runs,
+and only the owner holding that exact record removes it (moved aside, re-read, and put back if it changed hands), so a
+paused attempt can neither take over a live owner's lock nor remove a successor's. The project keeps a
 version 2 `worktrees` value with each record's owner conversation, branch, folder, base ref and base commit, lifecycle
 (`reserved`, `provisioned`, `bound`, `released`), its `claim` while a spawn is starting (the spawn call's id, the
-conversation that started it and when) and its `removal` hold while a removal runs (who and when), so a failure
-between steps is recoverable; version 1 records migrate with no claim. The worktree is removed when the work is merged
-or dropped, never while it holds uncommitted changes; removal is safe to retry after an interrupted cleanup, and moves
-the owning thread back to the repository's folder. `remove_worktree` runs git on the machine the calling conversation
-works on: a worktree recorded on another machine is refused with its record left as it was (its thread on that machine
-can remove it), never released falsely because the folder is missing locally.
+conversation that started it and when) and its `removal` hold while a removal runs (who, which attempt's token, when),
+so a failure between steps is recoverable; version 1 records migrate with no claim. The worktree is removed when the
+work is merged or dropped, never while it holds uncommitted changes; removal is safe to retry after an interrupted
+cleanup, and moves the owning thread back to the repository's folder. `remove_worktree` runs git on the machine the
+calling conversation works on: a worktree recorded on another machine is refused with its record left as it was (its
+thread on that machine can remove it), never released falsely because the folder is missing locally.
 
 Threads that change code in one repository share its folder, so each gets a worktree of its own. Provisioning and
 binding are separate: `make_worktree` makes the branch and folder and never moves its caller (least of all the
@@ -99,9 +103,12 @@ two spawns into the same provisioned worktree only one claims it and the other i
 and the claim becomes the new thread's ownership when the spawn settles, is dropped when the spawn is refused or
 fails, and expires on its own after five minutes (`PROJECT_ORCHESTRATOR_WORKTREE_CLAIM_MS` for tests) so a crash never
 leaves it stuck. A removal takes a `removal` hold on the server before git runs, in the same serialized update a
-spawn's claim uses: while a spawn's claim is live the removal is refused, while a removal hold is live no spawn claims
-or binds the worktree, and the hold is dropped when git refuses (uncommitted work) or expires after five minutes
-(`PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS` for tests). `bind_worktree` refuses the orchestrator as a target, refuses
+spawn's claim uses, fenced by a unique token per attempt (the tool call's id): while a spawn's claim is live the
+removal is refused, while a removal hold is live no spawn claims or binds the worktree, a duplicate concurrent removal
+attempt (even from the same conversation) is refused, and only that exact token can renew, cancel or finish it. While
+git runs the hold is renewed every minute (`PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_RENEW_MS` for tests) and its TTL
+(fifteen minutes, longer than the ten-minute git timeout; `PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS` for tests) only
+frees an abandoned hold after its attempt stopped renewing. `bind_worktree` refuses the orchestrator as a target, refuses
 an archived thread, refuses a thread binding another thread's worktree, and refuses a spawn into a worktree bound,
 claimed or being removed by another; the server checks who is calling every bind, claim and release (`by`, and the
 orchestrator as `main`, which the server verifies against the main conversation of the session's agent thing rather

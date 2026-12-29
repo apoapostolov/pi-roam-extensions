@@ -387,8 +387,15 @@ export const WORKTREE_CLAIM_TTL_MS = 5 * 60_000;
 /** The longest a spawn's claim id (its call id, clamped) may be. */
 export const WORKTREE_CLAIM_MAX = 120;
 
-/** How long a conversation's removal hold on a worktree stays live: the git removal and the release happen well before. */
-export const WORKTREE_REMOVAL_TTL_MS = 5 * 60_000;
+/** The longest a removal attempt's token may be. */
+export const WORKTREE_REMOVAL_TOKEN_MAX = 64;
+
+/**
+ * How long a conversation's removal hold on a worktree stays live: longer than the worst case of the git removal it
+ * guards (`GIT_TIMEOUT_SECONDS` in `src/agents/worktrees.ts`, 10 minutes), and renewed while git runs, so a live
+ * removal never loses its hold; an abandoned hold expires after `worktreeRemovalTtlMs()` so a crash frees the worktree.
+ */
+export const WORKTREE_REMOVAL_TTL_MS = 15 * 60_000;
 
 /** A worktree's recorded lifecycle: reserved before provisioning, provisioned once git made it, bound to a thread, released when removed. */
 export const WorktreeState = oneOf("reserved", "provisioned", "bound", "released");
@@ -409,13 +416,16 @@ export const WorktreeClaim = obj({
 export type WorktreeClaim = Static<typeof WorktreeClaim>;
 
 /**
- * A conversation's removal hold on a worktree: while it is live no spawn may claim or bind the worktree and no other
- * conversation may remove it, so a folder cannot be deleted under a thread starting in it. Taken atomically with
- * `beginWorktreeRemoval`, dropped with `cancelWorktreeRemoval` when git refused (uncommitted work) or with
- * `releasedWorktree`, and expired on its own after `worktreeRemovalTtlMs()` so a crash never leaves it stuck.
+ * One removal attempt's hold on a worktree: while it is live no spawn may claim or bind the worktree and no other
+ * removal may run on it, so a folder cannot be deleted under a thread starting in it. Each attempt has its own
+ * `token`: the hold is taken atomically with `beginWorktreeRemoval`, renewed while its git runs
+ * (`renewWorktreeRemoval`), and only that exact token may drop it with `cancelWorktreeRemoval` when git refused or
+ * finish it with `releasedWorktree`; a duplicate concurrent attempt from the same conversation is refused. An
+ * abandoned hold expires after `worktreeRemovalTtlMs()`.
  */
 export const WorktreeRemoval = obj({
 	by: ConversationKey,
+	token: str({ min: 1, max: WORKTREE_REMOVAL_TOKEN_MAX }),
 	at: int<EpochMs>({ min: 0 }),
 });
 export type WorktreeRemoval = Static<typeof WorktreeRemoval>;
@@ -1067,10 +1077,11 @@ export const BindWorktreeArgsV4 = obj({
 	main: opt(ConversationKey),
 });
 
-/** The arguments of `releasedWorktree` in version 4: who releases it (`by`, with the orchestrator's key `main` allowed). */
+/** The arguments of `releasedWorktree` in version 4: who releases it (`by`, with the orchestrator's key `main` allowed) and, when a removal hold exists, the removal attempt's `token` that may finish it. */
 export const ReleasedWorktreeArgsV4 = obj({
 	id: str({ min: 1, max: 32 }),
 	by: opt(ConversationKey),
+	removal: opt(str({ min: 1, max: WORKTREE_REMOVAL_TOKEN_MAX })),
 	main: opt(ConversationKey),
 });
 
@@ -1082,17 +1093,26 @@ export const ClaimWorktreeArgs = obj({
 	main: opt(ConversationKey),
 });
 
-/** The arguments of `beginWorktreeRemoval`: the worktree's `id` and the calling conversation (`by`, with the orchestrator's key `main` when it is the session's orchestrator). */
+/** The arguments of `beginWorktreeRemoval`: the worktree's `id`, the calling conversation (`by`, with the orchestrator's key `main` when it is the session's orchestrator) and this attempt's unique `token`. */
 export const BeginWorktreeRemovalArgs = obj({
 	id: str({ min: 1, max: 32 }),
 	by: ConversationKey,
+	token: str({ min: 1, max: WORKTREE_REMOVAL_TOKEN_MAX }),
 	main: opt(ConversationKey),
 });
 
-/** Dropping a conversation's own removal hold when git refused to remove the worktree. */
+/** Dropping this attempt's removal hold when git refused to remove the worktree: the worktree's `id`, its `by` and the attempt's `token`. */
 export const CancelWorktreeRemovalArgs = obj({
 	id: str({ min: 1, max: 32 }),
 	by: ConversationKey,
+	token: str({ min: 1, max: WORKTREE_REMOVAL_TOKEN_MAX }),
+});
+
+/** Renewing this attempt's removal hold while its git runs: the worktree's `id`, its `by` and the attempt's `token`. */
+export const RenewWorktreeRemovalArgs = obj({
+	id: str({ min: 1, max: 32 }),
+	by: ConversationKey,
+	token: str({ min: 1, max: WORKTREE_REMOVAL_TOKEN_MAX }),
 });
 
 /** Dropping a spawn's claim when the spawn failed or was refused: the worktree's `id`, the claim's call id (`claim`) and its caller (`by`). */
@@ -1105,12 +1125,13 @@ export const ReleaseWorktreeClaimArgs = obj({
 /**
  * Version 4 hardens worktree ownership. A spawn's claim on a provisioned, unowned worktree is part of the record
  * (`Worktree.claim`), taken, bound and dropped atomically by the server (`claimWorktree`, `bindWorktree`,
- * `releaseWorktreeClaim`), so two spawns into one worktree cannot both pass and leave a thread there unowned. The
- * worktree methods check who is calling: `bindWorktree` and `releasedWorktree` take `by` and `releasedWorktree`
- * requires it (only the provisioner, the owning thread, a claim's starter or the orchestrator `main` may bind or
- * release a worktree), and the new `claimWorktree` and `releaseWorktreeClaim` methods are given to the write tick.
- * Version 3's members and ticks are unchanged apart from the optional new fields; `accepts` on the server maps
- * versions 1, 2 and 3 records and arguments back.
+ * `releaseWorktreeClaim`), so two spawns into one worktree cannot both pass and leave a thread there unowned. A
+ * removal takes its own token-fenced hold (`Worktree.removal`, `beginWorktreeRemoval`, `renewWorktreeRemoval`,
+ * `cancelWorktreeRemoval`) before git runs. The worktree methods check who is calling: `bindWorktree` and
+ * `releasedWorktree` take `by` and `releasedWorktree` requires it (only the provisioner, the owning thread, a claim's
+ * starter or the session's orchestrator `main` may bind or release a worktree), and the new claim and removal methods
+ * are given to the write tick. Version 3's members and ticks are unchanged apart from the optional new fields;
+ * `accepts` on the server maps versions 1, 2 and 3 records and arguments back.
  */
 export const ProjectKind = ProjectKindV3.evolve((e) =>
 	e
@@ -1125,6 +1146,7 @@ export const ProjectKind = ProjectKindV3.evolve((e) =>
 		.addMethod("releaseWorktreeClaim", ReleaseWorktreeClaimArgs, nul())
 		.addMethod("beginWorktreeRemoval", BeginWorktreeRemovalArgs, Worktree)
 		.addMethod("cancelWorktreeRemoval", CancelWorktreeRemovalArgs, nul())
+		.addMethod("renewWorktreeRemoval", RenewWorktreeRemovalArgs, nul())
 		.changeTick("write", {
 			gives: [
 				"read",
@@ -1167,6 +1189,7 @@ export const ProjectKind = ProjectKindV3.evolve((e) =>
 				"releaseWorktreeClaim",
 				"beginWorktreeRemoval",
 				"cancelWorktreeRemoval",
+				"renewWorktreeRemoval",
 			],
 		}),
 );

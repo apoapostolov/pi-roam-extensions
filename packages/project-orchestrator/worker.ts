@@ -69,6 +69,7 @@ import {
 	Steps,
 	ThreadRoles,
 	WORKTREE_CLAIM_MAX,
+	WORKTREE_REMOVAL_TOKEN_MAX,
 	type Worktree,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
@@ -95,10 +96,12 @@ import {
 	applyWorktree,
 	BRANCH_PATTERN,
 	inspectWorktree,
+	keepingAlive,
 	REPO_PATTERN,
 	removeWorktree,
 	worktreeClaimTtlMs,
 	worktreePlanProblem,
+	worktreeRemovalRenewMs,
 	worktreeRemovalTtlMs,
 	worktreeStructureProblem,
 } from "./src/agents/worktrees.ts";
@@ -1565,16 +1568,19 @@ const worktreeTools = (host: WorktreeHost) => [
 		description:
 			"Removes a worktree this project made for a thread, once its work is merged or dropped. Refused while it holds " +
 			"uncommitted changes, and for a thread removing another thread's worktree; its branch stays. Refused from " +
-			"another machine than the worktree's (the worktree is left as it was) and while a spawn is claiming it. Safe to " +
-			"retry after an interrupted removal, and it moves the owning thread back to the repository's folder. Never " +
-			"touches the person's own checkout.",
+			"another machine than the worktree's (the worktree is left as it was), while a spawn is claiming it, or while " +
+			"another removal attempt is running. Safe to retry after an interrupted removal, and it moves the owning " +
+			"thread back to the repository's folder. Never touches the person's own checkout.",
 		parameters: obj({ folder: str({ min: 1 }) }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ folder }, { env, conversationId: callerId }, context) => {
+		execute: async ({ folder }, { env, conversationId: callerId, callId }, context) => {
 			const now = host.settings();
 			if (now?.known !== true)
 				throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
 			const caller = conversationKey(callerId);
+			// This attempt's fencing token: the tool call's own id, so a Durable replay of the same call resumes its
+			// hold while a second concurrent call from the same conversation has its own token and is refused.
+			const removal = (callId || crypto.randomUUID()).slice(0, WORKTREE_REMOVAL_TOKEN_MAX);
 			const list = await worktreesOf(host.project, context);
 			const record = [...list].reverse().find((one) => sameFolder(one.folder, folder));
 			if (record === undefined)
@@ -1605,11 +1611,11 @@ const worktreeTools = (host: WorktreeHost) => [
 			if (
 				record.removal !== undefined &&
 				Date.now() - record.removal.at <= worktreeRemovalTtlMs() &&
-				record.removal.by !== caller
+				!(record.removal.by === caller && record.removal.token === removal)
 			)
 				throw invalid(
 					"args",
-					`projects: the worktree at ${record.folder} is already being removed by another conversation`,
+					`projects: the worktree at ${record.folder} is already being removed by another attempt; try again when it settles`,
 				);
 			if (env === undefined) throw forbidden("projects: you work on no machine");
 			// Take the server's removal hold before git touches anything: the same serialized update refuses a spawn's
@@ -1618,20 +1624,35 @@ const worktreeTools = (host: WorktreeHost) => [
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, host.project, "write", ctx);
 					await write.beginWorktreeRemoval(
-						{ id: record.id, by: caller, ...(caller === now.main ? { main: caller } : {}) },
+						{
+							id: record.id,
+							by: caller,
+							token: removal,
+							...(caller === now.main ? { main: caller } : {}),
+						},
 						ctx,
 					);
 				}, context);
 			let root: string;
 			try {
-				root = await removeWorktree(env, record.folder, context, record.root);
+				// A slow git renews its hold every minute, so a live removal's hold cannot expire mid-flight.
+				root = await keepingAlive(
+					() => removeWorktree(env, record.folder, context, record.root),
+					async () => {
+						await chord(async (ctx) => {
+							const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+							await write.renewWorktreeRemoval({ id: record.id, by: caller, token: removal }, ctx);
+						}, context);
+					},
+					worktreeRemovalRenewMs(),
+				);
 			} catch (error) {
-				// Git refused (uncommitted work, a folder that is no worktree): drop the removal hold so the worktree
-				// can be claimed or removed again.
+				// Git refused (uncommitted work, a folder that is no worktree): drop this attempt's removal hold so the
+				// worktree can be claimed or removed again.
 				if (record.state !== "released")
 					await chord(async (ctx) => {
 						const write = await getThingWith(ProjectKind, host.project, "write", ctx);
-						await write.cancelWorktreeRemoval({ id: record.id, by: caller }, ctx);
+						await write.cancelWorktreeRemoval({ id: record.id, by: caller, token: removal }, ctx);
 					}, context).catch(() => undefined);
 				throw error;
 			}
@@ -1652,6 +1673,7 @@ const worktreeTools = (host: WorktreeHost) => [
 						{
 							id: record.id,
 							by: caller,
+							removal,
 							...(caller === now.main ? { main: caller } : {}),
 						},
 						ctx,

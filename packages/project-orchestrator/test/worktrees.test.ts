@@ -4,12 +4,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
-	readFileSync,
+	readlinkSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -21,6 +23,7 @@ import {
 	applyWorktree,
 	BRANCH_PATTERN,
 	inspectWorktree,
+	keepingAlive,
 	makeWorktree,
 	REPO_PATTERN,
 	removeWorktree,
@@ -48,19 +51,26 @@ const env = {
 	},
 } as unknown as Parameters<typeof makeWorktree>[0];
 
-/** An environment running commands asynchronously, so two worktree operations really race. */
-const asyncEnv = {
-	exec: (argv: readonly string[], options: { env?: object; onOutput?: (...args: unknown[]) => void }) =>
-		new Promise((resolve) => {
-			const [program, ...args] = argv;
-			const child = spawn(program!, args, {
-				env: { ...process.env, ...options.env, HOME: join(base, "home"), ...extraEnv },
-			});
-			child.stdout.on("data", (data) => options.onOutput?.(String(data), context, { stream: "stdout" }));
-			child.stderr.on("data", (data) => options.onOutput?.(String(data), context, { stream: "stderr" }));
-			child.on("close", (code) => resolve({ ok: true, value: { exitCode: code } }));
-		}),
-} as unknown as Parameters<typeof makeWorktree>[0];
+/** An environment running commands asynchronously, so two worktree operations really race; with its own env overrides. */
+const envAsync = (overrides: Record<string, string> = {}) =>
+	({
+		exec: (argv: readonly string[], options: { env?: object; onOutput?: (...args: unknown[]) => void }) =>
+			new Promise((resolve) => {
+				const [program, ...args] = argv;
+				const child = spawn(program!, args, {
+					env: {
+						...process.env,
+						...options.env,
+						HOME: join(base, "home"),
+						...extraEnv,
+						...overrides,
+					},
+				});
+				child.stdout.on("data", (data) => options.onOutput?.(String(data), context, { stream: "stdout" }));
+				child.stderr.on("data", (data) => options.onOutput?.(String(data), context, { stream: "stderr" }));
+				child.on("close", (code) => resolve({ ok: true, value: { exitCode: code } }));
+			}),
+	}) as unknown as Parameters<typeof makeWorktree>[0];
 
 /** The APPLY lock's name for `branch`: a hash of the repository's common dir and the branch. */
 function lockName(branch: string): string {
@@ -78,7 +88,24 @@ function lockOf(branch: string): string {
 	return join(base, "home/.pi-projects/.locks", lockName(branch));
 }
 
-/** Leaves a lock behind as another operation would: the folder and, when given, its owner file (pid, token, at). */
+/** A lock left by the current code: a symbolic link to its owner record `pid.random`. */
+function staleLink(branch: string, pid: number, rand = 7): string {
+	const lock = lockOf(branch);
+	mkdirSync(dirname(lock), { recursive: true });
+	symlinkSync(`${pid}.${rand}`, lock);
+	return lock;
+}
+
+/** Waits (up to five seconds) until `path` exists. */
+async function untilFile(path: string): Promise<void> {
+	const deadline = Date.now() + 5_000;
+	while (!existsSync(path)) {
+		if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+/** Leaves a lock behind as an older operation would: the folder and, when given, its owner file (pid, token, at). */
 function staleLock(
 	branch: string,
 	owner?: { readonly pid: number; readonly at: number; readonly token?: string },
@@ -239,14 +266,19 @@ it("clones a repository named by its address, once per machine, from either spel
 
 it("takes over a dead or ownerless APPLY lock, never a live owner's, and never removes another owner's lock", async () => {
 	const now = Math.floor(Date.now() / 1000);
-	// A dead owner's lock (SIGKILL between mkdir and the trap) is taken over at once.
+	// A dead owner's symlink lock (the current form: the owner record is the link itself) is taken over at once.
 	const dead = deadPid();
+	const deadLink = staleLink("dead-link", dead);
+	const viaLink = await makeWorktree(env, repo, "dead-link", context);
+	assert.equal(lstatSync(deadLink, { throwIfNoEntry: false }), undefined, "the dead owner's lock is gone");
+	assert.equal(git(viaLink.folder, "branch", "--show-current"), "dead-link");
+
+	// A directory lock an older code left behind: a dead owner in its owner file or no owner at all past the grace.
 	const deadLock = staleLock("dead-owner", { pid: dead, at: now });
 	const made = await makeWorktree(env, repo, "dead-owner", context);
-	assert.equal(existsSync(deadLock), false, "the stale lock is gone after the operation");
+	assert.equal(existsSync(deadLock), false, "the stale directory lock is gone after the operation");
 	assert.equal(git(made.folder, "branch", "--show-current"), "dead-owner");
 
-	// A lock whose owner file was never written is waited out a moment, then taken over once it is past the grace.
 	const bareLock = staleLock("no-owner");
 	const past = new Date(Date.now() - 5_000);
 	utimesSync(bareLock, past, past);
@@ -254,10 +286,10 @@ it("takes over a dead or ownerless APPLY lock, never a live owner's, and never r
 	assert.equal(existsSync(bareLock), false);
 	assert.equal(git(bare.folder, "branch", "--show-current"), "no-owner");
 
-	// A live owner's lock is never reclaimed, however old its owner file looks: the waiter refuses naming the pid and
-	// leaves the owner file exactly as it was, also as its own exit trap runs.
-	const live = staleLock("live-owner", { pid: process.pid, at: now - 5_000, token: "theirs.42" });
-	const before = readFileSync(join(live, "owner"), "utf8");
+	// A live owner's lock is never reclaimed, however old it looks: the waiter refuses naming the pid and leaves the
+	// owner record exactly as it was, also as its own exit trap runs.
+	const live = staleLink("live-owner", process.pid, 42);
+	const before = readlinkSync(live);
 	extraEnv = { PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES: "4" };
 	try {
 		await assert.rejects(
@@ -267,23 +299,18 @@ it("takes over a dead or ownerless APPLY lock, never a live owner's, and never r
 	} finally {
 		extraEnv = {};
 	}
-	assert.equal(existsSync(live), true, "the live owner's lock is not taken over");
-	assert.equal(
-		readFileSync(join(live, "owner"), "utf8"),
-		before,
-		"a waiter's exit does not remove another owner's lock",
-	);
+	assert.equal(readlinkSync(live), before, "a waiter's exit does not remove another owner's lock");
 	assert.equal(git(repo, "branch", "--list", "live-owner"), "", "nothing was created while the lock was held");
-	rmSync(live, { recursive: true, force: true });
+	rmSync(live);
 
 	// Concurrent waiters race for one stale lock: the takeover is atomic, so both operations finish (one makes the
 	// worktree, the other adopts it) and neither removes the other's lock nor leaves a gate or tombstone behind.
 	for (let round = 0; round < 3; round++) {
 		const branch = `raced-${round}`;
-		const raced = staleLock(branch, { pid: dead, at: now });
+		const raced = staleLink(branch, dead);
 		const [first, second] = await Promise.all([
-			makeWorktree(asyncEnv, repo, branch, context),
-			makeWorktree(asyncEnv, repo, branch, context),
+			makeWorktree(envAsync(), repo, branch, context),
+			makeWorktree(envAsync(), repo, branch, context),
 		]);
 		assert.equal(first.id, second.id);
 		assert.equal(first.folder, second.folder);
@@ -292,13 +319,139 @@ it("takes over a dead or ownerless APPLY lock, never a live owner's, and never r
 			[false, true],
 			"one operation created the worktree, the other adopted it",
 		);
-		assert.equal(existsSync(raced), false, "no lock is left after the race");
+		assert.equal(lstatSync(raced, { throwIfNoEntry: false }), undefined, "no lock is left after the race");
 		assert.equal(git(first.folder, "branch", "--show-current"), branch);
 		const leftovers = readdirSync(join(base, "home/.pi-projects/.locks")).filter((name) =>
 			name.startsWith(lockName(branch)),
 		);
 		assert.deepEqual(leftovers, [], `no lock, gate or tombstone left for ${branch}`);
 	}
+});
+
+it("never lets a paused acquirer take over a live owner's lock or delete its successor's lock, and fences the critical section", async () => {
+	const branch = "paused";
+	const waitA = join(base, "pause-a");
+	const waitB = join(base, "pause-b");
+	// A pauses before it takes the lock (so no lock exists yet); B takes the lock and pauses while it owns it, its
+	// owner record already published atomically with the ln -s (there is no ownerless lock to take over).
+	const a = makeWorktree(
+		envAsync({
+			PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_ACQUIRE: waitA,
+			PROJECT_ORCHESTRATOR_WORKTREE_LOCK_TRIES: "4",
+		}),
+		repo,
+		branch,
+		context,
+	);
+	let aDone = false;
+	void a.then(
+		() => {
+			aDone = true;
+		},
+		() => {
+			aDone = true;
+		},
+	);
+	await untilFile(waitA);
+	const b = makeWorktree(envAsync({ PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_OWNER: waitB }), repo, branch, context);
+	await untilFile(waitB);
+	const lock = lockOf(branch);
+	assert.equal(lstatSync(lock).isSymbolicLink(), true, "the lock is the owner record itself");
+	const heldByB = readlinkSync(lock);
+	const bPid = Number(heldByB.split(".")[0]);
+	assert.ok(bPid > 0, "the symlink names the owner's process");
+	// Resume A while B still holds the lock: A cannot take the live lock over, must not create a worktree and its
+	// exit cleanup must leave B's owner record untouched.
+	writeFileSync(`${waitA}.go`, "");
+	await assert.rejects(
+		a,
+		new RegExp(`another worktree operation is in progress for ${branch} \\(held by pid ${bPid}\\)`),
+	);
+	assert.equal(aDone, true);
+	assert.equal(lstatSync(lock).isSymbolicLink(), true, "A did not remove B's lock");
+	assert.equal(readlinkSync(lock), heldByB, "B's owner record is unchanged");
+	// Resume B: it still owns its lock, finishes, and releases it.
+	writeFileSync(`${waitB}.go`, "");
+	const made = await b;
+	assert.equal(made.adopted, false);
+	assert.equal(git(made.folder, "branch", "--show-current"), branch);
+	assert.equal(lstatSync(lock, { throwIfNoEntry: false }), undefined, "B released its own lock");
+
+	// The reverse order: a waiter paused before acquiring adopts the finished owner's worktree once the lock is free.
+	const secondBranch = "paused-after";
+	const waitAgain = join(base, "pause-again");
+	const paused = makeWorktree(
+		envAsync({ PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_ACQUIRE: waitAgain }),
+		repo,
+		secondBranch,
+		context,
+	);
+	await untilFile(waitAgain);
+	const owner = await makeWorktree(envAsync(), repo, secondBranch, context);
+	assert.equal(owner.adopted, false);
+	writeFileSync(`${waitAgain}.go`, "");
+	const waiter = await paused;
+	assert.equal(waiter.adopted, true, "the waiter adopts the worktree the first owner made");
+	assert.equal(waiter.folder, owner.folder);
+
+	// A lock replaced by a successor while this attempt is paused as owner: the fence refuses to act and the exit
+	// cleanup leaves the successor's lock alone.
+	const thirdBranch = "paused-successor";
+	const waitFence = join(base, "pause-fence");
+	const fenced = makeWorktree(
+		envAsync({ PROJECT_ORCHESTRATOR_WORKTREE_TEST_PAUSE_OWNER: waitFence }),
+		repo,
+		thirdBranch,
+		context,
+	);
+	await untilFile(waitFence);
+	const fenceLock = lockOf(thirdBranch);
+	const successor = `424242.${Date.now()}`;
+	rmSync(fenceLock);
+	symlinkSync(successor, fenceLock);
+	writeFileSync(`${waitFence}.go`, "");
+	await assert.rejects(fenced, /the worktree lock was lost before acting for paused-successor/);
+	assert.equal(lstatSync(fenceLock).isSymbolicLink(), true, "the successor's lock was not removed");
+	assert.equal(readlinkSync(fenceLock), successor, "the successor's owner record is untouched");
+	assert.equal(git(repo, "branch", "--list", thirdBranch), "", "the fenced attempt created no worktree");
+	rmSync(fenceLock);
+});
+
+it("renews a removal hold while its work runs and stops renewing once it settles", async () => {
+	let renewals = 0;
+	let running = true;
+	const value = await keepingAlive(
+		async () => {
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			running = false;
+			return "done";
+		},
+		async () => {
+			renewals += 1;
+		},
+		20,
+	);
+	assert.equal(value, "done");
+	assert.ok(renewals >= 2, `the hold was renewed while the work ran (${renewals} renewals)`);
+	const atSettle = renewals;
+	await new Promise((resolve) => setTimeout(resolve, 80));
+	assert.equal(running, false);
+	assert.equal(renewals, atSettle, "no renewal runs after the work settled");
+	await assert.rejects(
+		keepingAlive(
+			async () => {
+				throw new Error("git refused");
+			},
+			async () => {
+				renewals += 1;
+			},
+			10,
+		),
+		/git refused/,
+	);
+	const afterFailure = renewals;
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	assert.equal(renewals, afterFailure, "no renewal runs after the work failed");
 });
 
 it("takes no branch git or a shell would read as something else", () => {

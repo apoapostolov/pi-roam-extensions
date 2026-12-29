@@ -23,6 +23,7 @@ import {
 	ProjectKindV2,
 	ProjectKindV3,
 	VIEWS_KEPT,
+	WORKTREE_REMOVAL_TTL_MS,
 	type Worktree,
 } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
@@ -35,6 +36,7 @@ import server, {
 	migrateVerified,
 	migrateWorktrees,
 } from "../server.ts";
+import { GIT_TIMEOUT_SECONDS, worktreeRemovalRenewMs } from "../src/agents/worktrees.ts";
 import { counts as countsOf } from "../src/shared/admission.ts";
 import oldV2Server from "./old-v2-server.ts";
 
@@ -1099,7 +1101,7 @@ it("releases a failed spawn's claim, expires stale claims, and refuses forged or
 	});
 });
 
-it("reserves removal atomically so no spawn claims or binds the worktree while the hold is live", async () => {
+it("fences each removal attempt by its own token, refusing duplicate concurrent attempts and wrong-token cancels or finishes", async () => {
 	const session = "01999999-0000-7000-8000-000000000110";
 	const { principal, where } = await agentOf(session);
 	const project = await k.thingIn(where);
@@ -1125,13 +1127,22 @@ it("reserves removal atomically so no spawn claims or binds the worktree while t
 		await ref.reserveWorktree!({ worktree: base }, ctx);
 		await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
 		await assert.rejects(
-			ref.beginWorktreeRemoval!({ id: base.id, by: "1" as never, main: "1" as never }, ctx),
+			ref.beginWorktreeRemoval!({ id: base.id, by: "1" as never, token: "forged", main: "1" as never }, ctx),
 			/`main` is not this session's orchestrator conversation/,
 		);
-		const held = await ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
-		assert.deepEqual(held.removal, { by: base.by, at: held.removal?.at });
-		// Beginning again by the same conversation resumes; a live hold refuses any claim, bind or other release.
-		assert.equal((await ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx)).removal?.by, base.by);
+		const held = await ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token: "attempt-a" }, ctx);
+		assert.deepEqual(held.removal, { by: base.by, token: "attempt-a", at: held.removal?.at });
+		// Only the same attempt (same conversation and token) resumes; a duplicate attempt from the same conversation
+		// is refused rather than sharing the hold.
+		assert.equal(
+			(await ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token: "attempt-a" }, ctx)).removal?.token,
+			"attempt-a",
+		);
+		await assert.rejects(
+			ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token: "attempt-b" }, ctx),
+			/already being removed by another attempt/,
+		);
+		// A live hold refuses any claim or bind.
 		await assert.rejects(
 			ref.claimWorktree!({ id: base.id, claim: "spawn-r", by: base.by }, ctx),
 			/being removed by another conversation/,
@@ -1140,30 +1151,64 @@ it("reserves removal atomically so no spawn claims or binds the worktree while t
 			ref.bindWorktree!({ id: base.id, owner: "31" as never, by: base.by }, ctx),
 			/being removed by another conversation/,
 		);
-		// Another conversation's cancel changes nothing; the holder's own drops the hold.
-		await ref.cancelWorktreeRemoval!({ id: base.id, by: "31" as never }, ctx);
-		assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.by, base.by);
-		await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
+		// A wrong token neither cancels nor finishes the hold.
+		await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by, token: "attempt-b" }, ctx);
+		await ref.cancelWorktreeRemoval!({ id: base.id, by: "31" as never, token: "attempt-a" }, ctx);
+		assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.token, "attempt-a");
+		await assert.rejects(
+			ref.releasedWorktree!({ id: base.id, by: base.by, removal: "attempt-b" }, ctx),
+			/being removed by another attempt/,
+		);
+		await assert.rejects(
+			ref.releasedWorktree!({ id: base.id, by: base.by }, ctx),
+			/being removed by another attempt/,
+		);
+		assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.state, "provisioned");
+		await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by, token: "attempt-a" }, ctx);
 		await until(
 			ref.worktrees!,
 			(all) => all.find((one) => one.id === base.id)?.removal === undefined,
 			within("the cancelled removal", ctx),
 		);
-		// A worktree whose thread owns it: the owner's removal resumes only for the owner, and no other conversation
-		// with authority may begin another or release it meanwhile.
+		// Two duplicate attempts from one conversation starting together: exactly one takes the hold, the other is
+		// refused, and only the winner's token drops it.
+		const [first, second] = await Promise.allSettled([
+			ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token: "dup-1" }, ctx),
+			ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token: "dup-2" }, ctx),
+		]);
+		assert.notEqual(
+			first.status === "fulfilled",
+			second.status === "fulfilled",
+			"only one duplicate removal attempt begins",
+		);
+		const winner = first.status === "fulfilled" ? "dup-1" : "dup-2";
+		const loser = first.status === "fulfilled" ? second : first;
+		assert.match(String((loser as PromiseRejectedResult).reason), /already being removed by another attempt/);
+		assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.token, winner);
+		await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by, token: winner }, ctx);
+		await until(
+			ref.worktrees!,
+			(all) => all.find((one) => one.id === base.id)?.removal === undefined,
+			within("the cancelled duplicate hold", ctx),
+		);
+		// A worktree whose thread owns it: only the owner's attempt may begin or finish its removal.
 		await ref.reserveWorktree!({ worktree: owned }, ctx);
 		await ref.provisionedWorktree!({ id: owned.id, by: owned.by }, ctx);
 		await ref.bindWorktree!({ id: owned.id, owner: "31" as never, by: owned.by }, ctx);
-		await ref.beginWorktreeRemoval!({ id: owned.id, by: "31" as never }, ctx);
+		await ref.beginWorktreeRemoval!({ id: owned.id, by: "31" as never, token: "owner-a" }, ctx);
 		await assert.rejects(
-			ref.beginWorktreeRemoval!({ id: owned.id, by: owned.by }, ctx),
-			/already being removed by another conversation/,
+			ref.beginWorktreeRemoval!({ id: owned.id, by: owned.by, token: "owner-b" }, ctx),
+			/already being removed by another attempt/,
 		);
 		await assert.rejects(
-			ref.releasedWorktree!({ id: owned.id, by: owned.by }, ctx),
-			/being removed by another conversation/,
+			ref.releasedWorktree!({ id: owned.id, by: owned.by, removal: "owner-b" }, ctx),
+			/being removed by another attempt/,
 		);
-		await ref.releasedWorktree!({ id: owned.id, by: "31" as never }, ctx);
+		await assert.rejects(
+			ref.releasedWorktree!({ id: owned.id, by: "31" as never, removal: "owner-b" }, ctx),
+			/being removed by another attempt/,
+		);
+		await ref.releasedWorktree!({ id: owned.id, by: "31" as never, removal: "owner-a" }, ctx);
 		await until(
 			ref.worktrees!,
 			(all) => all.find((one) => one.id === owned.id)?.state === "released",
@@ -1177,7 +1222,10 @@ it("reserves removal atomically so no spawn claims or binds the worktree while t
 	});
 });
 
-it("lets a spawn claim and a removal reservation race: exactly one wins, and an expired removal hold frees the worktree", async () => {
+it("lets a spawn claim and a removal reservation race, renews a slow removal past the TTL, and frees an abandoned hold", async () => {
+	// The hold's default TTL covers the worst case of the git removal it guards, and its renewal interval is shorter.
+	assert.ok(WORKTREE_REMOVAL_TTL_MS > GIT_TIMEOUT_SECONDS * 1000, "the hold outlives any git run");
+	assert.ok(worktreeRemovalRenewMs() < WORKTREE_REMOVAL_TTL_MS, "the hold is renewed before it expires");
 	const session = "01999999-0000-7000-8000-000000000111";
 	const { principal, where } = await agentOf(session);
 	const project = await k.thingIn(where);
@@ -1197,9 +1245,10 @@ it("lets a spawn claim and a removal reservation race: exactly one wins, and an 
 		await ref.reserveWorktree!({ worktree: base }, ctx);
 		await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
 		for (let round = 0; round < 6; round++) {
+			const token = `removal-${round}`;
 			const [claimed, began] = await Promise.allSettled([
 				ref.claimWorktree!({ id: base.id, claim: `spawn-${round}`, by: base.by }, ctx),
-				ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx),
+				ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token }, ctx),
 			]);
 			assert.notEqual(
 				claimed.status === "fulfilled",
@@ -1219,9 +1268,10 @@ it("lets a spawn claim and a removal reservation race: exactly one wins, and an 
 				);
 			} else {
 				assert.equal(record.removal?.by, base.by);
+				assert.equal(record.removal?.token, token);
 				assert.equal(record.claim, undefined);
 				assert.match(String((claimed as PromiseRejectedResult).reason), /being removed by another conversation/);
-				await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
+				await ref.cancelWorktreeRemoval!({ id: base.id, by: base.by, token }, ctx);
 				await until(
 					ref.worktrees!,
 					(all) => all.find((one) => one.id === base.id)?.removal === undefined,
@@ -1229,12 +1279,25 @@ it("lets a spawn claim and a removal reservation race: exactly one wins, and an 
 				);
 			}
 		}
-		// An abandoned removal hold expires (short TTL for tests), freeing the worktree for a spawn claim that clears it.
+		// A slow removal renews its own hold past the TTL: after the hold would have expired, the attempt's renewal
+		// makes it live again and a spawn is still refused; only once the attempt stops renewing does the hold expire.
 		const previous = process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS;
-		process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS = "5";
+		process.env.PROJECT_ORCHESTRATOR_WORKTREE_REMOVAL_MS = "30";
 		try {
-			await ref.beginWorktreeRemoval!({ id: base.id, by: base.by }, ctx);
-			await new Promise((resolve) => setTimeout(resolve, 20));
+			await ref.beginWorktreeRemoval!({ id: base.id, by: base.by, token: "slow-attempt" }, ctx);
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			await ref.renewWorktreeRemoval!({ id: base.id, by: base.by, token: "slow-attempt" }, ctx);
+			assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.token, "slow-attempt");
+			await assert.rejects(
+				ref.claimWorktree!({ id: base.id, claim: "spawn-during-slow", by: base.by }, ctx),
+				/being removed by another conversation/,
+				"a renewed hold still refuses a spawn claim after the plain TTL passed",
+			);
+			// A wrong token renews nothing and the hold expires on its own when its attempt stops renewing.
+			const before = ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.at;
+			await ref.renewWorktreeRemoval!({ id: base.id, by: base.by, token: "someone-else" }, ctx);
+			assert.equal(ref.worktrees!.value.find((one) => one.id === base.id)?.removal?.at, before);
+			await new Promise((resolve) => setTimeout(resolve, 60));
 			const claimed = await ref.claimWorktree!({ id: base.id, claim: "spawn-late", by: base.by }, ctx);
 			assert.equal(claimed.claim?.call, "spawn-late");
 			assert.equal(claimed.removal, undefined, "an expired removal hold is cleared by the claim");
@@ -1408,7 +1471,7 @@ it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep wor
 	assert.equal(ProjectKindV3.contract.version, 3);
 	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.contract.version, 4);
-	assert.equal(ProjectKind.contract.fingerprint, "33566cdaeb5a73b9");
+	assert.equal(ProjectKind.contract.fingerprint, "2a9e524e6f41f471");
 	assert.equal(ProjectKind.info.versions.length, 4);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
