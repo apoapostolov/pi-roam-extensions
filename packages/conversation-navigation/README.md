@@ -4,6 +4,12 @@ English | [简体中文](README.zh-CN.md)
 
 Conversation timeline navigation, full conversation search, synced bookmarks and search history, and composer shortcuts with a synced prompt stash for Pi Roam (`apo.conversation-navigation`).
 
+## Screenshots
+
+![The conversation search dialog over a session with five turns: the query tomato with a tomatoes suggestion, two matching turns with the matched word highlighted, bookmark pins, and the bookmark, history and settings buttons](docs/screenshot-search.png)
+
+![The conversation navigator's settings dialog: prompt history on, the Navigation window with Minimum nodes 10 and Maximum nodes 40, Reset defaults and Saved](docs/screenshot-settings.png)
+
 ## Installation
 
 Requires Pi Roam `^1.12.0` (1.12.0 or newer).

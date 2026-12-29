@@ -3,6 +3,12 @@
 Small polishes for Pi Roam: it cleans up archived sessions that have grown old, and it gives the sessions without a
 project a **Sessions** heading and a project's indentation in the sidebar.
 
+## Screenshots
+
+![Caretaker's Settings page in Global Settings: the Automatically Clean Archived Threads switch off, the archive age at 30 days, and the Enter and Option+Enter role dropdown](docs/screenshot-settings.png)
+
+![The coding sidebar with a Sessions heading, a glyph and a + at its end, and three sessions without a project indented under it above Archive](docs/screenshot-sessions.png)
+
 ## What it does
 
 ### Automatically Clean Archived Threads

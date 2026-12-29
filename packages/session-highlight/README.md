@@ -2,6 +2,14 @@
 
 Highlight sessions in the coding sidebar of Pi Roam: right-click a session's name (or its ⋯ menu), pick a color from a theme and a Phosphor icon before the name, choose Bold, Pill or Chip looks, and let auto rules assign a saved look to sessions by keywords in their names. The plugin is `apo.session-highlight`; every highlight is a personal preference of the signed-in person, synced across their browsers.
 
+## Screenshots
+
+![The Session Highlight dialog over the coding app: a preview of Fix login in blue with a star icon, the Office theme's ten colors with New color and No color, the icon search set to star with the matching Phosphor glyphs, the Bold and look switches, an auto-rule field and Done](docs/screenshot-dialog.png)
+
+![The Session Highlight section of Your settings: twenty theme cards of ten colors each with Office picked, and the Auto rules list with its New rule form](docs/screenshot-themes.png)
+
+![The coding sidebar with Fix login highlighted in blue, bold, with a star icon before the name](docs/screenshot-sidebar.png)
+
 ## Install
 
 - **Git source**: in Pi Roam, open **Plugins → Add plugin**, enter `git:github.com/apoapostolov/pi-roam-extensions`, click **Look up**, confirm **Session Highlight** (`apo.session-highlight`), then apply.

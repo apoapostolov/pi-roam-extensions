@@ -21,6 +21,14 @@ Reusable role presets for Pi Roam's **Coding** app and native subagents. Each pr
 
 ---
 
+## Screenshots
+
+![The Agent Profile picker open above the start screen's composer: a search field, No profile, and the Orchestrator, Architect and Developer profiles with their descriptions, and Manage profiles… at the bottom](docs/screenshot-picker.png)
+
+![The composer footer after a first message: the Developer profile selector beside the faux-thinking model and the high thinking level](docs/screenshot-session.png)
+
+![The Agent Profiles Settings page in Global Settings: New session default profile, Order menu by usage, the four profiles with their descriptions and scope, and Add profile](docs/screenshot-settings.png)
+
 ## Compatibility & Extension Points
 
 | Item | Details |

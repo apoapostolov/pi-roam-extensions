@@ -6,6 +6,12 @@ calibrated probabilities instead of text: a yes/no probability (`bool`, wire `no
 labelled options, or a score on a rubric. Add a provider with its key and endpoint, pick its classifier model on the
 Decision API Settings page, and call `Classifiers.classify` from a server facet or a session's worker.
 
+## Screenshots
+
+![The Decision API Settings page in Global Settings: the Classifier model row noting there is no classifier model yet, Request timeout 10000 ms with Save, and the Providers list with Add provider](docs/screenshot-settings.png)
+
+![The Add provider sheet: TypeSafe Jev with its description, the Provider dropdown, a masked API key, the endpoint https://api.typesafe.ai/v1/ and the Add button](docs/screenshot-add-provider.png)
+
 ## What it adds
 
 - **Classifier providers** (kind `apo.decision.provider`): one configuration thing per provider — its preset, endpoint,
