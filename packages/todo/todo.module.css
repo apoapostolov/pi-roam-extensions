@@ -177,9 +177,11 @@
 }
 
 .list {
+	--todo-list-gap: var(--semantic-dimension-space-gap-small);
+	--todo-indent-step: calc(var(--semantic-dimension-space-padding-medium) * 1.5);
 	display: flex;
 	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--todo-list-gap);
 	margin: 0;
 	padding: 0;
 	list-style: none;
@@ -189,16 +191,33 @@
  * state. The icon columns take only the width of the icons a row actually shows; fixed margins keep the state column
  * and the right edge of the actions aligned down the list. */
 .task {
+	position: relative;
 	display: flex;
 	align-items: center;
 	gap: 0;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-small);
-	padding-inline-start: calc(var(--semantic-dimension-space-padding-medium) * var(--todo-depth, 0));
+	padding-inline-start: calc(var(--todo-indent-step) * var(--todo-depth, 0));
 }
 
-.task[data-todo-depth]:not([data-todo-depth="0"]) {
-	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+/* Connected tree guides: one hairline per ancestor level, running through every row at or below that depth and
+ * bridging the list gap wherever the next row continues the same level. */
+.guide {
+	position: absolute;
+	inset-block-start: 0;
+	inset-block-end: 0;
+	inset-inline-start: calc(var(--todo-indent-step) * (var(--todo-guide-level, 1) - 0.5));
+	inline-size: var(--semantic-dimension-border-width-default);
+	background: var(--semantic-color-border-secondary);
+	pointer-events: none;
+}
+
+.guide[data-connect-up] {
+	inset-block-start: calc(-1 * var(--todo-list-gap));
+}
+
+.guide[data-connect-down] {
+	inset-block-end: calc(-1 * var(--todo-list-gap));
 }
 
 .taskMain {

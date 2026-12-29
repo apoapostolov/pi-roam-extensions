@@ -207,7 +207,9 @@ export function TodoTasks({
 				</span>
 			) : (
 				<ol ref={list} className={styles.list}>
-					{tree.map(({ task, depth }) => {
+					{tree.map(({ task, depth }, rowIndex) => {
+						const prevDepth = rowIndex > 0 ? (tree[rowIndex - 1]?.depth ?? -1) : -1;
+						const nextDepth = rowIndex + 1 < tree.length ? (tree[rowIndex + 1]?.depth ?? -1) : -1;
 						const progress = subtaskProgress(tasks, task.id, projectManagement);
 						const hasProgress = progress.total > 0;
 						const now = task.status === "in_progress" ? task.activeForm : "";
@@ -236,6 +238,20 @@ export function TodoTasks({
 								data-todo-icons={icons}
 								style={{ "--todo-depth": depth } as CSSProperties}
 							>
+								{Array.from({ length: depth }, (_, guideIndex) => {
+									const level = guideIndex + 1;
+									return (
+										<span
+											key={level}
+											className={styles.guide}
+											data-todo-guide={level}
+											data-connect-up={prevDepth >= level ? "" : undefined}
+											data-connect-down={nextDepth >= level ? "" : undefined}
+											aria-hidden="true"
+											style={{ "--todo-guide-level": level } as CSSProperties}
+										/>
+									);
+								})}
 								<span className={styles.glyph} data-status={task.status} aria-hidden="true">
 									{task.status === "completed" ? <CheckIcon /> : null}
 								</span>

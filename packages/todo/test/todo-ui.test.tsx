@@ -823,3 +823,74 @@ it("renders nested tasks in tree pre-order with indentation and per-parent subta
 	assert.equal(weightedSeven.querySelector("[aria-hidden]")?.textContent, "3/8");
 	assert.equal(weightedSeven.textContent?.includes("pts"), false, "no pts suffix in story-point mode");
 });
+
+it("places each tree guide level further right and connects same-level guides across row gaps", async () => {
+	const page = await componentPage({ as: "editor" });
+	const rows = [
+		TASK(1, "Root"),
+		TASK(2, "Level 1", { parentId: 1, order: 0 }),
+		TASK(3, "Level 2", { parentId: 2, order: 0 }),
+		TASK(4, "Level 3", { parentId: 3, order: 0 }),
+		TASK(5, "Level 4", { parentId: 4, order: 0 }),
+		TASK(6, "Level 3 sister", { parentId: 3, order: 1 }),
+		TASK(7, "Level 2 sister", { parentId: 2, order: 1 }),
+		TASK(8, "Level 1 sister", { parentId: 1, order: 1 }),
+	];
+	page.render(
+		<div style={{ inlineSize: "420px" }}>
+			<TodoTasks tasks={rows} />
+		</div>,
+	);
+	await page.loaded();
+	const guide = (id: number, level: number) =>
+		document.querySelector<HTMLElement>(`[data-todo-item="${id}"] [data-todo-guide="${level}"]`);
+	assert.equal(guide(1, 1), null, "root rows have no guide");
+	assert.equal(document.querySelectorAll('[data-todo-item="2"] [data-todo-guide]').length, 1);
+	assert.equal(document.querySelectorAll('[data-todo-item="3"] [data-todo-guide]').length, 2);
+	assert.equal(document.querySelectorAll('[data-todo-item="4"] [data-todo-guide]').length, 3);
+	assert.equal(document.querySelectorAll('[data-todo-item="5"] [data-todo-guide]').length, 4);
+	const left = (id: number, level: number) => guide(id, level)!.getBoundingClientRect().left;
+	assert.ok(left(4, 2) - left(4, 1) >= 8, "the level 2 guide sits further right than level 1");
+	assert.ok(left(4, 3) - left(4, 2) >= 8, "the level 3 guide sits further right than level 2");
+	assert.ok(left(5, 4) - left(5, 3) >= 8, "the level 4 guide sits further right than level 3");
+	for (const [a, b, level] of [
+		[4, 6, 3],
+		[3, 7, 2],
+		[2, 8, 1],
+	] as const) {
+		assert.ok(
+			Math.abs(left(a, level) - left(b, level)) <= 1,
+			`level ${level} guides on different rows align to one depth`,
+		);
+	}
+	const connected = (a: number, b: number, level: number) => {
+		const first = guide(a, level)!.getBoundingClientRect();
+		const second = guide(b, level)!.getBoundingClientRect();
+		assert.ok(first.bottom >= second.top - 0.5, `level ${level} line continues from row ${a} to row ${b}`);
+		assert.ok(second.bottom >= first.top - 0.5, `level ${level} line overlaps between rows ${a} and ${b}`);
+	};
+	for (const [a, b] of [
+		[2, 3],
+		[3, 4],
+		[4, 5],
+		[5, 6],
+		[6, 7],
+		[7, 8],
+	] as const) {
+		connected(a, b, 1);
+	}
+	for (const [a, b, level] of [
+		[3, 4, 2],
+		[4, 5, 2],
+		[5, 6, 2],
+		[6, 7, 2],
+		[4, 5, 3],
+		[5, 6, 3],
+	] as const) {
+		connected(a, b, level);
+	}
+	// The deeper sister line does not bleed into the shallower row that follows.
+	const lastThree = guide(6, 3)!.getBoundingClientRect();
+	const nextRow = document.querySelector<HTMLElement>('[data-todo-item="7"]')!.getBoundingClientRect();
+	assert.ok(lastThree.bottom <= nextRow.top + 2, "level 3 guide stops before the level 2 sister row");
+});
