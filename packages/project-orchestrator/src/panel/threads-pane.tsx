@@ -74,6 +74,8 @@ export const threadsRoute: RouteShape<ThreadsSpot> = {
 const OPEN_READ = ["subagents"] as const;
 const AGENT_READ = ["subagents", "archivedSubagents"] as const;
 const READ = ["notes", "outputs", "pulls", "reports", "notices"] as const;
+/** A thread's own view only checks whether it is ready for review, so it reads just those two. */
+const THREAD_READ = ["outputs", "pulls"] as const;
 const NOTHING = { notes: {}, outputs: {}, pulls: {}, reports: {}, notices: [] };
 const NO_QUESTIONS: ReadonlyMap<string, string> = new Map();
 const NO_READ = [] as const;
@@ -430,7 +432,7 @@ function ThreadView({
 	const archived = agent.data.archivedSubagents.rows.find((row) => row.conversation === conversation);
 	useSee(session, conversation, (open ?? archived)?.lastActivityAt);
 	const archive = agent.can.archive;
-	const project = useProject(session, READ);
+	const project = useProject(session, THREAD_READ);
 	const held = project.kind === "ready" ? project.held : undefined;
 	const edit = held?.can.edit;
 	const reviewAction = useAction(held);
