@@ -225,7 +225,7 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 		: t("skillsCounts", counts.total, counts.included, counts.pinned);
 
 	return (
-		<div className={styles.context} data-projects-skills="">
+		<div className={`${styles.context} ${skillStyles.root}`} data-projects-skills="">
 			{project.kind === "none" ? <NotProject session={session} /> : null}
 			{project.kind === "failed" ? <ErrorLine text={project.error} /> : null}
 			{project.kind === "unavailable" ? <ErrorLine text={project.why ?? t("unavailableContext")} /> : null}
