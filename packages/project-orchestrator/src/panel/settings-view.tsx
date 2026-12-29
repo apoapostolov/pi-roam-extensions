@@ -217,6 +217,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 							<Tick
 								checked={role.isDefault}
 								disabled={edit === undefined}
+								hideLabel
 								label={t("roleDefault")}
 								onChange={(on) => chooseDefault(index, on)}
 							/>

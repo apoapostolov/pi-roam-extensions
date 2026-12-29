@@ -1125,7 +1125,7 @@
 .roles {
 	display: flex;
 	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--semantic-dimension-space-gap-medium);
 }
 
 .rolesTitle {
@@ -1139,10 +1139,10 @@
 	gap: var(--semantic-dimension-space-gap-x-small);
 }
 
-/* A hairline between roles, never above the first: each role after another opens with one. */
+/* A visible rule between roles, never above the first: each role after another opens with one, with room around it. */
 .roleRow + .roleRow {
-	padding-block-start: var(--semantic-dimension-space-padding-x-small);
-	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	padding-block-start: var(--semantic-dimension-space-padding-large);
+	border-block-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-primary);
 }
 
 .roleTop {
@@ -1164,9 +1164,25 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
-.roleModel > :first-child {
-	flex: 1;
+/* A role's pickers (main model and each backup) take the whole row like the other fields: the picker grows and its
+   model trigger stretches, the backup glyph and the borderless default tick stay their own size. */
+.roleModel > fieldset,
+.roleFallback > fieldset {
+	flex: 1 1 auto;
+	inline-size: 100%;
+	max-inline-size: none;
 	min-inline-size: 0;
+}
+
+/* The model trigger itself grows to fill the picker (its own look shrinks it in favour of the thinking level). */
+.roleModel fieldset [data-providers-model-trigger],
+.roleFallback fieldset [data-providers-model-trigger] {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.roleModel > .tick {
+	flex: 0 0 auto;
 }
 
 /* A role's playbook: a short text box; its backups: one model picker a row, under the main model in order, added by the glyph button on the model row. */
@@ -1185,11 +1201,6 @@
 	display: flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-x-small);
-}
-
-.roleFallback > :first-child {
-	flex: 1;
-	min-inline-size: 0;
 }
 
 /* The latest notice the orchestrator was sent: quiet, no border, its kind word and its text. */
