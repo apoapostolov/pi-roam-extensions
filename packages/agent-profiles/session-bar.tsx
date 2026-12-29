@@ -276,6 +276,7 @@ function ListContent({ session, held, onOpen }: ListProps & { readonly held: Ses
 								</span>
 								{key === "done" && !query && archive && rows.length > 1 && (
 									<Button
+										className={styles.archiveDone}
 										data-subagents-archive-done=""
 										density="compact"
 										hierarchy="tertiary"

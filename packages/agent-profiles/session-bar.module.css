@@ -99,6 +99,26 @@
 	padding: 0;
 }
 
+/* Archive all: a small, dim, all-caps text action at the heading's end (like the todo list's heading actions), never
+   a filled or coloured button. */
+.heading .archiveDone {
+	flex: none;
+	block-size: auto;
+	min-block-size: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.heading .archiveDone:hover:not(:disabled) {
+	color: var(--semantic-color-text-primary);
+}
+
 .fold,
 .open {
 	min-block-size: var(--semantic-dimension-size-medium);
