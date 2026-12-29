@@ -202,7 +202,18 @@ Edit it in the same commit as every tagged release in this repo:
 
 Each entry opens `**<Extension Title> <version>**` (the title's words are the folder name's words) and says what the release adds for someone who already has it installed. Do not repeat install or update instructions in an entry; those live in the extension's own README. Name a version that exists as a tag. Keep the closing sentence of the section even when no entry survives the 7-day cut.
 
-Run `python3 scripts/check_whats_new.py` before tagging. It fails on a duplicate extension, an entry with no tag, or an entry older than 7 days. The `what's new` workflow runs the same check on every push and pull request, and `python3 -m unittest discover -s scripts/tests -t scripts -v` runs the checked-in cases. A release that stacks a second entry for one extension, leaves a stale version in place, or keeps an entry past its 7th day is a release defect, not a copy edit.
+### Keep each entry to 4–5 lines
+
+The section is a front page, not a changelog. Every entry is **one plain paragraph of 4–5 README lines at most** — wrapped at 96 characters, about 480 characters including the bold lead. Aim for 2–4 lines on a small release and never go past 5.
+
+- Lead with what a person using the extension will notice: the new thing it lets them do, the behaviour that changed, or the fix they were waiting for. Keep the one or two most important user-facing items; everything else belongs in the extension's `CHANGELOG.md`.
+- Cut what a user cannot see: internal file, function, kind and test names, schema and storage versions, migration notes, adoption credits, test coverage, refactor lists and enumerations of every switch. Fold an "Includes X.Y.Z: …" older release down to the one user-facing change that still matters, or drop it.
+- No headings, bullet lists or code blocks inside an entry: one paragraph of plain sentences. Exact UI labels, keyboard keys, command names and tool names may stay in inline code.
+- If a release has more than two user-facing changes, name the strongest ones and let the CHANGELOG carry the rest. Count the wrapped lines before saving; when an entry runs past 5 lines, move detail to the CHANGELOG instead of tightening words.
+
+Before adding or editing an entry in `README.md`, pass the entry text through **Hemmingway** (the writing model — the `hemmingway` skill, not the editor). Use the Level 1 preservation pass: `scripts/hemmingway-pass.js` from the `hemmingway` skill (model `hemmingway-1`, thinking off) on the description, one entry per call, keeping the bold `**<Extension Title> <version>**` lead outside the call. Check the pass by hand against the draft: the title, version, feature and setting names, numbers, keyboard keys, commands, inline code and negations must survive; strip a first-person slip ("I added…") and put back any inline code the pass removed. Keep the Hemmingway wording when it holds the facts; otherwise repair it from the draft. Never add an unpassed paragraph to the README.
+
+Run `python3 scripts/check_whats_new.py` before tagging. It fails on a duplicate extension, an entry with no tag, an entry older than 7 days, or an entry that wraps past 5 lines at README width. The `what's new` workflow runs the same check on every push and pull request, and `python3 -m unittest discover -s scripts/tests -t scripts -v` runs the checked-in cases. A release that stacks a second entry for one extension, leaves a stale version in place, keeps an entry past its 7th day, or pastes the changelog into an entry is a release defect, not a copy edit.
 
 ## Root README
 
