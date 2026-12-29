@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ModelProvider } from "@earendil-works/pi-roam/v1/providers";
+import { ModelProvider, type ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { activity, modelChanged, switchPlan } from "../policy.ts";
-import { applyModel, defaultProfiles, validateProfile, validateProfiles } from "../profile.ts";
+import {
+	applyModel,
+	clampThinking,
+	defaultProfiles,
+	resolveModel,
+	validateProfile,
+	validateProfiles,
+} from "../profile.ts";
 
 const p = defaultProfiles[1]!;
 test("policy applies to incoming profile, history and running subagents independently", () => {
@@ -44,9 +51,69 @@ test("profiles validate and distinguish inheritance from a restricted empty allo
 		{ tools: ["read", "read"] },
 		{ main: false, subagent: false },
 		{ context: "fork", policy: "fresh-only" },
+		{ fallbackModel: { provider: "p", model: "m" } },
+		{ model: { provider: "p", model: "m" }, fallbackModel: { provider: "", model: "m" } },
 	] as const)
 		assert.throws(() => validateProfile({ ...p, ...bad } as typeof p));
 	validateProfile({ ...p, tools: [] });
+	validateProfile({ ...p, model: { provider: "p", model: "m" }, fallbackModel: { provider: "p", model: "m2" } });
+	assert.throws(() => validateProfiles(Array.from({ length: 101 }, (_, i) => ({ ...p, id: `p${i}` }))));
+});
+
+test("fallback model resolves only when the primary is unavailable, clamping thinking to offered levels", () => {
+	const provider = ids.thing("model-provider", ModelProvider);
+	const info = (model: string, reasoning: boolean, thinkingLevels: ("off" | "low" | "medium" | "high")[]) => ({
+		model: ids.model(model),
+		name: model,
+		reasoning,
+		thinkingLevels,
+		contextWindow: 16000,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
+	const rows: ProviderRows[] = [
+		{
+			provider,
+			name: "provider",
+			providerName: "P",
+			models: [
+				info("primary", true, ["off", "low", "medium", "high"]),
+				info("fallback", true, ["off", "low", "medium"]),
+				info("plain", false, ["off"]),
+			],
+		},
+	];
+	const current = { provider, model: ids.model("fallback"), thinking: "low" } as const;
+	const profile = {
+		...p,
+		model: { provider, model: "primary" },
+		fallbackModel: { provider, model: "fallback" },
+		thinking: "high" as const,
+	};
+	assert.deepEqual(resolveModel(profile, current, rows), {
+		choice: { provider, model: "primary", thinking: "high" },
+	});
+	const missingPrimary = { ...profile, model: { provider, model: "gone" } };
+	assert.deepEqual(resolveModel(missingPrimary, current, rows), {
+		choice: { provider, model: "fallback", thinking: "medium" },
+		fallback: {
+			from: { provider, model: "gone" },
+			requestedThinking: "high",
+			thinkingClamped: true,
+		},
+	});
+	const nonReasoning = { ...missingPrimary, fallbackModel: { provider, model: "plain" } };
+	assert.equal(resolveModel(nonReasoning, current, rows).choice.thinking, "off");
+	assert.throws(
+		() => resolveModel({ ...missingPrimary, fallbackModel: { provider, model: "nope" } }, current, rows),
+		/fallback nope is unavailable/,
+	);
+	assert.throws(
+		() => resolveModel({ ...missingPrimary, fallbackModel: undefined }, current, rows),
+		/model gone is not available/,
+	);
+	assert.equal(clampThinking(["off", "low", "high"], "medium"), "high");
+	assert.equal(clampThinking(["off", "low"], "medium"), "low");
+	assert.equal(clampThinking([], "high"), "high");
 });
 test("independent model and thinking overrides do not mutate the preset", () => {
 	const current = {

@@ -123,10 +123,10 @@ export default defineFacet((_host, self) => {
 				profiles,
 			),
 			description: editor
-				? "Agent Profiles: browse, create, update and delete roles and prepare arguments for spawning native subagents."
+				? "Agent Profiles: browse, create, update and delete roles, export and import the catalog and prepare arguments for spawning native subagents."
 				: "Agent Profiles: browse available roles and prepare arguments for spawning native subagents.",
 			instructions: editor
-				? `Use list (includeDisabled: true to find disabled profiles) and get to inspect profiles. Use create, update and delete to manage the current list; omitted fields stay unchanged, null clears model/thinking/tools, and tools: [] keeps no optional tools. Use resolve with enabled subagent profiles to prepare arguments for ${spawn}.`
+				? `Use list (includeDisabled: true to find disabled profiles) and get to inspect profiles. Use create, update and delete to manage the current list; omitted fields stay unchanged, null clears model/fallbackModel/thinking/tools, and tools: [] keeps no optional tools. Use export and import with the validated catalog JSON to back up or replace the list. Use resolve with enabled subagent profiles to prepare arguments for ${spawn}; it uses the profile fallbackModel when its primary model is unavailable and refuses tools this session cannot grant.`
 				: `Use list to find profiles, get to read a profile, and resolve to prepare arguments for ${spawn}. Use fresh to exclude conversation history.`,
 			tools: profileTools(read, workspace, editor),
 		};

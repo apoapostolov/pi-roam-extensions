@@ -9,18 +9,31 @@ import {
 	type PiRoamPrincipal,
 	SessionId,
 } from "@earendil-works/pi-roam/v1";
+import type { CatalogData } from "./catalog-io.ts";
 import { upgradeSeed } from "./catalog-v1.ts";
 import { Binding, DefaultId, HISTORY_LIMIT, messages, Profiles, ProfilesKind, type SwitchProfile } from "./contract.ts";
 import { profilesPlugin } from "./plugin.ts";
-import { defaultProfiles, type Profile } from "./profile.ts";
+import { defaultProfiles } from "./profile.ts";
+
+/**
+ * Version 3 adds each profile's optional `fallbackModel`. Version 1 seeds upgrade field by field; version 2 values
+ * already have the seed text and carry over unchanged.
+ */
+export function migrateCatalog(old: unknown, from: number): CatalogData {
+	if (from === 1) {
+		const { profiles, defaultId } = old as CatalogData;
+		return { profiles: profiles.map(upgradeSeed), defaultId };
+	}
+	if (from === 2) {
+		const { profiles, defaultId } = old as CatalogData;
+		return { profiles, defaultId };
+	}
+	throw new Error(`Unsupported profile catalog version ${from}.`);
+}
 
 export const Catalog = profilesPlugin.thingValue(ProfilesKind, "catalog", {
-	version: 2,
-	migrate: (old, from) => {
-		if (from !== 1) throw new Error(`Unsupported profile catalog version ${from}.`);
-		const { profiles, defaultId } = old as { profiles: Profile[]; defaultId: string };
-		return { profiles: profiles.map(upgradeSeed), defaultId };
-	},
+	version: 3,
+	migrate: migrateCatalog,
 	schema: obj({ profiles: Profiles, defaultId: DefaultId }),
 	empty: { profiles: defaultProfiles, defaultId: "" },
 });

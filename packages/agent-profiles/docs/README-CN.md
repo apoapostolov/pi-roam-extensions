@@ -97,6 +97,7 @@
 | **主 Agent** / **子 Agent**（`main` / `subagent`） | 至少勾选一项 |
 | **切换策略**（`policy`） | **允许切换**（`allow-switch`）/ **推荐新对话**（`prefer-fresh`）/ **仅限新对话**（`fresh-only`）；切换至 `fresh-only` 时编辑表单会自动把 `context` 设为 `fresh` |
 | **模型** / **思考级别**（`model` / `thinking`） | 两者可独立设置或留空；`provider` 与 `model` 各为非空且最长 `200` 字符。仅指定思考级别时会沿用当前模型，若目标模型不支持推理，非 `off` 的 `thinking` 会被拒绝；推理模型未指定 `thinking` 时优先沿用当前级别，未设置则回退 `medium`；非推理模型未指定或设为 `off` 时应用为 `off` |
+| **备用模型**（`fallbackModel`，仅 resolve 使用） | 可选的 `{ provider, model }`；当主 `model` 在当前会话不可用时由 `resolve` 使用；设置时必须同时有 `model`；`provider` 与 `model` 约束同主模型（非空、最长 200 字符）；思考级别会自动收敛到备用模型支持的最近级别（距离相同时取更高一级），并在解析出的任务文本中说明使用的备用模型与思考级别 |
 | **上下文**（`context`，仅子 Agent） | **从空白开始**（`fresh`）或 **派生自当前对话**（`fork`）；当 `subagent: true` 且 `policy === "fresh-only"` 时禁止设为 `fork` |
 | **限制可选工具** / **允许使用的工具**（`tools`，仅子 Agent） | **仅在作为子 Agent 时生效**（若主 Agent 专属角色中遗留了已存储的 `tools` 字段，会在主对话中被忽略）。不勾选（省略 `tools`）表示继承可用工具；勾选后支持换行、空格、英文逗号 `,` 或中文逗号 `，` 分隔，最多 `128` 项、无重复、无空白、每项 `1–128` 字符；**留空（`[]`）表示不分配可选工具**，仅保留必要通信能力 |
 
@@ -208,12 +209,14 @@
 | --- | --- | --- |
 | `apo__agent_profiles__profiles__list`（`use` + `read`） | `{}`（有 `edit` 时可用 `{ includeDisabled?: boolean }`） | 返回 `{ profiles: [...] }`，包含所有已启用角色摘要（`id`、`name`、`description`、`main`、`subagent`、`context`、`policy`）；仅 `subagent: true` 可用于委派。传入 `includeDisabled: true`（需实时 `edit`）时返回已启用与已停用角色，且每条摘要都带 `enabled` 字段。 |
 | `apo__agent_profiles__profiles__get`（`use` + `read`） | `{ id }`（有 `edit` 时可用 `{ id, includeDisabled?: boolean }`） | 返回指定已启用角色的完整 `Profile` 配置（不切换当前主角色）。传入 `includeDisabled: true`（需实时 `edit`）时也可返回已停用角色。 |
-| `apo__agent_profiles__profiles__resolve`（`use` + `read`） | `{ id, task, name?, context?, confirmFork? }` | 校验适用范围、策略与可用模型，返回可直接传给 `pi__subagents__tools__spawn` 的参数（`name`、`task`、`context`、可选 `model`、可选 `tools`）；`name` 默认为 `id`（不可为空或 `"main"`）。仅面向已启用子角色。 |
+| `apo__agent_profiles__profiles__resolve`（`use` + `read`） | `{ id, task, name?, context?, confirmFork? }` | 校验适用范围、策略、可用模型，并根据调用方 Agent 实际可用的工具与 Code Mode 命名空间校验 `tools`；返回可直接传给 `pi__subagents__tools__spawn` 的参数（`name`、`task`、`context`、可选 `model`、可选 `tools`）。主 `model` 不可用且提供了 `fallbackModel` 时使用备用模型、收敛 `thinking` 并在任务文本中说明；未知或仅主对话可用的工具名会拒绝 `resolve` 并给出包含 `api()` 与 `update` 的可操作提示。`name` 默认为 `id`（不可为空或 `"main"`）。仅面向已启用子角色。 |
 | `apo__agent_profiles__profiles__create`（`use` + `read` + `edit`） | `{ profile }` | 在当前最近列表中创建角色并返回保存后的 `Profile`。若 `profile.id` 已存在（包括已停用角色）、为 `"main"` 或未通过整表校验（最多 100 个角色）则失败。**绝不修改 `defaultId`。** |
 | `apo__agent_profiles__profiles__update`（`use` + `read` + `edit`） | `{ id, changes }` | 按 `id` 局部更新已启用或已停用角色并返回保存后的 `Profile`。`id` 不可变；拒绝 `changes: {}` 与未知字段。若修改导致默认角色被停用或取消 `main` 适用范围，会自动清空 `defaultId`。 |
 | `apo__agent_profiles__profiles__delete`（`use` + `read` + `edit`） | `{ id }` | 按 `id` 删除已启用或已停用角色并返回 `{ id }`。未知 `id` 会报错。若删除的是默认角色，会自动清空 `defaultId`。 |
+| `apo__agent_profiles__profiles__export`（`use` + `read` + `edit`，可安全重放） | `{}` | 返回 `{ json }`：经校验、格式化缩进的 `apo.agent-profiles.catalog` 版本 1 文档，包含全部角色（含已停用）及规范化后的 `defaultId`。需要当前列表的实时 `edit` 权限。 |
+| `apo__agent_profiles__profiles__import`（`use` + `read` + `edit`） | `{ json }` | 校验 `export` 导出的角色列表（格式/版本、封闭结构、最多 100 个角色、角色字段校验及可本地化报错、16000000 字符上限），并通过 `setProfiles` 以实时 `expected`/`expectedDefaultId` CAS 快照替换当前列表与默认角色。返回 `{ profiles, defaultId }`，默认值规范化为已启用的主角色或 `""`。 |
 
-`create` 的 `profile` 使用完整 `ProfileSchema`：必填键为 `id`、`name`、`description`（最长 500 字符的字符串，`""` 合法）、`rolePrompt`、`main`、`subagent`、`context`（`"fresh"` | `"fork"`）、`policy`（`"allow-switch"` | `"prefer-fresh"` | `"fresh-only"`）、`enabled`，以及可选 `model`（`{ provider, model }`）、`thinking`（`ThinkingLevel`）、`tools`（`string[]`）。校验规则与设置页一致（`validateProfile`/`validateProfiles`）：ID 匹配 `^[a-z][a-z0-9_-]{0,63}$` 且不能是 `"main"`、列表内唯一；`name` 去空白后非空且单行、最长 80；`rolePrompt` 去空白后非空、最长 24000；`main`/`subagent` 至少一项为 `true`；`model.provider`/`model.model` 非空白且最长 200；当 `subagent: true` 且 `policy: "fresh-only"` 时禁止 `fork`；`tools` 最多 128 个无空白、无重复的字符串（每项 1–128 字符）。
+`create` 的 `profile` 使用完整 `ProfileSchema`：必填键为 `id`、`name`、`description`（最长 500 字符的字符串，`""` 合法）、`rolePrompt`、`main`、`subagent`、`context`（`"fresh"` | `"fork"`）、`policy`（`"allow-switch"` | `"prefer-fresh"` | `"fresh-only"`）、`enabled`，以及可选 `model`（`{ provider, model }`）、`fallbackModel`（`{ provider, model }`，必须有 `model`）、`thinking`（`ThinkingLevel`）、`tools`（`string[]`）。校验规则与设置页一致（`validateProfile`/`validateProfiles`）：ID 匹配 `^[a-z][a-z0-9_-]{0,63}$` 且不能是 `"main"`、列表内唯一；`name` 去空白后非空且单行、最长 80；`rolePrompt` 去空白后非空、最长 24000；`main`/`subagent` 至少一项为 `true`；`model.provider`/`model.model` 非空白且最长 200；`fallbackModel` 必须同时有 `model`；当 `subagent: true` 且 `policy: "fresh-only"` 时禁止 `fork`；`tools` 最多 128 个无空白、无重复的字符串（每项 1–128 字符）。
 
 `update` 的 `changes` 仅接受以下可选键（其他任何键——包括 `id`——都会被拒绝）：
 
@@ -223,6 +226,7 @@
 | `main`、`subagent`、`enabled` | `boolean` | 更新适用范围或启用状态（`enabled: true` 可重新启用已停用角色；对默认角色设 `enabled: false` 或 `main: false` 会清空 `defaultId`） |
 | `context`、`policy` | `"fresh"`/`"fork"` 或 `"allow-switch"`/`"prefer-fresh"`/`"fresh-only"` | 更新子 Agent 上下文或切换策略（合并后的角色仍须满足约束，不能形成 `subagent: true` + `fresh-only` + `fork`） |
 | `model` | `{ provider: string, model: string }` 或 `null` | 对象替换模型；`null` 删除 `model`（改为继承）；省略则保持不变 |
+| `fallbackModel` | `{ provider: string, model: string }` 或 `null` | 对象替换 resolve 备用模型；`null` 删除；省略则保持不变；设置备用模型时结果中仍须有主 `model` |
 | `thinking` | `ThinkingLevel` 或 `null` | 值设置思考级别；`null` 删除 `thinking`（改为继承）；省略则保持不变 |
 | `tools` | `string[]` 或 `null` | 数组替换白名单；**`tools: []` 存储空白名单（子 Agent 不分配任何可选工具）**；**`tools: null` 删除 `tools` 使子 Agent 继承可用工具**；省略则保持不变 |
 
@@ -232,9 +236,10 @@
 - **乐观并发控制（CAS）**：写入工具的参数中**不**接收 Agent 传入的 `expected`/`expectedDefaultId`。每个工具自行读取当前实时的 `profiles` 与 `defaultId` 快照，把它们分别作为 `expected` 和 `expectedDefaultId`（连同 `defaultId`）传给 `setProfiles`。服务端在目录事务内再次核对两者（不匹配时抛出 `serverListChanged` / `serverDefaultChanged`）。遇到并发修改冲突时，工具**直接报错、绝不自动重试或覆盖**：请先通过 `list`/`get` 重新读取最新状态，再显式发起新调用。
 - **实时权限、存活状态与代数（generation）守卫**：工具暴露依据当前 part 的已授权快照（同时含 `use`、`read`、`edit`）。每次写入和每次 `includeDisabled: true` 调用还会核验：part 暴露的代数令牌仍是最新（即使列表按 A → B → A 变回原列表，旧回调也已失效）、会话 `agent` 与 `here` 对象处于存活状态、持有的引用状态为 `live`，且 `withTicks` 检查实时 `use`/`read`/`edit` 通过。因此一旦撤销 `edit`，已暴露的写入工具和 `includeDisabled` 调用会立即被拒绝。
 - **服务端最近一层写入核验**：即使 Worker 直接持有父级列表引用上的 `edit` 权限，`server.ts` 也会拒绝 Agent 对该列表的 `setProfiles` 调用，除非该列表同时是该会话 Agent 的最近 `use` 列表和最近 `edit` 列表（在更新前及更新事务中重新计算，因此处于 loading/failed 状态的更近覆盖列表同样会阻止回退）。
-- **已绑定会话快照保持不变**：`create`、`update`、`delete` 及 `defaultId` 变更只修改角色目录列表。已经通过 `SessionBindings` 绑定的会话继续保留各自独立的角色快照，在人员显式重新选择角色之前一直沿用原有角色指令。
+- **已绑定会话快照保持不变**：`create`、`update`、`delete`、`export`、`import` 及 `defaultId` 变更只修改角色目录列表。已经通过 `SessionBindings` 绑定的会话继续保留各自独立的角色快照，在人员显式重新选择角色之前一直沿用原有角色指令。
+- **导出/导入安全**：`export` 与 `import` 仅在实际拥有 `edit` 权限时暴露，并复用 CRUD 工具的代数/存活状态/最近一层检查。`import` 在写入前完成解析与校验，透传实时 `expected`/`expectedDefaultId` 快照，遇到并发修改时直接失败且不覆盖。
 
-> 每个只读工具调用时也会实时重新检查 `live` 状态及 `use`/`read` 权限，拒绝过期引用。若角色指定了 `model` 或 `thinking`，`resolve` 会读取 `SessionModels` 并等待列表就绪；若读取期间角色对象发生变化，会报错要求重新调用。
+> 每个只读工具调用时也会实时重新检查 `live` 状态及 `use`/`read` 权限，拒绝过期引用。若角色指定了 `model` 或 `thinking`，`resolve` 会读取 `SessionModels` 并等待列表就绪；若读取期间角色对象发生变化，会报错要求重新调用。工具白名单校验接受直接工具名、`codemode`、完整 Code Mode 命名空间以及始终保留的工具（`reply` 与子 Agent 的 `send`/`answer`/`list`）；Code Mode 命名空间内的成员必须写命名空间名而非成员名。
 
 ### 快速自检权限是否生效
 
@@ -424,13 +429,15 @@ npm run test:browser
 
 | 文件 | 覆盖内容 |
 | --- | --- |
-| `test/policy.test.ts` | 三种切换策略、运行态阻断（缺失数据/繁忙/压缩/待处理）、模型与思考级别独立覆盖、参数校验与 `tools` 输入规则校验、Orchestrator 预设约束 |
+| `test/policy.test.ts` | 三种切换策略、运行态阻断（缺失数据/繁忙/压缩/待处理）、模型与思考级别独立覆盖、备用模型解析与思考级别收敛、参数校验（含 `fallbackModel`）与 `tools` 输入规则校验、Orchestrator 预设约束 |
 | `test/catalog.test.ts` | 内部兼容模块 `catalog-v1.ts` 的字段级规范化（保留用户修改）、中英文文案 key 一致性与标题固定规则 |
-| `test/storage.test.ts` | 预设写入校验、重载持久化、过期版本与无权拒绝、`null` 基准保留及 50 条历史裁剪 |
-| `test/worker.test.ts` | 主对话快照注入/切换/撤销、`subagent_profiles` 摘要边界、工具实时权限复核、`resolve` 参数构建（区分 `tools` 省略继承、`[]` 无可选工具与显式白名单）与 `fork`/`fresh-only` 限制 |
+| `test/storage.test.ts` | 角色目录 v1/v2→v3 迁移、预设写入校验、重载持久化、过期版本与无权拒绝、`null` 基准保留及 50 条历史裁剪 |
+| `test/worker.test.ts` | 主对话快照注入/切换/撤销、`subagent_profiles` 摘要边界、工具实时权限复核、`resolve` 参数构建（区分 `tools` 省略继承、`[]` 无可选工具与显式白名单）、备用模型使用与思考级别收敛、会话工具白名单拒绝与 `fork`/`fresh-only` 限制 |
 | `test/harness.test.ts` | 真实 Pi harness 端到端：首条请求、切换、过期写入拒绝、重启持久化、重置及 `resolve` + `spawn` 委派 |
-| `test/write-tools.test.ts` | 写入工具暴露条件与不可安全重放标记、5 个非 `resolve` 工具的 coercion 前严格校验、CRUD 补丁语义（`null` 与 `tools: []` 及省略的区别、已停用 ID、重名与默认项处理）、实时权限/存活状态/代数守卫、CAS 透传与真实服务端 CAS 冲突，以及服务端最近一层 Worker 写入核验 |
-| `test/write-harness.test.ts` | 真实 Worker + Durable harness 端到端验证 Agent 写入：默认 Editor 无写入工具、通过 `Share` 授予 Admin 与撤销、CRUD/`includeDisabled`/默认项保留、参数在 coercion 前被拒且不产生脏写、目录修改/删除后已绑定快照不变、最近覆盖列表隔离且不回落父级 |
+| `test/catalog-io.test.ts` | 角色目录 JSON 导出/导入往返、默认值规范化、格式/版本/结构/角色校验限制与中英文（en/zh-Hans）校验消息 |
+| `test/tool-allowlist.test.ts` | 依据实际可用直接工具、仅模型工具、Code Mode 命名空间、保留工具及仅主对话工具拒绝的白名单校验；可操作拒绝消息 |
+| `test/write-tools.test.ts` | 写入工具暴露条件与不可安全重放标记、所有非 `resolve` 工具的 coercion 前严格校验、CRUD 补丁语义（`null` 与 `tools: []` 及省略的区别、已停用 ID、重名与默认项处理、`fallbackModel`）、导出/导入往返与校验失败、实时权限/存活状态/代数守卫、CAS 透传与真实服务端 CAS 冲突，以及服务端最近一层 Worker 写入核验 |
+| `test/write-harness.test.ts` | 真实 Worker + Durable harness 端到端验证 Agent 写入：默认 Editor 无写入工具、通过 `Share` 授予 Admin 与撤销、CRUD/`includeDisabled`/默认项保留、导出/导入往返、参数在 coercion 前被拒且不产生脏写、目录修改/删除后已绑定快照不变、最近覆盖列表隔离且不回落父级 |
 | `test/profile-view.mjs` | jsdom 真实 Pi 页面：内联默认项、编辑/删除、选择器、工作区覆盖、只读权限与运行时语言切换 |
 | `test/browser.test.ts` | 真实浏览器（未设置 `PI_ROAM_BROWSER_TESTS=1` 与 `CHROMIUM_BIN` 时自动跳过）：Coding 起始页默认角色、项目/目录句式、首条消息绑定、策略门禁、重置与独立新建会话 |
 

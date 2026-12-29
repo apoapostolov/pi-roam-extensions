@@ -26,6 +26,8 @@ const getTool = verb("get");
 const createTool = verb("create");
 const updateTool = verb("update");
 const deleteTool = verb("delete");
+const exportTool = verb("export");
+const importTool = verb("import");
 assert.equal(listTool, "apo__agent_profiles__profiles__list");
 
 const base: Profile = {
@@ -144,13 +146,13 @@ test("write tools are main-only and non-replay-safe; read-only schemas omit incl
 	);
 
 	const { tools } = fakeHeld();
-	assert.equal(tools.length, 6);
-	for (const name of [createTool, updateTool, deleteTool]) {
+	assert.equal(tools.length, 8);
+	for (const name of [createTool, updateTool, deleteTool, importTool]) {
 		const tool = tools.find((t) => t.name === name)!;
 		assert.equal(tool.scope, "main");
 		assert.notEqual(tool.replay, "safe");
 	}
-	for (const name of [listTool, getTool, verb("resolve")]) {
+	for (const name of [listTool, getTool, verb("resolve"), exportTool]) {
 		assert.equal(tools.find((t) => t.name === name)!.replay, "safe");
 	}
 	const update = tools.find((t) => t.name === updateTool)!;
@@ -159,7 +161,7 @@ test("write tools are main-only and non-replay-safe; read-only schemas omit incl
 	assert.match(String(checkValue(update.parameters, { id: "alpha", changes: { name: null } })), /name/);
 });
 
-test("strict prepareArguments rejects malformed values before coercion on all five tools", () => {
+test("strict prepareArguments rejects malformed values before coercion on all tools", () => {
 	const { tools } = fakeHeld();
 	const cases: [string, object, RegExp][] = [
 		[createTool, { profile: { ...base, id: "bad", tools: "" } }, /profile\/tools|tools/],
@@ -172,6 +174,10 @@ test("strict prepareArguments rejects malformed values before coercion on all fi
 		[listTool, { includeDisabled: null }, /includeDisabled/],
 		[listTool, { includeDisabled: 1 }, /includeDisabled/],
 		[getTool, { id: null }, /\/id|id/],
+		[importTool, { json: null }, /json/],
+		[importTool, { json: "" }, /json/],
+		[importTool, { json: 42 }, /json/],
+		[exportTool, { extra: true }, /extra/],
 	];
 	for (const [name, input, pattern] of cases) {
 		const tool = tools.find((t) => t.name === name)!;
@@ -336,6 +342,18 @@ test("write and includeDisabled executions recheck current, live, use, read and 
 		{ run: () => h.call(deleteTool, { id: "alpha" }) },
 		{ run: () => h.call(listTool, { includeDisabled: true }) },
 		{ run: () => h.call(getTool, { id: "off", includeDisabled: true }) },
+		{ run: () => h.call(exportTool, {}) },
+		{
+			run: () =>
+				h.call(importTool, {
+					json: JSON.stringify({
+						format: "apo.agent-profiles.catalog",
+						version: 1,
+						profiles: [base],
+						defaultId: base.id,
+					}),
+				}),
+		},
 	];
 	for (const tick of ["use", "read", "edit"]) {
 		h.state.granted.delete(tick);
@@ -467,6 +485,77 @@ test("stale generation callback stays invalid after A -> B -> A; non-live agent 
 	const noHereState = profileGuard({}, liveAgent, () => true);
 	assert.equal(noHereState.hereLive(), true);
 	assert.deepEqual(liveProfilesWhen(held as never, noHereState), [base]);
+});
+
+test("export includes disabled profiles and import round-trips through validated JSON with CAS snapshots", async () => {
+	const disabled: Profile = { ...base, id: "beta", enabled: false };
+	const withFallback: Profile = { ...base, fallbackModel: { provider: "prov", model: "model-2" } };
+	const h = fakeHeld([withFallback, disabled], withFallback.id);
+	const exported = (await h.call(exportTool, {})) as { json: string };
+	const parsed = JSON.parse(exported.json) as {
+		format: string;
+		version: number;
+		profiles: Profile[];
+		defaultId: string;
+	};
+	assert.equal(parsed.format, "apo.agent-profiles.catalog");
+	assert.equal(parsed.version, 1);
+	assert.deepEqual(parsed.profiles, [withFallback, disabled]);
+	assert.equal(parsed.defaultId, withFallback.id);
+
+	h.state.profiles = [];
+	h.state.defaultId = "";
+	const beforeImport = structuredClone(h.state.profiles);
+	const imported = (await h.call(importTool, { json: exported.json })) as {
+		profiles: Profile[];
+		defaultId: string;
+	};
+	assert.deepEqual(imported.profiles, [withFallback, disabled]);
+	assert.equal(imported.defaultId, withFallback.id);
+	assert.deepEqual(h.state.profiles, [withFallback, disabled]);
+	assert.equal(h.state.defaultId, withFallback.id);
+	const sent = h.state.calls.at(-1)!;
+	assert.deepEqual(sent.expected, beforeImport);
+	assert.equal(sent.expectedDefaultId, "");
+	assert.deepEqual(sent.profiles, [withFallback, disabled]);
+	assert.equal(sent.defaultId, withFallback.id);
+
+	const calls = h.state.calls.length;
+	const snapshot = structuredClone(h.state.profiles);
+	for (const json of [
+		"{",
+		"{}",
+		JSON.stringify({ format: "apo.agent-profiles.catalog", version: 9, profiles: [], defaultId: "" }),
+	]) {
+		await assert.rejects(h.call(importTool, { json }), errorCode("invalid", "args"));
+	}
+	assert.equal(h.state.calls.length, calls);
+	assert.deepEqual(h.state.profiles, snapshot);
+
+	h.ref.setProfiles = async () => {
+		throw invalid("args", "The profile list changed. Refresh and try again.");
+	};
+	await assert.rejects(h.call(importTool, { json: exported.json }), errorCode("invalid", "args"));
+});
+
+test("fallbackModel sets, clears with null and requires a primary model", async () => {
+	const h = fakeHeld();
+	const created = (await h.call(createTool, {
+		profile: { ...base, id: "beta", fallbackModel: { provider: "prov", model: "backup" } },
+	})) as unknown as Profile;
+	assert.deepEqual(created.fallbackModel, { provider: "prov", model: "backup" });
+	const updated = (await h.call(updateTool, {
+		id: "beta",
+		changes: { fallbackModel: { provider: "prov", model: "other" } },
+	})) as unknown as Profile;
+	assert.deepEqual(updated.fallbackModel, { provider: "prov", model: "other" });
+	const cleared = (await h.call(updateTool, { id: "beta", changes: { fallbackModel: null } })) as unknown as Profile;
+	assert.equal("fallbackModel" in cleared, false);
+	await assert.rejects(
+		h.call(updateTool, { id: base.id, changes: { model: null, fallbackModel: { provider: "p", model: "m" } } }),
+		errorCode("invalid", "args"),
+	);
+	assert.deepEqual(h.state.profiles[0]!.fallbackModel, undefined);
 });
 
 test("CAS conflicts propagate from setProfiles without retry or overwrite", async () => {

@@ -28,7 +28,7 @@ export function ModelFields({
 	const { t } = useMessages(messages);
 	const held = useSessionModels(workspace, "new");
 	const rows = held.kind === "ready" ? held.rows : undefined;
-	const { model, thinking } = profile;
+	const { model, thinking, fallbackModel } = profile;
 	const provider = rows?.find((row) => row.provider === model?.provider);
 	const info = provider?.models.find((item) => item.model === model?.model);
 	// Keep a missing choice visible. Never replace a saved provider with the first one offered here.
@@ -39,6 +39,27 @@ export function ModelFields({
 				thinking: thinking ?? "medium",
 			}
 		: null;
+	const fallbackKey = fallbackModel ? JSON.stringify([fallbackModel.provider, fallbackModel.model]) : "";
+	const fallbackOptions: { value: string; label: string }[] = [{ value: "", label: t("settingsNoFallback") }];
+	for (const row of rows ?? [])
+		for (const item of row.models)
+			fallbackOptions.push({
+				value: JSON.stringify([row.provider, item.model]),
+				label: `${row.name} · ${item.name}`,
+			});
+	if (fallbackModel && !fallbackOptions.some((option) => option.value === fallbackKey))
+		fallbackOptions.push({
+			value: fallbackKey,
+			label: `${fallbackModel.provider} · ${fallbackModel.model}`,
+		});
+	function pickFallback(key: string) {
+		if (!key) {
+			patch({ fallbackModel: undefined });
+			return;
+		}
+		const [providerId, modelId] = JSON.parse(key) as [string, string];
+		patch({ fallbackModel: { provider: providerId, model: modelId } });
+	}
 	function pick(next: ModelChoice) {
 		const nextInfo = rows
 			?.find((row) => row.provider === next.provider)
@@ -63,13 +84,16 @@ export function ModelFields({
 						models={rows}
 						value={choice}
 						onChange={pick}
-						onNone={() => patch({ model: undefined })}
+						onNone={() => patch({ model: undefined, fallbackModel: undefined })}
 					/>
 				) : (
 					<ValueRow label={t("settingsModel")} value={model?.model ?? t("settingsCurrentModel")} />
 				)}
 				{model && (!rows || !info) && (
-					<ActionRow label={t("settingsRemoveModel")} onChoose={() => patch({ model: undefined })} />
+					<ActionRow
+						label={t("settingsRemoveModel")}
+						onChoose={() => patch({ model: undefined, fallbackModel: undefined })}
+					/>
 				)}
 				{model && rows && info?.reasoning !== false ? (
 					<CheckRow
@@ -97,6 +121,21 @@ export function ModelFields({
 			{model && info?.reasoning === false && <RowNote>{t("settingsUnsupported")}</RowNote>}
 			{model && (!info || (info.reasoning === false && thinking && thinking !== "off")) && rows && (
 				<RowNote>{t("settingsMissing")}</RowNote>
+			)}
+			{model && (
+				<>
+					<RowHeading>{t("settingsFallbackHeading")}</RowHeading>
+					<RowList>
+						<PickRow
+							label={t("settingsFallbackModel")}
+							description={t("settingsFallbackNote")}
+							presentation="dropdown"
+							options={fallbackOptions}
+							value={fallbackKey}
+							onPick={pickFallback}
+						/>
+					</RowList>
+				</>
 			)}
 			<ErrorLine text={held.kind === "failed" ? held.error : held.kind === "unavailable" ? held.why : undefined} />
 		</div>

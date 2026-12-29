@@ -23,12 +23,14 @@ import { profilesPlugin, profileTitle } from "./plugin.ts";
 
 export { messages } from "./messages.ts";
 
+export const ModelRefSchema = obj({ provider: str({ min: 1, max: 200 }), model: str({ min: 1, max: 200 }) });
 export const ProfileSchema = obj({
 	id: str({ max: 64, pattern: "^[a-z][a-z0-9_-]{0,63}$" }),
 	name: str({ min: 1, max: 80 }),
 	description: str({ max: 500 }),
 	rolePrompt: str({ min: 1, max: 24000 }),
-	model: opt(obj({ provider: str({ min: 1, max: 200 }), model: str({ min: 1, max: 200 }) })),
+	model: opt(ModelRefSchema),
+	fallbackModel: opt(ModelRefSchema),
 	thinking: opt(ThinkingLevel),
 	main: bool(),
 	subagent: bool(),
@@ -42,8 +44,8 @@ export const Profiles = arr(ProfileSchema, { max: 100 });
 export const DefaultId = str({ max: 64 });
 const editors = { people: editor, agents: admin } as const;
 
-/** A place owns a complete list. The nearest visible list takes precedence. */
-export const ProfilesKind = profilesPlugin.thing("profiles", {
+/** Version 1 of the profiles kind: profiles had no `fallbackModel` field. */
+const ProfilesKindV1 = profilesPlugin.thing("profiles", {
 	implements: AgentTools,
 	version: 1,
 	make: { atLeast: editors },
@@ -68,6 +70,8 @@ export const ProfilesKind = profilesPlugin.thing("profiles", {
 	input: obj({ profiles: opt(Profiles), defaultId: opt(DefaultId) }),
 	seed: { name: profileTitle, input: {} },
 });
+/** Version 2 adds `fallbackModel` to each profile; older things read unchanged (the field is optional). */
+export const ProfilesKind = ProfilesKindV1.evolve((e) => e.state("profiles", Profiles));
 
 const profileOrNull = union([ProfileSchema, nul()]);
 const modelOrNull = union([ModelChoice, nul()]);
