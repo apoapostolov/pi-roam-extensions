@@ -11,10 +11,10 @@ import {
 	type SkillDelivery,
 } from "../../contract.ts";
 
-/** Whether `ch` is a line break or other control character (C0, DEL, C1). */
+/** Whether `ch` is a line break or other control character (C0, DEL, C1, or the Unicode line/paragraph separators). */
 function isControl(ch: string): boolean {
 	const code = ch.codePointAt(0) ?? 0;
-	return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+	return code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029;
 }
 
 /** Whether `ch` is a bidi control character, which could make a name read as another one. */

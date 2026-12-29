@@ -435,7 +435,7 @@ export const AskedEntry = obj({
 export type AskedEntry = Static<typeof AskedEntry>;
 
 /** A project: its instructions, its threads' notes, its added files and its pins. */
-export const ProjectKind = projectsPlugin.thing("project", {
+export const ProjectKindV1 = projectsPlugin.thing("project", {
 	version: 1,
 	make: { atLeast: editor },
 	state: {
@@ -455,7 +455,6 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		places: arr(Place),
 		views: arr(View),
 		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
-		skills: ProjectSkills,
 		noticed: arr(str({ max: 160 }), { max: 200 }),
 		nudged: map(int<EpochMs>({ min: 0 })),
 		maxThreads: int({ min: 0, max: 50 }),
@@ -530,11 +529,6 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		showArtifact: method(obj({ artifact: ViewArtifact })),
 		/** Replaces the project's model roles: each its name, description, model, and optionally its playbook, tools and backups. */
 		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),
-		/** Adds, changes or removes (delivery null) one exact skill name in the project's shortlist; identical edits are no-ops. */
-		setProjectSkill: method(
-			obj({ name: str({ min: 1, max: SKILL_NAME_MAX }), delivery: union([SkillDelivery, nul()]) }),
-			nul(),
-		),
 		claimNotice: method(obj({ id: str({ min: 1, max: 160 }) }), obj({ fresh: bool() })),
 		/** Stores a pending notice/report intent durably before any send; a second call with the same id is not fresh. */
 		enqueueOutbox: method(
@@ -667,7 +661,6 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"places",
 				"views",
 				"roles",
-				"skills",
 				"noticed",
 				"nudged",
 				"maxThreads",
@@ -740,7 +733,6 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"setView",
 				"removeView",
 				"setRoles",
-				"setProjectSkill",
 				"setThreadLimit",
 				"reviewThread",
 			],
@@ -748,6 +740,82 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		},
 	},
 });
+
+/**
+ * Version 2 adds the project's curated skills: the `skills` state member, the people-only `setProjectSkill` method, and
+ * both given by their existing ticks (`read` and `edit`). Version 1's members and ticks are unchanged: its contract
+ * stays `ProjectKindV1` at the same fingerprint, and `thingServer` accepts version 1 holders (`accepts: { 1: {} }`), so
+ * adding the member maps nothing and older holders keep working.
+ */
+
+export const ProjectKind = ProjectKindV1.evolve((e) =>
+	e
+		.addState("skills", ProjectSkills)
+		.addMethod(
+			"setProjectSkill",
+			obj({ name: str({ min: 1, max: SKILL_NAME_MAX }), delivery: union([SkillDelivery, nul()]) }),
+			nul(),
+		)
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+			],
+		})
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"setGoal",
+				"setInstructions",
+				"addFiles",
+				"removeFile",
+				"setPin",
+				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
+				"setReacts",
+				"setClassifierRouting",
+				"setUnavailableDefault",
+				"setPlace",
+				"addView",
+				"setView",
+				"removeView",
+				"setRoles",
+				"setProjectSkill",
+				"setThreadLimit",
+				"reviewThread",
+			],
+		}),
+);
 
 /** A project's id. */
 export type ProjectId = IdOf<typeof ProjectKind>;

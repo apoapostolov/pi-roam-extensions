@@ -639,6 +639,9 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
+		// Version 1 holders (before the skills member existed) bind: version 2 only added members and gave them
+		// to the existing ticks, so nothing changed in version 1's members needs mapping.
+		accepts: { 1: {} },
 		values: [
 			Goal,
 			StoredInstructions,

@@ -25,7 +25,7 @@ it("accepts exact ordinary skill names and trims the ends, keeping case and punc
 it("refuses empty names, overlong names, controls, bidi controls and path syntax", () => {
 	assert.match(skillNameProblem("   ") ?? "", /required/);
 	assert.match(skillNameProblem("x".repeat(SKILL_NAME_MAX + 1)) ?? "", /at most 100/);
-	for (const bad of ["a\nb", "a\rb", "a\tb", "a\u0000b", "a\u007fb", "a\u0085b"])
+	for (const bad of ["a\nb", "a\rb", "a\tb", "a\u0000b", "a\u007fb", "a\u0085b", "a\u2028b", "a\u2029b"])
 		assert.match(skillNameProblem(bad) ?? "", /control/, JSON.stringify(bad));
 	for (const bad of ["a\u202eb", "a\u2066b", "a\u200fb", "a\u061cb"])
 		assert.match(skillNameProblem(bad) ?? "", /bidirectional/, JSON.stringify(bad));

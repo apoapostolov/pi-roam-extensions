@@ -18,6 +18,7 @@ import {
 	type KnowledgeEntry,
 	type ModelRole,
 	ProjectKind,
+	ProjectKindV1,
 	VIEWS_KEPT,
 	type Worktree,
 } from "../contract.ts";
@@ -1084,6 +1085,60 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	await k.holding(ann, k.pi, project, async (ref) => {
 		assert.equal(ref.skills!.value.length, 32);
 		assert.ok(ref.skills!.value.some((skill) => skill.name === "seventh"));
+	});
+});
+
+it("evolves the project kind to version 2 so version 1 holders keep working after reload", async () => {
+	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint); version 2 evolves it, never rewrites it.
+	assert.equal(ProjectKindV1.contract.version, 1);
+	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
+	assert.equal(ProjectKind.contract.version, 2);
+	assert.notEqual(ProjectKind.contract.fingerprint, "d5185cb727958890");
+	assert.equal(ProjectKind.info.versions.length, 2);
+	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
+	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	// A holder built against version 1 writes as before (no contract_mismatch) and a current holder sees the old goal
+	// with empty skills.
+	await k.host.root(
+		async (ctx) => {
+			const old = await ctx.get(ProjectKindV1.contract, { workspace: k.pi, thing: project as never });
+			try {
+				await old.setGoal!({ goal: "Old holder goal" }, ctx);
+			} finally {
+				old.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.goal!, (goal) => goal === "Old holder goal", within("the old holder's goal", ctx));
+		assert.deepEqual(ref.skills!.value, [], "a project with no skills value reads empty");
+		await ref.setProjectSkill!({ name: "review-checklist", delivery: "worker-start" }, ctx);
+	});
+	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
+	// holder keeps the evolved state.
+	await k.reload();
+	await k.host.root(
+		async (ctx) => {
+			const old = await ctx.get(ProjectKindV1.contract, { workspace: k.pi, thing: project as never });
+			try {
+				await old.setGoal!({ goal: "Old holder after reload" }, ctx);
+			} finally {
+				old.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.goal!, (goal) => goal === "Old holder after reload", within("the reloaded goal", ctx));
+		assert.deepEqual(ref.skills!.value, [{ name: "review-checklist", delivery: "worker-start" }]);
+		assert.equal(ref.setProjectSkill === undefined, false, "the current holder still has the new edit");
 	});
 });
 

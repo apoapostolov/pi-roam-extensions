@@ -33,6 +33,11 @@ it("tells a thread read first if offered here and suggested when relevant, with 
 	const suggestedOnly = projectSkillsPrompt("thread", [{ name: "lint", delivery: "suggested" }]) ?? "";
 	assert.match(suggestedOnly, /Suggested, use when relevant:\n- "lint"$/);
 	assert.doesNotMatch(suggestedOnly, /Read first if offered here|read its listed file/);
+	// Unicode line and paragraph separators never reach the prompt raw.
+	const separators = projectSkillsPrompt("thread", [{ name: "one\u2028two\u2029three", delivery: "suggested" }]) ?? "";
+	assert.equal(separators.includes("\u2028"), false);
+	assert.equal(separators.includes("\u2029"), false);
+	assert.match(separators, /- "one\?two\?three"/);
 });
 
 it("tells the orchestrator the list, which workers read first automatically, and not to repeat or forward it", () => {

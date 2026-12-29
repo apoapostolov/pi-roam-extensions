@@ -195,9 +195,14 @@ filter; empty, no-match and empty-filter states are distinct. Viewers see the sa
 edit controls ("Only project editors can change these settings").
 
 **Storage and permissions.** The shortlist lives in the version 1 `skills` thing value
-(`StoredProjectSkills`, entries sorted by exact name). An existing project with no value reads `[]`; no migration is
-needed, and `[]` means "no project guidance" — Pi's skills stay exactly as they were. Names are trimmed and kept in exact
-case; empty names, names over 100 characters, line breaks/controls, bidi controls and path syntax (`/`, `\\`, `.`,
+(`StoredProjectSkills`, entries sorted by exact name). The project kind itself evolved to contract version 2
+(`ProjectKindV1.evolve(...)` adds the `skills` state member, the `setProjectSkill` method and gives both to the
+existing `read` and `edit` ticks; version 1's declaration and fingerprint stay exactly as shipped, and `thingServer`
+serves version 1 holders through `accepts: { 1: {} }`, so they keep reading and writing across a reload). An existing
+project with no skills value reads `[]`; no value migration is needed, and `[]` means "no project guidance" — Pi's
+skills stay exactly as they were. Names are trimmed and kept in exact
+case; empty names, names over 100 characters, line breaks and controls (including the Unicode line/paragraph
+separators U+2028/U+2029), bidi controls and path syntax (`/`, `\\`, `.`,
 `..`, drive-path forms like `C:`) are refused by the server before anything is stored. The caps (32 names, 6
 read-first) are atomic in the server's per-name `setProjectSkill` update: a refused change leaves the stored list
 untouched. The read tick (Viewer) gives `skills`; the people-only edit tick gives `setProjectSkill`; agents read the
