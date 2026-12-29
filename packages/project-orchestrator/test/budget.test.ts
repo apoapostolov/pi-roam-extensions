@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
-import { effectiveBudget, estimateTokens, fitsTask, SYSTEM_TOKENS, spawnTokens } from "../src/agents/budget.ts";
+import {
+	BASE_SYSTEM_TOKENS,
+	effectiveBudget,
+	estimateTokens,
+	fitsTask,
+	measuredSpawnTokens,
+	REPLY_TOKENS,
+	SYSTEM_TOKENS,
+	spawnTokens,
+} from "../src/agents/budget.ts";
 import { cheaperModel } from "../src/agents/cheap-model.ts";
 
 const model = (contextWindow: number): { readonly contextWindow: number } => ({ contextWindow });
@@ -20,6 +29,35 @@ it("takes the window, a ceiling, the reserve and a tenth margin, never below zer
 	assert.equal(fitsTask(model(100_000), 95_000), false);
 	assert.equal(estimateTokens("12345"), 2);
 	assert.equal(spawnTokens("abcd"), 1 + SYSTEM_TOKENS);
+});
+
+it("measures a spawn from its task, the rendered project section and any extra text instead of a fixed guess", () => {
+	// A 4,000-character section (~1,000 tokens) costs more than the old fixed 2,000-token reserve left for it.
+	const small = measuredSpawnTokens({ task: "Cut it", section: "s".repeat(4_000) });
+	assert.equal(small, estimateTokens("Cut it") + 1_000 + BASE_SYSTEM_TOKENS + REPLY_TOKENS);
+	// The same task on a section twice as long needs measurably more, and a playbook adds its own share.
+	const bigger = measuredSpawnTokens({ task: "Cut it", section: "s".repeat(8_000) });
+	assert.equal(bigger - small, 1_000);
+	const playbook = measuredSpawnTokens({ task: "Cut it", section: "s".repeat(4_000), extra: "p".repeat(2_000) });
+	assert.equal(playbook - small, 500);
+	// The measurement is what cheap-worker routing screens with: a 6,000-token window cannot hold a ~3,000-token spawn.
+	assert.ok(effectiveBudget(model(6_000), { reserved: small }) < small);
+	assert.ok(effectiveBudget(model(64_000), { reserved: small }) >= small);
+	// The old fixed 2,000-token estimate would have sent the spawn to the narrow model; the measured one skips it.
+	const rows: ProviderRows[] = [
+		{
+			provider: "p" as ProviderRows["provider"],
+			name: "p",
+			providerName: "p",
+			models: [info("flagship", [15, 75], 128_000), info("narrow", [0.2, 0.8], 6_000)],
+		},
+	];
+	const flagship = choice("p", "flagship");
+	assert.ok(
+		cheaperModel(rows, flagship, spawnTokens("Cut it")) !== undefined,
+		"the fixed estimate chose the narrow model",
+	);
+	assert.equal(cheaperModel(rows, flagship, small), undefined, "the measured spawn skips it: nothing cheaper fits");
 });
 
 /** One model in a provider's row, as `SessionModels.list` gives it. */

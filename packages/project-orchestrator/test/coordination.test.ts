@@ -227,6 +227,7 @@ const names: ToolNames = {
 	verify: "verify",
 	learn: "learn",
 	unlearn: "unlearn",
+	recallKnowledge: "recall",
 	resolveRole: "resolve-role",
 	startIntent: "start-intent",
 };

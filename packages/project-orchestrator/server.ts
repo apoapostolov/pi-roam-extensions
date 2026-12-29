@@ -134,6 +134,7 @@ import {
 	reconcile as reconcileAdmissionState,
 	releaseReservation,
 } from "./src/shared/admission.ts";
+import { canPinInvariant } from "./src/shared/context-budget.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
@@ -1866,6 +1867,14 @@ export default defineFacet((host, facet) => {
 						if (at_index === -1) throw invalid("args", "projects: that knowledge entry was not found");
 						const entry = before[at_index]!;
 						if (entry.revision !== revision) throw knowledgeChanged();
+						if (alwaysInclude && entry.archivedAt === undefined) {
+							const check = canPinInvariant(before, entry);
+							if (!check.ok)
+								throw invalid(
+									"args",
+									`projects: always-included knowledge is limited to ${check.budget} characters (pinning this entry would need ${check.chars}): unpin or shorten another entry first`,
+								);
+						}
 						const { alwaysInclude: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
 						return before.with(at_index, {

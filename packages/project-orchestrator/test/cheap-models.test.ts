@@ -101,10 +101,10 @@ export default defineFacet((host, self) => {
 				tools: [
 					defineTool({
 						name: "pi__subagents__tools__spawn",
-						description: "Records the model a spawn call ran with.",
+						description: "Records the model and final task a spawn call ran with.",
 						parameters: obj({ name: str(), task: str(), model: opt(unknown()) }),
-						structuredOutputSchema: obj({ model: opt(unknown()) }),
-						execute: async ({ model }) => answered({ model: model ?? null }),
+						structuredOutputSchema: obj({ model: opt(unknown()), task: str() }),
+						execute: async ({ model, task }) => answered({ model: model ?? null, task }),
 					}),
 					defineTool({
 						name: "pi__subagents__tools__update",
@@ -223,12 +223,20 @@ afterEach(async () => {
 });
 
 /** The last codemode tool result's text, parsed as JSON. */
-function lastAnswer(): { readonly model?: ModelChoice | null; readonly rows?: readonly ProviderRows[] } {
+function lastAnswer(): {
+	readonly model?: ModelChoice | null;
+	readonly task?: string;
+	readonly rows?: readonly ProviderRows[];
+} {
 	const result = h.results().at(-1);
 	assert.equal(result?.tool, "codemode");
 	assert.equal(result?.isError, false, result?.text);
 	const out = result!.text.split("Output:\n").at(-1)!;
-	return JSON.parse(out) as { readonly model?: ModelChoice | null; readonly rows?: readonly ProviderRows[] };
+	return JSON.parse(out) as {
+		readonly model?: ModelChoice | null;
+		readonly task?: string;
+		readonly rows?: readonly ProviderRows[];
+	};
 }
 
 const script = (code: string) => fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
@@ -523,4 +531,148 @@ it("refuses a spawn without a model on a broken default role when the project as
 	assert.equal((await h.ask("Start with no default role.", context)).status, "done");
 	assert.deepEqual(lastAnswer().model, cheaperModel(rows, expensive));
 	assert.deepEqual(h.errors, []);
+});
+
+it("screens a cheap spawn against the measured project section and warns on an explicitly chosen narrow model, keeping it", async () => {
+	// A model provider of its own where the cheap model's window (6,000 tokens) cannot hold a spawn's measured need.
+	const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-projects-narrow-")));
+	let narrowT: TestServer | undefined;
+	let narrowH: TestHarness | undefined;
+	try {
+		const narrow = join(dir, "models");
+		await cp(TEST_MODEL_PROVIDER, narrow, { recursive: true });
+		const patchFile = async (name: string, from: string, to: string) => {
+			const code = await readFile(join(narrow, name), "utf8");
+			assert.ok(code.includes(from), `${name} changed`);
+			await writeFile(
+				join(narrow, name),
+				code.replace(from, () => to),
+			);
+		};
+		await patchFile("plugin.json", '"pi.test-model-provider"', '"benv.test-narrow-models", "version": "0.0.1"');
+		await patchFile("contract.ts", 'plugin("pi.test-model-provider")', 'plugin("benv.test-narrow-models")');
+		await patchFile(
+			"contract.ts",
+			"cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },",
+			"cost: id === 'faux-thinking' ? { input: 15, output: 75, cacheRead: 2, cacheWrite: 10 } : { input: 0.2, output: 0.8, cacheRead: 0.1, cacheWrite: 0.4 },",
+		);
+		await patchFile(
+			"contract.ts",
+			"contextWindow: 128_000,",
+			"contextWindow: id === 'faux-thinking' ? 128_000 : 6_000,",
+		);
+		const echo = join(dir, "echo");
+		await mkdir(echo, { recursive: true });
+		await echoPlugin(echo);
+		narrowT = await testServer({ plugins: [copy.dir, narrow, echo, TEST_MODEL_PROVIDER] }, context);
+		narrowH = await testHarness(narrowT, { plugins: [copy.dir, echo], settings: "agent thing" }, context);
+		const who = await owner(narrowT, context);
+		const provider = await narrowT.host.root(
+			async (ctx) => {
+				const here = await ctx.get(Workspace, { workspace: narrowH!.workspace });
+				return (
+					await here.makeThing!(
+						{ kind: "benv.test-narrow-models.faux" as KindName, name: "Narrow models", input: {} },
+						ctx,
+					)
+				).thing;
+			},
+			context,
+			{ principal: who },
+		);
+		const narrowChoice: ModelChoice = {
+			provider: provider as ModelChoice["provider"],
+			model: "faux-1" as ModelChoice["model"],
+			thinking: "off",
+		};
+		const strong: ModelChoice = {
+			provider: provider as ModelChoice["provider"],
+			model: "faux-thinking" as ModelChoice["model"],
+			thinking: "high",
+		};
+		await narrowT.host.root(
+			async (ctx) => {
+				const list = await ctx.get(ThingsList, { workspace: narrowH!.workspace, kind: AgentKind.name, from: "" });
+				const row = (await until(list.list, ({ rows }) => rows.length > 0, within("the agent", ctx))).rows[0]!;
+				const agent = await ctx.get(AgentKind.contract, {
+					workspace: narrowH!.workspace,
+					thing: idOf(AgentKind, row)!,
+				});
+				await withTicks(agent, "configure")!.setModel({ model: strong }, ctx);
+			},
+			context,
+			{ principal: who },
+		);
+		const narrowProject = await narrowT.host.root(
+			async (ctx) => {
+				const here = await ctx.get(Workspace, { workspace: narrowH!.workspace });
+				return (await here.makeThing!({ kind: ProjectKind.name, name: "Films", input: {} }, ctx)).thing;
+			},
+			context,
+			{ principal: who },
+		);
+		await narrowH.held(narrowProject, () => true, context);
+		const held = await narrowT.host.get(SessionModels, { workspace: narrowH.workspace, agents: "own" }, context);
+		await until(held.complete, (now) => now === true, within("the models", context));
+		const answer = (): { model?: ModelChoice | null; task?: string; rows?: readonly ProviderRows[] } => {
+			const result = narrowH!.results().at(-1);
+			assert.equal(result?.tool, "codemode");
+			assert.equal(result?.isError, false, result?.text);
+			return JSON.parse(result!.text.split("Output:\n").at(-1)!) as {
+				readonly model?: ModelChoice | null;
+				readonly task?: string;
+				readonly rows?: readonly ProviderRows[];
+			};
+		};
+
+		// The offered rows: the narrow provider's two models only, the 6,000-token one cheaper than the orchestrator's.
+		narrowH.respond([script("return await tools.benv__test_spawn_echo__models({});"), said("Offered.")]);
+		assert.equal((await narrowH.ask("Which models?", context)).status, "done");
+		const rows = answer().rows!;
+		const narrowRow = rows.find((row) => row.provider === provider);
+		assert.ok(
+			narrowRow !== undefined,
+			`the narrow provider is offered beside the harness's: ${JSON.stringify(rows.map((row) => row.provider))}`,
+		);
+		const cheap = narrowRow.models.find((info) => info.model === "faux-1")!;
+		assert.equal(cheap.contextWindow, 6_000);
+		assert.ok(
+			cheaperModel(rows, strong) !== undefined,
+			"cheaper offered models exist, so only the measured screening skips the narrow one",
+		);
+
+		// No model on spawn: the measured reserve (~3,000 tokens for the ~4,100-character project section, Pi's base and
+		// a reply) cannot fit the 6,000-token window's effective budget, so the narrow cheap model is skipped and the
+		// other offered cheap model (128,000 tokens) is chosen instead.
+		narrowH.respond([
+			script('return await tools.pi__subagents__tools__spawn({ name: "Measured", task: "Cut it" });'),
+			said("Started."),
+		]);
+		assert.equal((await narrowH.ask("Start a thread.", context)).status, "done");
+		const picked = answer().model;
+		assert.ok(picked !== null && picked !== undefined, "a cheaper offered model that fits is chosen");
+		assert.notEqual(picked.provider, provider, "the 6,000-token narrow model is skipped by the measured screening");
+
+		// An explicitly chosen narrow model is kept — never silently switched — and the thread's task says why.
+		narrowH.respond([
+			script(
+				`return await tools.pi__subagents__tools__spawn({ name: "Narrow", task: "Cut it", model: ${JSON.stringify(narrowChoice)} });`,
+			),
+			said("Started narrow."),
+		]);
+		assert.equal((await narrowH.ask("Start a narrow thread.", context)).status, "done");
+		const narrowSpawn = answer();
+		assert.deepEqual(narrowSpawn.model, narrowChoice, "an explicitly chosen model is never switched");
+		assert.match(narrowSpawn.task ?? "", /context window of 6000 tokens/);
+		assert.match(narrowSpawn.task ?? "", /it was kept as chosen/);
+		assert.match(narrowSpawn.task ?? "", /^Cut it/, "the task itself stays as given");
+		assert.deepEqual(narrowH.errors, []);
+	} finally {
+		try {
+			await narrowH?.close(context);
+		} finally {
+			await narrowT?.close(context);
+			await rm(dir, { recursive: true, force: true });
+		}
+	}
 });

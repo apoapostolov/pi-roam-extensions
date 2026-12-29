@@ -910,6 +910,75 @@ it("separately caps active and archived knowledge with capacity refusals and no 
 	});
 });
 
+it("refuses pinning always-included knowledge past its character budget, keeping every pinned rule whole", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const ids: string[] = [];
+		for (let at = 0; at < 7; at++) {
+			const text = `Rule ${at} ${"x".repeat(600 - 7)}`.slice(0, 600);
+			ids.push((await ref.addKnowledge!({ kind: "requirement", text }, ctx)).id);
+		}
+		await until(ref.knowledge!, (all) => all.length === 7, within("the entries", ctx));
+		// Six 600-character statements cost 6 × 664 = 3,984 characters of the 4,000-character invariant budget.
+		for (const id of ids.slice(0, 6))
+			await ref.setKnowledgeAlwaysInclude!({ id, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.alwaysInclude === true).length === 6,
+			within("six pinned", ctx),
+		);
+		// The seventh would need 4,648 characters: refused with the limit named, and no pinned rule is cut or dropped.
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx),
+			/always-included knowledge is limited to 4000 characters \(pinning this entry would need 4648\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("the seventh stays unpinned", ctx),
+		);
+		assert.equal(ref.knowledge!.value.filter((one) => one.alwaysInclude === true).length, 6);
+		// Unpinning one frees its characters: the seventh pin now fits, and an archived entry never counts.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[0]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.alwaysInclude === undefined,
+			within("unpinned", ctx),
+		);
+		const pinned = await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx);
+		assert.equal(pinned.revision, 2);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === true,
+			within("the seventh pinned", ctx),
+		);
+		// An entry with long evidence counts its evidence too: the budget is characters of the rendered rule.
+		const withEvidence = await ref.addKnowledge!(
+			{ kind: "requirement", text: "Short rule", evidence: "e".repeat(300) },
+			ctx,
+		);
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[1]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.alwaysInclude === undefined,
+			within("another unpinned", ctx),
+		);
+		// 5 × 664 (ids 2..6) + 10 + 300 + 64 = 3,694 fits; a second wide rule does not.
+		const wide = await ref.setKnowledgeAlwaysInclude!(
+			{ id: withEvidence.id, revision: withEvidence.revision, alwaysInclude: true },
+			ctx,
+		);
+		assert.equal(wide.revision, withEvidence.revision + 1);
+		const narrow = await ref.addKnowledge!({ kind: "requirement", text: "x".repeat(300) }, ctx);
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: narrow.id, revision: narrow.revision, alwaysInclude: true }, ctx),
+			/always-included knowledge is limited to 4000 characters/,
+		);
+	});
+});
+
 it("records worktrees idempotently, refuses conflicts, and keeps binding ownership", async () => {
 	const session = "01999999-0000-7000-8000-000000000106";
 	const { principal, where } = await agentOf(session);

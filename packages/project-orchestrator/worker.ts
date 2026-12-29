@@ -75,10 +75,10 @@ import {
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { openThreadKeys, openThreadNames, openThreads, queuedBlock, refusedBlock } from "./src/agents/backpressure.ts";
-import { spawnTokens } from "./src/agents/budget.ts";
+import { effectiveBudget, measuredSpawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
-import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
+import { NO_WAITING, type ProjectContext, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
 import { roleModelWrap, spawnRoleModelWrap } from "./src/agents/role-model-args.ts";
 import { resolveThread, sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
 import { projectSkillsPrompt } from "./src/agents/skills-prompt.ts";
@@ -123,6 +123,7 @@ import {
 	EMPTY_ADMISSIONS,
 	type IntentPlace,
 } from "./src/shared/admission.ts";
+import { RECALL_LIMIT_MAX, recallKnowledge } from "./src/shared/context-budget.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { samePin } from "./src/shared/items.ts";
@@ -151,6 +152,7 @@ const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
 const VERIFY = agentTool(ProjectKind.name, "verify");
 const LEARN = agentTool(ProjectKind.name, "learn");
 const UNLEARN = agentTool(ProjectKind.name, "unlearn");
+const RECALL = agentTool(ProjectKind.name, "recall-knowledge");
 const RESOLVE_ROLE = agentTool(ProjectKind.name, "resolve-role");
 const START_INTENT = agentTool(ProjectKind.name, "start-intent");
 
@@ -171,6 +173,7 @@ const NAMES: ToolNames = {
 	verify: VERIFY,
 	learn: LEARN,
 	unlearn: UNLEARN,
+	recallKnowledge: RECALL,
 	resolveRole: RESOLVE_ROLE,
 	startIntent: START_INTENT,
 };
@@ -227,6 +230,32 @@ export default defineFacet((host) => {
 		let sessionNow: () => SessionId | undefined = () => undefined;
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
 		const pendingRoles = new Map<string, string | undefined>();
+		/**
+		 * What each thread was last asked to do (its spawn task, or a later message sent to it), bounded: it only scores
+		 * which of the project's knowledge entries the thread's prompt section lists. Never persisted, never read back
+		 * from a transcript, and never sent anywhere but into the prompt section it scores.
+		 */
+		const taskSnapshots = new Map<ConversationKey, string>();
+		const TASK_SNAPSHOTS_KEPT = 200;
+		const TASK_SNAPSHOT_CHARS = 4_000;
+		const rememberTask = (conversation: ConversationKey, text: string) => {
+			const trimmed = text.trim().slice(0, TASK_SNAPSHOT_CHARS);
+			if (trimmed === "") return;
+			taskSnapshots.delete(conversation);
+			taskSnapshots.set(conversation, trimmed);
+			while (taskSnapshots.size > TASK_SNAPSHOTS_KEPT) {
+				const oldest = taskSnapshots.keys().next().value;
+				if (oldest === undefined) break;
+				taskSnapshots.delete(oldest);
+			}
+		};
+		/** A spawn's task seen before the thread's conversation exists, by the spawn call's id. */
+		const pendingSpawnTasks = new Map<string, string>();
+		/**
+		 * The rendered plugin-owned project prompt section for `role`, with `query` scoring its knowledge: handed in by the
+		 * project part below so a spawn is screened against the section it will really get, not a fixed guess.
+		 */
+		let sectionFor: (role: "orchestrator" | "thread", query: string) => string = () => "";
 		/** The dispatch intents start_intent launched a nested spawn for, by that start_intent call's own id. */
 		const pendingDispatch = new Map<
 			string,
@@ -377,6 +406,36 @@ export default defineFacet((host) => {
 		 * an explicit model (or `null`) is left as given. A spawn given a role whose profile has a playbook also gets that
 		 * playbook appended to its task.
 		 */
+		/**
+		 * The provider and model id of a model choice as the spawn arguments carry it (a plain `{ provider, model }`
+		 * object), when `value` looks like one.
+		 */
+		const modelChoiceOf = (value: unknown): { readonly provider: string; readonly model: string } | undefined => {
+			if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+			const choice = value as { readonly provider?: unknown; readonly model?: unknown };
+			if (typeof choice.provider !== "string" || typeof choice.model !== "string") return undefined;
+			return { provider: choice.provider, model: choice.model };
+		};
+		/**
+		 * A note appended to a spawn's task when the model chosen for the thread (an explicit model object, a role's model
+		 * or the default role's) cannot hold the measured spawn in its context window: the choice is kept — never
+		 * silently switched — and the thread is told the window and the measured need so it can keep the work narrow or
+		 * ask the orchestrator to split it. An unoffered or unknown model stays quiet: there is nothing to measure against.
+		 */
+		const narrowModelNote = async (model: unknown, task: unknown, context: Context): Promise<string | undefined> => {
+			if (typeof task !== "string" || task.trim() === "") return undefined;
+			const choice = modelChoiceOf(model);
+			if (choice === undefined) return undefined;
+			const rows = await offeredRows(context);
+			if (rows === undefined) return undefined;
+			const info = rows
+				.find((row) => row.provider === choice.provider)
+				?.models.find((one) => one.model === choice.model);
+			if (info === undefined) return undefined;
+			const needed = measuredSpawnTokens({ task, section: sectionFor("thread", task) });
+			if (effectiveBudget(info, { reserved: needed }) >= needed) return undefined;
+			return `\n\nNote from the project: the model chosen for this thread (${choice.provider}/${choice.model}) has a context window of ${info.contextWindow} tokens, and this task with the project's context needs about ${needed} tokens; it was kept as chosen. Keep the work narrow, or tell the orchestrator to split it across threads.`;
+		};
 		const threadModel = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
 				const isSpawn = call.name === NAMES.spawn;
@@ -390,6 +449,12 @@ export default defineFacet((host) => {
 				};
 				const args = (call.arguments ?? {}) as { readonly model?: unknown; readonly task?: unknown };
 				const roles = rolesNow();
+				/** The task with the narrow-model note appended, when the chosen model cannot hold the measured spawn. */
+				const withTaskNote = async (task: unknown, model: unknown): Promise<string | undefined> => {
+					if (typeof task !== "string") return undefined;
+					const note = await narrowModelNote(model, task, context);
+					return note === undefined ? undefined : `${task}${note}`;
+				};
 				// A spawn given a role gets its playbook appended to the task; the task itself stays as given.
 				const forRole = (role: ModelRole) => {
 					if (!isSpawn || typeof args.task !== "string") return call.arguments;
@@ -409,7 +474,9 @@ export default defineFacet((host) => {
 					const resolved = await roleModel(role, context);
 					if ("block" in resolved) return await refuse(resolved.block);
 					pendingRoles.set(call.id, role.name);
-					return { arguments: { ...forRole(role), model: resolved.model } };
+					const base = { ...forRole(role), model: resolved.model };
+					const task = await withTaskNote((base as { readonly task?: unknown }).task, resolved.model);
+					return { arguments: task === undefined ? base : { ...base, task } };
 				}
 				// `null`: the thread follows the orchestrator's model; left as given. On `update` an explicit model
 				// replaces the thread's role model, so its assigned role ends.
@@ -427,9 +494,12 @@ export default defineFacet((host) => {
 							`projects: this project gives threads their models by role, not by a model object — pass \`model\` as a role's name (a string, e.g. \`model: "${example}"\`) or leave it out, or \`null\` to follow your own model. Its model roles are: ${names}. A person can pick another model in a thread's composer.`,
 						);
 					}
-					// No roles configured: an explicit model object is allowed, as before.
+					// No roles configured: an explicit model object is allowed, as before. Its choice is never switched,
+					// but a spawn on a model too narrow for the measured work is told so in its task.
 					if (isUpdate) pendingRoles.set(call.id, undefined);
-					return undefined;
+					if (!isSpawn) return undefined;
+					const task = await withTaskNote(args.task, args.model);
+					return task === undefined ? undefined : { arguments: { ...call.arguments, task } };
 				}
 				// An update without a model changes none.
 				if (!isSpawn) return undefined;
@@ -441,7 +511,9 @@ export default defineFacet((host) => {
 						const resolved = await roleModel(role, context);
 						if ("model" in resolved) {
 							pendingRoles.set(call.id, role.name);
-							return { arguments: { ...forRole(role), model: resolved.model } };
+							const base = { ...forRole(role), model: resolved.model };
+							const task = await withTaskNote((base as { readonly task?: unknown }).task, resolved.model);
+							return { arguments: task === undefined ? base : { ...base, task } };
 						}
 					}
 				}
@@ -451,7 +523,9 @@ export default defineFacet((host) => {
 					const model = defaultModel(fallback, await offeredRows(context));
 					if (model !== undefined) {
 						pendingRoles.set(call.id, fallback.name);
-						return { arguments: { ...forRole(fallback), model } };
+						const base = { ...forRole(fallback), model };
+						const task = await withTaskNote((base as { readonly task?: unknown }).task, model);
+						return { arguments: task === undefined ? base : { ...base, task } };
 					}
 					// The default role has no offered model and the session's inventory is known: this project may refuse
 					// rather than let the spawn fall through to the cheapest offered model.
@@ -464,7 +538,10 @@ export default defineFacet((host) => {
 				if (current === undefined || current === null) return undefined;
 				const rows = await offeredRows(context);
 				if (rows === undefined) return undefined;
-				const needed = spawnTokens(typeof args.task === "string" ? args.task : "");
+				// Screen the candidate against the spawn as it will really be: its task, the plugin's rendered project
+				// section for a thread doing that task, Pi's unmeasured base and a reply — not a fixed 2,000-token guess.
+				const task = typeof args.task === "string" ? args.task : "";
+				const needed = measuredSpawnTokens({ task, section: sectionFor("thread", task) });
 				const model = cheaperModel(rows, current, needed);
 				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
 			},
@@ -495,6 +572,51 @@ export default defineFacet((host) => {
 							ctx,
 						);
 				}, context);
+				return undefined;
+			},
+		});
+		// Remembers what each thread was asked to do (its spawn task, and later a message sent to it), bounded and in
+		// memory only: it scores which knowledge entries that thread's project prompt section lists. Never persisted or
+		// read from any transcript.
+		const taskSnapshot = hook(ToolTask, {
+			beforeTool: async (call) => {
+				if (call.name === NAMES.spawn) {
+					const task = (call.arguments as { readonly task?: unknown }).task;
+					if (typeof task === "string" && task.trim() !== "") {
+						pendingSpawnTasks.set(call.id, task);
+						while (pendingSpawnTasks.size > 64) {
+							const oldest = pendingSpawnTasks.keys().next().value;
+							if (oldest === undefined) break;
+							pendingSpawnTasks.delete(oldest);
+						}
+					}
+					return undefined;
+				}
+				if (call.name !== NAMES.send) return undefined;
+				const args = call.arguments as {
+					readonly name?: unknown;
+					readonly message?: unknown;
+					readonly text?: unknown;
+				};
+				const message =
+					typeof args.message === "string" ? args.message : typeof args.text === "string" ? args.text : undefined;
+				const name = typeof args.name === "string" ? args.name : undefined;
+				const now = settings.value;
+				if (message === undefined || name === undefined || now?.known !== true) return undefined;
+				for (const [key, row] of now.conversations) {
+					if (row.name !== name || row.archived === true) continue;
+					rememberTask(key, message);
+					break;
+				}
+				return undefined;
+			},
+			afterTool: async (call, result) => {
+				const task = pendingSpawnTasks.get(call.id);
+				if (task === undefined) return undefined;
+				pendingSpawnTasks.delete(call.id);
+				if (result.isError === true) return undefined;
+				const conversation = spawnConversation(result);
+				if (conversation !== undefined) rememberTask(conversation, task);
 				return undefined;
 			},
 		});
@@ -960,6 +1082,30 @@ export default defineFacet((host) => {
 			maxThreadsNow = () => read?.maxThreads.value ?? 0;
 			maxExecutingNow = () => read?.maxExecuting.value ?? 0;
 			projectNow = () => project?.thing;
+			/** The plugin-owned project section's input as the worker reads it now; `query` scores its eligible knowledge. */
+			const projectContextFor = (query: string, now: number): ProjectContext => ({
+				instructions: read?.goal.value ?? "",
+				memory: read?.memory.value ?? "",
+				places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
+				roles: rolesNow().map(roleLine),
+				classifyRoles: read?.classifierRouting.value === true,
+				refuseDefault: unavailableDefaultNow() === "refuse",
+				pins: (read?.pins.value ?? []).map(pinWords),
+				files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
+				maxThreads: maxThreadsNow(),
+				maxExecuting: maxExecutingNow(),
+				knowledge: activeKnowledge(read?.knowledge.value ?? []),
+				query,
+				now,
+			});
+			// A spawn is screened against the section a thread will really get for its task, not a fixed guess.
+			sectionFor = (role, query) => {
+				try {
+					return projectPrompt(role, projectContextFor(query, Date.now()), NAMES);
+				} catch {
+					return "";
+				}
+			};
 			readAgentRows = async (context) => {
 				const agentRead = withTicks(agent, "read");
 				if (agentRead === undefined)
@@ -1049,6 +1195,7 @@ export default defineFacet((host) => {
 					pullsOpened,
 					threadModel,
 					roleRecorded,
+					taskSnapshot,
 					worktreeClaimed,
 					admissionAttached,
 					askedRecord,
@@ -1104,21 +1251,13 @@ export default defineFacet((host) => {
 						render: ({ conversationId: asking }) => {
 							const main = orchestrates(asking);
 							if (main === undefined) return undefined;
+							// What the work at hand is about: the goal for the orchestrator, the thread's latest task for a thread.
+							const query = main
+								? (read?.goal.value ?? "")
+								: (taskSnapshots.get(conversationKey(asking)) ?? read?.goal.value ?? "");
 							return projectPrompt(
 								main ? "orchestrator" : "thread",
-								{
-									instructions: read?.goal.value ?? "",
-									memory: read?.memory.value ?? "",
-									places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
-									roles: rolesNow().map(roleLine),
-									classifyRoles: read?.classifierRouting.value === true,
-									refuseDefault: unavailableDefaultNow() === "refuse",
-									pins: (read?.pins.value ?? []).map(pinWords),
-									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
-									maxThreads: maxThreadsNow(),
-									maxExecuting: maxExecutingNow(),
-									knowledge: activeKnowledge(read?.knowledge.value ?? []),
-								},
+								projectContextFor(query, Date.now()),
 								NAMES,
 							);
 						},
@@ -2174,6 +2313,104 @@ function knowledgeTools(project: ProjectId, settings: () => SessionSettings | un
 					context,
 				);
 				return answered({});
+			},
+		}),
+		defineTool({
+			name: RECALL,
+			description:
+				"Searches this project's own knowledge — the entries the prompt section did not list, an archived-looking question, or a specific topic — without reading any transcript. `query` (words about the subject) is ranked lexically against statements and evidence; `kind` narrows to one of `decision`, `fact`, `requirement`, `pitfall`, `preference`, or `memory` to search the legacy shared memory's lines instead; `limit` caps the hits (1 to 20, default 8). Answers `{ query, kind, limit, considered, matched, returned, hits, omitted }`: each hit carries its `id`, `kind`, `text`, `evidence`, `by`, `authorKind`, `alwaysInclude`, `revision`, `updatedAt`, `at`, `source` (provenance to cite or archive by id) and `score`; `omitted` counts every entry not returned by reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`) with the first omitted ids. Read-only, bounded to this project and to your own read access.",
+			parameters: obj({
+				query: opt(str({ max: 400 })),
+				kind: opt(oneOf("decision", "fact", "requirement", "pitfall", "preference", "memory")),
+				limit: opt(int({ min: 1, max: RECALL_LIMIT_MAX })),
+			}),
+			structuredOutputSchema: obj({
+				query: str(),
+				kind: str(),
+				limit: int(),
+				considered: int(),
+				matched: int(),
+				returned: int(),
+				hits: arr(
+					obj({
+						id: str(),
+						kind: str(),
+						text: str(),
+						evidence: opt(str()),
+						by: str(),
+						authorKind: str(),
+						alwaysInclude: opt(bool()),
+						revision: opt(int()),
+						updatedAt: opt(int()),
+						at: opt(int()),
+						source: opt(obj({ conversation: str(), entry: opt(str()) })),
+						score: int(),
+					}),
+				),
+				omitted: obj({
+					total: int(),
+					reasons: obj({ kind: int(), archived: int(), superseded: int(), noMatch: int(), limit: int() }),
+					entries: arr(obj({ id: str(), reason: str() })),
+				}),
+			}),
+			replay: "safe",
+			execute: async ({ query, kind, limit }, _api, context) => {
+				const outcome = await chord(async (ctx) => {
+					// The project's own read tick: the same access check every read of a project's knowledge goes through.
+					const ref = await getThingWith(ProjectKind, project, "read", ctx);
+					const [knowledge, memory] = await Promise.all([
+						until(ref.knowledge, (value) => value !== undefined, ctx),
+						until(ref.memory, (value) => value !== undefined, ctx),
+					]);
+					return recallKnowledge({
+						entries: knowledge ?? [],
+						memory: memory ?? "",
+						...(query === undefined ? {} : { query }),
+						...(kind === undefined ? {} : { kind }),
+						...(limit === undefined ? {} : { limit }),
+						now: Date.now(),
+					});
+				}, context);
+				return answered({
+					query: outcome.query,
+					kind: outcome.kind,
+					limit: outcome.limit,
+					considered: outcome.considered,
+					matched: outcome.matched,
+					returned: outcome.returned,
+					hits: outcome.hits.map((hit) => ({
+						id: hit.id,
+						kind: hit.kind,
+						text: hit.text,
+						by: hit.by,
+						authorKind: hit.authorKind,
+						score: hit.score,
+						...(hit.evidence === undefined ? {} : { evidence: hit.evidence }),
+						...(hit.alwaysInclude === undefined ? {} : { alwaysInclude: hit.alwaysInclude }),
+						...(hit.revision === undefined ? {} : { revision: hit.revision }),
+						...(hit.updatedAt === undefined ? {} : { updatedAt: hit.updatedAt }),
+						...(hit.at === undefined ? {} : { at: hit.at }),
+						...(hit.source === undefined
+							? {}
+							: {
+									source: {
+										conversation: hit.source.conversation,
+										...(hit.source.entry === undefined ? {} : { entry: hit.source.entry }),
+									},
+								}),
+					})),
+					omitted: {
+						total: outcome.omitted.total,
+						reasons: {
+							kind: outcome.omitted.reasons.kind ?? 0,
+							archived: outcome.omitted.reasons.archived ?? 0,
+							superseded: outcome.omitted.reasons.superseded ?? 0,
+							noMatch: outcome.omitted.reasons.noMatch ?? 0,
+							limit: outcome.omitted.reasons.limit ?? 0,
+						},
+						entries: outcome.omitted.entries.map((entry) => ({ id: entry.id, reason: entry.reason })),
+					},
+				});
 			},
 		}),
 	];
