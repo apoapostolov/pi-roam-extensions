@@ -396,6 +396,16 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 		await browser.evaluate("document.querySelector('[data-projects-add]')?.textContent.includes('Add files')"),
 		true,
 	);
+	assert.equal(
+		await browser.evaluate("getComputedStyle(document.querySelector('[data-projects-add]')).textTransform"),
+		"uppercase",
+		"Add files is an all-caps text button",
+	);
+	assert.equal(
+		await browser.evaluate("getComputedStyle(document.querySelector('[data-projects-add]')).borderTopWidth"),
+		"0px",
+		"Add files is borderless",
+	);
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-refresh]') !== null"), true);
 	await shot("context-3-files-empty");
 
@@ -412,6 +422,25 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 	await browser.wait(listed("notes.md", "pinned"));
 	await browser.wait("document.querySelector('[data-projects-pinned]').textContent.includes('Pinned Files · 1')");
 	await browser.wait("document.querySelector('[data-projects-files] [data-projects-chip=\"pinned\"]') !== null");
+	// The chips sit at the right end of the row, before the relative time.
+	assert.equal(
+		await browser.evaluate(
+			`(() => { const end = document.querySelector('[data-projects-files] [data-projects-item-end]'); const chip = end?.querySelector('[data-projects-chip]'); const time = end?.querySelector('[data-projects-item-time]'); return chip != null && time != null && (chip.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; })()`,
+		),
+		true,
+		"row chips precede the relative time in the right-hand end of the row",
+	);
+	// Copy path replaces the old path drawer: a button that copies and shows a checkmark for a moment.
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-path-toggle]') === null"), true);
+	await browser.evaluate(`(() => {
+		window.__copied = "";
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.__copied = text; } } });
+	})()`);
+	await browser.click('[data-projects-files] [data-projects-copy-path="notes.md"]');
+	await browser.wait(
+		`document.querySelector('[data-projects-files] [data-projects-copy-path="notes.md"]')?.getAttribute('data-copy-state') === 'copied'`,
+	);
+	assert.match(await browser.evaluate("window.__copied"), /notes\.md$/);
 	// The file search finds basename and path, and a pinned match carries its Pinned chip rather than a duplicate list.
 	await browser.type('input[placeholder="Search files and artifacts"]', "notes");
 	await browser.wait(listed("notes.md"));

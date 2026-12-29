@@ -169,10 +169,11 @@ file or thing can no longer be found stays visible with an **Unavailable** chip 
 
 **Files & artifacts** is one list under it. **All / Files / Artifacts** filters it, the local search matches a file's
 basename, its full path and an artifact's title, and the Name / Changed sort stays. Rows show chips where useful
-(folder, added, artifact, unavailable, pinned), the time, a **Show path** disclosure (path and machine), and open the
-native file or artifact pane. Pinned rows appear in both places, clearly marked **Pinned** in the lower list. The
-labeled **Add files** menu holds Upload files, Add a file from this machine, and Add a folder; **Refresh** sits beside
-it independently (and is available to viewers). Drag is never required; the empty state explains pinning with a row's
+(folder, added, artifact, unavailable, pinned) at the right end of the row before the relative time, a **Copy path**
+button (its glyph turns to a checkmark for a moment after copying), and open the native file or artifact pane. Pinned
+rows appear in both places, clearly marked **Pinned** in the lower list. The borderless, all-caps **+ Add files**
+button sits centered in the list's header and opens Upload files, Add a file from this machine, and Add a folder;
+**Refresh** sits beside it independently (and is available to viewers). Drag is never required; the empty state explains pinning with a row's
 pin button. Removing an added file from the project unlinks it (the file stays on disk).
 
 Adding a file doesn't copy it, and removing it from the project leaves the file where it is.

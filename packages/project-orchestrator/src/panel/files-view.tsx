@@ -1,7 +1,7 @@
 // The project's files: its pinned references (`Pinned Files · N`) and one list of its files and artifacts with what
 // adds to it (an upload, a drop, a folder or a file of the machine). A drag target of its own for files and rows.
 
-import { Button, Chip, IconButton, Text } from "@earendil-works/elanor-react";
+import { Button, Chip, CopyButton, IconButton, Text } from "@earendil-works/elanor-react";
 import { formatBytes, type SessionId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
@@ -11,7 +11,6 @@ import {
 	CloseSmallIcon,
 	DescriptionIcon,
 	ErrorLine,
-	ExpandMoreIcon,
 	FolderIcon,
 	KeepIcon,
 	KeepOffIcon,
@@ -225,9 +224,10 @@ export function FilesView({
 										<Menu.Trigger
 											render={
 												<Button
+													className={styles.addFilesAction}
 													data-projects-add=""
 													density="compact"
-													hierarchy="secondary"
+													hierarchy="tertiary"
 													iconStart={<AddIcon />}
 												/>
 											}
@@ -506,7 +506,6 @@ function ItemRow({
 	const { t } = useMessages(messages);
 	const names = useNames();
 	const iconOf = useKindIcon();
-	const [pathOpen, setPathOpen] = useState(false);
 	const missing = item.kind === "missing";
 	const Icon =
 		item.kind === "thing" ? iconOf(item.thingKind as never) : item.kind === "folder" ? FolderIcon : DescriptionIcon;
@@ -534,7 +533,6 @@ function ItemRow({
 						? t("missing")
 						: t("fileItem");
 	const path = item.kind === "thing" ? item.thing : item.file.path;
-	const machine = item.kind === "thing" ? undefined : item.file.machine;
 	return (
 		<li
 			className={styles.item}
@@ -559,34 +557,32 @@ function ItemRow({
 					)}
 					<span className={styles.itemName}>{item.name}</span>
 					<span className={styles.itemAbout}>
+						{detail === "" ? null : <span className={styles.itemDetail}>{detail}</span>}
+					</span>
+					<span className={styles.itemEnd} data-projects-item-end="">
 						{chips.map((chip) => (
 							<Chip.Root data-projects-chip={chip.key} density="compact" key={chip.key} variant="soft">
 								<Chip.Label>{chip.label}</Chip.Label>
 							</Chip.Root>
 						))}
-						{detail === "" ? null : <span className={styles.itemDetail}>{detail}</span>}
+						{item.at === undefined ? null : (
+							<span data-projects-item-time="">
+								<TimeAgo at={item.at} className={styles.itemTime} />
+							</span>
+						)}
 					</span>
-					{item.at === undefined ? null : <TimeAgo at={item.at} className={styles.itemTime} />}
 				</button>
-				{pathOpen ? (
-					<div className={styles.itemPath} data-projects-path={item.name}>
-						<span>{path}</span>
-						{machine === undefined ? null : <span className={styles.itemPathMachine}>{machine}</span>}
-					</div>
-				) : null}
 			</div>
 			<span className={styles.itemActions}>
-				<IconButton
-					aria-expanded={pathOpen}
-					aria-label={t(pathOpen ? "hidePath" : "showPath")}
-					data-projects-path-toggle={item.name}
+				<CopyButton
+					{...{ "data-projects-copy-path": item.name }}
+					aria-label={t("copyPath")}
+					copiedLabel={t("copied")}
 					density="compact"
 					hierarchy="tertiary"
-					onClick={() => setPathOpen(!pathOpen)}
-					title={t(pathOpen ? "hidePath" : "showPath")}
-				>
-					{pathOpen ? <ExpandMoreIcon /> : <ChevronRightIcon />}
-				</IconButton>
+					title={t("copyPath")}
+					value={path}
+				/>
 				{onRemove === undefined ? null : (
 					<IconButton
 						aria-label={t("remove", item.name)}
