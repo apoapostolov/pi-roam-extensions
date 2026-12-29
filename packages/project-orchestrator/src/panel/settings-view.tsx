@@ -15,7 +15,7 @@ import { roleProblem, suggestedRoles } from "../shared/roles.ts";
 import { NotProject } from "./not-project.tsx";
 import { Tick } from "./tick.tsx";
 
-const READ = ["reacts", "roles"] as const;
+const READ = ["reacts", "roles", "maxThreads"] as const;
 
 /** One role as the form edits it: its model may still be unchosen; `id` is the row's key while it is edited. */
 type DraftRole = {
@@ -44,7 +44,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	const action = useAction(held);
 	const offered = useSessionModels(session, "own");
 	const models = offered.kind === "ready" ? offered.rows : undefined;
-	const { reacts, roles } = held?.data ?? { reacts: true, roles: [] };
+	const { reacts, roles, maxThreads } = held?.data ?? { reacts: true, roles: [], maxThreads: 0 };
 	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map(toDraft));
 	// The stored roles as one key: the drafts follow them when they change (a save, another reader).
 	const stored = JSON.stringify(roles);
@@ -188,8 +188,26 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 					</Button>
 				</Stack>
 				{problem === undefined || draft.length === 0 ? null : <Text className={styles.hint}>{problem}</Text>}
-				<ErrorLine text={action.error} />
 			</div>
+			<div data-projects-limit="">
+				<div className={styles.limitRow}>
+					<Text>{t("threadLimit")}</Text>
+					<Input
+						className={styles.limitInput}
+						disabled={edit === undefined}
+						inputMode="numeric"
+						onChange={(event) => {
+							if (edit === undefined) return;
+							const digits = event.currentTarget.value.replace(/[^0-9]/g, "");
+							const value = Math.max(0, Math.min(50, Number(digits) || 0));
+							if (value !== maxThreads) void action.overlap((ctx) => edit.setThreadLimit({ limit: value }, ctx));
+						}}
+						value={String(maxThreads)}
+					/>
+				</div>
+				<Text className={styles.hint}>{t("threadLimitHint")}</Text>
+			</div>
+			<ErrorLine text={action.error} />
 		</div>
 	);
 }

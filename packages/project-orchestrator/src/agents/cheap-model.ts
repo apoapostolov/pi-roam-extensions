@@ -3,6 +3,7 @@
 
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
+import { effectiveBudget } from "./budget.ts";
 
 /** Thinking levels by increasing cost: prefer a little reasoning where the model has it, `off` otherwise. */
 const CHEAP_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max", "off"];
@@ -14,9 +15,14 @@ export function tokenCost(model: ModelInfo): number {
 
 /**
  * The cheapest offered model strictly cheaper than `current`, or `undefined` when the current model's cost isn't
- * listed or nothing offered is cheaper. Equal prices keep the order the providers and models are offered in.
+ * listed or nothing offered is cheaper. Equal prices keep the order the providers and models are offered in. With
+ * `neededTokens` given, a model whose effective context budget (see `effectiveBudget`) can't hold the task is skipped.
  */
-export function cheaperModel(rows: readonly ProviderRows[], current: ModelChoice): ModelChoice | undefined {
+export function cheaperModel(
+	rows: readonly ProviderRows[],
+	current: ModelChoice,
+	neededTokens?: number,
+): ModelChoice | undefined {
 	const now = findModel(rows, current);
 	if (now === undefined) return undefined;
 	const nowCost = tokenCost(now);
@@ -25,6 +31,7 @@ export function cheaperModel(rows: readonly ProviderRows[], current: ModelChoice
 		for (const info of row.models) {
 			const cost = tokenCost(info);
 			if (!(cost < nowCost) || (best !== undefined && !(cost < best.cost))) continue;
+			if (neededTokens !== undefined && effectiveBudget(info, { reserved: neededTokens }) < neededTokens) continue;
 			best = { choice: { provider: row.provider, model: info.model, thinking: cheapThinking(info) }, cost };
 		}
 	}

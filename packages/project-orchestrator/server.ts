@@ -2,7 +2,21 @@
 // "listed" mark and the Selection the sidebar shows.
 // roam-test: keeps no state
 
-import { arr, bool, defineFacet, type EpochMs, forbidden, invalid, str } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	defineFacet,
+	type EpochMs,
+	forbidden,
+	int,
+	invalid,
+	map,
+	obj,
+	oneOf,
+	opt,
+	str,
+} from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { serveMarks, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
 	FILES_KEPT,
@@ -36,8 +50,10 @@ import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
+import { Notice } from "./src/shared/notices.ts";
 import { planned } from "./src/shared/plan.ts";
 import { roleProblem } from "./src/shared/roles.ts";
+import { serveSweep } from "./src/sweep.ts";
 
 /** How many threads' notes a project keeps, the newest: a long project's old ones go. */
 const NOTES_KEPT = 200;
@@ -79,6 +95,59 @@ const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
 	schema: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
 	empty: [],
 });
+const Noticed = projectsPlugin.thingValue(ProjectKind, "noticed", {
+	version: 1,
+	schema: arr(str({ max: 160 })),
+	empty: [],
+});
+const Nudged = projectsPlugin.thingValue(ProjectKind, "nudged", {
+	version: 1,
+	schema: map(int<EpochMs>({ min: 0 })),
+	empty: {},
+});
+const MaxThreads = projectsPlugin.thingValue(ProjectKind, "max-threads", {
+	version: 1,
+	schema: int({ min: 0, max: 50 }),
+	empty: 0,
+});
+const Refusals = projectsPlugin.thingValue(ProjectKind, "refusals", {
+	version: 1,
+	schema: arr(obj({ name: str({ max: 200 }), at: int<EpochMs>({ min: 0 }), by: ConversationKey })),
+	empty: [],
+});
+const Asked = projectsPlugin.thingValue(ProjectKind, "asked", {
+	version: 1,
+	schema: map(obj({ question: str({ max: 400 }), at: int<EpochMs>({ min: 0 }), request: opt(str({ max: 120 })) })),
+	empty: {},
+});
+const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
+	version: 1,
+	schema: map(
+		obj({
+			verdict: oneOf("passed", "failed"),
+			evidence: str({ min: 1, max: 400 }),
+			by: str({ max: 200 }),
+			at: int<EpochMs>({ min: 0 }),
+		}),
+	),
+	empty: {},
+});
+const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
+	version: 1,
+	schema: arr(
+		obj({
+			id: str({ max: 8 }),
+			kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
+			text: str({ min: 1, max: 600 }),
+			by: str({ max: 200 }),
+			from: ConversationKey,
+			at: int<EpochMs>({ min: 0 }),
+			evidence: opt(str({ max: 300 })),
+		}),
+	),
+	empty: [],
+});
+const Notices = projectsPlugin.thingValue(ProjectKind, "notices", { version: 1, schema: arr(Notice), empty: [] });
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -96,6 +165,7 @@ export default defineFacet((host) => {
 	serveMarks(host, [Listed]);
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);
+	serveSweep(host);
 	thingServer(host, ProjectKind, {
 		values: [
 			Goal,
@@ -112,6 +182,14 @@ export default defineFacet((host) => {
 			Places,
 			Views,
 			StoredRoles,
+			Noticed,
+			Nudged,
+			MaxThreads,
+			Refusals,
+			Asked,
+			Verified,
+			Knowledge,
+			Notices,
 		],
 		implement: ({ thing, self }) => {
 			const goal = Goal.at(self, thing);
@@ -128,6 +206,14 @@ export default defineFacet((host) => {
 			const views = Views.at(self, thing);
 			const roles = StoredRoles.at(self, thing);
 			const watch = StoredWatch.at(self, thing);
+			const noticed = Noticed.at(self, thing);
+			const nudged = Nudged.at(self, thing);
+			const maxThreads = MaxThreads.at(self, thing);
+			const refusals = Refusals.at(self, thing);
+			const asked = Asked.at(self, thing);
+			const verified = Verified.at(self, thing);
+			const knowledge = Knowledge.at(self, thing);
+			const notices = Notices.at(self, thing);
 			/** Changes one thread's outputs. */
 			const change = (
 				conversation: string,
@@ -148,6 +234,14 @@ export default defineFacet((host) => {
 				places: () => places.value,
 				views: () => views.value,
 				roles: () => roles.value,
+				noticed: () => noticed.value,
+				nudged: () => nudged.value,
+				maxThreads: () => maxThreads.value,
+				refusals: () => refusals.value,
+				asked: () => asked.value,
+				verified: () => verified.value,
+				knowledge: () => knowledge.value,
+				notices: () => notices.value,
 				goal: () => goal.value,
 				notes: () => notes.value,
 				plans: () => plans.value,
@@ -368,6 +462,91 @@ export default defineFacet((host) => {
 						if (before.some((one) => one.artifact?.thing === artifact.thing)) return before;
 						const at = before.findIndex((one) => one.artifact === undefined);
 						return at === -1 ? added(before, { id, artifact }) : before.with(at, { ...before[at]!, artifact });
+					}, ctx);
+					return null;
+				},
+
+				claimNotice: async ({ id }, ctx) => {
+					let fresh = true;
+					await noticed.update((before) => {
+						if (before.includes(id)) {
+							fresh = false;
+							return before;
+						}
+						return [...before, id].slice(-200);
+					}, ctx);
+					return { fresh };
+				},
+				nudgeTold: async ({ conversation, at }, ctx) => {
+					await nudged.update((before) => {
+						const next = { ...before, [conversation]: at };
+						const entries = Object.entries(next);
+						if (entries.length <= 200) return next;
+						return Object.fromEntries(entries.slice(-200));
+					}, ctx);
+					return null;
+				},
+				setThreadLimit: async ({ limit }, ctx) => {
+					await maxThreads.update(() => limit, ctx);
+					return null;
+				},
+				refuseThread: async ({ name, by }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await refusals.update(
+						(before) => [...before.filter((r) => r.name !== name), { name, at, by }].slice(-20),
+						ctx,
+					);
+					return null;
+				},
+				clearRefusal: async ({ name }, ctx) => {
+					await refusals.update((before) => before.filter((r) => r.name !== name), ctx);
+					return null;
+				},
+				recordAsked: async ({ conversation, question, request }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await asked.update(
+						(before) => ({
+							...before,
+							[conversation]: { question, at, ...(request === undefined ? {} : { request }) },
+						}),
+						ctx,
+					);
+					return null;
+				},
+				questionSettled: async ({ conversation }, ctx) => {
+					await asked.update((before) => {
+						const { [conversation]: _, ...rest } = before;
+						return rest;
+					}, ctx);
+					return null;
+				},
+				setVerified: async ({ conversation, verdict, evidence, by }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await verified.update((before) => ({ ...before, [conversation]: { verdict, evidence, by, at } }), ctx);
+					return null;
+				},
+				learn: async ({ kind, text, evidence, by, from }, ctx) => {
+					const id = crypto.randomUUID().slice(0, 8);
+					const at = Date.now() as EpochMs;
+					await knowledge.update(
+						(before) =>
+							[...before, { id, kind, text, by, from, at, ...(evidence ? { evidence } : {}) }].slice(-100),
+						ctx,
+					);
+					return { id };
+				},
+				unlearn: async ({ id }, ctx) => {
+					await knowledge.update((before) => before.filter((e) => e.id !== id), ctx);
+					return null;
+				},
+				notice: async ({ id, kind, conversation, text }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await notices.update((before) => {
+						if (before.some((n) => n.id === id)) return before;
+						return [
+							...before,
+							{ id, kind, ...(conversation === undefined ? {} : { conversation }), text, at },
+						].slice(-50);
 					}, ctx);
 					return null;
 				},

@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Coordination**: the orchestrator and its threads get a few cooperative mechanisms (see `docs/reference.md` "Coordination"):
+  - **Run-keyed idempotent notices**: a thread's report is delivered once per run (`claimNotice` on the project; message request id `projects:<id>`), so a replay or retry never tells the orchestrator twice.
+  - **Missed-run sweep**: every 30 s (`project-orchestrator` server, `PROJECT_ORCHESTRATOR_SWEEP_MS` override) a thread that rested with activity newer than the orchestrator's last is nudged once ("open it in the panel"), for runs whose report never arrived.
+  - **Thread limit (backpressure)**: Settings → **Most threads at once** (0 = no limit, up to 50). A spawn past the limit is refused and the refused name remembered (20 at most); when a room frees up the orchestrator is told once, naming them. The prompt tells the orchestrator to start everything anyway: the system holds the rest.
+  - **Thread questions**: a thread's own `ask` to a person is recorded (`recordAsked`) and, once the request settles, the orchestrator is told once that the question is answered and the thread carries on.
+  - **Verification gate**: the orchestrator's `stop` with `archive: true` is refused until `verify({ name, verdict, evidence })` recorded a `passed` verdict for that thread (orchestrator or verifier thread; the panel's own Resolve button is a person's and bypasses it).
+  - **Typed knowledge**: `learn({ kind, text, evidence? })` / `unlearn({ id })` add decisions, facts, requirements, pitfalls and preferences with who/where they came from; the prompt renders them by kind (newest 100 kept) and prefers `learn` to `remember`.
+  - **Budget-aware cheap routing**: the fallback cheap model skips candidates whose effective context budget (`src/agents/budget.ts`) cannot hold the spawn task.
+  - **Unified notices**: every message the plugin sends the orchestrator (report, nudge, room, question, verify) has one shape, deduped by id, newest 50 kept on the project; the panel shows the latest notice as a quiet strip above the thread list.
 - **Model roles**: each project gives its threads a role by name — `coding` (DeepSeek V4.1 Flash 1214 on OpenCode Go by default when suggested), `research`, `review`, `writing`, `testing` — and a role decides the model a thread runs on. The orchestrator passes `model: "<role name>"` as a string on `spawn` (or `update`); a `beforeTool` hook swaps it for the role's model, clamping the thinking level to one the model offers, and refuses an unknown role or one whose model is no longer offered. With no `model` on spawn the default role's model is used, else the cheapest offered model cheaper than the orchestrator's. People edit the roles in the Project panel's Settings: name, description, model picker, default tick, add/remove/save, and **Use suggested roles** built from the session's offered models. Agents read the roles; only people change them.
 
 ## [1.0.1]
