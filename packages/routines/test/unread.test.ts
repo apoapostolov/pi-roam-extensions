@@ -95,6 +95,15 @@ it("shows a numbered badge for unread runs on the rail and clears it when the Ro
 		"(() => { const r = document.querySelector('[data-routines-badge]')?.getBoundingClientRect(); return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null; })()",
 	);
 	assert.ok(box !== null && box.w === box.h, `the badge is a circle: ${JSON.stringify(box)}`);
+	// It sits on the column of the rail's trailing glyphs (the chevron of Archive at the row's end), not flush right.
+	const column = await page.browser.evaluate<{ badge: number; trailing: number }>(
+		"(() => { const c = (el) => { const r = el.getBoundingClientRect(); return Math.round(r.x + r.width / 2); }; const archive = [...document.querySelectorAll('a, button')].find((e) => e.textContent.trim().startsWith('Archive')); const chevron = archive ? [...archive.querySelectorAll('svg')].at(-1) : undefined; return { badge: c(document.querySelector('[data-routines-badge]')), trailing: chevron ? c(chevron) : -1 }; })()",
+	);
+	assert.equal(
+		column.badge,
+		column.trailing,
+		`the badge is centered on the trailing glyph column: ${JSON.stringify(column)}`,
+	);
 	// A press on the rail row opens the Routines page, which marks the runs read: the badge goes.
 	await page.browser.click("[data-routines-rail]");
 	await page.browser.wait("document.querySelector('[data-routines-page]') !== null");

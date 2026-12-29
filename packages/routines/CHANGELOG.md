@@ -1,3 +1,11 @@
+## [1.4.1]
+
+### Fixed
+
+- The unread badge on the rail's Routines row is centered on the column of the rail's trailing glyphs (the chevrons and
+  footer icons) instead of sitting flush with the row's end — a couple of pixels further left — and stays vertically
+  centered in the row.
+
 ## [1.4.0]
 
 ### Added
