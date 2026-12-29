@@ -116,12 +116,20 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 	const opened = page!;
 	const { browser, server } = opened;
 	const session = await newProject("Context films");
-	// Distinct empty states: instructions offers Add instructions to an editor; no invented starter text.
+	// Distinct empty states: instructions offers + Instructions to an editor; no invented starter text.
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-text=\"instructions\"]') === null"),
 		true,
 	);
-	assert.match(await browser.text('[data-projects-instructions-empty="editor"]'), /Add instructions/);
+	assert.match(await browser.text('[data-projects-instructions-empty="editor"]'), /\+ Instructions/);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-add-instructions]').textContent.trim()"),
+		"+ Instructions",
+	);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-knowledge-add]').textContent.trim()"),
+		"+ Knowledge",
+	);
 	assert.match(await browser.text("[data-projects-instructions]"), /Leave blank for one-off work/);
 	assert.match(await browser.text("[data-projects-knowledge]"), /Knowledge · 0/);
 	assert.match(await browser.text('[data-projects-knowledge-empty="none"]'), /No knowledge yet/);
@@ -453,6 +461,206 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 	);
 	await shot("context-5-phone");
 	await browser.size(DESKTOP);
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});
+
+it("Context polish: dim add actions, aligned controls, centered tabs, inline kind glyphs, clamped text and footers", async () => {
+	const opened = page!;
+	const { browser, server } = opened;
+	const session = await newProject("Polish films");
+	// + Instructions is dim neutral ink (the hint's text-secondary), not the link colour, and reads just + Instructions.
+	const instructionColours = await browser.evaluate<{ button: string; hint: string }>(`(() => {
+		const button = document.querySelector('[data-projects-add-instructions]');
+		const hint = [...document.querySelectorAll('[data-projects-instructions] *')]
+			.find((element) => element.childElementCount === 0 && element.textContent.includes('Leave blank'));
+		return { button: getComputedStyle(button).color, hint: getComputedStyle(hint).color };
+	})()`);
+	assert.equal(
+		instructionColours.button,
+		instructionColours.hint,
+		"the add-instructions action uses the dim neutral ink",
+	);
+	// Controls row: search, All kinds, then + Knowledge as the third and rightmost element, also dim.
+	const controls = await browser.evaluate<{
+		order: string[];
+		rightmost: boolean;
+		addColour: string;
+		hintColour: string;
+		addLabel: string;
+	}>(`(() => {
+		const row = document.querySelector('[data-projects-knowledge-controls]');
+		const add = document.querySelector('[data-projects-knowledge-add]');
+		const hint = [...document.querySelectorAll('[data-projects-knowledge] *')]
+			.find((element) => element.childElementCount === 0 && element.textContent.includes('durable decisions'));
+		return {
+			order: [...row.children].map((child) => child.querySelector('input') ? 'search' : child.matches('select') ? 'select' : child.matches('button') ? 'add' : child.tagName),
+			rightmost: row.lastElementChild === add,
+			addColour: getComputedStyle(add).color,
+			hintColour: getComputedStyle(hint).color,
+			addLabel: add.textContent.trim(),
+		};
+	})()`);
+	assert.deepEqual(controls.order, ["search", "select", "add"]);
+	assert.equal(controls.rightmost, true);
+	assert.equal(controls.addColour, controls.hintColour, "+ Knowledge uses the dim neutral ink");
+	assert.equal(controls.addLabel, "+ Knowledge");
+	// Add four facts (one long) and a decision.
+	const project = await projectIdOf(session);
+	const longText =
+		"Films are graded on a calibrated display at 4K, every cut is reviewed by the editor, and each export is checked at 24 fps on every machine before release so no colour shift slips through.";
+	await server.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: session, thing: project as never });
+			try {
+				const edit = withTicks(ref, "edit");
+				if (edit === undefined) throw new Error("no edit tick");
+				await edit.addKnowledge!({ kind: "fact", text: "Short fact" }, ctx);
+				await edit.addKnowledge!({ kind: "fact", text: longText }, ctx);
+				await edit.addKnowledge!({ kind: "fact", text: "Third fact" }, ctx);
+				await edit.addKnowledge!({ kind: "fact", text: "Fourth fact" }, ctx);
+				await edit.addKnowledge!({ kind: "decision", text: "Use bun, not npm" }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: opened.as },
+	);
+	const rowWith = (text: string) =>
+		`[...document.querySelectorAll('[data-projects-knowledge-entry]')].find((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+	await browser.wait(`${rowWith("graded on a calibrated")} !== undefined`);
+	// The All kinds dropdown is exactly as tall as the knowledge search field.
+	const heights = await browser.evaluate<{ search: number; select: number }>(`(() => {
+		const search = document.querySelector('[data-projects-knowledge-controls] input');
+		const select = document.querySelector('[data-projects-knowledge-kind]');
+		return { search: search.getBoundingClientRect().height, select: select.getBoundingClientRect().height };
+	})()`);
+	assert.equal(heights.select, heights.search, "the All kinds trigger is the same height as the search field");
+	// Active / Archive is centered with a full-width hairline merged into its bottom.
+	const tabs = await browser.evaluate<{ centered: boolean; fullWidth: boolean; hairline: boolean }>(`(() => {
+		const row = document.querySelector('[data-projects-knowledge-tabs]');
+		const track = row.firstElementChild;
+		const section = row.parentElement;
+		const rr = row.getBoundingClientRect(), tr = track.getBoundingClientRect(), sr = section.getBoundingClientRect();
+		const style = getComputedStyle(row);
+		return {
+			centered: Math.abs((tr.left + tr.right) / 2 - (rr.left + rr.right) / 2) < 1,
+			fullWidth: Math.abs(rr.left - sr.left) < 1 && Math.abs(rr.right - sr.right) < 1,
+			hairline: style.borderBottomStyle === 'solid' && parseFloat(style.borderBottomWidth) > 0,
+		};
+	})()`);
+	assert.deepEqual(tabs, { centered: true, fullWidth: true, hairline: true });
+	// A kind glyph is the first inline glyph of the statement paragraph; the kind chips are gone.
+	await browser.wait(
+		`${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-toggle]') !== null`,
+	);
+	const glyph = await browser.evaluate<{
+		kind: string | null;
+		label: string | null;
+		title: string | null;
+		first: boolean;
+		svg: boolean;
+		chipGone: boolean;
+	}>(`(() => {
+		const row = ${rowWith("graded on a calibrated")};
+		const statement = row.querySelector('[data-projects-knowledge-text]');
+		const icon = statement.querySelector('[data-projects-knowledge-kind-icon]');
+		return {
+			kind: icon?.getAttribute('data-projects-knowledge-kind-icon'),
+			label: icon?.getAttribute('aria-label'),
+			title: icon?.getAttribute('title'),
+			first: statement.firstElementChild === icon,
+			svg: icon?.querySelector('svg') !== null,
+			chipGone: row.querySelector('[data-projects-knowledge-kind]') === null,
+		};
+	})()`);
+	assert.deepEqual(glyph, {
+		kind: "fact",
+		label: "Fact",
+		title: "Fact",
+		first: true,
+		svg: true,
+		chipGone: true,
+	});
+	// A short statement has no toggle; the long one clamps to three lines with an ellipsis and expands/collapses.
+	assert.equal(
+		await browser.evaluate(`${rowWith("Fourth fact")}?.querySelector('[data-projects-knowledge-toggle]') === null`),
+		true,
+		"short statements show no expand toggle",
+	);
+	const clamped = await browser.evaluate<{ clamp: string; overflow: string; clipped: boolean }>(`(() => {
+		const statement = ${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-text]');
+		const style = getComputedStyle(statement);
+		return { clamp: style.webkitLineClamp, overflow: style.overflow, clipped: statement.scrollHeight > statement.clientHeight + 1 };
+	})()`);
+	assert.equal(clamped.clamp, "3");
+	assert.equal(clamped.overflow, "hidden");
+	assert.equal(clamped.clipped, true);
+	await browser.evaluate(
+		`${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-toggle]').click()`,
+	);
+	await browser.wait(
+		`${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-toggle]').getAttribute('aria-expanded') === 'true'`,
+	);
+	const openedText = await browser.evaluate<{ clamp: string; whole: boolean }>(`(() => {
+		const statement = ${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-text]');
+		return { clamp: getComputedStyle(statement).webkitLineClamp, whole: statement.textContent.includes(${JSON.stringify(longText)}) && statement.scrollHeight <= statement.clientHeight + 1 };
+	})()`);
+	assert.equal(openedText.clamp, "none");
+	assert.equal(openedText.whole, true);
+	await browser.evaluate(
+		`${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-toggle]').click()`,
+	);
+	await browser.wait(
+		`${rowWith("graded on a calibrated")}.querySelector('[data-projects-knowledge-toggle]').getAttribute('aria-expanded') === 'false'`,
+	);
+	// Action buttons left, quiet author/time meta right on the same footer row.
+	const foot = await browser.evaluate<{
+		sameRow: boolean;
+		actionsLeft: boolean;
+		metaRight: boolean;
+		metaAfter: boolean;
+		metaText: string;
+	}>(`(() => {
+		const row = ${rowWith("Fourth fact")};
+		const footer = row.querySelector('[data-projects-knowledge-foot]');
+		const actions = footer.children[0].getBoundingClientRect();
+		const meta = footer.children[1].getBoundingClientRect();
+		const box = footer.getBoundingClientRect();
+		return {
+			sameRow: actions.top < meta.bottom && meta.top < actions.bottom,
+			actionsLeft: Math.abs(actions.left - box.left) < 1,
+			metaRight: Math.abs(meta.right - box.right) < 1,
+			metaAfter: meta.left > actions.right - 1,
+			metaText: footer.children[1].textContent.trim(),
+		};
+	})()`);
+	assert.equal(foot.sameRow, true);
+	assert.equal(foot.actionsLeft, true);
+	assert.equal(foot.metaRight, true);
+	assert.equal(foot.metaAfter, true);
+	assert.notEqual(foot.metaText, "");
+	// Show all: all-caps, centered, full-width hairline below.
+	const showAll = await browser.evaluate<{
+		transform: string;
+		centered: boolean;
+		fullWidth: boolean;
+		hairline: boolean;
+	}>(`(() => {
+		const group = document.querySelector('[data-projects-knowledge-group="fact"]');
+		const button = group.querySelector('[data-projects-knowledge-more="fact"]');
+		const row = button.parentElement;
+		const br = button.getBoundingClientRect(), rr = row.getBoundingClientRect(), gr = group.getBoundingClientRect();
+		const style = getComputedStyle(row);
+		return {
+			transform: getComputedStyle(button).textTransform,
+			centered: Math.abs((br.left + br.right) / 2 - (rr.left + rr.right) / 2) < 1,
+			fullWidth: Math.abs(rr.width - gr.width) < 1,
+			hairline: style.borderBottomStyle === 'solid' && parseFloat(style.borderBottomWidth) > 0,
+		};
+	})()`);
+	assert.deepEqual(showAll, { transform: "uppercase", centered: true, fullWidth: true, hairline: true });
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });

@@ -4,7 +4,6 @@
 import { Button, Chip, IconButton, Input, Text, TextArea } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
 import {
-	AddIcon,
 	ArchiveIcon,
 	CheckIcon,
 	ChevronRightIcon,
@@ -13,15 +12,19 @@ import {
 	ErrorLine,
 	ExpandLessIcon,
 	ExpandMoreIcon,
+	HowToVoteIcon,
+	InfoIcon,
 	KeepIcon,
+	PolicyIcon,
 	SearchField,
 	UnarchiveIcon,
 	UndoIcon,
 	useAction,
 	useMessages,
+	WarningIcon,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
 	KNOWLEDGE_EVIDENCE_MAX,
 	KNOWLEDGE_KINDS,
@@ -51,7 +54,7 @@ const KIND_MESSAGE = {
 	preference: "kindPreference",
 } as const satisfies Record<KnowledgeKind, string>;
 
-/** The message on an entry's own kind chip. */
+/** The message naming an entry's own kind, for the kind glyph's label and title. */
 const KIND_CHIP = {
 	decision: "kindDecisionOne",
 	fact: "kindFactOne",
@@ -59,6 +62,15 @@ const KIND_CHIP = {
 	pitfall: "kindPitfallOne",
 	preference: "kindPreferenceOne",
 } as const satisfies Record<KnowledgeKind, string>;
+
+/** The glyph before an entry's statement, one per kind. */
+const KIND_ICON = {
+	decision: HowToVoteIcon,
+	fact: InfoIcon,
+	requirement: PolicyIcon,
+	pitfall: WarningIcon,
+	preference: KeepIcon,
+} as const satisfies Record<KnowledgeKind, typeof InfoIcon>;
 
 /** The person-only mutations the editor tick grants; nothing for a viewer. */
 export type KnowledgeActions = {
@@ -162,49 +174,46 @@ export function KnowledgeSection({
 					{t("knowledge")}
 					<span className={styles.count}> · {counts.active}</span>
 				</h3>
-				{actions === undefined ? null : (
-					<Button
-						density="compact"
-						hierarchy="secondary"
-						iconStart={<AddIcon />}
-						onClick={() => setAdding(true)}
-						ref={addRef}
-						{...{ "data-projects-knowledge-add": "" }}
-					>
-						{t("addKnowledge")}
-					</Button>
-				)}
 			</div>
 			<Text className={styles.hint}>{t("knowledgeHelp")}</Text>
 			{actions === undefined || !adding ? null : (
 				<KnowledgeAddForm actions={actions} onClose={closeAdd} onDone={() => setTab("active")} />
 			)}
-			{entries.length === 0 ? null : (
-				<>
-					<div className={styles.filters}>
-						<div className={styles.searchField}>
-							<SearchField
-								autoFocus={false}
-								onChange={setQuery}
-								placeholder={t("knowledgeSearch")}
-								value={query}
-							/>
-						</div>
-						<select
-							aria-label={t("knowledgeAllKinds")}
-							className={styles.select}
-							data-projects-knowledge-kind=""
-							onChange={(event) => setKind(event.currentTarget.value as KnowledgeKind | "all")}
-							value={kind}
-						>
-							<option value="all">{t("knowledgeAllKinds")}</option>
-							{KNOWLEDGE_KIND_ORDER.map((each) => (
-								<option key={each} value={each}>
-									{t(KIND_MESSAGE[each])}
-								</option>
-							))}
-						</select>
+			{entries.length === 0 && actions === undefined ? null : (
+				<div className={styles.filters} data-projects-knowledge-controls="">
+					<div className={styles.searchField}>
+						<SearchField autoFocus={false} onChange={setQuery} placeholder={t("knowledgeSearch")} value={query} />
 					</div>
+					<select
+						aria-label={t("knowledgeAllKinds")}
+						className={styles.select}
+						data-projects-knowledge-kind=""
+						onChange={(event) => setKind(event.currentTarget.value as KnowledgeKind | "all")}
+						value={kind}
+					>
+						<option value="all">{t("knowledgeAllKinds")}</option>
+						{KNOWLEDGE_KIND_ORDER.map((each) => (
+							<option key={each} value={each}>
+								{t(KIND_MESSAGE[each])}
+							</option>
+						))}
+					</select>
+					{actions === undefined ? null : (
+						<Button
+							className={styles.dimAction}
+							density="compact"
+							hierarchy="tertiary"
+							onClick={() => setAdding(true)}
+							ref={addRef}
+							{...{ "data-projects-knowledge-add": "" }}
+						>
+							{t("addKnowledge")}
+						</Button>
+					)}
+				</div>
+			)}
+			{entries.length === 0 ? null : (
+				<div className={styles.knowledgeTabs} data-projects-knowledge-tabs="">
 					<div className={styles.segmented}>
 						<button
 							aria-pressed={tab === "active"}
@@ -225,7 +234,7 @@ export function KnowledgeSection({
 							{t("knowledgeArchive")} · {counts.archived}
 						</button>
 					</div>
-				</>
+				</div>
 			)}
 			{undo === undefined || actions === undefined ? null : (
 				<div aria-live="polite" className={styles.noticeLine} data-projects-knowledge-undo-row="">
@@ -297,17 +306,19 @@ export function KnowledgeSection({
 								))}
 							</ul>
 							{group.entries.length <= PREVIEW ? null : (
-								<Button
-									aria-expanded={open}
-									className={styles.moreButton}
-									data-projects-knowledge-more={group.kind}
-									density="compact"
-									hierarchy="tertiary"
-									iconEnd={open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-									onClick={() => toggleGroup(group.kind)}
-								>
-									{open ? t("showFewer") : t("showAll", group.entries.length)}
-								</Button>
+								<div className={styles.knowledgeMoreRow}>
+									<Button
+										aria-expanded={open}
+										className={styles.knowledgeMore}
+										data-projects-knowledge-more={group.kind}
+										density="compact"
+										hierarchy="tertiary"
+										iconEnd={open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+										onClick={() => toggleGroup(group.kind)}
+									>
+										{open ? t("showFewer") : t("showAll", group.entries.length)}
+									</Button>
+								</div>
 							)}
 						</div>
 					);
@@ -449,6 +460,26 @@ function KnowledgeRow({
 			actions.alwaysInclude({ id: entry.id, revision: entry.revision, alwaysInclude: on }, ctx),
 		);
 	};
+	const KindIcon = KIND_ICON[entry.kind];
+	const [openText, setOpenText] = useState(false);
+	const [overflows, setOverflows] = useState(false);
+	const textRef = useRef<HTMLParagraphElement>(null);
+	const measure = useEffectEvent(() => {
+		const node = textRef.current;
+		if (node === null || openText) return;
+		setOverflows(node.scrollHeight > node.clientHeight + 1);
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the entry's text and whether it is open ask for a new measure.
+	useLayoutEffect(() => measure(), [entry.text, openText]);
+	useEffect(() => {
+		const node = textRef.current;
+		if (node === null) return;
+		const observer = new ResizeObserver(() => measure());
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, []);
+	const kindLabel = t(KIND_CHIP[entry.kind]);
+	const toggleLabel = t(openText ? "knowledgeCollapse" : "knowledgeExpand");
 	return (
 		<li
 			className={styles.knowledgeItem}
@@ -456,82 +487,109 @@ function KnowledgeRow({
 			data-projects-knowledge-entry={entry.id}
 		>
 			<div className={styles.knowledgeHead}>
-				<Chip.Root data-projects-knowledge-kind={entry.kind} density="compact" variant="outline">
-					<Chip.Label>{t(KIND_CHIP[entry.kind])}</Chip.Label>
-				</Chip.Root>
-				<span className={styles.knowledgeText} data-projects-knowledge-text="">
-					{entry.text}
-				</span>
+				<div className={styles.knowledgeStatement}>
+					<p
+						className={openText ? styles.knowledgeTextOpen : styles.knowledgeText}
+						data-projects-knowledge-text=""
+						ref={textRef}
+					>
+						<span
+							aria-label={kindLabel}
+							className={styles.knowledgeKind}
+							data-projects-knowledge-kind-icon={entry.kind}
+							role="img"
+							title={kindLabel}
+						>
+							<KindIcon />
+						</span>
+						{entry.text}
+					</p>
+					{overflows ? (
+						<button
+							aria-expanded={openText}
+							aria-label={toggleLabel}
+							className={styles.knowledgeToggle}
+							data-projects-knowledge-toggle=""
+							onClick={() => setOpenText(!openText)}
+							title={toggleLabel}
+							type="button"
+						>
+							{openText ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+						</button>
+					) : null}
+				</div>
 				{entry.alwaysInclude === true ? (
 					<Chip.Root data-projects-knowledge-priority="" density="compact" variant="soft">
 						<Chip.Label>{t("alwaysIncluded")}</Chip.Label>
 					</Chip.Root>
 				) : null}
 			</div>
-			<div className={styles.knowledgeMeta}>
-				<span>{author}</span>
-				<TimeAgo at={entry.at} />
-				{entry.revision > 1 ? <span>{t("knowledgeEdited")}</span> : null}
-			</div>
-			<div className={styles.knowledgeActions}>
-				<IconButton
-					aria-expanded={details}
-					aria-label={details ? t("hideDetails") : t("showDetails")}
-					data-projects-knowledge-details=""
-					density="compact"
-					hierarchy="tertiary"
-					onClick={onToggleDetails}
-					title={details ? t("hideDetails") : t("showDetails")}
-				>
-					{details ? <ExpandMoreIcon /> : <ChevronRightIcon />}
-				</IconButton>
-				{actions === undefined ? null : archived ? (
-					<Button
-						className={styles.quietAction}
-						data-projects-knowledge-restore=""
+			<div className={styles.knowledgeFoot} data-projects-knowledge-foot="">
+				<div className={styles.knowledgeActions}>
+					<IconButton
+						aria-expanded={details}
+						aria-label={details ? t("hideDetails") : t("showDetails")}
+						data-projects-knowledge-details=""
 						density="compact"
 						hierarchy="tertiary"
-						iconStart={<UnarchiveIcon />}
-						onClick={() => void runRestore()}
+						onClick={onToggleDetails}
+						title={details ? t("hideDetails") : t("showDetails")}
 					>
-						{t("restore")}
-					</Button>
-				) : (
-					<>
-						<Button
-							aria-expanded={editing !== undefined}
-							className={styles.quietAction}
-							data-projects-knowledge-edit=""
-							density="compact"
-							hierarchy="tertiary"
-							iconStart={<EditIcon />}
-							onClick={(event) => onEdit(event.currentTarget)}
-						>
-							{t("edit")}
-						</Button>
-						<Button
-							aria-pressed={entry.alwaysInclude === true}
-							className={styles.quietAction}
-							data-projects-knowledge-always=""
-							density="compact"
-							hierarchy="tertiary"
-							iconStart={<KeepIcon />}
-							onClick={() => void runPriority(entry.alwaysInclude !== true)}
-						>
-							{t("alwaysInclude")}
-						</Button>
+						{details ? <ExpandMoreIcon /> : <ChevronRightIcon />}
+					</IconButton>
+					{actions === undefined ? null : archived ? (
 						<Button
 							className={styles.quietAction}
-							data-projects-knowledge-archive=""
+							data-projects-knowledge-restore=""
 							density="compact"
 							hierarchy="tertiary"
-							iconStart={<ArchiveIcon />}
-							onClick={() => void runArchive()}
+							iconStart={<UnarchiveIcon />}
+							onClick={() => void runRestore()}
 						>
-							{t("archive")}
+							{t("restore")}
 						</Button>
-					</>
-				)}
+					) : (
+						<>
+							<Button
+								aria-expanded={editing !== undefined}
+								className={styles.quietAction}
+								data-projects-knowledge-edit=""
+								density="compact"
+								hierarchy="tertiary"
+								iconStart={<EditIcon />}
+								onClick={(event) => onEdit(event.currentTarget)}
+							>
+								{t("edit")}
+							</Button>
+							<Button
+								aria-pressed={entry.alwaysInclude === true}
+								className={styles.quietAction}
+								data-projects-knowledge-always=""
+								density="compact"
+								hierarchy="tertiary"
+								iconStart={<KeepIcon />}
+								onClick={() => void runPriority(entry.alwaysInclude !== true)}
+							>
+								{t("alwaysInclude")}
+							</Button>
+							<Button
+								className={styles.quietAction}
+								data-projects-knowledge-archive=""
+								density="compact"
+								hierarchy="tertiary"
+								iconStart={<ArchiveIcon />}
+								onClick={() => void runArchive()}
+							>
+								{t("archive")}
+							</Button>
+						</>
+					)}
+				</div>
+				<div className={styles.knowledgeMeta}>
+					<span>{author}</span>
+					<TimeAgo at={entry.at} />
+					{entry.revision > 1 ? <span>{t("knowledgeEdited")}</span> : null}
+				</div>
 			</div>
 			{details ? (
 				<div className={styles.knowledgeDetail} data-projects-knowledge-detail="">

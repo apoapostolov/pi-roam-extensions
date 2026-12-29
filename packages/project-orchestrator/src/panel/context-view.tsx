@@ -4,7 +4,6 @@
 import { Button, Text, TextArea } from "@earendil-works/elanor-react";
 import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import {
-	AddIcon,
 	CheckIcon,
 	ChevronRightIcon,
 	CloseSmallIcon,
@@ -139,6 +138,7 @@ function InstructionsSection({
 				{empty || save === undefined ? null : (
 					<div className={styles.sectionActs}>
 						<Button
+							className={styles.dimAction}
 							data-projects-edit-instructions=""
 							density="compact"
 							hierarchy="tertiary"
@@ -159,10 +159,10 @@ function InstructionsSection({
 				<div className={styles.emptyBlock} data-projects-instructions-empty="editor">
 					<Text className={styles.hint}>{t("notSet")}</Text>
 					<Button
+						className={styles.dimAction}
 						data-projects-add-instructions=""
 						density="compact"
-						hierarchy="secondary"
-						iconStart={<AddIcon />}
+						hierarchy="tertiary"
 						onClick={() => sheet.open(INSTRUCTIONS_SHEET)}
 					>
 						{t("addInstructions")}

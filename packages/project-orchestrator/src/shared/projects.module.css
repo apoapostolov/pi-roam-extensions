@@ -1440,6 +1440,19 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
+/* A compact quiet action in the dim neutral ink (never the link colour): + Instructions, + Knowledge, Edit. */
+.dimAction {
+	flex: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+@media (hover: hover) {
+	.dimAction:hover {
+		color: var(--semantic-color-text-primary);
+	}
+}
+
 .quietAction[aria-pressed="true"] {
 	background: var(--semantic-color-background-fill-ghost-neutral-active);
 	color: var(--semantic-color-text-primary);
@@ -1495,18 +1508,19 @@
 	min-inline-size: 0;
 }
 
-/* The kind picker: Elanor's field look (the same surface and edge as Input) in the panel's compact height. */
+/* The kind picker: Elanor's field look (the same surface and edge as Input), the same height as a search field. */
 .select {
+	box-sizing: border-box;
 	max-inline-size: 100%;
 	min-inline-size: 0;
-	min-block-size: var(--semantic-dimension-size-medium);
+	block-size: calc(1lh + 2 * var(--semantic-dimension-space-control-padding-block-small));
 	padding-block: 0;
 	padding-inline: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-x-large);
 	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 	border-radius: var(--semantic-dimension-radius-small);
 	background: var(--semantic-color-background-fill-secondary);
 	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-secondary);
+	font: var(--semantic-typography-ui-primary);
 }
 
 .select:focus-visible {
@@ -1525,6 +1539,15 @@
 	padding: var(--semantic-dimension-space-padding-xx-small);
 	border-radius: var(--semantic-dimension-radius-small);
 	background: var(--semantic-color-background-fill-secondary);
+}
+
+/* The Knowledge Active / Archive switch sits centred over a full-width hairline merged into its bottom. */
+.knowledgeTabs {
+	display: flex;
+	justify-content: center;
+	inline-size: 100%;
+	min-inline-size: 0;
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }
 
 .filterButton {
@@ -1581,8 +1604,31 @@
 	font: var(--semantic-typography-ui-tertiary);
 }
 
-/* One entry: its kind chip and statement, the quiet line of who and when, then its actions; a hairline separates it
-   from the entry above. */
+/* Show all / Show fewer at a group's end: centred and all-caps over a full-width hairline. */
+.knowledgeMoreRow {
+	display: flex;
+	justify-content: center;
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding-block-end: var(--semantic-dimension-space-padding-x-small);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.knowledgeMore {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+@media (hover: hover) {
+	.knowledgeMore:hover {
+		color: var(--semantic-color-text-primary);
+	}
+}
+
+/* One entry: its statement with an inline kind glyph, then its actions and quiet who/when line on one footer row; a
+   hairline separates it from the entry above. */
 .knowledgeItem {
 	display: flex;
 	flex-direction: column;
@@ -1596,9 +1642,8 @@
 }
 
 .knowledgeHead {
-	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
-	align-items: baseline;
+	display: flex;
+	align-items: flex-start;
 	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
 }
@@ -1607,7 +1652,18 @@
 	margin-block: 0;
 }
 
-.knowledgeText {
+.knowledgeStatement {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.knowledgeText,
+.knowledgeTextOpen {
+	margin: 0;
+	flex: 1 1 auto;
 	min-inline-size: 0;
 	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-primary);
@@ -1615,10 +1671,77 @@
 	white-space: pre-wrap;
 }
 
+.knowledgeText {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+.knowledgeKind {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-icon-secondary);
+	vertical-align: -0.125em;
+}
+
+.knowledgeKind > svg {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+/* The small chevron at a clamped statement's end: expand or close it. */
+.knowledgeToggle {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-small);
+	block-size: var(--semantic-dimension-size-small);
+	padding: 0;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-icon-secondary);
+	cursor: pointer;
+}
+
+.knowledgeToggle > svg {
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+}
+
+.knowledgeToggle:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+@media (hover: hover) {
+	.knowledgeToggle:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+		color: var(--semantic-color-icon-primary);
+	}
+}
+
+.knowledgeFoot {
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
 .knowledgeMeta {
 	display: flex;
+	flex: none;
 	flex-wrap: wrap;
 	align-items: baseline;
+	margin-inline-start: auto;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
 }
@@ -1635,6 +1758,10 @@
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-xx-small);
 	min-inline-size: 0;
+}
+
+.knowledgeFoot .knowledgeActions {
+	flex: 1 1 auto;
 }
 
 /* The entry's provenance, opened under it: labels in the quiet tertiary type, values a step larger, the evidence and

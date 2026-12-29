@@ -378,6 +378,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 	);
 	await browser.enter();
 	await browser.wait(`${tabs} === 'Film studio,Film studio,Cutting room'`);
+	await browser.wait("document.querySelector('[data-sheet-frame]') === null");
 	await browser.reload();
 	await browser.settled('[data-projects-view="shown"]');
 	await browser.wait(`${tabs} === 'Film studio,Film studio,Cutting room'`);
