@@ -29,7 +29,7 @@ import { glyphOf } from "./glyphs.ts";
 import { messages } from "./messages.ts";
 import { ColorPalette, GlyphPicker, PhosphorIcon, StylePreview, StyleSwitches } from "./pickers.tsx";
 import { usePreferenceState } from "./preference-state.ts";
-import { EMPTY_STYLE, newRuleId, parseKeywords, ruleStyle } from "./rules.ts";
+import { EMPTY_STYLE, newRuleId, normalizeStyle, parseKeywords, ruleStyle } from "./rules.ts";
 import styles from "./session-highlight.module.css";
 import { THEME_COLORS_MAX, THEMES, themeOf } from "./themes.ts";
 
@@ -258,9 +258,25 @@ export function SessionHighlightSettings() {
 						bold: "data-session-highlight-form-bold",
 						pill: "data-session-highlight-form-pill",
 						chip: "data-session-highlight-form-chip",
+						underline: "data-session-highlight-form-underline",
+						glow: "data-session-highlight-form-glow",
+						iconInside: "data-session-highlight-form-icon-inside",
+						frame: "data-session-highlight-form-frame",
+						beam: "data-session-highlight-form-beam",
+						dot: "data-session-highlight-form-dot",
 					}}
-					labels={{ bold: t("boldLabel"), pill: t("pillLabel"), chip: t("chipLabel") }}
-					onChange={(change) => setDraft({ ...draft, ...change })}
+					labels={{
+						bold: t("boldLabel"),
+						pill: t("pillLabel"),
+						chip: t("chipLabel"),
+						underline: t("underlineLabel"),
+						glow: t("glowLabel"),
+						iconInside: t("iconInsideLabel"),
+						frame: t("frameLabel"),
+						beam: t("beamLabel"),
+						dot: t("dotLabel"),
+					}}
+					onChange={(change) => setDraft((current) => normalizeStyle({ ...current, ...change }))}
 					style={draft}
 				/>
 				<div className={styles.ruleEditorActions}>

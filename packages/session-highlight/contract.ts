@@ -17,7 +17,8 @@ const ThemeId = str({ max: 40 });
 
 /**
  * How a highlighted session looks in the coding sidebar: its name's color (`null`: the app's own), a glyph drawn before
- * the name (`null`: none), and whether the name is bold while the session is not the one selected.
+ * the name (`null`: none), whether the name is bold while the session is not the one selected, its decorations (pill,
+ * chip, underline, glow, frame, beam, dot), and whether the glyph sits inside a bordered shape instead of the gutter.
  */
 export const HighlightStyle = obj({
 	color: union([HexColor, nul()]),
@@ -25,6 +26,12 @@ export const HighlightStyle = obj({
 	bold: bool(),
 	pill: bool(),
 	chip: bool(),
+	underline: bool(),
+	glow: bool(),
+	iconInside: bool(),
+	frame: bool(),
+	beam: bool(),
+	dot: bool(),
 });
 
 /** How a highlighted session looks (see `HighlightStyle`). */
@@ -42,6 +49,12 @@ export const HighlightRule = obj({
 	bold: bool(),
 	pill: bool(),
 	chip: bool(),
+	underline: bool(),
+	glow: bool(),
+	iconInside: bool(),
+	frame: bool(),
+	beam: bool(),
+	dot: bool(),
 });
 
 /** An auto rule (see `HighlightRule`). */
@@ -84,7 +97,8 @@ function legacyGlyph(value: unknown): string | null {
 
 /**
  * An older style as the current one: from version 1 its Unicode glyph becomes an icon id; version 2 gains the pill and
- * chip flags (off); a current shape is kept as it is.
+ * chip flags (off); version 3 gains underline, glow and iconInside (off); version 4 gains frame and beam (off); each
+ * newer flag defaults off and a current shape is kept.
  */
 function migrateStyle(old: unknown, from: number): HighlightStyle {
 	const record = typeof old === "object" && old !== null ? (old as Record<string, unknown>) : {};
@@ -96,6 +110,12 @@ function migrateStyle(old: unknown, from: number): HighlightStyle {
 		bold: record.bold === true,
 		pill: record.pill === true,
 		chip: record.chip === true,
+		underline: record.underline === true,
+		glow: record.glow === true,
+		iconInside: record.iconInside === true,
+		frame: record.frame === true,
+		beam: record.beam === true,
+		dot: record.dot === true,
 	};
 }
 
@@ -135,7 +155,7 @@ export const HighlightThemePreference = sessionHighlightPlugin.preference<string
 
 /** The auto rules (saved templates), in matching order; none until saved. */
 export const HighlightRulesPreference = sessionHighlightPlugin.preference<HighlightRule[]>("rules", {
-	version: 3,
+	version: 5,
 	schema: arr(HighlightRule),
 	default: [],
 	migrate: (old, from) => migrateRules(old, from),
@@ -147,7 +167,7 @@ export const HighlightRulesPreference = sessionHighlightPlugin.preference<Highli
  * no entry follows the first matching auto rule.
  */
 export const HighlightSessionsPreference = sessionHighlightPlugin.preference<HighlightSessions>("sessions", {
-	version: 3,
+	version: 5,
 	schema: HighlightSessions,
 	default: {},
 	migrate: (old, from) => migrateSessions(old, from),

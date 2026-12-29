@@ -236,30 +236,57 @@ it("searches the glyphs, clears a color, glyph and bold, and clears the whole hi
 	await closeDialog(page);
 });
 
-it("lays Bold, Pill and Chip in thirds and draws the pill and chip looks", async () => {
+it("lays the look switches in aligned rows of thirds and draws the pill and chip looks", async () => {
 	const page = await componentPage({ as: "owner", address: homePath([], CodingApp) });
 	const session = await makeSession(page, "Polish");
 	page.render(<App />);
 	await waitFor(() => assert.ok(document.querySelector(`a[data-coding-row="${CSS.escape(session)}"]`) !== null));
 	const box = await openHighlight(page, session);
-	const row = box.querySelector<HTMLElement>("[data-session-highlight-switches]");
-	assert.ok(row !== null, "the switch row is drawn");
-	const cells = [...row.children] as HTMLElement[];
-	assert.equal(cells.length, 3, "three switches in one row");
-	assert.deepEqual(
-		cells.map((cell) => cell.querySelector("span")?.textContent),
+	const rows = [
+		...(box.querySelector<HTMLElement>("[data-session-highlight-switches]") as HTMLElement).children,
+	] as HTMLElement[];
+	assert.equal(rows.length, 3, "three switch rows are drawn");
+	const cellLabels = rows.map((row) => [...row.children].map((cell) => cell.querySelector("span")?.textContent));
+	assert.deepEqual(cellLabels, [
 		["Bold", "Pill", "Chip"],
-	);
-	const widths = cells.map((cell) => cell.getBoundingClientRect().width);
-	for (const width of widths)
-		assert.ok(Math.abs(width - row.getBoundingClientRect().width / 3) < 3, "each takes a third");
-	// Each switch is centred in the free room right of its label.
-	const first = cells[0] as HTMLElement;
-	const label = first.querySelector("span") as HTMLElement;
-	const control = first.querySelector<HTMLElement>("[role='switch']") as HTMLElement;
-	const expected = (label.getBoundingClientRect().right + first.getBoundingClientRect().right) / 2;
-	const actual = control.getBoundingClientRect().left + control.getBoundingClientRect().width / 2;
-	assert.ok(Math.abs(expected - actual) < 3, "the switch is centred in the space after its label");
+		["Icon Inside", "Underline", "Glow"],
+		["Frame", "Beam", "Dot"],
+	]);
+	const centers: number[][] = [];
+	for (const row of rows) {
+		const rowWidth = row.getBoundingClientRect().width;
+		const rowCenters: number[] = [];
+		for (const cell of [...row.children] as HTMLElement[]) {
+			assert.ok(Math.abs(cell.getBoundingClientRect().width - rowWidth / 3) < 3, "each cell takes a third");
+			const control = cell.querySelector<HTMLElement>("[role='switch']") as HTMLElement;
+			rowCenters.push(control.getBoundingClientRect().left + control.getBoundingClientRect().width / 2);
+		}
+		centers.push(rowCenters);
+	}
+	// Switches in each column line up vertically across rows, regardless of label length or free room.
+	for (let column = 0; column < 3; column++) {
+		const columnCenters = centers.flatMap((row) => (row[column] === undefined ? [] : [row[column] as number]));
+		for (const center of columnCenters) {
+			assert.ok(
+				Math.abs(center - (columnCenters[0] as number)) < 2,
+				`column ${column + 1} switches are vertically aligned across rows`,
+			);
+		}
+	}
+	// Icon Inside is disabled until a bordered style (Pill, Chip or Frame) is on.
+	const iconInside = box.querySelector<HTMLElement>("[data-session-highlight-icon-inside]");
+	assert.ok(iconInside !== null, "Icon Inside is first on the second row");
+	const isDisabled = (element: HTMLElement | null) =>
+		element === null || element.getAttribute("aria-disabled") === "true" || element.hasAttribute("disabled");
+	assert.equal(isDisabled(iconInside), true, "disabled without a bordered style");
+	await page.user.click(box.querySelector("[data-session-highlight-pill]") ?? box);
+	await waitFor(() => assert.equal(isDisabled(iconInside), false, "enabled once Pill is on"));
+	await page.user.click(box.querySelector("[data-session-highlight-pill]") ?? box);
+	await waitFor(() => assert.equal(isDisabled(iconInside), true, "disabled again when Pill is off"));
+	await page.user.click(box.querySelector("[data-session-highlight-frame]") ?? box);
+	await waitFor(() => assert.equal(isDisabled(iconInside), false, "Frame also enables Icon Inside"));
+	await page.user.click(box.querySelector("[data-session-highlight-frame]") ?? box);
+	await waitFor(() => assert.equal(isDisabled(iconInside), true, "disabled again when Frame is off"));
 
 	// Chip with a bright color: solid chip, black text.
 	await page.user.click(box.querySelector('[data-session-highlight-color="#FFC000"]') ?? box);
@@ -288,6 +315,117 @@ it("lays Bold, Pill and Chip in thirds and draws the pill and chip looks", async
 	assert.ok(parseFloat(computed.paddingRight) > 5, "the label has room on its right");
 	const adopted = adoptedCss();
 	assert.ok(adopted.includes("padding-inline: 0.7em"), "pill and chip carry roomy side padding");
+});
+
+it("applies Underline, Glow and Icon Inside from the second switch row", async () => {
+	const page = await componentPage({ as: "owner", address: homePath([], CodingApp) });
+	const session = await makeSession(page, "Glow row");
+	page.render(<App />);
+	await waitFor(() => assert.ok(document.querySelector(`a[data-coding-row="${CSS.escape(session)}"]`) !== null));
+	const box = await openHighlight(page, session);
+	await page.user.click(box.querySelector('[data-session-highlight-color="#4472C4"]') ?? box);
+	const search = box.querySelector<HTMLInputElement>("[data-session-highlight-glyph-search]");
+	assert.ok(search !== null, "the icon search is drawn");
+	await page.user.type(search, "star");
+	const star = await waitFor(() => {
+		const found = box.querySelector<HTMLElement>('[data-session-highlight-glyph="star"]');
+		assert.ok(found !== null, "the star icon is offered");
+		return found;
+	});
+	await page.user.click(star);
+	await page.user.click(box.querySelector("[data-session-highlight-pill]") ?? box);
+	const inside = box.querySelector<HTMLElement>("[data-session-highlight-icon-inside]");
+	assert.ok(inside !== null, "Icon Inside is drawn");
+	await waitFor(() => assert.equal(inside.getAttribute("aria-disabled"), null, "Icon Inside is enabled by Pill"));
+	await page.user.click(inside);
+	await page.user.click(box.querySelector("[data-session-highlight-underline]") ?? box);
+	await page.user.click(box.querySelector("[data-session-highlight-glow]") ?? box);
+	await closeDialog(page);
+	await waitFor(() => assert.ok(adoptedCss().includes("display: inline-block;")));
+	const css = adoptedCss();
+	const prefix = `[data-coding-row="${session}"]`;
+	assert.ok(css.includes(`${prefix} [data-coding-row-name]::before`), "the glyph is drawn inside the name");
+	assert.ok(css.includes("margin-inline-end: 0.35em;"), "the inner glyph leaves a gap before the label");
+	assert.ok(!css.includes(`${prefix}::before {`), "no gutter glyph is drawn beside it");
+	assert.ok(css.includes("text-decoration-line: underline"), "the name is underlined");
+	// Glow inside a boxed pill glows the text (text-shadow) and the inner glyph (filter), never the pill's own box.
+	const name = rowName(session);
+	assert.ok(getComputedStyle(name).textDecorationLine.includes("underline"));
+	assert.notEqual(getComputedStyle(name).textShadow, "none");
+	assert.equal(
+		getComputedStyle(name).filter,
+		"none",
+		"the boxed label is never filtered, so the pill cannot bloom or overflow",
+	);
+	assert.ok(
+		getComputedStyle(name, "::before").filter.includes("drop-shadow"),
+		"the glyph inside the pill carries the glow itself",
+	);
+});
+
+it("applies Frame and Beam from the third switch row", async () => {
+	const page = await componentPage({ as: "owner", address: homePath([], CodingApp) });
+	const session = await makeSession(page, "Framed row");
+	page.render(<App />);
+	await waitFor(() => assert.ok(document.querySelector(`a[data-coding-row="${CSS.escape(session)}"]`) !== null));
+	const box = await openHighlight(page, session);
+	await page.user.click(box.querySelector('[data-session-highlight-color="#4472C4"]') ?? box);
+	await page.user.click(box.querySelector("[data-session-highlight-frame]") ?? box);
+	await page.user.click(box.querySelector("[data-session-highlight-beam]") ?? box);
+	await closeDialog(page);
+	await waitFor(() => assert.ok(adoptedCss().includes("background-image: radial-gradient(130% 180% at 0% 50%")));
+	const css = adoptedCss();
+	assert.ok(css.includes(`:has(> [data-coding-row="${session}"])`), "the Frame and Beam rules target the row line");
+	assert.ok(css.includes("box-shadow:"), "a frame rule is adopted");
+	const link = rowName(session).closest<HTMLElement>("[data-coding-row]");
+	const line = link?.parentElement ?? null;
+	assert.ok(line !== null, "the session row line exists");
+	assert.ok(getComputedStyle(line).boxShadow.includes("inset"), "the frame outline is drawn on the row");
+	assert.ok(
+		getComputedStyle(line).backgroundImage.includes("radial-gradient"),
+		"the beam gradient is drawn on the row",
+	);
+});
+
+it("applies Dot from the third switch row as a colored bead before the name", async () => {
+	const page = await componentPage({ as: "owner", address: homePath([], CodingApp) });
+	const session = await makeSession(page, "Dotted row");
+	page.render(<App />);
+	await waitFor(() => assert.ok(document.querySelector(`a[data-coding-row="${CSS.escape(session)}"]`) !== null));
+	const box = await openHighlight(page, session);
+	await page.user.click(box.querySelector('[data-session-highlight-color="#4472C4"]') ?? box);
+	await page.user.click(box.querySelector("[data-session-highlight-dot]") ?? box);
+	await closeDialog(page);
+	await waitFor(() => assert.ok(getComputedStyle(rowName(session)).backgroundImage.includes("radial-gradient")));
+	const name = rowName(session);
+	assert.ok(parseFloat(getComputedStyle(name).paddingLeft) >= 10, "the bead gets its own room left of the name");
+	assert.ok(getComputedStyle(name).backgroundImage.includes("radial-gradient"));
+	assert.ok(adoptedCss().includes("background-size: 0.72em 0.72em;"));
+});
+
+it("keeps a chip's height and box unbounded when Glow is combined with it", async () => {
+	const page = await componentPage({ as: "owner", address: homePath([], CodingApp) });
+	const session = await makeSession(page, "Glow chip");
+	page.render(<App />);
+	await waitFor(() => assert.ok(document.querySelector(`a[data-coding-row="${CSS.escape(session)}"]`) !== null));
+	const first = await openHighlight(page, session);
+	await page.user.click(first.querySelector('[data-session-highlight-color="#FFC000"]') ?? first);
+	await page.user.click(first.querySelector("[data-session-highlight-chip]") ?? first);
+	await closeDialog(page);
+	await waitFor(() => assert.equal(getComputedStyle(rowName(session)).backgroundColor, resolveColor("#FFC000")));
+	const before = rowName(session).getBoundingClientRect();
+	const second = await openHighlight(page, session);
+	await page.user.click(second.querySelector("[data-session-highlight-glow]") ?? second);
+	await closeDialog(page);
+	await waitFor(() => assert.notEqual(getComputedStyle(rowName(session)).textShadow, "none"));
+	const name = rowName(session);
+	const after = name.getBoundingClientRect();
+	assert.equal(getComputedStyle(name).filter, "none", "the chip box itself never gets a bloom filter");
+	assert.equal(Math.round(after.height), Math.round(before.height), "the chip keeps its height with Glow on");
+	assert.equal(Math.round(after.width), Math.round(before.width), "the chip keeps its width with Glow on");
+	const line = name.closest<HTMLElement>("[data-coding-row]")?.parentElement;
+	assert.ok(line !== null && line !== undefined, "the row line exists");
+	assert.ok(after.bottom <= line.getBoundingClientRect().bottom + 0.5, "the chip does not overflow the row bottom");
 });
 
 it("saves an auto rule from the dialog and applies it to another session by its name", async () => {

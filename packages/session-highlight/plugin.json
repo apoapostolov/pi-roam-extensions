@@ -1,9 +1,9 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.session-highlight",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"title": "Session Highlight",
-	"description": "Highlight sessions in the coding sidebar: a color from a theme, a Phosphor icon before the name, Bold, Pill and Chip looks, and auto rules that assign a saved template by keywords in the session name.",
+	"description": "Highlight sessions in the coding sidebar: a color from a theme, a Phosphor icon, Bold, Pill, Chip, Underline, Glow, Frame, Beam, Dot and Icon Inside looks, with auto rules that assign a saved template by keywords in the session name.",
 	"icon": "draw",
 	"requires": ["pi.coding", "pi.preferences", "pi.sessions"]
 }

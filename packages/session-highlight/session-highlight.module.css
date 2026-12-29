@@ -125,6 +125,47 @@
 	font-weight: var(--semantic-font-weight-ui-emphasis);
 }
 
+.previewUnderline {
+	text-decoration-line: underline;
+	text-decoration-thickness: 0.11em;
+	text-underline-offset: 0.22em;
+	text-decoration-skip-ink: none;
+}
+
+.previewGlow {
+	filter: drop-shadow(0 0 0.28em color-mix(in srgb, currentColor 55%, transparent))
+		drop-shadow(0 0 0.7em color-mix(in srgb, currentColor 36%, transparent));
+}
+
+/* A boxed preview (pill or chip) glows its text inside the shape instead of blurring the shape's own box. */
+.previewGlowText {
+	text-shadow:
+		0 0 0.22em color-mix(in srgb, currentColor 55%, transparent),
+		0 0 0.45em color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.previewGlyphGlow {
+	filter: drop-shadow(0 0 0.28em color-mix(in srgb, currentColor 55%, transparent))
+		drop-shadow(0 0 0.7em color-mix(in srgb, currentColor 36%, transparent));
+}
+
+.previewInsideGlyph {
+	display: inline-block;
+	inline-size: 1.05em;
+	block-size: 1.05em;
+	margin-inline-end: 0.35em;
+	vertical-align: -0.18em;
+}
+
+.previewBead {
+	display: inline-block;
+	inline-size: 0.42em;
+	block-size: 0.42em;
+	margin-inline-end: 0.5em;
+	border-radius: 50%;
+	vertical-align: 0.05em;
+}
+
 .section {
 	display: flex;
 	flex-direction: column;
@@ -174,6 +215,7 @@
 	justify-content: space-between;
 	gap: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-x-small);
 	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
 }
 
 .templateTrigger {
@@ -353,7 +395,13 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
-/* The Bold / Pill / Chip switches in one row, each a third of the width. */
+/* The look switches in two rows of three, each cell a third of the width. */
+.switchRows {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
 .switchRow {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -361,14 +409,17 @@
 }
 
 .switchCell {
-	display: flex;
+	display: grid;
+	grid-template-columns: minmax(0, 5.5em) minmax(0, 1fr);
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-xx-small);
+	column-gap: var(--semantic-dimension-space-gap-xx-small);
 	min-inline-size: 0;
 }
 
+/* Every cell reserves the same label track, so each switch is centred in the same slot in every row and never drifts. */
 .switchControl {
-	margin-inline: auto;
+	justify-self: center;
+	margin-inline: 0;
 }
 
 .switchLabel {
@@ -378,6 +429,10 @@
 	font: var(--semantic-typography-ui-secondary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.switchCell:has(:disabled) {
+	opacity: 0.45;
 }
 
 /* The bold-when-not-selected toggle row, in the dialog and in the rule form. */

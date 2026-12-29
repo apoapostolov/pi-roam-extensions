@@ -1,3 +1,20 @@
+## [1.1.0]
+
+### Added
+
+- **Icon Inside** switch (first on the second row): moves the glyph inside Pill, a colored Chip and Frame; disabled for other styles and cleared when none of those bordered shapes is on.
+- **Underline** look: a clean 2px colored underline under the name.
+- **Glow** look: a real shaped bloom through layered `filter: drop-shadow()` on the label and icon — never a clipped text-shadow box. Inside a pill or chip it becomes a contained text-shadow plus inner-glyph glow, so the box keeps its size and never overflows (the Glow + Chip combination is fixed and covered by tests).
+- **Frame** look: a 1px inset outline around the whole session row, targeted structurally with `:has(> [data-coding-row])` so it shows in the live rail.
+- **Beam** look: a soft 32% radial wash of the highlight color from the left edge of the row.
+- **Dot** look: a small colored bead with a soft ring before the name (inside a boxed label too) — the last new mode.
+- Look switches now sit in aligned rows of thirds: Bold/Pill/Chip, Icon Inside/Underline/Glow and Frame/Beam/Dot. Every cell reserves the same label track so column switches stay vertically aligned across rows regardless of label length.
+
+### Changed
+
+- Preference rules and sessions move to **version 5**; migration adds `underline`, `glow`, `iconInside`, `frame`, `beam` (v4) and `dot` (v5) off for older data, keeping every existing flag.
+- Color circles get inner left and right padding in the dialog and rule editor so they breathe away from the edges.
+
 ## [1.0.0]
 
 ### Added

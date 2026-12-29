@@ -16,7 +16,16 @@ import { glyphName } from "./glyphs.ts";
 import { messages } from "./messages.ts";
 import { ColorPalette, GlyphPicker, StylePreview, StyleSwitches } from "./pickers.tsx";
 import { usePreferenceState } from "./preference-state.ts";
-import { EMPTY_STYLE, isEmptyStyle, matchRule, newRuleId, parseKeywords, ruleStyle, sameKeywords } from "./rules.ts";
+import {
+	EMPTY_STYLE,
+	isEmptyStyle,
+	matchRule,
+	newRuleId,
+	normalizeStyle,
+	parseKeywords,
+	ruleStyle,
+	sameKeywords,
+} from "./rules.ts";
 import styles from "./session-highlight.module.css";
 import { closeHighlight, type HighlightTarget, useHighlightTarget } from "./store.ts";
 import { THEMES, themeOf } from "./themes.ts";
@@ -79,7 +88,7 @@ function DialogFrame({ close, target }: { readonly close: () => void; readonly t
 		sessions.update((all) => {
 			const own = all[target.session];
 			const base = own ?? (matched === undefined ? EMPTY_STYLE : ruleStyle(matched));
-			return { ...all, [target.session]: { ...base, ...change } };
+			return { ...all, [target.session]: normalizeStyle({ ...base, ...change }) };
 		});
 	};
 	const clear = () => {
@@ -105,6 +114,12 @@ function DialogFrame({ close, target }: { readonly close: () => void; readonly t
 				bold: style.bold,
 				pill: style.pill,
 				chip: style.chip,
+				underline: style.underline,
+				glow: style.glow,
+				iconInside: style.iconInside,
+				frame: style.frame,
+				beam: style.beam,
+				dot: style.dot,
 			};
 			if (at >= 0) return list.map((rule, index) => (index === at ? { ...rule, ...template } : rule));
 			return [...list, { id: newRuleId(), keywords: parsed, ...template }];
@@ -210,8 +225,24 @@ function DialogFrame({ close, target }: { readonly close: () => void; readonly t
 						bold: "data-session-highlight-bold",
 						pill: "data-session-highlight-pill",
 						chip: "data-session-highlight-chip",
+						underline: "data-session-highlight-underline",
+						glow: "data-session-highlight-glow",
+						iconInside: "data-session-highlight-icon-inside",
+						frame: "data-session-highlight-frame",
+						beam: "data-session-highlight-beam",
+						dot: "data-session-highlight-dot",
 					}}
-					labels={{ bold: t("boldLabel"), pill: t("pillLabel"), chip: t("chipLabel") }}
+					labels={{
+						bold: t("boldLabel"),
+						pill: t("pillLabel"),
+						chip: t("chipLabel"),
+						underline: t("underlineLabel"),
+						glow: t("glowLabel"),
+						iconInside: t("iconInsideLabel"),
+						frame: t("frameLabel"),
+						beam: t("beamLabel"),
+						dot: t("dotLabel"),
+					}}
 					onChange={apply}
 					style={style}
 				/>

@@ -7,6 +7,7 @@ import { AddIcon, CheckIcon, InkEraserIcon, SearchField } from "@earendil-works/
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { HighlightStyle } from "./contract.ts";
 import { type GlyphEntry, glyphOf, searchGlyphs } from "./glyphs.ts";
+import { allowsIconInside, labelBoxStyle } from "./rules.ts";
 import styles from "./session-highlight.module.css";
 import { type ColorTheme, contrastText, lightDarkColor } from "./themes.ts";
 
@@ -215,7 +216,18 @@ export function GlyphPicker({
 	);
 }
 
-/** The three look switches (Bold, Pill, Chip) in one row, each a third of the width. */
+/**
+ * The look switches: Bold, Pill and Chip on the first row; Icon Inside (first), Underline and Glow on the second;
+ * Frame, Beam and Dot on the third.
+ */
+const SWITCH_ROWS = [
+	["bold", "pill", "chip"],
+	["iconInside", "underline", "glow"],
+	["frame", "beam", "dot"],
+] as const;
+
+type SwitchKey = (typeof SWITCH_ROWS)[number][number];
+
 export function StyleSwitches({
 	dataAttributes,
 	labels,
@@ -224,35 +236,48 @@ export function StyleSwitches({
 }: {
 	readonly style: HighlightStyle;
 	readonly onChange: (change: Partial<HighlightStyle>) => void;
-	readonly labels: { readonly bold: string; readonly pill: string; readonly chip: string };
-	readonly dataAttributes: { readonly bold: string; readonly pill: string; readonly chip: string };
+	readonly labels: Readonly<Record<SwitchKey, string>>;
+	readonly dataAttributes: Readonly<Record<SwitchKey, string>>;
 }) {
+	const boxed = allowsIconInside(style);
 	return (
-		<div className={styles.switchRow} data-session-highlight-switches="">
-			{(["bold", "pill", "chip"] as const).map((key) => (
-				<div className={styles.switchCell} key={key}>
-					<span className={styles.switchLabel}>{labels[key]}</span>
-					<Switch.Root
-						aria-label={labels[key]}
-						checked={style[key]}
-						className={styles.switchControl}
-						onCheckedChange={(checked) => onChange({ [key]: checked })}
-						{...{ [dataAttributes[key]]: "" }}
-					>
-						<Switch.Thumb />
-					</Switch.Root>
+		<div className={styles.switchRows} data-session-highlight-switches="">
+			{SWITCH_ROWS.map((row, at) => (
+				<div className={styles.switchRow} key={at === 0 ? "looks" : at === 1 ? "effects" : "more"}>
+					{row.map((key) => {
+						const disabled = key === "iconInside" && !boxed;
+						return (
+							<div className={styles.switchCell} key={key}>
+								<span className={styles.switchLabel}>{labels[key]}</span>
+								<Switch.Root
+									aria-label={labels[key]}
+									checked={key === "iconInside" ? style.iconInside && boxed : style[key]}
+									className={styles.switchControl}
+									disabled={disabled}
+									onCheckedChange={(checked) => onChange({ [key]: checked })}
+									{...{ [dataAttributes[key]]: "" }}
+								>
+									<Switch.Thumb />
+								</Switch.Root>
+							</div>
+						);
+					})}
 				</div>
 			))}
 		</div>
 	);
 }
 
-/** A session name as it would look in the rail: the icon left of the name, its color, pill or chip, and its weight. */
+/**
+ * A session name as it would look in the rail: the icon (in the gutter, or inside a pill or chip when Icon Inside is
+ * on), its color, underline, glow, pill or chip, and its weight.
+ */
 export function StylePreview({ name, style }: { readonly name: string; readonly style: HighlightStyle }) {
 	const icon = style.glyph === null ? undefined : glyphOf(style.glyph);
 	const colorCss = style.color === null ? undefined : lightDarkColor(style.color);
 	const chip = style.chip && style.color !== null;
-	const boxed = style.pill || chip;
+	const boxed = labelBoxStyle(style);
+	const inside = style.iconInside && allowsIconInside(style) && icon !== undefined;
 	const nameStyle: CSSProperties | undefined = boxed
 		? {
 				color: chip ? contrastText(style.color as string) : colorCss,
@@ -267,21 +292,52 @@ export function StylePreview({ name, style }: { readonly name: string; readonly 
 		: colorCss
 			? { color: colorCss }
 			: undefined;
-	return (
-		<div className={styles.preview} data-session-highlight-preview="">
-			{icon === undefined ? null : (
-				<span
-					aria-hidden
-					className={styles.previewGlyph}
-					style={colorCss === undefined ? undefined : { color: colorCss }}
-				>
-					<PhosphorIcon className={styles.previewSvg} d={icon.d} />
-				</span>
-			)}
+	const glyphClass = inside
+		? style.glow && boxed
+			? `${styles.previewInsideGlyph} ${styles.previewGlyphGlow}`
+			: styles.previewInsideGlyph
+		: style.glow
+			? `${styles.previewGlyph} ${styles.previewGlyphGlow}`
+			: styles.previewGlyph;
+	const glyph =
+		icon === undefined ? null : (
 			<span
-				className={style.bold ? `${styles.previewName} ${styles.previewBold}` : styles.previewName}
-				style={nameStyle}
+				aria-hidden
+				className={glyphClass}
+				style={inside || colorCss === undefined ? undefined : { color: colorCss }}
 			>
+				<PhosphorIcon className={styles.previewSvg} d={icon.d} />
+			</span>
+		);
+	const nameClasses = [styles.previewName];
+	if (style.bold) nameClasses.push(styles.previewBold);
+	if (style.underline) nameClasses.push(styles.previewUnderline);
+	if (style.glow) nameClasses.push(boxed ? styles.previewGlowText : styles.previewGlow);
+	const beadColor = colorCss ?? "currentColor";
+	const bead = style.dot ? (
+		<span
+			aria-hidden
+			className={styles.previewBead}
+			style={{
+				backgroundColor: beadColor,
+				boxShadow: `0 0 0 0.16em color-mix(in srgb, ${beadColor} 22%, transparent)`,
+			}}
+		/>
+	) : null;
+	const previewStyle: CSSProperties = {};
+	if (style.frame) {
+		previewStyle.boxShadow = `inset 0 0 0 1px ${style.color === null ? "currentColor" : (colorCss ?? "currentColor")}`;
+	}
+	if (style.beam) {
+		const beamColor = colorCss ?? "currentColor";
+		previewStyle.backgroundImage = `radial-gradient(130% 180% at 0% 50%, color-mix(in srgb, ${beamColor} 24%, transparent), transparent 68%)`;
+	}
+	return (
+		<div className={styles.preview} data-session-highlight-preview="" style={previewStyle}>
+			{inside ? null : glyph}
+			<span className={nameClasses.join(" ")} style={nameStyle}>
+				{bead}
+				{inside ? glyph : null}
 				{name}
 			</span>
 		</div>
