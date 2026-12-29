@@ -18,6 +18,7 @@ import {
 	invalid,
 	type JsonValue,
 	keyed,
+	lit,
 	map,
 	method,
 	obj,
@@ -39,6 +40,7 @@ import {
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	type AskedEntry,
 	EMPTY_INSTRUCTIONS,
 	FILES_KEPT,
 	GOAL_MAX,
@@ -69,12 +71,15 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	type Refusal,
 	Reports,
 	RoleName,
 	SessionItems,
 	ThreadRoles,
 	ThreadRolesMap,
 	UnavailableDefault,
+	type VerifiedMap,
+	type VerifiedRecord,
 	VIEWS_KEPT,
 	View,
 	Watch,
@@ -87,6 +92,13 @@ import { serveWatch } from "./src/pull-requests/watch.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
 import { Notice, noticeText, reviewNotice } from "./src/shared/notices.ts";
+import {
+	enqueueOutbox as enqueueOutboxEntry,
+	failOutbox,
+	OUTBOX_PENDING_MAX,
+	Outbox,
+	succeedOutbox,
+} from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
 import { roleProblem } from "./src/shared/roles.ts";
 import { serveSweep } from "./src/sweep.ts";
@@ -193,6 +205,109 @@ function isChoice(value: unknown): value is ModelChoice {
 export function migrateNotices(old: JsonValue, from: number): Notice[] {
 	if (from > 2 || !Array.isArray(old)) return [];
 	return old as Notice[];
+}
+
+/**
+ * Stored thread refusals of version 1 as version 2: each gains a stable per-refusal id (so a stale clear can never
+ * remove a newer refusal), keeping its name, time and caller; an entry that is no refusal at all is dropped.
+ */
+export function migrateRefusals(old: JsonValue, from: number): Refusal[] {
+	if (from > 2 || !Array.isArray(old)) return [];
+	const refusals: Refusal[] = [];
+	for (const raw of old) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as { readonly [key: string]: unknown };
+		if (typeof record.name !== "string" || record.name === "") continue;
+		if (typeof record.at !== "number" || !Number.isFinite(record.at) || record.at < 0) continue;
+		const by = typeof record.by === "string" && record.by !== "" ? record.by : "";
+		const id =
+			typeof record.id === "string" && record.id !== ""
+				? record.id.slice(0, 80)
+				: `legacy:${record.name}:${record.at}`;
+		refusals.push({ id, name: record.name.slice(0, 200), at: record.at as EpochMs, by: by as never });
+	}
+	return refusals.slice(-20);
+}
+
+/**
+ * Stored asked questions of version 1 as version 2: version 1 was keyed by conversation and had no conversation
+ * field; each becomes one entry keyed by an exact id (`legacy:<conversation>:<at>`) with its conversation, text,
+ * time and optional request; an entry that is no question is dropped.
+ */
+export function migrateAsked(old: JsonValue, from: number): Record<string, AskedEntry> {
+	if (from > 2 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	const next: Record<string, AskedEntry> = {};
+	for (const [key, raw] of Object.entries(old)) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as { readonly [key: string]: unknown };
+		const conversation =
+			from >= 2 && typeof record.conversation === "string" && record.conversation !== ""
+				? record.conversation
+				: from >= 2
+					? undefined
+					: key;
+		if (conversation === undefined || conversation === "") continue;
+		const question = typeof record.question === "string" ? record.question.slice(0, 400) : undefined;
+		const at =
+			typeof record.at === "number" && Number.isFinite(record.at) && record.at >= 0
+				? (record.at as EpochMs)
+				: undefined;
+		if (question === undefined || at === undefined) continue;
+		const request =
+			typeof record.request === "string" && record.request !== "" ? record.request.slice(0, 120) : undefined;
+		const id = from >= 2 ? key : `legacy:${conversation}:${at}`;
+		next[id] = {
+			conversation: conversation as never,
+			question,
+			at,
+			...(request === undefined ? {} : { request }),
+		};
+	}
+	return next;
+}
+
+/**
+ * Stored verification verdicts of an older version as version 2: every version 1 record is kept as it was (verdict,
+ * evidence, by, at) and marked `legacy: true` with no verifier or fingerprint, so it is never a fresh pass. A record
+ * that is no verdict at all is dropped.
+ */
+export function migrateVerified(old: JsonValue, from: number): VerifiedMap {
+	if (from > 2 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	const next: Record<string, VerifiedRecord> = {};
+	for (const [conversation, raw] of Object.entries(old)) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as Record<string, unknown>;
+		const verdict = record.verdict === "passed" || record.verdict === "failed" ? record.verdict : undefined;
+		const evidence =
+			typeof record.evidence === "string" && record.evidence.trim() !== ""
+				? record.evidence.slice(0, 400)
+				: undefined;
+		const by = typeof record.by === "string" ? record.by.slice(0, 200) : undefined;
+		const at =
+			typeof record.at === "number" && Number.isFinite(record.at) && record.at >= 0
+				? (record.at as EpochMs)
+				: undefined;
+		if (verdict === undefined || evidence === undefined || by === undefined || at === undefined) continue;
+		if (
+			from >= 2 &&
+			typeof record.verifier === "string" &&
+			record.verifier !== "" &&
+			typeof record.fingerprint === "string" &&
+			record.fingerprint !== ""
+		) {
+			next[conversation] = {
+				verdict,
+				evidence,
+				by,
+				at,
+				verifier: record.verifier as ConversationKey,
+				fingerprint: record.fingerprint.slice(0, 200),
+			};
+		} else {
+			next[conversation] = { verdict, evidence, by, at, legacy: true };
+		}
+	}
+	return next;
 }
 
 export function migrateKnowledge(old: JsonValue, from: number): KnowledgeEntry[] {
@@ -326,27 +441,52 @@ const MaxThreads = projectsPlugin.thingValue(ProjectKind, "max-threads", {
 	schema: int({ min: 0, max: 50 }),
 	empty: 0,
 });
+/** A project's refusals: version 2 gives each refusal its own id for generation-checked clears. */
 const Refusals = projectsPlugin.thingValue(ProjectKind, "refusals", {
+	version: 2,
+	schema: arr(
+		obj({ id: str({ min: 1, max: 80 }), name: str({ max: 200 }), at: int<EpochMs>({ min: 0 }), by: ConversationKey }),
+		{ max: 20 },
+	),
+	empty: [],
+	migrate: migrateRefusals,
+});
+/** A project's asked questions: version 2 keys each question by its exact id and stores its conversation. */
+const Asked = projectsPlugin.thingValue(ProjectKind, "asked", {
+	version: 2,
+	schema: map(
+		obj({
+			conversation: ConversationKey,
+			question: str({ max: 400 }),
+			at: int<EpochMs>({ min: 0 }),
+			request: opt(str({ max: 120 })),
+		}),
+	),
+	empty: {},
+	migrate: migrateAsked,
+});
+/** A project's durable notice outbox: pending report rows plus the newest settled ones. */
+const StoredOutbox = projectsPlugin.thingValue(ProjectKind, "outbox", {
 	version: 1,
-	schema: arr(obj({ name: str({ max: 200 }), at: int<EpochMs>({ min: 0 }), by: ConversationKey })),
+	schema: Outbox,
 	empty: [],
 });
-const Asked = projectsPlugin.thingValue(ProjectKind, "asked", {
-	version: 1,
-	schema: map(obj({ question: str({ max: 400 }), at: int<EpochMs>({ min: 0 }), request: opt(str({ max: 120 })) })),
-	empty: {},
-});
+/** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
-	version: 1,
+	version: 2,
 	schema: map(
 		obj({
 			verdict: oneOf("passed", "failed"),
 			evidence: str({ min: 1, max: 400 }),
 			by: str({ max: 200 }),
+			verifier: opt(ConversationKey),
+			fingerprint: opt(str({ min: 1, max: 200 })),
 			at: int<EpochMs>({ min: 0 }),
+			legacy: opt(lit(true)),
 		}),
 	),
 	empty: {},
+	migrate: migrateVerified,
 });
 /** A project's knowledge: version 2 adds revisions, edition provenance, archive state and always-included priority. */
 const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
@@ -503,6 +643,7 @@ export default defineFacet((host, facet) => {
 			MaxThreads,
 			Refusals,
 			Asked,
+			StoredOutbox,
 			Verified,
 			Knowledge,
 			Notices,
@@ -530,6 +671,7 @@ export default defineFacet((host, facet) => {
 			const maxThreads = MaxThreads.at(self, thing);
 			const refusals = Refusals.at(self, thing);
 			const asked = Asked.at(self, thing);
+			const outbox = StoredOutbox.at(self, thing);
 			const verified = Verified.at(self, thing);
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
@@ -561,6 +703,7 @@ export default defineFacet((host, facet) => {
 				maxThreads: () => maxThreads.value,
 				refusals: () => refusals.value,
 				asked: () => asked.value,
+				outbox: () => outbox.value,
 				verified: () => verified.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
@@ -831,9 +974,79 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return { fresh };
 				},
+				enqueueOutbox: async ({ id, kind, conversation, text, author, whenBusy, report }, ctx) => {
+					const now = Date.now();
+					let fresh = false;
+					await outbox.update((before) => {
+						const result = enqueueOutboxEntry(
+							before,
+							{
+								id,
+								kind,
+								...(conversation === undefined ? {} : { conversation }),
+								text,
+								author,
+								whenBusy,
+							},
+							now,
+						);
+						if (result.full)
+							throw invalid(
+								"args",
+								`projects: the report outbox is full (${OUTBOX_PENDING_MAX} pending): the orchestrator could not be reached`,
+							);
+						fresh = result.fresh;
+						return result.outbox;
+					}, ctx);
+					if (fresh) {
+						// Historical dedupe only: the outbox row is the durable intent, not this bounded claim list.
+						await noticed.update((before) => (before.includes(id) ? before : [...before, id].slice(-200)), ctx);
+						if (report !== undefined && conversation !== undefined) {
+							await reports.update((all) => {
+								const { [conversation]: _, ...others } = all;
+								return Object.fromEntries(
+									[
+										...Object.entries(others),
+										[conversation, { kind: report.kind, summary: report.summary, at: now as EpochMs }],
+									].slice(-NOTES_KEPT),
+								);
+							}, ctx);
+						}
+					}
+					return { fresh };
+				},
+				outboxAck: async ({ id }, ctx) => {
+					const now = Date.now() as EpochMs;
+					const entry = outbox.value.value.find((one) => one.id === id);
+					if (entry !== undefined) {
+						await notices.update((before) => {
+							if (before.some((notice) => notice.id === id)) return before;
+							return [
+								...before,
+								{
+									id,
+									kind: entry.kind,
+									...(entry.conversation === undefined ? {} : { conversation: entry.conversation }),
+									text: noticeText(entry.text),
+									at: now,
+								},
+							].slice(-50);
+						}, ctx);
+					}
+					await outbox.update((before) => succeedOutbox(before, id, now).outbox, ctx);
+					return null;
+				},
+				outboxFail: async ({ id, error, permanent }, ctx) => {
+					const now = Date.now();
+					await outbox.update((before) => failOutbox(before, id, { now, error, permanent }).outbox, ctx);
+					return null;
+				},
 				nudgeTold: async ({ conversation, at }, ctx) => {
 					await nudged.update((before) => {
-						const next = { ...before, [conversation]: at };
+						const next = {
+							...before,
+							[conversation]: Math.max(before[conversation] ?? 0, at) as EpochMs,
+						};
 						const entries = Object.entries(next);
 						if (entries.length <= 200) return next;
 						return Object.fromEntries(entries.slice(-200));
@@ -846,37 +1059,65 @@ export default defineFacet((host, facet) => {
 				},
 				refuseThread: async ({ name, by }, ctx) => {
 					const at = Date.now() as EpochMs;
+					const id = `r:${at}:${crypto.randomUUID().slice(0, 8)}`;
 					await refusals.update(
-						(before) => [...before.filter((r) => r.name !== name), { name, at, by }].slice(-20),
+						(before) => [...before.filter((r) => r.name !== name), { id, name, at, by }].slice(-20),
 						ctx,
 					);
 					return null;
 				},
-				clearRefusal: async ({ name }, ctx) => {
-					await refusals.update((before) => before.filter((r) => r.name !== name), ctx);
+				clearRefusal: async ({ id }, ctx) => {
+					await refusals.update((before) => before.filter((r) => r.id !== id), ctx);
 					return null;
 				},
 				recordAsked: async ({ conversation, question, request }, ctx) => {
 					const at = Date.now() as EpochMs;
-					await asked.update(
+					const id =
+						request !== undefined
+							? `req:${request}`
+							: `q:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
+					await asked.update((before) => {
+						const next = {
+							...before,
+							[id]: {
+								conversation,
+								question,
+								at,
+								...(request === undefined ? {} : { request }),
+							},
+						};
+						const entries = Object.entries(next);
+						if (entries.length <= 100) return next;
+						return Object.fromEntries(entries.sort(([, a], [, b]) => a.at - b.at).slice(-100));
+					}, ctx);
+					return { id };
+				},
+				questionSettled: async ({ id, at }, ctx) => {
+					let removed = false;
+					await asked.update((before) => {
+						const entry = before[id];
+						if (entry === undefined || entry.at !== at) return before;
+						removed = true;
+						const { [id]: _, ...rest } = before;
+						return rest;
+					}, ctx);
+					return { removed };
+				},
+				setVerified: async ({ conversation, verdict, evidence, by, verifier, fingerprint }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent records a verification verdict");
+					if (verifier === conversation)
+						throw forbidden(
+							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
+						);
+					const at = Date.now() as EpochMs;
+					await verified.update(
 						(before) => ({
 							...before,
-							[conversation]: { question, at, ...(request === undefined ? {} : { request }) },
+							[conversation]: { verdict, evidence, by, verifier, fingerprint, at },
 						}),
 						ctx,
 					);
-					return null;
-				},
-				questionSettled: async ({ conversation }, ctx) => {
-					await asked.update((before) => {
-						const { [conversation]: _, ...rest } = before;
-						return rest;
-					}, ctx);
-					return null;
-				},
-				setVerified: async ({ conversation, verdict, evidence, by }, ctx) => {
-					const at = Date.now() as EpochMs;
-					await verified.update((before) => ({ ...before, [conversation]: { verdict, evidence, by, at } }), ctx);
 					return null;
 				},
 				learn: async ({ kind, text, evidence, by, from }, ctx) => {

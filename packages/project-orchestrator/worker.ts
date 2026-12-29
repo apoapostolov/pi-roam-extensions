@@ -38,6 +38,7 @@ import {
 	ModelChoice,
 } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import { chord, defineExtension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -52,15 +53,19 @@ import {
 	FILES_AT_ONCE,
 	type ModelRole,
 	NOTE_MAX,
+	type Notes,
+	type Outputs,
 	type Pin,
 	type Place,
 	type ProjectFile,
 	type ProjectId,
 	ProjectKind,
+	type Pulls,
 	PullUrl,
 	REPORT_DETAILS_MAX,
 	REPORT_SUMMARY_MAX,
 	ReportKind,
+	type Reports,
 	STEPS_MAX,
 	Steps,
 	ThreadRoles,
@@ -73,14 +78,24 @@ import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
 import { roleModelWrap } from "./src/agents/role-model-args.ts";
 import { sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
-import { type OutgoingNotice, sendNotice } from "./src/agents/tell.ts";
-import { byOf, needsVerification, threadNamed } from "./src/agents/verify.ts";
+import {
+	byOf,
+	needsVerification,
+	type RevisionInput,
+	resultFingerprint,
+	SELF_VERIFY,
+	shouldAutoArchive,
+	threadNamed,
+	type Verdict,
+	verdictState,
+} from "./src/agents/verify.ts";
 import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { samePin } from "./src/shared/items.ts";
 import { activeKnowledge } from "./src/shared/knowledge.ts";
 import { reportNotice } from "./src/shared/notices.ts";
+import { classifyOutboxError, outboxErrorMessage, outboxSubmissionRequestId } from "./src/shared/outbox.ts";
 import {
 	classifiedRole,
 	classifierRequest,
@@ -461,7 +476,11 @@ export default defineFacet((host) => {
 				return undefined;
 			},
 		});
-		/** Resolving a thread (`archive: true`) needs a passed verification recorded for it first. */
+		/**
+		 * Resolving a thread (`archive: true`) needs a passed verification bound to the thread's current result revision.
+		 * Reads fresh project state and the live thread row every time (no cached pass): new work, a new run or changed
+		 * outputs make an earlier pass stale; a failed verdict or a legacy unbound record never passes.
+		 */
 		const verifiedFirst = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
 				if (call.name !== NAMES.stop || orchestrates(api.conversationId) !== true) return undefined;
@@ -472,23 +491,93 @@ export default defineFacet((host) => {
 				if (now?.known !== true || project === undefined) return undefined;
 				const thread = threadNamed(now, args.name);
 				if (thread === undefined || thread.archived === true) return undefined;
-				const verified =
-					verifiedNow()[thread.conversation]?.verdict === "passed"
-						? verifiedNow()
-						: await chord(async (ctx) => {
-								const ref = await getThingWith(ProjectKind, project, "read", ctx);
-								return await until(ref.verified, (value) => value !== undefined, ctx);
-							}, context);
-				if (verified[thread.conversation]?.verdict === "passed") return undefined;
-				return { block: needsVerification(args.name) };
+				const [state, fresh] = await Promise.all([
+					readThreadState(thread.conversation, context),
+					freshProjectState(project, context),
+				]);
+				const current =
+					state === undefined
+						? undefined
+						: fingerprintOf(
+								state.row,
+								thread.conversation,
+								fresh.outputs[thread.conversation],
+								fresh.pulls,
+								fresh.notes[thread.conversation]?.at,
+								fresh.reports[thread.conversation]?.at,
+							).fingerprint;
+				const status = verdictState(fresh.verified[thread.conversation] as Verdict | undefined, current);
+				if (status === "fresh-pass") return undefined;
+				return { block: needsVerification(args.name, status) };
 			},
 		});
 		let placesNow: () => readonly Place[] = () => [];
 		let maxThreadsNow: () => number = () => 0;
 		let refusalsNow: () => readonly { readonly name: string }[] = () => [];
 		/** All of the project's read ticks, for the hooks that check the project's state before a call. */
-		let verifiedNow: () => Readonly<Record<string, { readonly verdict: "passed" | "failed" }>> = () => ({});
 		let projectNow: () => ProjectId | undefined = () => undefined;
+		/** The live registry rows of the session's subagents, read from the session's agent thing. */
+		let readAgentRows:
+			| ((context: Context) => Promise<{
+					readonly subagents: readonly SubagentRow[];
+					readonly archivedSubagents: readonly SubagentRow[];
+			  }>)
+			| undefined;
+		/** Archives a thread through the session's agent archive tick. */
+		let archiveThreadNow: ((conversation: ConversationKey, context: Context) => Promise<void>) | undefined;
+		/** The thread's live registry row and whether it is archived; `undefined` before the session reports it. */
+		const readThreadState = async (
+			conversation: ConversationKey,
+			context: Context,
+		): Promise<{ readonly row: SubagentRow; readonly archived: boolean } | undefined> => {
+			const rows =
+				readAgentRows === undefined ? { subagents: [], archivedSubagents: [] } : await readAgentRows(context);
+			const open = rows.subagents.find((row) => row.conversation === conversation);
+			if (open !== undefined) return { row: open, archived: false };
+			const archived = rows.archivedSubagents.find((row) => row.conversation === conversation);
+			return archived === undefined ? undefined : { row: archived, archived: true };
+		};
+		/** The target thread's result revision as a fingerprint, and the raw parts it is made of. */
+		const fingerprintOf = (
+			row: SubagentRow,
+			conversation: ConversationKey,
+			output: Outputs[string] | undefined,
+			pulls: Pulls,
+			noteAt?: number,
+			reportAt?: number,
+		): { readonly fingerprint: string; readonly input: RevisionInput } => {
+			const pullStates = Object.fromEntries(
+				(output?.pulls ?? []).map((url) => {
+					const is = pulls[url]?.is;
+					return [url, is === undefined ? undefined : { state: is.state, checks: is.checks }];
+				}),
+			);
+			const input: RevisionInput = {
+				conversation,
+				run: runKeyOf(row.run),
+				lastActivityAt: row.lastActivityAt,
+				...(output?.status === undefined ? {} : { status: output.status }),
+				files: output?.files ?? [],
+				pulls: output?.pulls ?? [],
+				pullStates,
+				...(noteAt === undefined ? {} : { noteAt }),
+				...(reportAt === undefined ? {} : { reportAt }),
+			};
+			return { fingerprint: resultFingerprint(input), input };
+		};
+		/** Fresh project read state for the verification tool and gate (never a cached pass). */
+		const freshProjectState = async (project: ProjectId, context: Context) =>
+			chord(async (ctx) => {
+				const ref = await getThingWith(ProjectKind, project, "read", ctx);
+				const [verified, outputs, pulls, notes, reports] = await Promise.all([
+					until(ref.verified, (value) => value !== undefined, ctx),
+					until(ref.outputs, (value) => value !== undefined, ctx),
+					until(ref.pulls, (value) => value !== undefined, ctx),
+					until(ref.notes, (value) => value !== undefined, ctx),
+					until(ref.reports, (value) => value !== undefined, ctx),
+				]);
+				return { verified, outputs, pulls, notes, reports } as const;
+			}, context);
 		/** A machine `given` names, by its id or by the name the person gave it in the project's places. */
 		const namedMachine = (given: string): string | undefined => {
 			const places = placesNow();
@@ -504,8 +593,21 @@ export default defineFacet((host) => {
 			placesNow = () => read?.places.value ?? [];
 			maxThreadsNow = () => read?.maxThreads.value ?? 0;
 			refusalsNow = () => read?.refusals.value ?? [];
-			verifiedNow = () => read?.verified.value ?? {};
 			projectNow = () => project?.thing;
+			readAgentRows = async (context) => {
+				const agentRead = withTicks(agent, "read");
+				if (agentRead === undefined) return { subagents: [], archivedSubagents: [] };
+				const [subagents, archivedSubagents] = await Promise.all([
+					until(agentRead.subagents, () => true, context),
+					until(agentRead.archivedSubagents, () => true, context),
+				]);
+				return { subagents: subagents.rows, archivedSubagents: archivedSubagents.rows };
+			};
+			archiveThreadNow = async (conversation, context) => {
+				const archive = withTicks(agent, "archive");
+				if (archive === undefined) throw forbidden("projects: the session's agents may not archive a thread here");
+				await archive.archiveAgent({ conversation, archived: true }, context);
+			};
 			workspaceNow = () => here.info.value.workspace;
 			sessionNow = () => here.info.value.workspace as SessionId;
 			rolesNow = () => read?.roles.value ?? [];
@@ -533,7 +635,16 @@ export default defineFacet((host) => {
 					addFilesTool(project.thing, locationOf),
 					showArtifactTool(project.thing, () => here.info.value.workspace),
 					...memoryTools(project.thing),
-					verifyTool(project.thing, () => settings.value),
+					verifyTool(project.thing, () => settings.value, {
+						readThreadState,
+						archiveThread: (conversation, context) =>
+							archiveThreadNow === undefined
+								? Promise.reject(new Error("projects: the session's agent archive tick is not held"))
+								: archiveThreadNow(conversation, context),
+						freshProjectState: (context) => freshProjectState(project.thing, context),
+						fingerprintOf,
+						shouldArchive: shouldAutoArchive,
+					}),
 					...knowledgeTools(project.thing, () => settings.value),
 					resolveRoleTool(rolesNow, offeredRows),
 					...worktreeTools(async (conversation, folder, context) => {
@@ -686,25 +797,60 @@ function reportTool(project: ProjectId, settings: () => SessionSettings | undefi
 				conversation,
 				name: now.conversations.get(conversation)?.name ?? "thread",
 			};
-			await chord(
+			// One logical report per tool task: its stable event id is also the Durable request id's seed, so a replay
+			// and a server retry both dedupe to one admission.
+			const id = `report:${conversation}:${api.taskId}`;
+			const text = reportNotice(kind, summary, details);
+			// Persist the full pending report (and its panel summary) durably BEFORE attempting any send: a crash from
+			// here on leaves a pending row the server's sweep retries.
+			const { fresh } = await chord(
 				async (ctx) =>
-					(await getThingWith(ProjectKind, project, "write", ctx)).setReport({ conversation, kind, summary }, ctx),
+					(await getThingWith(ProjectKind, project, "write", ctx)).enqueueOutbox(
+						{
+							id,
+							kind: "report",
+							conversation,
+							text,
+							author,
+							whenBusy: "steer",
+							report: { kind, summary },
+						},
+						ctx,
+					),
 				context,
 			);
-			// A steer, so it reaches an orchestrator in the middle of a turn; its run-keyed id keeps one call to one message.
-			await tellOrchestrator(
-				project,
-				{
-					id: `report:${conversation}:${api.taskId}`,
-					kind: "report",
-					conversation,
-					text: reportNotice(kind, summary, details),
-					author,
-					whenBusy: "steer",
-				},
-				(made, ctx) => main.submit(made, ctx),
-				context,
-			);
+			if (!fresh) return answered({});
+			// Attempt immediate delivery (a steer, so it reaches an orchestrator in the middle of a turn); acknowledge
+			// only after the send resolved. A failure leaves the row pending for the server sweep.
+			try {
+				await main.submit(
+					{
+						...inputDraft(author, text, []),
+						whenBusy: "steer",
+						requestId: outboxSubmissionRequestId(author, id),
+					},
+					context,
+				);
+				await chord(
+					async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).outboxAck({ id }, ctx),
+					context,
+				);
+			} catch (error) {
+				const permanent = classifyOutboxError(error) === "permanent";
+				const message = outboxErrorMessage(error);
+				try {
+					await chord(
+						async (ctx) =>
+							(await getThingWith(ProjectKind, project, "write", ctx)).outboxFail(
+								{ id, error: message, permanent },
+								ctx,
+							),
+						context,
+					);
+				} catch {
+					// The failure record could not be written either: the row stays pending and the sweep retries it.
+				}
+			}
 			return answered({});
 		},
 	});
@@ -848,63 +994,54 @@ const worktreeTools = (
 	}),
 ];
 
-/**
- * Sends the orchestrator one notice once: its id is claimed on the project first, and one already claimed is not sent
- * again (a replay or a retry); the project then remembers the notice for the panel.
- */
-async function tellOrchestrator(
-	project: ProjectId,
-	notice: OutgoingNotice,
-	send: (draft: NoticeDraft, context: Context) => Promise<unknown>,
-	context: Context,
-): Promise<boolean> {
-	return sendNotice(
-		{
-			claim: async (id) =>
-				(
-					await chord(
-						async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).claimNotice({ id }, ctx),
-						context,
-					)
-				).fresh,
-			send: async (message) => {
-				await send(
-					{
-						...inputDraft(message.author, message.text, []),
-						whenBusy: message.whenBusy,
-						requestId: message.requestId,
-					},
-					context,
-				);
-			},
-			remember: async (remembered) => {
-				await chord(
-					async (ctx) => (await getThingWith(ProjectKind, project, "write", ctx)).notice(remembered, ctx),
-					context,
-				);
-			},
-		},
-		notice,
-	);
-}
-
-type NoticeDraft = ReturnType<typeof inputDraft> & {
-	readonly whenBusy: "steer" | "followUp";
-	readonly requestId: string;
+/** The worker's live view and project state the verification tool reads. */
+type VerifyDeps = {
+	readonly readThreadState: (
+		conversation: ConversationKey,
+		context: Context,
+	) => Promise<{ readonly row: SubagentRow; readonly archived: boolean } | undefined>;
+	readonly archiveThread: (conversation: ConversationKey, context: Context) => Promise<void>;
+	readonly freshProjectState: (context: Context) => Promise<{
+		readonly verified: Readonly<Record<string, Verdict>>;
+		readonly outputs: Outputs;
+		readonly pulls: Pulls;
+		readonly notes: Notes;
+		readonly reports: Reports;
+	}>;
+	readonly fingerprintOf: (
+		row: SubagentRow,
+		conversation: ConversationKey,
+		output: Outputs[string] | undefined,
+		pulls: Pulls,
+		noteAt?: number,
+		reportAt?: number,
+	) => { readonly fingerprint: string };
+	readonly shouldArchive: (args: {
+		readonly verdict: "passed" | "failed";
+		readonly archived: boolean;
+		readonly row: SubagentRow;
+		readonly output: Outputs[string] | undefined;
+		readonly pulls: Pulls;
+	}) => boolean;
 };
 
-/** Records an independent verification verdict of a thread's work, by its name as the person sees it. */
-function verifyTool(project: ProjectId, settings: () => SessionSettings | undefined | null) {
+/**
+ * Records an independent, revision-bound verification verdict of a thread's work, by its name as the person sees it.
+ * Refuses a thread verifying itself; records the trusted calling conversation and the target's current result
+ * fingerprint. A passed verdict on a resting thread in the panel's ready-for-review group archives it, leaving the
+ * verdict recorded; a busy thread and a failed verdict leave it open.
+ */
+function verifyTool(project: ProjectId, settings: () => SessionSettings | undefined | null, deps: VerifyDeps) {
 	return defineTool({
 		name: VERIFY,
 		description:
-			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. The orchestrator resolves a thread (archive: true) only once a passed verdict is recorded for it.",
+			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. A thread cannot verify itself; the call records the calling conversation and the thread's current result revision, so new work makes an earlier pass stale. A passed verdict on a resting thread that is ready for review resolves (archives) it automatically. The orchestrator resolves other resting threads (archive: true) only while a passed verdict matches their current result.",
 		parameters: obj({
 			name: str({ min: 1, max: 200 }),
 			verdict: oneOf("passed", "failed"),
 			evidence: str({ min: 1, max: 400 }),
 		}),
-		structuredOutputSchema: obj({}),
+		structuredOutputSchema: obj({ archived: bool() }),
 		execute: async ({ name, verdict, evidence }, api, context) => {
 			const now = settings();
 			if (now?.known !== true)
@@ -912,18 +1049,69 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 			const thread = threadNamed(now, name);
 			if (thread === undefined)
 				throw invalid("args", `projects: there is no thread named "${name}" in this session`);
-			const by = byOf(now, conversationKey(api.conversationId));
+			const caller = conversationKey(api.conversationId);
+			if (caller === thread.conversation) throw forbidden(SELF_VERIFY);
+			const by = byOf(now, caller);
+			const [state, fresh] = await Promise.all([
+				deps.readThreadState(thread.conversation, context),
+				deps.freshProjectState(context),
+			]);
+			if (state === undefined)
+				throw invalid(
+					"args",
+					`projects: the thread "${name}" has no recorded run state yet: try again in a moment`,
+				);
+			const target = deps.fingerprintOf(
+				state.row,
+				thread.conversation,
+				fresh.outputs[thread.conversation],
+				fresh.pulls,
+				fresh.notes[thread.conversation]?.at,
+				fresh.reports[thread.conversation]?.at,
+			);
 			await chord(
 				async (ctx) =>
 					(await getThingWith(ProjectKind, project, "write", ctx)).setVerified(
-						{ conversation: thread.conversation, verdict, evidence, by },
+						{
+							conversation: thread.conversation,
+							verdict,
+							evidence,
+							by,
+							verifier: caller,
+							fingerprint: target.fingerprint,
+						},
 						ctx,
 					),
 				context,
 			);
-			return answered({});
+			let archived = false;
+			if (verdict === "passed" && !state.archived && thread.archived !== true) {
+				// Re-read the row just before archiving: new work that started meanwhile is busy and stays open.
+				const latest = (await deps.readThreadState(thread.conversation, context)) ?? state;
+				const output = (await deps.freshProjectState(context)).outputs[thread.conversation];
+				if (
+					deps.shouldArchive({
+						verdict,
+						archived: latest.archived,
+						row: latest.row,
+						output,
+						pulls: fresh.pulls,
+					})
+				) {
+					await deps.archiveThread(thread.conversation, context);
+					archived = true;
+				}
+			}
+			return answered({ archived });
 		},
 	});
+}
+
+/** A run's terminal key in a result revision fingerprint. */
+function runKeyOf(run: { readonly kind: string; readonly reason?: string }): string {
+	if (run.kind === "failed") return `failed:${run.reason ?? ""}`;
+	if (run.kind === "stopped") return `stopped:${run.reason ?? ""}`;
+	return run.kind;
 }
 
 /**

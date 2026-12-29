@@ -1,7 +1,10 @@
 // The verification gate before a thread is resolved, and who a verdict or a knowledge entry is by: the orchestrator or
 // the thread that called the tool. Pure: the worker's tools and hooks and the tests share them.
 
+import { createHash } from "node:crypto";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
+import type { Outputs, Pulls } from "../../contract.ts";
 
 /** A session's known settings, as far as identity needs them. */
 export type KnownCallers = {
@@ -15,8 +18,113 @@ export function byOf(now: KnownCallers, caller: ConversationKey): string {
 	return now.conversations.get(caller)?.name ?? "thread";
 }
 
-/** The refusal of resolving a thread that has no passed verification yet. */
-export function needsVerification(name: string): string {
+/** The refusal of a thread verifying its own work. */
+export const SELF_VERIFY =
+	"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence.";
+
+/** The longest fingerprint a verdict keeps: a hash of the result revision. */
+export const FINGERPRINT_MAX = 200;
+
+/** One output file in a result revision fingerprint. */
+export type FingerprintFile = { readonly machine: string; readonly path: string };
+
+/** What a passed verdict binds to: the target thread's current result revision. */
+export type RevisionInput = {
+	readonly conversation: ConversationKey;
+	/** The terminal run: its kind, and its reason when failed or stopped. */
+	readonly run: string;
+	readonly lastActivityAt: number;
+	readonly status?: "ready" | "waiting";
+	readonly files: readonly FingerprintFile[];
+	readonly pulls: readonly string[];
+	readonly pullStates: Readonly<Record<string, { readonly state: string; readonly checks: string } | undefined>>;
+	/** The thread's latest note and report times, when it wrote either. */
+	readonly noteAt?: number;
+	readonly reportAt?: number;
+};
+
+/**
+ * A stable fingerprint of a thread's result revision: its conversation key, its run's terminal state, its newest
+ * activity time, its output status, its files, and its pull requests with the GitHub state/checks last observed.
+ *
+ * Limits: Pi exposes no commit SHA or PR head through this plugin's pull state, and no immutable per-run id, so a new
+ * commit that leaves the observed checks/state unchanged and adds no transcript activity is not distinguished here;
+ * the fingerprint is a conservative binding to what the session and project expose, not a Git attestation.
+ */
+export function resultFingerprint(input: RevisionInput): string {
+	const canonical = JSON.stringify({
+		v: 1,
+		conversation: input.conversation,
+		run: input.run,
+		at: input.lastActivityAt,
+		status: input.status ?? null,
+		noteAt: input.noteAt ?? null,
+		reportAt: input.reportAt ?? null,
+		files: input.files.map((file) => [file.machine, file.path]),
+		pulls: input.pulls.map((url) => {
+			const is = input.pullStates[url];
+			return [url, is?.state ?? null, is?.checks ?? null];
+		}),
+	});
+	return `v1:${createHash("sha256").update(canonical).digest("hex")}`;
+}
+
+/** A stored verdict as freshness reads it. */
+export type Verdict = {
+	readonly verdict: "passed" | "failed";
+	readonly evidence: string;
+	readonly by: string;
+	readonly at: number;
+	readonly verifier?: ConversationKey;
+	readonly fingerprint?: string;
+	readonly legacy?: true;
+};
+
+/** How a stored verdict stands against the thread's current result revision. */
+export type VerdictState = "fresh-pass" | "stale" | "failed" | "none";
+
+/**
+ * Whether a stored verdict is a fresh pass for `currentFingerprint`: only a passed, bound verdict whose fingerprint
+ * matches. A failed verdict is never a pass; a legacy (migrated, unbound) verdict or one whose fingerprint differs is
+ * stale; missing is none.
+ */
+export function verdictState(record: Verdict | undefined, currentFingerprint: string | undefined): VerdictState {
+	if (record === undefined) return "none";
+	if (record.verdict === "failed") return "failed";
+	if (record.legacy === true || record.fingerprint === undefined || record.verifier === undefined) return "stale";
+	if (currentFingerprint === undefined) return "stale";
+	return record.fingerprint === currentFingerprint ? "fresh-pass" : "stale";
+}
+
+/** Whether a passed verdict may resolve the thread at its current revision. */
+export function canResolveThread(record: Verdict | undefined, currentFingerprint: string | undefined): boolean {
+	return verdictState(record, currentFingerprint) === "fresh-pass";
+}
+
+/**
+ * Whether a passed verdict on a thread archives it now: only a thread that rests (its run is neither busy nor just
+ * started), is not archived yet, and is in the panel's ready-for-review group (status `ready` or an open pull request).
+ * A busy thread (new work started) and a failed verdict leave it open.
+ */
+export function shouldAutoArchive(args: {
+	readonly verdict: "passed" | "failed";
+	readonly archived: boolean;
+	readonly row: Pick<SubagentRow, "run">;
+	readonly output: Outputs[string] | undefined;
+	readonly pulls: Pulls;
+}): boolean {
+	if (args.verdict !== "passed" || args.archived) return false;
+	if (args.row.run.kind === "busy") return false;
+	const openPull = (args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open");
+	return args.output?.status === "ready" || openPull;
+}
+
+/** The refusal of resolving a thread that has no fresh passed verification for its current result. */
+export function needsVerification(name: string, state: VerdictState = "none"): string {
+	if (state === "stale")
+		return `projects: resolving "${name}" needs a passed verification first: the thread changed since it was checked, so the earlier verdict is stale. Verify its current result again, then resolve it.`;
+	if (state === "failed")
+		return `projects: resolving "${name}" needs a passed verification first: its last verification failed. Fix what the evidence names, verify again, then resolve it.`;
 	return `projects: resolving "${name}" needs a passed verification first: have another thread (or yourself if the work is small) check its result and evidence, call verify({ name, verdict: 'passed', evidence: '...' }) — or verdict 'failed' with what is wrong and send it back — then resolve.`;
 }
 

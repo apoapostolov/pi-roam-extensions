@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { AgentKind, SessionControl, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	owner,
 	TEST_MODEL_PROVIDER,
@@ -28,6 +29,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { type KnowledgeEntry, type ModelRole, ProjectKind } from "../contract.ts";
+import { outboxWireRequestId } from "../src/shared/outbox.ts";
 import { nearestThinking } from "../src/shared/roles.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
@@ -158,7 +160,18 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 
 /** The project's read tick, and the fields of it the tests wait for. */
 type ProjectRead = WithTicks<(typeof ProjectKind)["contract"], ["read"]>;
-type ReadKey = "noticed" | "notices" | "refusals" | "asked" | "verified" | "knowledge" | "memory";
+type ReadKey =
+	| "noticed"
+	| "notices"
+	| "refusals"
+	| "asked"
+	| "verified"
+	| "knowledge"
+	| "memory"
+	| "outbox"
+	| "nudged"
+	| "outputs"
+	| "notes";
 type ReadValue<K extends ReadKey> = ProjectRead[K] extends { readonly value: infer T } ? T : never;
 
 /** Runs `work` on the test server as the machine's owner. */
@@ -194,6 +207,56 @@ async function projectValue<K extends ReadKey>(
 			return value as ReadValue<K>;
 		} finally {
 			project.release();
+		}
+	});
+}
+
+/** The project's write tick, as the session's worker (agents). */
+type ProjectWrite = WithTicks<(typeof ProjectKind)["contract"], ["write"]>;
+
+/** Runs `work` as the session's worker on the test server. */
+async function asWorker<V>(work: Parameters<typeof t.host.root<V>>[0]): Promise<V> {
+	return t.host.root(work, context, { principal: { kind: "worker", session: h.session } });
+}
+
+/** Calls `work` with the project's write tick as the session's worker. */
+async function writeProject<V>(
+	thing: string,
+	work: (ref: ProjectWrite, ctx: Parameters<Parameters<typeof t.host.root<void>>[0]>[0]) => Promise<V>,
+): Promise<V> {
+	return asWorker(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			const write = withTicks(project, "write");
+			if (write === undefined) throw new Error("projects: no write tick");
+			return await work(write, ctx);
+		} finally {
+			project.release();
+		}
+	});
+}
+
+/** The session's agent thing rows: open and archived subagents. */
+async function agentRows(): Promise<{
+	readonly open: readonly SubagentRow[];
+	readonly archived: readonly SubagentRow[];
+	readonly conversations: readonly { readonly conversation: ConversationKey; readonly lastActivityAt: number }[];
+}> {
+	return asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: AgentKind.name, from: "" });
+		const rows = (await until(list.list, ({ rows }) => rows.length > 0, within("the agent thing", ctx))).rows;
+		const thing = idOf(AgentKind, rows.at(-1)!);
+		if (thing === undefined) throw new Error("projects: no agent thing");
+		const agent = await ctx.get(AgentKind.contract, { workspace: h.workspace, thing });
+		try {
+			const [open, archived, conversations] = await Promise.all([
+				until(agent.subagents, (value) => value !== undefined, within("the subagents", ctx)),
+				until(agent.archivedSubagents, (value) => value !== undefined, within("the archived subagents", ctx)),
+				until(agent.conversations, (value) => value !== undefined, within("the conversations", ctx)),
+			]);
+			return { open: open.rows, archived: archived.rows, conversations: conversations.rows };
+		} finally {
+			agent.release();
 		}
 	});
 }
@@ -399,6 +462,313 @@ it("blocks resolving a thread until a passed verification is recorded, and a fai
 	assert.match(h.results().at(-1)?.text ?? "", /stopped/);
 	const passed = await projectValue(thing, "verified");
 	assert.equal(Object.values(passed)[0]?.verdict, "passed");
+	assert.deepEqual(h.errors, []);
+});
+
+it("refuses a thread verifying itself, and an independent pass on a ready thread archives it", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script(
+			'await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" }); try { await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Self check." }); return "self-passed"; } catch (error) { return String(error); }',
+		),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const rows = await eventually(
+		() => agentRows(),
+		(state) => state.open.length === 1,
+	);
+	const conv = rows.open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const open = await h.harness(context);
+	const threadConversation = await open.durable.conversation(conversationId(conv), context);
+	assert.ok(threadConversation !== undefined);
+	const transcript = await eventually(
+		async () => JSON.stringify((await threadConversation.context(context)).messages),
+		(text) => /cannot verify its own work/.test(text),
+	);
+	assert.match(transcript, /cannot verify its own work/);
+	assert.deepEqual(await projectValue(thing, "verified"), {}, "nothing was recorded by the self check");
+
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked independently." });',
+		),
+		fauxAssistantMessage([fauxText("Verified.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify it.", context)).status, "done");
+	const verified = await projectValue(thing, "verified");
+	const record = verified[conv] as
+		| {
+				readonly verdict: string;
+				readonly by: string;
+				readonly verifier?: string;
+				readonly fingerprint?: string;
+				readonly evidence: string;
+		  }
+		| undefined;
+	assert.equal(record?.verdict, "passed");
+	assert.equal(record?.by, "Orchestrator");
+	assert.equal(record?.verifier, "1", "the trusted calling conversation is recorded, not a self-claimed label");
+	assert.match(record?.fingerprint ?? "", /^v1:[0-9a-f]{64}$/);
+	assert.equal(record?.evidence, "Checked independently.");
+	// The passed verdict on the resting ready thread archived it (it left Ready for review).
+	const after = await eventually(
+		() => agentRows(),
+		(now) => now.open.length === 0 && now.archived.some((row) => row.conversation === conv),
+	);
+	assert.ok(after.archived.some((row) => row.conversation === conv));
+	assert.equal((await projectValue(thing, "verified"))[conv]?.verdict, "passed", "the passed verdict stays recorded");
+	assert.deepEqual(h.errors, []);
+});
+
+it("keeps a failed verdict's ready thread open, and a failure invalidates an earlier pass", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const before = await agentRows();
+	const readyConv = before.open[0]!.conversation;
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "failed", evidence: "Tests missing." });',
+		),
+		fauxAssistantMessage([fauxText("Failed.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Check it.", context)).status, "done");
+	const failed = await projectValue(thing, "verified");
+	assert.equal((failed[readyConv] as { readonly verdict?: string } | undefined)?.verdict, "failed");
+	const stillOpen = await agentRows();
+	assert.ok(
+		stillOpen.open.some((row) => row.conversation === readyConv),
+		"a failed verdict leaves a ready thread open",
+	);
+	assert.ok(!stillOpen.archived.some((row) => row.conversation === readyConv));
+	// A non-ready thread: pass then fail; the failure overwrites and the older pass cannot resolve it.
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Trim it", task: "Start." });'),
+		fauxAssistantMessage([fauxText("Trim done.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start another.", context)).status, "done");
+	const trim = (await agentRows()).open.find((row) => row.name === "Trim it")!;
+	h.respond([
+		script(
+			'await tools.apo__project_orchestrator__project__verify({ name: "Trim it", verdict: "passed", evidence: "Green." }); await tools.apo__project_orchestrator__project__verify({ name: "Trim it", verdict: "failed", evidence: "Actually broken." }); return "done";',
+		),
+		fauxAssistantMessage([fauxText("Checked.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify it twice.", context)).status, "done");
+	const stop = `try { await tools.pi__subagents__tools__stop({ name: "Trim it", archive: true }); return "stopped"; } catch (error) { return String(error); }`;
+	h.respond([
+		script(`return await (async () => { ${stop} })();`),
+		fauxAssistantMessage([fauxText("Blocked.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Resolve it.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /needs a passed verification first: its last verification failed/);
+	const afterFail = await projectValue(thing, "verified");
+	assert.equal((afterFail[trim.conversation] as { readonly verdict?: string } | undefined)?.verdict, "failed");
+	assert.deepEqual(h.errors, []);
+});
+
+it("makes a passed verification stale after new work on the thread", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		fauxAssistantMessage([fauxText("Cut it is done.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (await agentRows()).open[0]!.conversation;
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Green." });',
+		),
+		fauxAssistantMessage([fauxText("Verified.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify it.", context)).status, "done");
+	const pass = (await projectValue(thing, "verified"))[conv] as
+		| { readonly verdict?: string; readonly fingerprint?: string }
+		| undefined;
+	assert.equal(pass?.verdict, "passed");
+	// New work on the thread changes its result revision (its note/output identity, and in production its activity).
+	const open = await h.harness(context);
+	h.respond([
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Did more", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Did more.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	await open.submit(
+		conv,
+		{
+			text: "Do more.",
+			requestId: "test:more",
+			author: { kind: "conversation", conversation: "1" as ConversationKey, name: "main" },
+		},
+		context,
+	);
+	await projectValue(thing, "notes", (all) => all[conv]?.line === "Did more");
+	const stop = `try { await tools.pi__subagents__tools__stop({ name: "Cut it", archive: true }); return "stopped"; } catch (error) { return String(error); }`;
+	h.respond([
+		script(`return await (async () => { ${stop} })();`),
+		fauxAssistantMessage([fauxText("Not stale.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Resolve it.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /earlier verdict is stale/);
+	assert.equal(((await projectValue(thing, "verified"))[conv] as { readonly verdict?: string })?.verdict, "passed");
+	assert.deepEqual(h.errors, []);
+});
+
+it("never lets a pass for one thread resolve another", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		fauxAssistantMessage([fauxText("Cut done.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start the first.", context)).status, "done");
+	const cut = (await agentRows()).open[0]!;
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Green." });',
+		),
+		fauxAssistantMessage([fauxText("Verified.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify the first.", context)).status, "done");
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Trim it", task: "Start." });'),
+		fauxAssistantMessage([fauxText("Trim done.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start the second.", context)).status, "done");
+	const rows = await agentRows();
+	const trim = rows.open.find((row) => row.name === "Trim it")!;
+	assert.notEqual(trim.conversation, cut.conversation);
+	const stop = `try { await tools.pi__subagents__tools__stop({ name: "Trim it", archive: true }); return "stopped"; } catch (error) { return String(error); }`;
+	h.respond([
+		script(`return await (async () => { ${stop} })();`),
+		fauxAssistantMessage([fauxText("Blocked.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Resolve the second.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /needs a passed verification first/);
+	const verified = await projectValue(thing, "verified");
+	assert.ok(verified[cut.conversation] !== undefined);
+	assert.equal(verified[trim.conversation], undefined);
+	assert.deepEqual(h.errors, []);
+});
+
+it("delivers a durably enqueued report from the server sweep (crash after enqueue before send)", async () => {
+	const thing = await makeProject();
+	h.respond([fauxAssistantMessage([fauxText("Hello.")])]);
+	assert.equal((await h.ask("Hi", context)).status, "done");
+	const author = { kind: "conversation" as const, conversation: "123" as ConversationKey, name: "Cut it" };
+	const text = "Thread report (progress): Half done";
+	await writeProject(thing, async (write, ctx) => {
+		const out = await write.enqueueOutbox!(
+			{
+				id: "report:123:1",
+				kind: "report",
+				conversation: author.conversation,
+				text,
+				author,
+				whenBusy: "steer",
+				report: { kind: "progress", summary: "Half done" },
+			},
+			ctx,
+		);
+		assert.deepEqual(out, { fresh: true });
+	});
+	const pending = await projectValue(thing, "outbox", (all) => all.length === 1);
+	assert.equal(pending[0]?.state, "pending");
+	assert.deepEqual(await projectValue(thing, "notices"), []);
+	h.respond([fauxAssistantMessage([fauxText("Got the report.")])]);
+	await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
+	const settled = await projectValue(thing, "outbox", (all) => all[0]?.state === "sent");
+	assert.equal(settled[0]?.state, "sent");
+	assert.ok(settled[0]?.sentAt !== undefined);
+	const notices = await projectValue(thing, "notices", (all) => all.length === 1);
+	assert.equal(notices[0]?.id, "report:123:1");
+	assert.equal(notices[0]?.kind, "report");
+	assert.deepEqual(h.errors, []);
+});
+
+it("retries an unacknowledged outbox row with the same request id so it reaches the orchestrator once", async () => {
+	const thing = await makeProject();
+	h.respond([fauxAssistantMessage([fauxText("Hello.")])]);
+	assert.equal((await h.ask("Hi", context)).status, "done");
+	const author = { kind: "conversation" as const, conversation: "123" as ConversationKey, name: "Cut it" };
+	const text = "Thread report (progress): Only once";
+	const id = "report:123:77";
+	await writeProject(thing, async (write, ctx) => {
+		await write.enqueueOutbox!(
+			{
+				id,
+				kind: "report",
+				conversation: author.conversation,
+				text,
+				author,
+				whenBusy: "steer",
+			},
+			ctx,
+		);
+	});
+	// Simulate a send that succeeded before the acknowledgement was recorded: the same author and wire request id.
+	h.respond([fauxAssistantMessage([fauxText("Got it once.")])]);
+	await t.host.root(
+		async (ctx) => {
+			const control = await ctx.get(SessionControl, { session: h.session });
+			try {
+				await control.send(
+					{
+						conversation: "1" as ConversationKey,
+						text,
+						author,
+						requestId: outboxWireRequestId(id),
+						whenBusy: "steer",
+					},
+					ctx,
+				);
+			} finally {
+				control.release();
+			}
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	assert.equal(
+		(await projectValue(thing, "outbox", (all) => all[0]?.state === "pending"))[0]?.state,
+		"pending",
+		"a crash after send before ack leaves the row pending",
+	);
+	// The sweep retries with the same effective request id (already admitted above), then acknowledges once.
+	await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
+	const sent = await projectValue(thing, "outbox", (all) => all[0]?.state === "sent");
+	assert.equal(sent[0]?.state, "sent");
+	const notices = await projectValue(thing, "notices", (all) => all.length === 1);
+	assert.equal(notices[0]?.id, id);
+	// A second sweep of the settled row sends and remembers nothing again.
+	await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
+	assert.equal((await projectValue(thing, "notices")).length, 1);
 	assert.deepEqual(h.errors, []);
 });
 
@@ -647,7 +1017,7 @@ it("the server's sweep tells the orchestrator once a refused thread's room is fr
 		notices[0]?.text ?? "",
 		/Room is free: 1 of 2 threads run now\. Start again the thread\(s\) you tried before: "Second"\./,
 	);
-	assert.match(notices[0]?.id ?? "", /^room:Second:\d+$/);
+	assert.match(notices[0]?.id ?? "", /^room:r:\d+:[0-9a-f]+$/, "keyed by the newest refusal's exact id");
 	assert.deepEqual(await projectValue(thing, "refusals", (all) => all.length === 0), []);
 	assert.deepEqual(h.errors, []);
 });

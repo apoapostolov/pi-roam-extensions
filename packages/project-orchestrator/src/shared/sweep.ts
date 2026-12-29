@@ -50,36 +50,64 @@ export function missedRuns(args: {
 		.map(({ conversation, name, lastActivityAt: at }) => ({ conversation, name, at }));
 }
 
-/** What the project remembers of a question a thread asked: its text and when it was recorded. */
-export type AskedEntry = { readonly question: string; readonly at: number };
+/** What the project remembers of a question a thread asked: its exact entry id, conversation, text, time and request. */
+export type AskedEntry = {
+	readonly id: string;
+	readonly conversation: ConversationKey;
+	readonly question: string;
+	readonly at: number;
+	readonly request?: string;
+};
 
 /**
- * The asked threads whose question is settled: each older than the grace and no longer among `open` (the conversations
- * with an open request).
+ * The asked questions that are settled: each older than the grace and whose entry id is not in `open` (the question
+ * entries whose request is still open, or that carry no request id). Keyed by entry id so settling an older question
+ * never removes a newer one from the same conversation.
  */
 export function settledQuestions(
-	asked: Readonly<Record<string, AskedEntry>>,
+	asked: Readonly<Record<string, Omit<AskedEntry, "id">>>,
 	open: ReadonlySet<string>,
 	now: number,
 	graceMs = ASK_GRACE_MS,
-): { readonly conversation: ConversationKey; readonly question: string; readonly at: number }[] {
+): AskedEntry[] {
 	return Object.entries(asked)
-		.filter(([conversation, entry]) => now - entry.at >= graceMs && !open.has(conversation))
-		.map(([conversation, { question, at }]) => ({ conversation: conversation as ConversationKey, question, at }));
+		.filter(([id, entry]) => now - entry.at >= graceMs && !open.has(id))
+		.map(([id, { conversation, question, at, request }]) => ({
+			id,
+			conversation,
+			question,
+			at,
+			...(request === undefined ? {} : { request }),
+		}))
+		.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 }
 
-/** A refusal the project remembers: what was refused and when (and by whom). */
-export type Refusal = { readonly name: string; readonly at: number; readonly by: string };
+/** A refusal the project remembers: its exact id, what was refused and when (and by whom). */
+export type Refusal = { readonly id: string; readonly name: string; readonly at: number; readonly by: string };
 
-/** A refusal that can start now that a room is free. */
-export type Room = { readonly names: readonly string[]; readonly at: number; readonly name: string };
+/** The refusals that can start now that a room is free, up to the free slots, and the newest selected one's time. */
+export type Room = {
+	readonly entries: readonly { readonly id: string; readonly name: string; readonly at: number }[];
+	readonly names: readonly string[];
+	readonly at: number;
+	readonly name: string;
+};
 
 /**
- * Whether refused threads can start now: the limit is set and the open threads are below it. `names` are the refused
- * ones, the newest last; `at` and `name` are the newest refusal's.
+ * Whether refused threads can start now: the limit is set and the open threads are below it. Only as many refusals
+ * as there are free slots are selected (oldest first), so every name told can start and only those are cleared; `at`
+ * and `name` are the newest selected refusal's.
  */
 export function roomFreed(refusals: readonly Refusal[], open: number, limit: number): Room | undefined {
 	if (limit <= 0 || refusals.length === 0 || open >= limit) return undefined;
-	const newest = refusals.reduce((last, one) => (one.at >= last.at ? one : last));
-	return { names: refusals.map(({ name }) => name), at: newest.at, name: newest.name };
+	const free = limit - open;
+	const selected = [...refusals].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(0, free);
+	if (selected.length === 0) return undefined;
+	const newest = selected.reduce((last, one) => (one.at >= last.at ? one : last));
+	return {
+		entries: selected.map(({ id, name, at }) => ({ id, name, at })),
+		names: selected.map(({ name }) => name),
+		at: newest.at,
+		name: newest.name,
+	};
 }

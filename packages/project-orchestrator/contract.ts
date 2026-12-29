@@ -31,16 +31,20 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { FilePath } from "@earendil-works/pi-roam/v1/files";
-import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, InputAuthor, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
+import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
 
 export { messages } from "./messages.ts";
 
 /** The longest note: one line in the panel. */
 export const NOTE_MAX = 160;
+
+/** The longest result-revision fingerprint a verification verdict binds to. */
+export const VERIFY_FINGERPRINT_MAX = 200;
 
 /** The longest goal. It is in every request of the orchestrator and its threads. */
 export const GOAL_MAX = 4_000;
@@ -341,6 +345,44 @@ export const Pin = union([
 /** What is pinned (see `Pin`). */
 export type Pin = Static<typeof Pin>;
 
+/**
+ * One verification verdict of a thread's result. It binds to the exact result revision (`fingerprint`) and records the
+ * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded. A migrated
+ * version 1 record has `legacy: true` and no verifier or fingerprint: it is kept for history and is always stale.
+ */
+export const VerifiedRecord = obj({
+	verdict: oneOf("passed", "failed"),
+	evidence: str({ min: 1, max: 400 }),
+	by: str({ max: 200 }),
+	verifier: opt(ConversationKey),
+	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	at: int<EpochMs>({ min: 0 }),
+	legacy: opt(lit(true)),
+});
+export type VerifiedRecord = Static<typeof VerifiedRecord>;
+
+/** Each thread's latest verification verdict by its conversation. */
+export const VerifiedMap = map(VerifiedRecord);
+export type VerifiedMap = Static<typeof VerifiedMap>;
+
+/** One thread refusal at the project's thread limit: its unique id, name, time and caller. */
+export const Refusal = obj({
+	id: str({ min: 1, max: 80 }),
+	name: str({ max: 200 }),
+	at: int<EpochMs>({ min: 0 }),
+	by: ConversationKey,
+});
+export type Refusal = Static<typeof Refusal>;
+
+/** One thread question to a person: the exact request identity, its conversation, text and time. */
+export const AskedEntry = obj({
+	conversation: ConversationKey,
+	question: str({ max: 400 }),
+	at: int<EpochMs>({ min: 0 }),
+	request: opt(str({ max: 120 })),
+});
+export type AskedEntry = Static<typeof AskedEntry>;
+
 /** A project: its instructions, its threads' notes, its added files and its pins. */
 export const ProjectKind = projectsPlugin.thing("project", {
 	version: 1,
@@ -365,16 +407,10 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		noticed: arr(str({ max: 160 }), { max: 200 }),
 		nudged: map(int<EpochMs>({ min: 0 })),
 		maxThreads: int({ min: 0, max: 50 }),
-		refusals: arr(obj({ name: str({ max: 200 }), at: int<EpochMs>({ min: 0 }), by: ConversationKey }), { max: 20 }),
-		asked: map(obj({ question: str({ max: 400 }), at: int<EpochMs>({ min: 0 }), request: opt(str({ max: 120 })) })),
-		verified: map(
-			obj({
-				verdict: oneOf("passed", "failed"),
-				evidence: str({ min: 1, max: 400 }),
-				by: str({ max: 200 }),
-				at: int<EpochMs>({ min: 0 }),
-			}),
-		),
+		refusals: arr(Refusal, { max: 20 }),
+		asked: map(AskedEntry),
+		outbox: Outbox,
+		verified: VerifiedMap,
 		knowledge: arr(KnowledgeEntry, { max: KNOWLEDGE_ACTIVE_KEPT + KNOWLEDGE_ARCHIVED_KEPT }),
 		notices: arr(Notice, { max: 50 }),
 	},
@@ -442,20 +478,45 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		/** Replaces the project's model roles: each its name, description, model, and optionally its playbook, tools and backups. */
 		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),
 		claimNotice: method(obj({ id: str({ min: 1, max: 160 }) }), obj({ fresh: bool() })),
+		/** Stores a pending notice/report intent durably before any send; a second call with the same id is not fresh. */
+		enqueueOutbox: method(
+			obj({
+				id: str({ min: 1, max: 160 }),
+				kind: NoticeKind,
+				conversation: opt(ConversationKey),
+				text: str({ min: 1, max: OUTBOX_TEXT_MAX }),
+				author: InputAuthor,
+				whenBusy: oneOf("steer", "followUp"),
+				report: opt(obj({ kind: ReportKind, summary: str({ min: 1, max: REPORT_SUMMARY_MAX }) })),
+			}),
+			obj({ fresh: bool() }),
+		),
+		/** Marks an outbox row sent after a successful send and remembers its panel notice once. */
+		outboxAck: method(obj({ id: str({ min: 1, max: 160 }) })),
+		/** Records a failed send: retry later with backoff, or dead-letter on a permanent error or attempt cap. */
+		outboxFail: method(obj({ id: str({ min: 1, max: 160 }), error: str({ max: 1_000 }), permanent: bool() })),
 		nudgeTold: method(obj({ conversation: ConversationKey, at: int<EpochMs>({ min: 0 }) })),
 		setThreadLimit: method(obj({ limit: int({ min: 0, max: 50 }) })),
 		refuseThread: method(obj({ name: str({ min: 1, max: 200 }), by: ConversationKey })),
-		clearRefusal: method(obj({ name: str({ min: 1, max: 200 }) })),
+		/** Clears only the refusal with this exact id (a newer refusal for the same name stays). */
+		clearRefusal: method(obj({ id: str({ min: 1, max: 80 }) })),
 		recordAsked: method(
 			obj({ conversation: ConversationKey, question: str({ min: 1, max: 400 }), request: opt(str({ max: 120 })) }),
+			obj({ id: str({ max: 200 }) }),
 		),
-		questionSettled: method(obj({ conversation: ConversationKey })),
+		/** Clears only the recorded question with this id whose generation (at) matches; a newer question stays. */
+		questionSettled: method(
+			obj({ id: str({ min: 1, max: 200 }), at: int<EpochMs>({ min: 0 }) }),
+			obj({ removed: bool() }),
+		),
 		setVerified: method(
 			obj({
 				conversation: ConversationKey,
 				verdict: oneOf("passed", "failed"),
 				evidence: str({ min: 1, max: 400 }),
 				by: str({ max: 200 }),
+				verifier: ConversationKey,
+				fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
 			}),
 		),
 		learn: method(
@@ -542,6 +603,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"maxThreads",
 				"refusals",
 				"asked",
+				"outbox",
 				"verified",
 				"knowledge",
 				"notices",
@@ -564,6 +626,9 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"newsTold",
 				"showArtifact",
 				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
 				"nudgeTold",
 				"refuseThread",
 				"clearRefusal",

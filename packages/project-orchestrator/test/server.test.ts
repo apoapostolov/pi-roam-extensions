@@ -21,7 +21,14 @@ import {
 	VIEWS_KEPT,
 } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server, { migrateKnowledge, migrateNotices, migrateRoles } from "../server.ts";
+import server, {
+	migrateAsked,
+	migrateKnowledge,
+	migrateNotices,
+	migrateRefusals,
+	migrateRoles,
+	migrateVerified,
+} from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -344,9 +351,24 @@ it("keeps a person's thread limit and remembers the agents' refusals", async () 
 			["Trim it", "Cut it"],
 		);
 		assert.equal(ref.maxThreads!.value, 2);
-		await ref.clearRefusal!({ name: "Trim it" }, ctx);
+		const trim = ref.refusals!.value.find((one) => one.name === "Trim it")!;
+		const cut = ref.refusals!.value.find((one) => one.name === "Cut it")!;
+		assert.ok(trim.id !== cut.id, "each refusal has its own id");
+		await ref.clearRefusal!({ id: trim.id }, ctx);
 		await until(ref.refusals!, (all) => all.length === 1 && all[0]?.name === "Cut it", within("the one left", ctx));
-		await ref.clearRefusal!({ name: "Cut it" }, ctx);
+		// A stale clear names the old refusal id and cannot remove the newer one for the same name.
+		await ref.refuseThread!({ name: "Trim it", by: "1" as never }, ctx);
+		await until(ref.refusals!, (all) => all.length === 2, within("the newer refusal", ctx));
+		const newer = ref.refusals!.value.find((one) => one.name === "Trim it")!;
+		assert.notEqual(newer.id, trim.id);
+		await ref.clearRefusal!({ id: trim.id }, ctx);
+		await ref.clearRefusal!({ id: cut.id }, ctx);
+		await until(
+			ref.refusals!,
+			(all) => all.length === 1 && all[0]?.id === newer.id,
+			within("the newer refusal stays", ctx),
+		);
+		await ref.clearRefusal!({ id: newer.id }, ctx);
 		await until(ref.refusals!, (all) => all.length === 0, within("none left", ctx));
 	});
 });
@@ -359,14 +381,39 @@ it("remembers nudges and asked questions, and forgets a settled question", async
 	await k.holding(principal, where, project, async (ref, ctx) => {
 		await ref.nudgeTold!({ conversation, at: 100 as EpochMs }, ctx);
 		await until(ref.nudged!, (all) => all[conversation as string] === 100, within("the nudge", ctx));
-		await ref.recordAsked!({ conversation, question: "Which cut?", request: "req-1" }, ctx);
+		// A stale nudge stamp never lowers a newer one.
+		await ref.nudgeTold!({ conversation, at: 50 as EpochMs }, ctx);
+		await ref.nudgeTold!({ conversation, at: 200 as EpochMs }, ctx);
+		await until(ref.nudged!, (all) => all[conversation as string] === 200, within("the newer nudge", ctx));
+		await ref.nudgeTold!({ conversation, at: 100 as EpochMs }, ctx);
+		await until(ref.nudged!, (all) => all[conversation as string] === 200, within("the nudge stayed", ctx));
+		const first = await ref.recordAsked!({ conversation, question: "Which cut?", request: "req-1" }, ctx);
+		const second = await ref.recordAsked!({ conversation, question: "And when?", request: "req-2" }, ctx);
+		assert.notEqual(first.id, second.id);
 		await until(
 			ref.asked!,
-			(all) => all[conversation as string]?.question === "Which cut?",
-			within("the question", ctx),
+			(all) => all[first.id]?.question === "Which cut?" && all[second.id]?.question === "And when?",
+			within("both questions", ctx),
 		);
-		assert.equal(ref.asked!.value[conversation as string]?.request, "req-1");
-		await ref.questionSettled!({ conversation }, ctx);
+		assert.equal(ref.asked!.value[first.id]?.request, "req-1");
+		assert.equal(ref.asked!.value[first.id]?.conversation, conversation);
+		// A stale snapshot's settlement (wrong generation) never deletes the question it read.
+		assert.deepEqual(
+			await ref.questionSettled!({ id: first.id, at: (ref.asked!.value[first.id]!.at + 1) as EpochMs }, ctx),
+			{ removed: false },
+		);
+		// Settling the older question by its exact id and generation leaves the newer one in the same conversation.
+		assert.deepEqual(await ref.questionSettled!({ id: first.id, at: ref.asked!.value[first.id]!.at }, ctx), {
+			removed: true,
+		});
+		await until(
+			ref.asked!,
+			(all) => all[first.id] === undefined && all[second.id] !== undefined,
+			within("the older settled, the newer kept", ctx),
+		);
+		assert.deepEqual(await ref.questionSettled!({ id: second.id, at: ref.asked!.value[second.id]!.at }, ctx), {
+			removed: true,
+		});
 		await until(ref.asked!, (all) => Object.keys(all).length === 0, within("the question settled", ctx));
 	});
 });
@@ -377,14 +424,51 @@ it("records verification verdicts by author and typed knowledge by id", async ()
 	const project = await k.thingIn(where);
 	const conversation = "19" as never;
 	await k.holding(principal, where, project, async (ref, ctx) => {
-		await ref.setVerified!({ conversation, verdict: "failed", evidence: "Missing tests.", by: "Orchestrator" }, ctx);
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "failed",
+				evidence: "Missing tests.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:first",
+			},
+			ctx,
+		);
 		await until(ref.verified!, (all) => all[conversation as string]?.verdict === "failed", within("failed", ctx));
-		await ref.setVerified!({ conversation, verdict: "passed", evidence: "Green.", by: "Orchestrator" }, ctx);
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "passed",
+				evidence: "Green.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:second",
+			},
+			ctx,
+		);
 		await until(
 			ref.verified!,
 			(all) =>
 				all[conversation as string]?.verdict === "passed" && all[conversation as string]?.evidence === "Green.",
 			within("passed", ctx),
+		);
+		assert.equal(ref.verified!.value[conversation as string]?.verifier, "1");
+		assert.equal(ref.verified!.value[conversation as string]?.fingerprint, "v1:second");
+		// A thread can never verify itself, even through the server method.
+		await assert.rejects(
+			ref.setVerified!(
+				{
+					conversation,
+					verdict: "passed",
+					evidence: "Self check.",
+					by: "thread",
+					verifier: conversation,
+					fingerprint: "v1:second",
+				},
+				ctx,
+			),
+			/cannot verify its own work/,
 		);
 
 		const { id } = await ref.learn!(
@@ -815,6 +899,37 @@ it("migrates version 1 notices to version 2 unchanged and drops junk", () => {
 	assert.deepEqual(migrateNotices([], 2), []);
 	assert.deepEqual(migrateNotices("junk", 1), []);
 	assert.deepEqual(migrateNotices([notice], 3), []);
+});
+
+it("migrates version 1 verification verdicts as legacy unbound records", () => {
+	const old = { "19": { verdict: "passed", evidence: "Green.", by: "Orchestrator", at: 5 } };
+	assert.deepEqual(migrateVerified(old, 1), {
+		"19": { verdict: "passed", evidence: "Green.", by: "Orchestrator", at: 5, legacy: true },
+	});
+	assert.deepEqual(migrateVerified({ "19": { verdict: "bogus" } }, 1), {});
+	assert.deepEqual(migrateVerified(old, 3), {});
+	const bound = {
+		"19": { verdict: "passed", evidence: "Green.", by: "Verifier", verifier: "20", fingerprint: "v1:abc", at: 5 },
+	};
+	assert.deepEqual(migrateVerified(bound, 2), bound);
+});
+
+it("migrates version 1 refusals and asked questions with stable ids and rejects junk", () => {
+	assert.deepEqual(migrateRefusals([{ name: "Cut it", at: 5, by: "1" }], 1), [
+		{ id: "legacy:Cut it:5", name: "Cut it", at: 5, by: "1" },
+	]);
+	assert.deepEqual(migrateRefusals([{ name: "" }, "junk"], 1), []);
+	assert.deepEqual(migrateRefusals([], 3), []);
+	assert.deepEqual(migrateAsked({ 19: { question: "Which cut?", at: 5, request: "r1" } }, 1), {
+		"legacy:19:5": { conversation: "19", question: "Which cut?", at: 5, request: "r1" },
+	});
+	const asked = {
+		"req:r1": { conversation: "19", question: "Which cut?", at: 5, request: "r1" },
+	};
+	assert.deepEqual(migrateAsked(asked, 2), asked);
+	assert.deepEqual(migrateAsked({ 19: { question: 5 } }, 1), {});
+	assert.deepEqual(migrateAsked("junk", 1), {});
+	assert.deepEqual(migrateAsked(asked, 3), {});
 });
 
 it("keeps the project's notices once by id, newest last up to 50", async () => {
