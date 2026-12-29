@@ -208,35 +208,57 @@ keep running.
 
 **Thread limit.** Settings has **Most threads at once** (0, the default, is no limit; at most 50). When the limit is
 reached, a spawn from the orchestrator is refused with a message saying so, and the refused name is remembered on the
-project (20 at most). Every 30 seconds the server's sweep looks at each project whose threads are below the limit
-again and tells the orchestrator once, naming every refused thread it can start now, then forgets them. The
-orchestrator is told the limit in its prompt and to start everything anyway: the system holds the rest.
+project (20 at most, each with its own id and time). Every 30 seconds the server's sweep inspects every project
+(including a fresh default one) and, when there is room, tells the orchestrator once about only the refusals that fit
+the free slots (oldest first), then clears each of those exact refusal ids (checked by id, so an out-of-date clear
+never removes a newer refusal). The orchestrator is told the limit in its prompt and to start everything anyway: the
+system holds the rest.
 
 **Missed runs.** The same sweep nudges the orchestrator about each thread that rested (not busy) with activity newer
 than the orchestrator's own last activity and newer than its last nudge for that thread, when the orchestrator isn't
 busy: a thread may have finished a run whose report never reached it (the worker was away, or a message was lost). It
-says which thread and to open it in the panel. Each activity is nudged once. The sweep runs every 30 seconds
-(`PROJECT_ORCHESTRATOR_SWEEP_MS` overrides it) and catches errors per project, so one failing project leaves the others
-theirs.
+says which thread and to open it in the panel. Each activity is nudged once; nudge stamps are monotonic (a stale write
+never lowers a newer one). The sweep no longer skips a fresh default project: it always reads the session, with each
+project under its own timeout (`PROJECT_ORCHESTRATOR_SWEEP_PROJECT_MS` overrides) and each step caught on its own, so
+one failing or stalled project or step leaves the others theirs. The sweep runs every 30 seconds
+(`PROJECT_ORCHESTRATOR_SWEEP_MS` overrides it).
 
-**Questions.** A thread asks you with its own `ask` tool. When a thread raises a question, the project records the
-conversation, the question and the request's id. The sweep reads the request's outcome (`RequestOutcomeOf`, server
-side); once the question is settled (answered, declined, expired or closed) and older than a few seconds' grace, it
-tells the orchestrator that the thread's question is settled and the thread carries on, once per question. The
-orchestrator is told not to re-ask or duplicate it.
+**Questions.** A thread asks you with its own `ask` tool. When a thread raises a question, the project records it
+under an exact question id (the request id when the receipt carries one, else a generated id): its conversation,
+question, time and request. Multiple questions in one conversation are tracked separately. The sweep reads each
+request's outcome (`RequestOutcomeOf`, server side); once a question is settled (answered, declined, expired or
+closed) and older than a few seconds' grace, it tells the orchestrator once and settles only that exact question id at
+the time it read (compare-and-set), so a stale sweep can never delete a newer question. The orchestrator is told not
+to re-ask or duplicate it.
 
-**Verification before resolving.** Resolving a thread through the subagents `stop` tool with `archive: true` from the
-orchestrator is refused until a `verify` call recorded a `passed` verdict for that thread's name, with evidence.
-`verify` can be called by the orchestrator or any thread (for real work, a verifier thread); a `failed` verdict keeps
-the thread blocked and its evidence is for the thread. The panel's own Resolve button is a person's: it bypasses the
-worker's hook, so a person can resolve a thread without a verdict.
+**Verification before resolving.** A verification verdict binds to the target thread's exact result revision and to
+the trusted calling conversation. The fingerprint (stored as a `v1:<sha256>` hash) covers the target conversation
+key, its run state, its newest activity time, its output status, files, pull requests with their last observed
+GitHub state/checks, and its last note/report times. `verify` derives the verifier from the calling conversation
+(never a self-claimed label), and a thread verifying itself is refused; the orchestrator verifying small work is a
+distinct caller so it is allowed. `failed` leaves the thread blocked and overwrites any earlier `passed` for the same
+thread. A later `stop` with `archive: true` from the orchestrator reads fresh project state and the live thread row
+and passes only when a `passed` verdict's fingerprint matches the thread's current revision; new work, a new run or
+changed outputs make the earlier pass stale (the refusal says so), and a legacy version 1 verdict (migrated as
+`legacy: true`, kept for history) is always stale. When a `passed` verdict is recorded for a resting thread that is
+in the panel's ready-for-review group (status `ready` or an open pull request), the thread is archived automatically
+via the session's agent archive tick and stays archived under the passed verdict; a busy thread (new work started) and
+a failed verdict stay open. The panel's own Resolve button is a person's: it bypasses the worker's hook, so a person
+can resolve a thread without a verdict.
 
-**Notices.** Everything the plugin tells the orchestrator goes through one shape: an id, a kind (`report`, `nudge`,
-`room`, `question`, `verify`), the thread it is about when there is one, the text (400 characters kept) and the time.
-The project keeps the newest 50, once per id. The worker's report tool and the sweep's nudges, room and question
-notices share the wording in `src/shared/notices.ts` and the panel strip shows the latest. A report is delivered once
-per run: its id is `report:<thread conversation>:<tool task id>`, claimed on the project before the message is sent,
-so a replay or a retry of the same call reaches the orchestrator once; the message's request id is `projects:<id>`.
+**Notices and the durable outbox.** Everything the plugin tells the orchestrator goes through one shape: an id, a
+kind (`report`, `nudge`, `room`, `question`, `verify`, `review`), the thread it is about when there is one, the text
+(400 characters kept) and the time. The project keeps the newest 50, once per id. A thread's report is first written
+to a durable outbox (`outbox` thing value, version 1) as a pending row with its stable event id
+(`report:<thread conversation>:<tool task id>`), bounded text, author, busy policy, attempts, last error, due time and
+state (`pending`, `sent` or `dead`). Only after that does the worker attempt delivery; it acknowledges the row
+(`outboxAck`) only after the send succeeded, and only then records the panel notice once. A failure leaves the row
+pending (or dead-letters it on a permanent error or the attempt cap) and the server sweep retries due rows through
+`SessionControl` as the server principal, acknowledging and remembering the notice once. The same effective request
+id is used by the worker's direct submit and the server retry (`inputs:<authorKey>:projects:<id>` as Pi's
+`SessionControl` scopes it; the worker mirrors that prefix) so a crash after send before ack resends without a second
+admission. A full pending queue (50) refuses new reports instead of dropping them; settled rows are kept bounded (30
+newest within 24 hours).
 
 **Cheap-worker budget.** When the orchestrator's `spawn` has no `model`, the cheaper model is chosen with an effective
 context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `margin` a tenth of the window (rounded up)
@@ -423,7 +445,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `make_worktree({ repo, branch })` | Provisions a branch and folder of its own (canonical repository key, encoded branch path, pinned expected base commit); adopts an exact existing worktree or refuses a conflict; never moves the caller |
 | `bind_worktree({ folder, thread? })` | Binds a provisioned worktree to a thread of the session (conversation key or unique name; default the calling thread) and moves only that thread there; the orchestrator never moves into a worktree, and a thread cannot take another thread's |
 | `remove_worktree({ folder })` | Removes a project worktree for its owning thread or the orchestrator; safe to retry, refused for uncommitted work or another thread's worktree; the branch stays |
-| `verify({ name, verdict, evidence })` | Records an independent verdict (`passed` or `failed`) of a thread's work, by its name; who is recorded as the orchestrator or the thread's name |
+| `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; read-only |
@@ -450,9 +472,25 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 - The sidebar has no way for a plugin to leave a row out of its tree, so a listed project's second row is hidden with a
   style rule on Pi Roam's own markers. If a later version changes them, projects show twice until this is updated.
 - The sweep's question notice reads the recorded request's outcome (`RequestOutcomeOf`, server code only) and needs the
-  request id the `ask` tool's result carries; a question recorded without one is never announced as settled. The
-  server-side session request list (`SessionRequests`) is not given to the server's own caller, and `RequestInbox` is
-  one signed-in person's, so neither is used.
+  request id the `ask` tool's result carries; a question recorded without one is kept as still open and never
+  announced as settled. The server-side session request list (`SessionRequests`) is not given to the server's own
+  caller, and `RequestInbox` is one signed-in person's, so neither is used.
+- **Verification revision limits**: the fingerprint binds to what Pi and this plugin expose (conversation, run state,
+  last activity, output status/files/pulls and note/report times), not a Git commit SHA or PR head (the pull state
+  this plugin reads has no head SHA). A new commit that leaves observed checks/state unchanged and adds no transcript
+  activity or note/report is not detected. The gate is checked before the subagents `stop` call and is not atomic
+  with Pi's archive mutation: concurrent new work between the check and the archive can still race, and the panel's
+  Resolve button (a person's) bypasses the worker gate by design. A legacy/unbound version 1 verdict is kept only as
+  history and is always stale; re-verify after upgrading. Tests use the harness whose fixture does not run the
+  sessions reporter, so thread rows there report zero activity; integration tests also drive result changes through
+  notes/outputs.
+- **Outbox delivery limits**: Pi's `SessionControl.send` prefixes request ids with the author key, which the worker
+  mirrors to dedupe direct submits with server retries; this couples to that prefix format. The server sweep retries
+  pending rows on its 30-second cadence (bounded full-jitter backoff, 5 attempts), and dead-lettered rows are kept for
+  visibility but not retried automatically. Delivery is a message admission, not proof the orchestrator read it.
+- **Sweep deadline**: Pi's per-handler `Ctx` does not accept a derived abort signal (`withAbortSignal` returns a plain
+  chord Context without `get`), so each project's deadline races the work rather than aborting it; a stalled read can
+  finish late in the background but no longer blocks the next project.
 - The thread limit counts the session's named, unarchived conversations other than the main one, as the worker sees
   them in the session's settings; a conversation named later counts from then. The limit is enforced for the
   orchestrator's `spawn` calls only, not for a thread's own tools or a person's.

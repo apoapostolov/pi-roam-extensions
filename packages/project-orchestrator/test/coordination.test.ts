@@ -6,7 +6,6 @@ import { it } from "node:test";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { noRoom, openThreads, refused } from "../src/agents/backpressure.ts";
 import { projectPrompt, type ToolNames } from "../src/agents/prompt.ts";
-import { type OutgoingNotice, sendNotice } from "../src/agents/tell.ts";
 import { byOf, needsVerification, threadNamed } from "../src/agents/verify.ts";
 import {
 	NOTICE_MAX,
@@ -60,33 +59,64 @@ it("nudges a thread that rested with activity after the orchestrator's own, once
 	);
 });
 
-it("frees a room for refused threads once the open threads are below the limit", () => {
+it("frees a room for only the refused threads that fit, keyed by each refusal's exact id", () => {
 	const refusals = [
-		{ name: "Cut it", at: 100, by: "1" },
-		{ name: "Trim it", at: 200, by: "1" },
+		{ id: "r1", name: "Cut it", at: 100, by: "1" },
+		{ id: "r2", name: "Trim it", at: 200, by: "1" },
 	];
-	assert.deepEqual(roomFreed(refusals, 0, 2), { names: ["Cut it", "Trim it"], at: 200, name: "Trim it" });
+	assert.deepEqual(roomFreed(refusals, 0, 2), {
+		entries: [
+			{ id: "r1", name: "Cut it", at: 100 },
+			{ id: "r2", name: "Trim it", at: 200 },
+		],
+		names: ["Cut it", "Trim it"],
+		at: 200,
+		name: "Trim it",
+	});
+	assert.deepEqual(roomFreed(refusals, 1, 2), {
+		entries: [{ id: "r1", name: "Cut it", at: 100 }],
+		names: ["Cut it"],
+		at: 100,
+		name: "Cut it",
+	});
 	assert.equal(roomFreed(refusals, 2, 2), undefined, "still full");
 	assert.equal(roomFreed(refusals, 1, 0), undefined, "no limit");
 	assert.equal(roomFreed([], 0, 2), undefined, "nothing refused");
 });
 
-it("takes a question as settled only after the grace and once it is no longer open", () => {
+it("takes a question as settled only after the grace and once its exact entry is no longer open", () => {
 	const asked = {
-		a: { question: "Which cut?", at: 1_000, request: "r1" },
-		b: { question: "When?", at: 9_000, request: "r2" },
+		"req:r1": { conversation: key("a"), question: "Which cut?", at: 1_000, request: "r1" },
+		"req:r2": { conversation: key("b"), question: "When?", at: 9_000, request: "r2" },
 	};
-	const settled = settledQuestions(asked, new Set(["b"]), 10_000, 5_000);
+	const settled = settledQuestions(asked, new Set(["req:r2"]), 10_000, 5_000);
 	assert.deepEqual(
 		settled.map(({ conversation }) => conversation),
 		["a"],
 		"a past the grace and closed; b still open and within the grace",
 	);
 	assert.deepEqual(
-		settledQuestions({ b: { question: "When?", at: 1_000 } }, new Set(), 10_000, 5_000).map(
-			({ conversation }) => conversation,
-		),
-		["b"],
+		settledQuestions(
+			{ "q:b:1000": { conversation: key("b"), question: "When?", at: 1_000 } },
+			new Set(),
+			10_000,
+			5_000,
+		).map(({ id, conversation }) => [id, conversation]),
+		[["q:b:1000", "b"]],
+	);
+	// Two questions in one conversation both settle independently, and settling the older one leaves the newer.
+	const two = settledQuestions(
+		{
+			"req:r1": { conversation: key("a"), question: "First?", at: 1_000, request: "r1" },
+			"req:r3": { conversation: key("a"), question: "Second?", at: 2_000, request: "r3" },
+		},
+		new Set(["req:r3"]),
+		10_000,
+		5_000,
+	);
+	assert.deepEqual(
+		two.map(({ id }) => id),
+		["req:r1"],
 	);
 });
 
@@ -126,42 +156,6 @@ it("words each notice once and clips what the project keeps", () => {
 	const long = noticeText("x".repeat(NOTICE_MAX + 50));
 	assert.equal(long.length, NOTICE_MAX);
 	assert.ok(long.endsWith("…"));
-});
-
-it("sends a notice once per id: a claimed id sends and remembers nothing again", async () => {
-	const claimed = new Set<string>();
-	const sent: { text: string; requestId: string; whenBusy: string }[] = [];
-	const remembered: { id: string; text: string }[] = [];
-	const steps = {
-		claim: async (id: string) => {
-			if (claimed.has(id)) return false;
-			claimed.add(id);
-			return true;
-		},
-		send: async (message: { text: string; requestId: string; whenBusy: string }) => {
-			sent.push(message);
-		},
-		remember: async (notice: { id: string; text: string }) => {
-			remembered.push(notice);
-		},
-	};
-	const notice: OutgoingNotice = {
-		id: "report:19:40",
-		kind: "report",
-		conversation: key("19"),
-		text: "Thread report (progress): Half done",
-		author: { kind: "conversation", conversation: key("19"), name: "Cut it" },
-		whenBusy: "steer",
-	};
-	assert.equal(await sendNotice(steps, notice), true);
-	assert.equal(await sendNotice(steps, notice), false, "a replay of the same run sends nothing");
-	assert.equal(sent.length, 1);
-	assert.equal(sent[0]?.requestId, "projects:report:19:40");
-	assert.equal(remembered.length, 1);
-	assert.equal(remembered[0]?.id, "report:19:40");
-	// A different run's id delivers.
-	assert.equal(await sendNotice(steps, { ...notice, id: "report:19:41" }), true);
-	assert.equal(sent.length, 2);
 });
 
 it("names the author by identity and refuses resolving until verification passes", () => {
@@ -214,7 +208,9 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 		names,
 	);
 	assert.match(orchestrator, /verify its result before you resolve it/);
-	assert.match(orchestrator, /Only once a passed verdict exists, resolve it with stop/);
+	assert.match(orchestrator, /Only once a passed verdict matches the thread's current result/);
+	assert.match(orchestrator, /resolves \(archives\) the thread automatically/);
+	assert.match(orchestrator, /a thread can never verify itself/);
 	assert.match(orchestrator, /you are told once a thread's question is settled \(do not re-ask or duplicate it\)/);
 	assert.match(orchestrator, /runs at most 2 threads at once/);
 	assert.match(orchestrator, /Record anything another thread will rely on with learn/);
