@@ -245,11 +245,23 @@
 	gap: var(--semantic-dimension-space-gap-x-small);
 }
 
-.groupTitle,
-.fieldTitle {
+.groupTitle {
 	margin: 0;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
+}
+
+/* A section's heading in the panel (Project instructions, Knowledge · 5, Pinned Files): the primary ink in the label
+   face, the count after it a step down in the secondary ink (`.count`). */
+.fieldTitle {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-label);
 }
 
 .groupTitle {
@@ -633,7 +645,7 @@
 
 .dropZone {
 	display: grid;
-	min-block-size: calc(var(--semantic-dimension-size-large) * 1.5);
+	min-block-size: var(--semantic-dimension-size-x-large);
 	padding: var(--semantic-dimension-space-padding-small);
 	border: var(--semantic-dimension-border-width-default) dashed var(--semantic-color-border-primary);
 	border-radius: var(--semantic-dimension-radius-small);
@@ -645,35 +657,58 @@
 
 .dropZone[data-over] {
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
 }
 
+/* A section's heading with its controls at the end (Add files, Refresh): the heading takes the line and the controls
+   follow it, wrapping under it on a narrow panel. */
+.sectionHead,
 .filesHead {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
 }
 
+.sectionHead > :first-child,
 .filesHead > :first-child {
-	flex: 1;
+	flex: 1 1 auto;
+	min-inline-size: 0;
 }
 
 .columns {
 	display: flex;
+	align-items: center;
 	justify-content: space-between;
-	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }
 
 .sort {
-	min-block-size: var(--semantic-dimension-size-medium);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-block-size: var(--semantic-dimension-size-small);
 	padding: 0;
 	border: 0;
 	background: transparent;
 	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	cursor: pointer;
 }
 
 .sort[aria-pressed="true"] {
 	color: var(--semantic-color-text-primary);
+}
+
+.sort svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	color: var(--semantic-color-icon-secondary);
 }
 
 .items {
@@ -682,26 +717,46 @@
 	list-style: none;
 }
 
+/* A file, folder or artifact row: its glyph, its name and quiet meta on a second line, its time at the end and its
+   actions beside it; a narrow panel wraps the actions under the row's body. */
 .item {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
+	column-gap: var(--semantic-dimension-space-gap-small);
 	border-radius: var(--semantic-dimension-radius-small);
 }
 
-.itemOpen {
+.itemBody {
+	display: flex;
+	flex: 1 1 12rem;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.itemOpen,
+.itemOpenStatic {
 	display: grid;
 	flex: 1;
-	grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+	grid-template-columns: var(--semantic-dimension-size-medium) minmax(0, 1fr) auto;
 	align-items: center;
 	column-gap: var(--semantic-dimension-space-gap-small);
+	inline-size: 100%;
 	min-inline-size: 0;
 	padding: var(--semantic-dimension-space-padding-x-small) 0;
 	border: 0;
 	background: transparent;
 	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-secondary);
+	font: var(--semantic-typography-ui-primary);
 	text-align: start;
+}
+
+.itemOpen {
 	cursor: pointer;
+}
+
+.itemOpenStatic {
+	color: var(--semantic-color-text-secondary);
 }
 
 .itemOpen:disabled {
@@ -717,13 +772,18 @@
 .thumbnail {
 	display: grid;
 	grid-row: 1 / 3;
+	inline-size: var(--semantic-dimension-size-medium);
+	block-size: var(--semantic-dimension-size-medium);
 	overflow: hidden;
-	inline-size: 2.25rem;
-	block-size: 2.25rem;
 	border-radius: var(--semantic-dimension-radius-small);
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 	color: var(--semantic-color-icon-secondary);
 	place-items: center;
+}
+
+.thumbnail > svg {
+	inline-size: var(--semantic-dimension-size-icon);
+	block-size: var(--semantic-dimension-size-icon);
 }
 
 .picture {
@@ -735,28 +795,51 @@
 	display: none;
 }
 
-.itemName,
-.itemAbout {
+.itemName {
+	display: block;
 	grid-column: 2;
+	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.itemAbout,
-.itemTime {
+.itemAbout {
+	display: flex;
+	grid-column: 2;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
 	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.itemDetail {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	white-space: nowrap;
 }
 
 .itemTime {
 	grid-row: 1 / 3;
 	grid-column: 3;
+	align-self: center;
 	padding-inline: var(--semantic-dimension-space-gap-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 
 .itemActions {
 	display: flex;
 	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin-inline-start: auto;
 }
 
 /* Actions stay reachable without hover; a pointer gets a row's hover fill only. */
@@ -1085,8 +1168,18 @@
 }
 
 .quietLink {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
 	align-self: start;
 	padding: 0;
+}
+
+.quietLink svg {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	color: var(--semantic-color-icon-secondary);
 }
 
 .folder:disabled {
@@ -1127,7 +1220,7 @@
 .rolesTitle,
 .sectionTitle {
 	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-primary);
+	font: var(--semantic-typography-ui-label);
 }
 
 .roleRow {
@@ -1253,37 +1346,97 @@
 }
 
 /* Context panel: section heads, filters, knowledge entries, path details and save feedback. */
-.sectionHead {
+
+/* A heading's count, quiet beside its name (" · 6"): the leading space lives in the text, so the name and count read as
+   one line while the count steps down a size and keeps to tabular figures. */
+.count {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.sectionActs {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* An empty state: a compact, quiet block with its hint set inside it rather than a bare line under the section's
+   copy; a section's first act sits at its end when it has one. */
+.emptyBlock {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.emptyBlock > :first-child {
+	flex: 1 1 8rem;
 	min-inline-size: 0;
 }
 
-.sectionHead > :first-child {
-	flex: 1;
-	min-inline-size: 0;
+/* A row's action: a ghost button in the rows' own quiet type rather than the link colour; pressed, it holds the active
+   fill and the primary ink, beside the chip that says the state in words. */
+.quietAction {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 }
 
-.filesHead {
-	flex-wrap: wrap;
-	gap: var(--semantic-dimension-space-gap-small);
+.quietAction[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-primary);
 }
 
-.filesControls {
+/* Show all / Show fewer and Show the whole folder: a quiet ghost button that starts its line. */
+.moreButton {
+	align-self: flex-start;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+@media (hover: hover) {
+	.quietAction:hover,
+	.moreButton:hover {
+		color: var(--semantic-color-text-primary);
+	}
+}
+
+/* The line under an editor: Show more at the start, the save state at the end, one steady height for both. */
+.editorFoot {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-small);
+}
+
+.editorFoot .quietLink {
+	min-block-size: var(--semantic-dimension-size-small);
+}
+
+.saveState {
+	display: block;
+	margin-inline-start: auto;
+	min-block-size: var(--semantic-dimension-size-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
 }
 
 .filters {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
 }
 
@@ -1292,51 +1445,55 @@
 	min-inline-size: 0;
 }
 
-.select,
-.input {
+/* The kind picker: Elanor's field look (the same surface and edge as Input) in the panel's compact height. */
+.select {
 	max-inline-size: 100%;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-medium);
-	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	padding-block: 0;
+	padding-inline: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-x-large);
 	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 	border-radius: var(--semantic-dimension-radius-small);
-	background: var(--semantic-color-background-surface);
+	background: var(--semantic-color-background-fill-secondary);
 	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-secondary);
 }
 
-.input {
-	inline-size: 100%;
-	box-sizing: border-box;
-}
-
-.select:focus-visible,
-.input:focus-visible {
+.select:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
 
+/* A segmented switch (Active / Archive, All / Files / Artifacts) as Elanor's own: one recessed track, the chosen
+   segment on the canvas fill. */
 .segmented {
-	display: flex;
+	display: inline-flex;
 	flex-wrap: wrap;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	align-self: flex-start;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-inline-size: 100%;
 	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-xx-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
 }
 
 .filterButton {
 	display: inline-flex;
 	align-items: center;
-	min-block-size: var(--semantic-dimension-size-medium);
-	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	min-block-size: var(--semantic-dimension-size-small);
+	padding: 0 var(--semantic-dimension-space-padding-small);
 	border: 0;
 	border-radius: var(--semantic-dimension-radius-small);
 	background: transparent;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 	cursor: pointer;
 }
 
 .filterButton[aria-pressed="true"] {
-	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	background: var(--semantic-color-background-canvas);
 	color: var(--semantic-color-text-primary);
 }
 
@@ -1344,39 +1501,10 @@
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
 
-.linkAction {
-	display: inline-flex;
-	align-items: center;
-	min-block-size: 1.5rem;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: var(--semantic-color-text-link);
-	font: var(--semantic-typography-ui-secondary);
-	cursor: pointer;
-}
-
-.linkAction[aria-pressed="true"] {
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-label);
-}
-
-.linkAction:focus-visible,
-.pathToggle:focus-visible,
-.disclosure:focus-visible {
-	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
-}
-
-.chip {
-	display: inline-flex;
-	align-items: center;
-	padding: 0 var(--semantic-dimension-space-padding-x-small);
-	border-radius: var(--semantic-dimension-radius-small);
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
-	line-height: 1.5;
-	white-space: nowrap;
+@media (hover: hover) {
+	.filterButton:hover {
+		color: var(--semantic-color-text-primary);
+	}
 }
 
 .knowledgeGroup {
@@ -1384,33 +1512,55 @@
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
+	padding-block-start: var(--semantic-dimension-space-padding-x-small);
 }
 
+/* A group's name (Facts · 4): quieter than a section heading, heavier than its rows. */
 .knowledgeGroupTitle {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
 	margin: 0;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 }
 
+.knowledgeGroupTitle .count {
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+/* One entry: its kind chip and statement, the quiet line of who and when, then its actions; a hairline separates it
+   from the entry above. */
 .knowledgeItem {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
-	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-block: var(--semantic-dimension-space-padding-small);
+}
+
+.knowledgeItem + .knowledgeItem {
+	border-block-start: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
 }
 
 .knowledgeHead {
-	display: flex;
-	flex-wrap: wrap;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
 	align-items: baseline;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
 }
 
+.knowledgeHead > * {
+	margin-block: 0;
+}
+
 .knowledgeText {
+	min-inline-size: 0;
 	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-secondary);
+	font: var(--semantic-typography-ui-primary);
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
 }
@@ -1418,34 +1568,60 @@
 .knowledgeMeta {
 	display: flex;
 	flex-wrap: wrap;
-	gap: var(--semantic-dimension-space-gap-small);
+	align-items: baseline;
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-tertiary);
+}
+
+/* Between one part of the meta line and the next, a middle dot a screen reader leaves out. */
+.knowledgeMeta > * + *::before {
+	padding-inline: var(--semantic-dimension-space-gap-x-small);
+	content: "·" / "";
 }
 
 .knowledgeActions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
 }
 
+/* The entry's provenance, opened under it: labels in the quiet tertiary type, values a step larger, the evidence and
+   the id in the primary ink (the id in the code face). */
 .knowledgeDetail {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-xx-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
 	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
 	border-radius: var(--semantic-dimension-radius-small);
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
 	overflow-wrap: anywhere;
 }
 
 .detailLabel {
 	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
 }
 
+.detailValue {
+	min-inline-size: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+}
+
+.detailEvidence {
+	color: var(--semantic-color-text-primary);
+}
+
+.detailMono {
+	font: var(--semantic-typography-code-secondary);
+}
+
+/* The inline add and edit forms: one field under another on the canvas's own surface. */
 .knowledgeForm {
 	display: flex;
 	flex-direction: column;
@@ -1460,7 +1636,7 @@
 .formField {
 	display: flex;
 	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-x-small);
+	gap: var(--semantic-dimension-space-gap-xx-small);
 	min-inline-size: 0;
 }
 
@@ -1476,116 +1652,88 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
+.knowledgeForm .select {
+	align-self: start;
+	min-inline-size: 8rem;
+}
+
+/* The archived notice above the list: a quiet bar with Undo and its dismiss. */
 .noticeLine {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
 	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
 	border-radius: var(--semantic-dimension-radius-small);
 	background: var(--semantic-color-background-fill-ghost-neutral-hover);
 }
 
-.noticeText {
+.noticeLine .noticeText {
 	flex: 1;
-	min-inline-size: 0;
+	min-inline-size: 6rem;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
 	overflow-wrap: anywhere;
 }
 
+/* Legacy shared memory: a quiet disclosure row, its title in the secondary ink until it is opened. */
 .disclosure {
-	display: inline-flex;
+	display: flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	padding: var(--semantic-dimension-space-padding-x-small) 0;
+	box-sizing: border-box;
+	inline-size: calc(100% + var(--semantic-dimension-space-padding-x-small) * 2);
+	margin-inline: calc(-1 * var(--semantic-dimension-space-padding-x-small));
+	padding: var(--semantic-dimension-space-padding-x-small);
 	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
 	background: transparent;
-	color: var(--semantic-color-text-primary);
-	cursor: pointer;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-selected);
 	text-align: start;
+	cursor: pointer;
+}
+
+.disclosure[aria-expanded="true"] {
+	color: var(--semantic-color-text-primary);
+}
+
+.disclosureTitle {
+	min-inline-size: 0;
 }
 
 .disclosure svg {
 	flex: none;
-	inline-size: 1rem;
-	block-size: 1rem;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
 	color: var(--semantic-color-icon-secondary);
 }
 
-.saveState {
-	display: block;
-	min-block-size: 1rem;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
+.disclosure:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 }
 
-.item {
-	flex-wrap: wrap;
+@media (hover: hover) {
+	.disclosure:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
+		color: var(--semantic-color-text-primary);
+	}
 }
 
-.itemBody {
-	display: flex;
-	flex: 1 1 12rem;
-	flex-direction: column;
-	min-inline-size: 0;
-}
-
-.itemOpen {
-	inline-size: 100%;
-}
-
-.itemOpenStatic {
-	display: grid;
-	flex: 1;
-	grid-template-columns: 2.25rem minmax(0, 1fr) auto;
-	align-items: center;
-	column-gap: var(--semantic-dimension-space-gap-small);
-	min-inline-size: 0;
-	padding: var(--semantic-dimension-space-padding-x-small) 0;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
-	text-align: start;
-}
-
-.itemAbout {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	white-space: normal;
-}
-
-.itemDetail {
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
-	white-space: nowrap;
-}
-
+/* A row's path under its name: code face, aligned with the name's column. */
 .itemPath {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	padding-block-end: var(--semantic-dimension-space-padding-x-small);
+	padding-inline-start: calc(var(--semantic-dimension-size-medium) + var(--semantic-dimension-space-gap-small));
 	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
+	font: var(--semantic-typography-code-secondary);
 	overflow-wrap: anywhere;
 }
 
 .itemPathMachine {
 	color: var(--semantic-color-text-secondary);
-}
-
-.pathToggle {
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: var(--semantic-color-text-link);
-	font: var(--semantic-typography-ui-tertiary);
-	cursor: pointer;
-}
-
-.itemActions {
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	margin-inline-start: auto;
 }

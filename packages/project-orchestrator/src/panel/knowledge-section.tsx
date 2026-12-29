@@ -1,9 +1,25 @@
 // The project's knowledge in Context: grouped by kind with counts, search, a kind filter, Active/Archive, and for
 // editors an inline add form plus per-row edit, always-include, archive, restore and undo. Read-only for viewers.
 
-import { Button, IconButton, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Chip, IconButton, Input, Text, TextArea } from "@earendil-works/elanor-react";
 import type { Context } from "@earendil-works/pi-roam/v1";
-import { CloseIcon, ErrorLine, SearchField, UndoIcon, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import {
+	AddIcon,
+	ArchiveIcon,
+	CheckIcon,
+	ChevronRightIcon,
+	CloseSmallIcon,
+	EditIcon,
+	ErrorLine,
+	ExpandLessIcon,
+	ExpandMoreIcon,
+	KeepIcon,
+	SearchField,
+	UnarchiveIcon,
+	UndoIcon,
+	useAction,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -26,13 +42,22 @@ import styles from "../shared/projects.module.css";
 /** How many entries of each kind show before Show all. */
 const PREVIEW = 3;
 
-/** The message naming each kind. */
+/** The message naming each kind; its groups use the plural, an entry's chip the singular. */
 const KIND_MESSAGE = {
 	decision: "kindDecision",
 	fact: "kindFact",
 	requirement: "kindRequirement",
 	pitfall: "kindPitfall",
 	preference: "kindPreference",
+} as const satisfies Record<KnowledgeKind, string>;
+
+/** The message on an entry's own kind chip. */
+const KIND_CHIP = {
+	decision: "kindDecisionOne",
+	fact: "kindFactOne",
+	requirement: "kindRequirementOne",
+	pitfall: "kindPitfallOne",
+	preference: "kindPreferenceOne",
 } as const satisfies Record<KnowledgeKind, string>;
 
 /** The person-only mutations the editor tick grants; nothing for a viewer. */
@@ -134,12 +159,14 @@ export function KnowledgeSection({
 		<section aria-label={t("knowledge")} className={styles.field} data-projects-knowledge="">
 			<div className={styles.sectionHead}>
 				<h3 className={styles.fieldTitle}>
-					{t("knowledge")} · {counts.active}
+					{t("knowledge")}
+					<span className={styles.count}> · {counts.active}</span>
 				</h3>
 				{actions === undefined ? null : (
 					<Button
 						density="compact"
-						hierarchy="tertiary"
+						hierarchy="secondary"
+						iconStart={<AddIcon />}
 						onClick={() => setAdding(true)}
 						ref={addRef}
 						{...{ "data-projects-knowledge-add": "" }}
@@ -208,10 +235,10 @@ export function KnowledgeSection({
 					<Button
 						density="compact"
 						hierarchy="tertiary"
+						iconStart={<UndoIcon />}
 						onClick={() => void undoArchive()}
 						{...{ "data-projects-knowledge-undo": "" }}
 					>
-						<UndoIcon />
 						{t("undo")}
 					</Button>
 					<IconButton
@@ -219,22 +246,23 @@ export function KnowledgeSection({
 						density="compact"
 						hierarchy="tertiary"
 						onClick={() => setUndo(undefined)}
+						title={t("cancel")}
 					>
-						<CloseIcon />
+						<CloseSmallIcon />
 					</IconButton>
 				</div>
 			)}
 			<ErrorLine text={action.error} />
 			{entries.length === 0 ? (
-				<div data-projects-knowledge-empty="none">
+				<div className={styles.emptyBlock} data-projects-knowledge-empty="none">
 					<Text className={styles.hint}>{t("knowledgeEmpty")}</Text>
 				</div>
 			) : tab === "archived" && counts.archived === 0 ? (
-				<div data-projects-knowledge-empty="archive">
+				<div className={styles.emptyBlock} data-projects-knowledge-empty="archive">
 					<Text className={styles.hint}>{t("knowledgeArchiveEmpty")}</Text>
 				</div>
 			) : matched === 0 ? (
-				<div data-projects-knowledge-empty="match">
+				<div className={styles.emptyBlock} data-projects-knowledge-empty="match">
 					<Text className={styles.hint}>{t("knowledgeNoMatch")}</Text>
 				</div>
 			) : (
@@ -244,7 +272,8 @@ export function KnowledgeSection({
 					return (
 						<div className={styles.knowledgeGroup} data-projects-knowledge-group={group.kind} key={group.kind}>
 							<h4 className={styles.knowledgeGroupTitle}>
-								{t(KIND_MESSAGE[group.kind])} · {group.entries.length}
+								{t(KIND_MESSAGE[group.kind])}
+								<span className={styles.count}> · {group.entries.length}</span>
 							</h4>
 							<ul className={styles.items}>
 								{shown.map((entry) => (
@@ -268,15 +297,17 @@ export function KnowledgeSection({
 								))}
 							</ul>
 							{group.entries.length <= PREVIEW ? null : (
-								<button
+								<Button
 									aria-expanded={open}
-									className={styles.quietLink}
+									className={styles.moreButton}
 									data-projects-knowledge-more={group.kind}
+									density="compact"
+									hierarchy="tertiary"
+									iconEnd={open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
 									onClick={() => toggleGroup(group.kind)}
-									type="button"
 								>
 									{open ? t("showFewer") : t("showAll", group.entries.length)}
-								</button>
+								</Button>
 							)}
 						</div>
 					);
@@ -343,12 +374,12 @@ function KnowledgeAddForm({
 			</div>
 			<div className={styles.formField}>
 				<span className={styles.formLabel}>{t("knowledgeEvidence")}</span>
-				<input
+				<Input
 					aria-label={t("knowledgeEvidence")}
-					className={styles.input}
 					data-projects-knowledge-input="evidence"
 					maxLength={KNOWLEDGE_EVIDENCE_MAX}
 					onChange={(event) => setEvidence(event.currentTarget.value)}
+					placeholder={t("knowledgeEvidence")}
 					type="text"
 					value={evidence}
 				/>
@@ -358,12 +389,19 @@ function KnowledgeAddForm({
 				<Button
 					density="compact"
 					disabled={action.pending || text.trim() === ""}
+					iconStart={<CheckIcon />}
 					onClick={() => void save()}
 					{...{ "data-projects-knowledge-save": "add" }}
 				>
 					{t("save")}
 				</Button>
-				<Button density="compact" hierarchy="tertiary" onClick={onClose} data-projects-knowledge-cancel="">
+				<Button
+					density="compact"
+					hierarchy="tertiary"
+					iconStart={<CloseSmallIcon />}
+					onClick={onClose}
+					data-projects-knowledge-cancel=""
+				>
 					{t("cancel")}
 				</Button>
 			</div>
@@ -418,13 +456,16 @@ function KnowledgeRow({
 			data-projects-knowledge-entry={entry.id}
 		>
 			<div className={styles.knowledgeHead}>
+				<Chip.Root data-projects-knowledge-kind={entry.kind} density="compact" variant="outline">
+					<Chip.Label>{t(KIND_CHIP[entry.kind])}</Chip.Label>
+				</Chip.Root>
 				<span className={styles.knowledgeText} data-projects-knowledge-text="">
 					{entry.text}
 				</span>
 				{entry.alwaysInclude === true ? (
-					<span className={styles.chip} data-projects-knowledge-priority="">
-						{t("alwaysIncluded")}
-					</span>
+					<Chip.Root data-projects-knowledge-priority="" density="compact" variant="soft">
+						<Chip.Label>{t("alwaysIncluded")}</Chip.Label>
+					</Chip.Root>
 				) : null}
 			</div>
 			<div className={styles.knowledgeMeta}>
@@ -433,87 +474,102 @@ function KnowledgeRow({
 				{entry.revision > 1 ? <span>{t("knowledgeEdited")}</span> : null}
 			</div>
 			<div className={styles.knowledgeActions}>
-				<button
+				<IconButton
 					aria-expanded={details}
-					className={styles.linkAction}
+					aria-label={details ? t("hideDetails") : t("showDetails")}
 					data-projects-knowledge-details=""
+					density="compact"
+					hierarchy="tertiary"
 					onClick={onToggleDetails}
-					type="button"
+					title={details ? t("hideDetails") : t("showDetails")}
 				>
-					{details ? t("hideDetails") : t("showDetails")}
-				</button>
+					{details ? <ExpandMoreIcon /> : <ChevronRightIcon />}
+				</IconButton>
 				{actions === undefined ? null : archived ? (
-					<button
-						className={styles.linkAction}
+					<Button
+						className={styles.quietAction}
 						data-projects-knowledge-restore=""
+						density="compact"
+						hierarchy="tertiary"
+						iconStart={<UnarchiveIcon />}
 						onClick={() => void runRestore()}
-						type="button"
 					>
 						{t("restore")}
-					</button>
+					</Button>
 				) : (
 					<>
-						<button
+						<Button
 							aria-expanded={editing !== undefined}
-							className={styles.linkAction}
+							className={styles.quietAction}
 							data-projects-knowledge-edit=""
+							density="compact"
+							hierarchy="tertiary"
+							iconStart={<EditIcon />}
 							onClick={(event) => onEdit(event.currentTarget)}
-							type="button"
 						>
 							{t("edit")}
-						</button>
-						<button
+						</Button>
+						<Button
 							aria-pressed={entry.alwaysInclude === true}
-							className={styles.linkAction}
+							className={styles.quietAction}
 							data-projects-knowledge-always=""
+							density="compact"
+							hierarchy="tertiary"
+							iconStart={<KeepIcon />}
 							onClick={() => void runPriority(entry.alwaysInclude !== true)}
-							type="button"
 						>
 							{t("alwaysInclude")}
-						</button>
-						<button
-							className={styles.linkAction}
+						</Button>
+						<Button
+							className={styles.quietAction}
 							data-projects-knowledge-archive=""
+							density="compact"
+							hierarchy="tertiary"
+							iconStart={<ArchiveIcon />}
 							onClick={() => void runArchive()}
-							type="button"
 						>
 							{t("archive")}
-						</button>
+						</Button>
 					</>
 				)}
 			</div>
 			{details ? (
 				<div className={styles.knowledgeDetail} data-projects-knowledge-detail="">
-					<div>
-						<span className={styles.detailLabel}>{t("knowledgeBy")}: </span>
-						<span>{author}</span>
-					</div>
-					<div>
-						<span className={styles.detailLabel}>{t("knowledgeWhen")}: </span>
+					<span className={styles.detailLabel}>{t("knowledgeBy")}</span>
+					<span className={styles.detailValue}>{author}</span>
+					<span className={styles.detailLabel}>{t("knowledgeWhen")}</span>
+					<span className={styles.detailValue}>
 						<TimeAgo at={entry.at} />
-					</div>
+					</span>
 					{entry.evidence === undefined ? null : (
-						<div>
-							<span className={styles.detailLabel}>{t("knowledgeEvidenceLabel")}: </span>
-							<span data-projects-knowledge-evidence="">{entry.evidence}</span>
-						</div>
+						<>
+							<span className={styles.detailLabel}>{t("knowledgeEvidenceLabel")}</span>
+							<span
+								className={`${styles.detailValue} ${styles.detailEvidence}`}
+								data-projects-knowledge-evidence=""
+							>
+								{entry.evidence}
+							</span>
+						</>
 					)}
 					{conversation === undefined ? null : (
-						<div>
-							<span className={styles.detailLabel}>{t("knowledgeSourceLabel")}: </span>
-							<span data-projects-knowledge-source="">{t("knowledgeConversation", conversation)}</span>
-						</div>
+						<>
+							<span className={styles.detailLabel}>{t("knowledgeSourceLabel")}</span>
+							<span className={styles.detailValue} data-projects-knowledge-source="">
+								{t("knowledgeConversation", conversation)}
+							</span>
+						</>
 					)}
 					{entry.editedBy === undefined ? null : (
-						<div>
-							<span className={styles.detailLabel}>{t("knowledgeEdited")}: </span>
-							<span>{entry.editedBy.kind === "person" ? entry.editedBy.name : "Agent"}</span>
-						</div>
+						<>
+							<span className={styles.detailLabel}>{t("knowledgeEdited")}</span>
+							<span className={styles.detailValue}>
+								{entry.editedBy.kind === "person" ? entry.editedBy.name : "Agent"}
+							</span>
+						</>
 					)}
-					<div>
-						<span className={styles.detailLabel}>{t("knowledgeIdLabel")}: </span>
-						<span>{entry.id}</span>
-					</div>
+					<span className={styles.detailLabel}>{t("knowledgeIdLabel")}</span>
+					<span className={`${styles.detailValue} ${styles.detailMono}`}>{entry.id}</span>
 				</div>
 			) : null}
 			{editing === undefined || actions === undefined ? null : (
@@ -589,12 +645,12 @@ function KnowledgeEditForm({
 			</div>
 			<div className={styles.formField}>
 				<span className={styles.formLabel}>{t("knowledgeEvidence")}</span>
-				<input
+				<Input
 					aria-label={t("knowledgeEvidence")}
-					className={styles.input}
 					data-projects-knowledge-input="evidence"
 					maxLength={KNOWLEDGE_EVIDENCE_MAX}
 					onChange={(event) => setEvidence(event.currentTarget.value)}
+					placeholder={t("knowledgeEvidence")}
 					type="text"
 					value={evidence}
 				/>
@@ -604,12 +660,19 @@ function KnowledgeEditForm({
 				<Button
 					density="compact"
 					disabled={action.pending || text.trim() === ""}
+					iconStart={<CheckIcon />}
 					onClick={() => void save()}
 					{...{ "data-projects-knowledge-save": "edit" }}
 				>
 					{t("save")}
 				</Button>
-				<Button density="compact" hierarchy="tertiary" onClick={onClose} data-projects-knowledge-cancel="">
+				<Button
+					density="compact"
+					hierarchy="tertiary"
+					iconStart={<CloseSmallIcon />}
+					onClick={onClose}
+					data-projects-knowledge-cancel=""
+				>
 					{t("cancel")}
 				</Button>
 			</div>
