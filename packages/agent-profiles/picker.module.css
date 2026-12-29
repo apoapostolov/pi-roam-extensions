@@ -5,13 +5,14 @@
 .confirm button {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.35rem;
+	gap: var(--semantic-dimension-space-gap-x-small);
 	color: var(--semantic-color-text-secondary);
 	border: 0;
 	background: transparent;
 	cursor: pointer;
 	border-radius: var(--semantic-dimension-radius-small);
-	padding: 0.35rem 0.5rem;
+	padding: var(--semantic-dimension-space-control-padding-block-small)
+		var(--semantic-dimension-space-control-padding-inline-small);
 	font: var(--semantic-typography-ui-secondary);
 	text-align: start;
 }
@@ -42,8 +43,8 @@
 .trigger svg,
 .popup svg {
 	flex: none;
-	inline-size: 1em;
-	block-size: 1em;
+	inline-size: var(--semantic-typography-ui-secondary-font-size);
+	block-size: var(--semantic-typography-ui-secondary-font-size);
 }
 .trigger svg {
 	color: var(--semantic-color-text-secondary);
@@ -60,16 +61,24 @@
 .item:focus-visible,
 .link:focus-visible,
 .new:focus-visible,
+.search:focus-visible,
 .confirm button:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
 }
+.place {
+	padding-block-end: var(--semantic-dimension-space-padding-small);
+}
 .popup {
-	inline-size: min(24rem, var(--available-width), calc(100vw - 1.5rem));
-	max-block-size: min(32rem, 80dvh, var(--available-height));
+	inline-size: min(
+		var(--semantic-dimension-size-max-width-modal),
+		var(--available-width),
+		calc(100vw - 2 * var(--semantic-dimension-space-padding-x-large))
+	);
+	max-block-size: min(calc(10 * var(--semantic-dimension-size-x-large)), 80dvh, var(--available-height));
 	display: flex;
 	flex-direction: column;
-	gap: 0.4rem;
+	gap: var(--semantic-dimension-space-gap-small);
 	overflow: auto;
 	font: var(--semantic-typography-ui-secondary);
 }
@@ -79,19 +88,19 @@
 .popup small {
 	display: block;
 	overflow-wrap: anywhere;
-	padding: 0.25rem 0.45rem;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-medium);
 }
 .heading {
 	font: var(--semantic-typography-ui-label);
 }
 .list {
 	overflow: auto;
-	min-block-size: 5rem;
+	min-block-size: var(--semantic-dimension-size-x-large);
 }
 .search {
 	border-radius: var(--semantic-dimension-radius-small);
 	background: var(--semantic-color-background-fill-secondary);
-	padding: 0.55rem;
+	padding: var(--semantic-dimension-space-padding-medium);
 	color: inherit;
 	font: inherit;
 	border: 0;
@@ -101,11 +110,11 @@
 	min-inline-size: 0;
 	justify-content: space-between;
 	color: var(--semantic-color-text-primary);
-	padding-block: 0.55rem;
+	padding-block: var(--semantic-dimension-space-padding-medium);
 	overflow-wrap: anywhere;
 }
 .item small {
-	padding: 0.14rem 0 0;
+	padding: var(--semantic-dimension-space-padding-xx-small) 0 0;
 	font: var(--semantic-typography-ui-secondary);
 }
 .item[aria-pressed="true"] {
@@ -118,15 +127,15 @@
 .row {
 	display: flex;
 	align-items: center;
-	gap: 0.2rem;
+	gap: var(--semantic-dimension-space-gap-xx-small);
 }
 .confirm {
-	padding: 0.4rem;
+	padding: var(--semantic-dimension-space-padding-small);
 }
 .confirm button {
 	color: var(--semantic-color-text-primary);
 	background: var(--semantic-color-background-fill-secondary);
-	margin: 0.15rem;
+	margin: var(--semantic-dimension-space-gap-xx-small);
 }
 .popup button:disabled {
 	opacity: 0.6;
@@ -139,28 +148,30 @@
 	.trigger,
 	.new,
 	.item,
-	.link {
+	.link,
+	.search,
+	.confirm button {
 		min-block-size: var(--semantic-dimension-size-x-large);
 	}
 }
 .item > span {
-	font-weight: 550;
+	font-weight: var(--semantic-font-weight-ui-selected);
 }
 .item small {
-	font-weight: 400;
+	font-weight: var(--semantic-typography-ui-primary-font-weight);
 }
 .list > .item {
 	inline-size: 100%;
 }
 .list > .row + .row {
-	margin-block-start: 0.12rem;
+	margin-block-start: var(--semantic-dimension-space-padding-xx-small);
 }
 .trigger span {
-	max-inline-size: 14rem;
+	max-inline-size: var(--semantic-dimension-size-sidebar);
 }
 @media (width < 40rem) {
 	.trigger span {
-		max-inline-size: 7rem;
+		max-inline-size: calc(3 * var(--semantic-dimension-size-large));
 	}
 }
 

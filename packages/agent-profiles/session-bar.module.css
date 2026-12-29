@@ -15,6 +15,10 @@
 	border-radius: var(--semantic-dimension-radius-small);
 }
 
+.full {
+	min-inline-size: 0;
+}
+
 .full > span {
 	display: flex;
 	min-inline-size: 0;
@@ -32,11 +36,19 @@
 	overflow: hidden;
 }
 
+.place {
+	padding-block-end: var(--semantic-dimension-space-gap-small);
+}
+
 .popup {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-small);
-	inline-size: min(var(--available-width), max(17rem, var(--anchor-width)));
+	inline-size: min(
+		var(--available-width),
+		var(--semantic-dimension-size-max-width-popover),
+		max(var(--semantic-dimension-size-min-width-dropdown), var(--anchor-width))
+	);
 	max-block-size: min(var(--available-height), calc(9 * var(--semantic-dimension-size-x-large)));
 	overflow: auto;
 	overscroll-behavior: contain;

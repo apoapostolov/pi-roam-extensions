@@ -1,4 +1,4 @@
-import { Button, Chip, Collapsible, IconButton } from "@earendil-works/elanor-react";
+import { Button, Chip, Collapsible, IconButton, type IconButtonProps, Tooltip } from "@earendil-works/elanor-react";
 import { matchesWords, NO_TIME, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import {
@@ -15,9 +15,20 @@ import {
 	usePopup,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { type SessionAgent, TimeAgo, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import { type SessionAgent, TimeAgo, useFailureWords, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { type OpenConversation, useOpenConversation, WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
-import { memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	cloneElement,
+	memo,
+	type ReactElement,
+	type ReactNode,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { messages } from "./messages.ts";
 import styles from "./session-bar.module.css";
 
@@ -64,7 +75,7 @@ function Subagents({ session, line }: BarProps) {
 		if (group === "failed") failed++;
 	}
 	return (
-		<Summary
+		<SubagentSummary
 			failed={failed}
 			line={line}
 			open={open}
@@ -99,7 +110,15 @@ type SummaryProps = BarProps & {
 	readonly total: number;
 };
 
-const Summary = memo(function Summary({ line, session, open, title, total, running, failed }: SummaryProps) {
+export const SubagentSummary = memo(function Summary({
+	line,
+	session,
+	open,
+	title,
+	total,
+	running,
+	failed,
+}: SummaryProps) {
 	const { t } = useMessages(messages);
 	const popup = usePopup();
 	const focus = useRef<HTMLDivElement>(null);
@@ -152,9 +171,9 @@ const Summary = memo(function Summary({ line, session, open, title, total, runni
 				<Popover.Positioner
 					align="start"
 					anchor={line}
+					className={styles.place}
 					collisionAvoidance={{ side: "none" }}
 					side="top"
-					sideOffset={8}
 				>
 					<Popover.Popup
 						className={styles.popup}
@@ -269,7 +288,7 @@ function ListContent({ session, held, onOpen }: ListProps & { readonly held: Ses
 							</div>
 							<ul className={styles.rows}>
 								{rows.map((row) => (
-									<Row {...controls} key={row.conversation} row={row} />
+									<SubagentRowView {...controls} key={row.conversation} row={row} />
 								))}
 							</ul>
 						</section>
@@ -303,13 +322,13 @@ function Archived({ session, ...controls }: SessionProps & RowsProps) {
 	return (
 		<ul className={styles.rows} data-subagents-archived="">
 			{rows.map((row) => (
-				<Row {...controls} archived key={row.conversation} row={row} />
+				<SubagentRowView {...controls} archived key={row.conversation} row={row} />
 			))}
 		</ul>
 	);
 }
 
-const Row = memo(function Row({
+export const SubagentRowView = memo(function Row({
 	row,
 	onOpen,
 	modelName,
@@ -324,6 +343,9 @@ const Row = memo(function Row({
 	const { name, run } = row;
 	const model = modelName(row.model);
 	const action = t(archived ? "chromeRestore" : "chromeArchive", name);
+	const why = useFailureWords(run.kind === "failed" ? run : undefined);
+	const failure = why ?? t("chromeFailedOther");
+	const failureTitle = run.kind === "failed" ? run.detail || failure : undefined;
 	return (
 		<li className={styles.row} data-subagents-row={name} data-subagents-state={run.kind}>
 			<button className={styles.open} onClick={() => onOpen(row.conversation)} title={name} type="button">
@@ -351,27 +373,54 @@ const Row = memo(function Row({
 					)}
 				</span>
 				{run.kind === "failed" && (
-					<span className={styles.failure} title={run.reason}>
-						{run.reason}
+					<span className={styles.failure} data-subagents-failure="" title={failureTitle}>
+						{failure}
 					</span>
 				)}
 			</button>
 			{archive && (
-				<IconButton
-					aria-label={action}
-					data-subagents-archive={archived ? undefined : name}
-					data-subagents-restore={archived ? name : undefined}
-					disabled={pending}
-					hierarchy="tertiary"
-					onClick={() => archive([row], !archived)}
-					title={action}
+				<RowAction
+					button={
+						<IconButton
+							data-subagents-archive={archived ? undefined : name}
+							data-subagents-restore={archived ? name : undefined}
+							disabled={pending}
+							focusableWhenDisabled
+							onClick={() => archive([row], !archived)}
+						/>
+					}
+					label={action}
 				>
 					{archived ? <UnarchiveIcon /> : <ArchiveIcon />}
-				</IconButton>
+				</RowAction>
 			)}
 		</li>
 	);
 });
+
+/** A row's icon action, named by `label`, which its tooltip shows too (as the built-in `RowAction` does). */
+function RowAction({
+	label,
+	button,
+	children,
+}: {
+	readonly label: string;
+	readonly button: ReactElement<IconButtonProps>;
+	readonly children: ReactNode;
+}) {
+	return (
+		<Tooltip.Root>
+			<Tooltip.Trigger render={cloneElement(button, { "aria-label": label, hierarchy: "tertiary" })}>
+				{children}
+			</Tooltip.Trigger>
+			<Tooltip.Portal>
+				<Tooltip.Positioner>
+					<Tooltip.Popup>{label}</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
+	);
+}
 
 function Elapsed({ start }: { readonly start: number }) {
 	const [now, setNow] = useState(Date.now);

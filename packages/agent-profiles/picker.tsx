@@ -1,4 +1,4 @@
-import { idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { formatTime, idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
 	CheckIcon,
@@ -46,7 +46,7 @@ type PickerProps = {
 	history?: readonly { at: number; name: string }[];
 };
 export function ProfilePicker({ workspace, value, model, onChange, state, onNew, history }: PickerProps) {
-	const { t, locale } = useMessages(messages);
+	const { t } = useMessages(messages);
 	const policyLabels = {
 		"fresh-only": t("pickerFreshOnly"),
 		"prefer-fresh": t("pickerPreferFresh"),
@@ -126,7 +126,7 @@ export function ProfilePicker({ workspace, value, model, onChange, state, onNew,
 				<ExpandMoreIcon />
 			</Popover.Trigger>
 			<Popover.Portal>
-				<Popover.Positioner side="top" align="start" sideOffset={6}>
+				<Popover.Positioner className={styles.place} side="top" align="start">
 					<Popover.Popup className={styles.popup}>
 						<Popover.Title className={styles.heading}>{t("profilesTitle")}</Popover.Title>
 						{confirm ? (
@@ -242,7 +242,7 @@ export function ProfilePicker({ workspace, value, model, onChange, state, onNew,
 											{showLog
 												? [...history].reverse().map((h, index) => (
 														<small key={`${h.at}-${history.length - index}`}>
-															{new Date(h.at).toLocaleString(locale)} · {h.name}
+															{formatTime(h.at, { dateStyle: "medium", timeStyle: "short" })} · {h.name}
 														</small>
 													))
 												: null}
