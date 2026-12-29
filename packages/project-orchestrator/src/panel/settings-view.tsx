@@ -178,6 +178,14 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								placeholder={t("roleName")}
 								value={role.name}
 							/>
+							<Tick
+								checked={role.isDefault}
+								disabled={edit === undefined}
+								hideLabel
+								hint={t("roleDefaultHint")}
+								label={t("roleDefault")}
+								onChange={(on) => chooseDefault(index, on)}
+							/>
 							<IconButton
 								aria-label={t("roleRemove")}
 								density="compact"
@@ -214,13 +222,6 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 							>
 								<AddIcon />
 							</IconButton>
-							<Tick
-								checked={role.isDefault}
-								disabled={edit === undefined}
-								hideLabel
-								label={t("roleDefault")}
-								onChange={(on) => chooseDefault(index, on)}
-							/>
 						</div>
 						{role.fallbacks.length === 0 ? null : (
 							<div className={styles.roleFallbacks} data-projects-role-backups="">
