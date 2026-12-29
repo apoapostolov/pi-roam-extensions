@@ -36,69 +36,67 @@ type Row = SelectionRow<WorkspaceId>;
 /**
  * The Project Orchestrator header row, one of the rail's header actions with + New, Search and Routines: a tertiary Elanor
  * Button with the project kind's glyph, folded open or closed by a press, and the New project button at its end.
- * Nothing where the reader has no projects and may make none.
+ * Nothing where the reader has no projects and may make none. While open, the projects list follows the header directly
+ * in the header actions stack (no rail gap between them), as a folder's sessions follow its row.
  */
-export function ProjectsHead({ root }: { readonly root: WorkspaceId }) {
+export function ProjectsHead({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
 	const { t } = useMessages(messages);
 	const projects = useSelection(ProjectSessions, { workspace: root });
 	const place = useWorkspace(root, MAKES);
 	const makes = place.kind === "ready" && place.held.data.makes.includes(SessionWorkspace.name);
 	const [folded, setFolded] = usePageSlot(ProjectsFolded, root);
+	const { waiting } = useWaiting();
+	const more = useAction();
 	if (projects.kind === "loading" || projects.kind === "unavailable") return null;
 	if (projects.kind === "ready" && projects.rows.length === 0 && !makes) return null;
 	return (
-		<Stack align="center" className={styles.head} data-projects-head="" direction="row">
-			<Button
-				aria-expanded={!folded}
-				className={styles.headButton}
-				data-projects-toggle=""
-				hierarchy="tertiary"
-				iconStart={<ViewAgendaIcon />}
-				onClick={() => setFolded(!folded)}
-			>
-				<span className={styles.name}>{t("projects")}</span>
-			</Button>
-			{makes ? <NewProject root={root} /> : null}
-		</Stack>
+		<>
+			<Stack align="center" className={styles.head} data-projects-head="" direction="row">
+				<Button
+					aria-expanded={!folded}
+					className={styles.headButton}
+					data-projects-toggle=""
+					hierarchy="tertiary"
+					iconStart={<ViewAgendaIcon />}
+					onClick={() => setFolded(!folded)}
+				>
+					<span className={styles.name}>{t("projects")}</span>
+				</Button>
+				{makes ? <NewProject root={root} /> : null}
+			</Stack>
+			{folded || (projects.kind === "ready" && projects.rows.length === 0) ? null : (
+				<SideNavigation.Root aria-label={t("projects")} data-projects-section="">
+					<SideNavigation.Group aria-label={t("projects")} role="group">
+						{projects.kind === "failed" ? (
+							<ErrorLine text={projects.error} />
+						) : (
+							<SideNavigation.List className={styles.rows}>
+								{projects.rows.map((row) => (
+									<ProjectRow key={row.row} model={model} row={row} waits={waiting.has(row.row)} />
+								))}
+							</SideNavigation.List>
+						)}
+						{projects.kind === "ready" && projects.moreAfter ? (
+							<Button
+								hierarchy="tertiary"
+								onClick={() => void more.run((ctx) => projects.more(ctx))}
+								pending={more.pending}
+							>
+								{t("more")}
+							</Button>
+						) : null}
+						<ErrorLine text={more.error} />
+					</SideNavigation.Group>
+				</SideNavigation.Root>
+			)}
+		</>
 	);
 }
 
-/** The projects list under its header; nothing while folded closed (the projects still stay out of the tree). */
-export function ProjectsSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
-	const { t } = useMessages(messages);
+/** Keeps the projects listed here out of the tree below, whether the Projects list is folded or open. */
+export function ProjectsSection({ root }: { readonly root: WorkspaceId }) {
 	const projects = useSelection(ProjectSessions, { workspace: root });
-	const { waiting } = useWaiting();
-	const more = useAction();
-	const [folded] = usePageSlot(ProjectsFolded, root);
-	if (projects.kind === "loading" || projects.kind === "unavailable") return null;
-	if (folded) return projects.kind === "ready" ? <HiddenInTree rows={projects.rows} /> : null;
-	if (projects.kind === "ready" && projects.rows.length === 0) return null;
-	return (
-		<SideNavigation.Root aria-label={t("projects")} data-projects-section="">
-			{projects.kind === "ready" ? <HiddenInTree rows={projects.rows} /> : null}
-			<SideNavigation.Group aria-label={t("projects")} role="group">
-				{projects.kind === "failed" ? (
-					<ErrorLine text={projects.error} />
-				) : (
-					<SideNavigation.List className={styles.rows}>
-						{projects.rows.map((row) => (
-							<ProjectRow key={row.row} model={model} row={row} waits={waiting.has(row.row)} />
-						))}
-					</SideNavigation.List>
-				)}
-				{projects.kind === "ready" && projects.moreAfter ? (
-					<Button
-						hierarchy="tertiary"
-						onClick={() => void more.run((ctx) => projects.more(ctx))}
-						pending={more.pending}
-					>
-						{t("more")}
-					</Button>
-				) : null}
-				<ErrorLine text={more.error} />
-			</SideNavigation.Group>
-		</SideNavigation.Root>
-	);
+	return projects.kind === "ready" ? <HiddenInTree rows={projects.rows} /> : null;
 }
 
 /**
