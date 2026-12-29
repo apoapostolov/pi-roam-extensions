@@ -73,11 +73,11 @@ export function ThreadRow({
 	const pictures = files.filter(({ path }) => isPicture(path)).slice(0, PICTURES);
 	const others = files.filter(({ path }) => !isPicture(path)).slice(0, OTHERS);
 	const chips = thread.pulls.length + others.length > 0 || machine !== undefined;
-	// Only resting idle and resolved threads are offered the circle's two-step Resolve/Reopen.
+	// Resting idle and ready-for-review threads can be resolved, resolved ones reopened, by the circle's two-step click.
 	const circleAction =
 		onCircle === undefined
 			? undefined
-			: thread.group === "idle"
+			: thread.group === "idle" || thread.group === "ready"
 				? "resolve"
 				: thread.group === "resolved"
 					? "reopen"

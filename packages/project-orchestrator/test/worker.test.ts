@@ -67,11 +67,37 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 		await project.setGoal!({ goal: "Make five films" }, ctx);
 	});
 	await h.held(thing, ({ ref }) => (ref as { goal?: { value: string } }).goal?.value === "Make five films", context);
+	// Structured instructions sync the legacy goal text as labelled sections, which the prompt shows.
+	await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		const row = (await until(list.list, ({ rows }) => rows.length > 0, within("the row", ctx))).rows[0]!;
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: idOf(ProjectKind, row)! });
+		await project.setInstructions!(
+			{
+				instructions: {
+					mainGoal: "Make five films",
+					constraints: "No external assets",
+					reviewGates: "Review each cut",
+					completionGates: "Export all cuts",
+				},
+			},
+			ctx,
+		);
+	});
+	await h.held(
+		thing,
+		({ ref }) =>
+			(ref as { goal?: { value: string } }).goal?.value?.includes("Completion gates: Export all cuts") === true,
+		context,
+	);
 	h.respond([fauxAssistantMessage([fauxText("Hello.")])]);
 	await h.ask("Hi", context);
 	const section = h.sections().get("project") ?? "";
 	assert.match(section, /you are its orchestrator/);
-	assert.match(section, /Make five films/);
+	assert.match(section, /Main goal: Make five films/);
+	assert.match(section, /Constraints: No external assets/);
+	assert.match(section, /Review gates: Review each cut/);
+	assert.match(section, /Completion gates: Export all cuts/);
 	assert.match(section, /Threads get a model by role/);
 	assert.match(section, /No model roles are set in this project yet/);
 	assert.match(section, /pi__providers__model_provider__models/);

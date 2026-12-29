@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Files tab**: the Project panel now has a **Files** tab between Context and Machines that holds **Pinned Files · N** and **Files & artifacts** — pin/unpin, unavailable pins, artifacts, All/Files/Artifacts filters, path/title search, chips, Copy path, Add files (Upload / Add a file / Add a folder), Refresh, drag/drop uploads and the machine files hooks. The Context tab sheds those sections, their hooks and their file data reads, keeping Project instructions, Knowledge and Legacy shared memory; `ThreadsSpot` gains `{ kind: "files" }` and the panel route parses/formats `files`.
+- **Structured project instructions card and modal**: Project instructions are now four structured fields — **Main goal**, **Constraints**, **Review gates** and **Completion gates** (`Instructions` schema in `contract.ts` with `EMPTY_INSTRUCTIONS`, `instructionsEmpty` and `instructionsText`) edited in a modal `SheetFrame` opened from **+ Instructions** / **Edit** (prefilled, Save/Cancel, pending and error handling) and shown as a readable card in Context. Editors see **Edit**; viewers see the card read-only with no edit controls; unset shows **Not set**. The server stores a version 1 `instructions` thing value, trims fields in `setInstructions` (edit tick; people only), refuses text over `GOAL_MAX` with a clear message, and keeps the legacy `goal` value synced to the formatted instructions text so agent prompts and classifier input are unchanged. Legacy `setGoal` still works and fills Main goal; older projects with only goal text derive a Main goal card and prefill Edit from it.
+- **Context tab polish**: the project instruction triggers read **+ Instructions** in dim neutral ink (never the link colour; **Edit** on the card follows), and knowledge controls were tightened: **+ Knowledge** is the third, rightmost element on the search / **All kinds** row; the **All kinds** select matches the search field height exactly; the Active / Archive switch is centered over a full-width bottom hairline; kind chips are replaced by an inline kind glyph at the start of the statement (accessible label and title); statements clamp to three lines with an ellipsis and a chevron toggle when they overflow; row actions sit left and the quiet author/time meta right on the same footer row; and each group's **Show all** is centered, all-caps, over a full-width hairline.
+- **Files filter as centered segmented tabs**: All / Files / Artifacts now sits centered over a full-width bottom hairline, matching the Knowledge Active / Archive switch.
+- **Files tab row polish**: row chips (folder, added, artifact, unavailable, pinned) now sit at the right end of the row before the relative time; the **Show path** disclosure is replaced by a **Copy path** button whose glyph turns to a checkmark for a few seconds after copying; row action icons (copy, remove, pin) are dimmed with a pinned row's pin kept bright; and **+ Add files** is a borderless, all-caps, smaller text button centered in the header row.
+
+### Fixed
+
+- **Ready-for-review threads can be resolved from the row circle**: the panel row's two-step Resolve/Reopen circle is now offered on **Ready for review** threads as well as idle ones, and its armed state stays valid across the idle/ready groups.
+- **Always included pill sits inline in the statement**: an always-included knowledge entry shows its **Always included** pill inside the paragraph right after the kind glyph instead of in a squeezed right-hand column.
+
 ## [1.0.3]
 
 ### Added

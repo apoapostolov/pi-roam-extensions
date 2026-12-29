@@ -14,7 +14,8 @@ import { TakeAsked } from "./src/chat/ask-pi.tsx";
 import { Starters } from "./src/chat/starters.tsx";
 import { threadLines } from "./src/chat/thread-lines.tsx";
 import { OpenThreads } from "./src/panel/open-threads.tsx";
-import { ThreadsPaneView, threadsRoute } from "./src/panel/threads-pane.tsx";
+import { threadsRoute } from "./src/panel/route.ts";
+import { ThreadsPaneView } from "./src/panel/threads-pane.tsx";
 import { ProjectsHead, ProjectsSection } from "./src/rail.tsx";
 import { listedChange } from "./src/shared/project-hold.ts";
 

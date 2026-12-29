@@ -11,7 +11,15 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { KNOWLEDGE_ARCHIVED_KEPT, type KnowledgeEntry, type ModelRole, ProjectKind, VIEWS_KEPT } from "../contract.ts";
+import {
+	EMPTY_INSTRUCTIONS,
+	GOAL_MAX,
+	KNOWLEDGE_ARCHIVED_KEPT,
+	type KnowledgeEntry,
+	type ModelRole,
+	ProjectKind,
+	VIEWS_KEPT,
+} from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
 import server, { migrateKnowledge, migrateNotices, migrateRoles } from "../server.ts";
 
@@ -36,6 +44,59 @@ it("lets an Editor set the goal, and a Viewer only read it", async () => {
 	await k.holding(vic, k.pi, project, async (ref, ctx) => {
 		await until(ref.goal!, (goal) => goal === "Ship inline comments", within("the goal", ctx));
 		assert.equal(ref.setGoal, undefined);
+	});
+});
+
+it("stores structured instructions trimmed, syncs the legacy goal, refuses too-long text and stays closed to viewers", async () => {
+	const ann = await k.person("Ann");
+	const vic = await k.person("Vic");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, project, { kind: "person", person: vic.person }, "viewer");
+	const clean = {
+		mainGoal: "Ship the cut",
+		constraints: "No external assets",
+		reviewGates: "Review each cut",
+		completionGates: "Export all cuts",
+	};
+	const text =
+		"Main goal: Ship the cut\nConstraints: No external assets\nReview gates: Review each cut\nCompletion gates: Export all cuts";
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await ref.setInstructions!(
+			{
+				instructions: {
+					mainGoal: "  Ship the cut  ",
+					constraints: " No external assets ",
+					reviewGates: "Review each cut ",
+					completionGates: "  Export all cuts  ",
+				},
+			},
+			ctx,
+		);
+		await until(ref.instructions!, (all) => all.mainGoal === "Ship the cut", within("the instructions", ctx));
+		assert.deepEqual(ref.instructions!.value, clean);
+		await until(ref.goal!, (goal) => goal === text, within("the synced goal", ctx));
+		// The legacy setter still works and stores the same text as a main goal.
+		await ref.setGoal!({ goal: "Legacy goal" }, ctx);
+		await until(ref.goal!, (goal) => goal === "Legacy goal", within("the legacy goal", ctx));
+		await until(
+			ref.instructions!,
+			(all) => all.mainGoal === "Legacy goal" && all.constraints === "" && all.completionGates === "",
+			within("the legacy instructions", ctx),
+		);
+		// Too long once rendered as text: refused with a clear message and nothing stored.
+		await assert.rejects(
+			ref.setInstructions!(
+				{ instructions: { ...EMPTY_INSTRUCTIONS, mainGoal: "x".repeat(GOAL_MAX), constraints: "y" } },
+				ctx,
+			),
+			/too long/i,
+		);
+		assert.equal(ref.instructions!.value.mainGoal, "Legacy goal");
+	});
+	await k.holding(vic, k.pi, project, async (ref) => {
+		assert.equal(ref.setInstructions, undefined, "viewers cannot set instructions");
+		assert.equal(ref.instructions!.value.mainGoal, "Legacy goal", "viewers read instructions");
 	});
 });
 
@@ -652,6 +713,7 @@ it("keeps the knowledge role matrix: viewers read, editors curate, agents learn 
 			"archiveKnowledge",
 			"restoreKnowledge",
 			"setKnowledgeAlwaysInclude",
+			"setInstructions",
 		] as const)
 			assert.notEqual(ref[name], undefined, `an editor has ${name}`);
 		assert.equal(ref.learn, undefined);
@@ -665,6 +727,7 @@ it("keeps the knowledge role matrix: viewers read, editors curate, agents learn 
 			"archiveKnowledge",
 			"restoreKnowledge",
 			"setKnowledgeAlwaysInclude",
+			"setInstructions",
 			"learn",
 			"unlearn",
 		] as const)
@@ -672,6 +735,7 @@ it("keeps the knowledge role matrix: viewers read, editors curate, agents learn 
 	});
 	const granted = await k.granted(vic, k.pi, project);
 	assert.equal(granted.includes("setGoal"), false, "a viewer has no edit tick");
+	assert.equal(granted.includes("setInstructions"), false, "a viewer has no edit tick");
 	assert.equal(granted.includes("learn"), false, "a viewer has no write tick");
 	assert.equal(granted.includes("knowledge"), true, "a viewer reads knowledge");
 	const where = await k.workspace(session as SessionId);

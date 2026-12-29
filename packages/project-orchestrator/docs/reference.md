@@ -103,25 +103,34 @@ panel their state is at most a minute old. They are followed only while Pi is ru
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/context-dark.png">
-  <img src="images/context-light.png" alt="The Context tab: instructions, durable knowledge grouped by kind, pinned files and the project's files.">
+  <img src="images/context-light.png" alt="The Context tab: instructions card, durable knowledge grouped by kind and the legacy shared memory.">
 </picture></p>
 
-**Project instructions** are the durable direction a person writes for this project's agents: a goal or rules that
-apply across threads. Leave the field blank for one-off work — nothing is prefilled or inferred from chat or files.
-Editors get a clear **Add instructions** empty state; viewers see **Not set**. The field saves itself a moment after
-typing stops (or on leaving it) and shows a visible **Saving… / Saved** state and its errors. It keeps the existing
-replace-the-whole-value behaviour (no optimistic concurrency; the last write wins). The same text is the classifier's
-project goal when classifier routing is on, so its meaning does not change.
+**Project instructions** are the durable direction a person writes for this project's agents, in four structured
+fields: **Main goal**, **Constraints**, **Review gates** and **Completion gates**. Leave them blank for one-off work —
+nothing is prefilled or inferred from chat or files. Editors get a clear **+ Instructions** empty state (dim neutral ink)
+that opens a modal (`SheetFrame`) with one multiline field per kind, Save and Cancel; the saved instructions show as a
+readable card
+with each set field under its label and an **Edit** button that reopens the modal prefilled. Viewers see the card (or
+**Not set**) without edit controls. The server stores them in the version 1 `instructions` thing value, trims each field
+in `setInstructions` (edit tick, people only), refuses rendered text over `GOAL_MAX`, and keeps the legacy `goal` value
+synced to the labelled text (`Main goal: …`, `Constraints: …`, `Review gates: …`, `Completion gates: …`) so agent prompts
+and the classifier's project goal keep reading it unchanged. `setGoal` still works and fills Main goal; older projects
+with only goal text derive a Main goal card and prefill Edit from it.
 
 **Knowledge · N** is the project's durable ledger, immediately under instructions. Each entry is a decision, requirement,
 pitfall, preference or fact, with who recorded it, when, optional evidence and its revision. The panel groups active
 entries by kind with counts, previews the three most recently updated per group with **Show all** (and **Show fewer**),
-and keeps a search across statement, evidence, author and entry id plus an **All kinds** filter. **Show details** reveals
+and keeps a search across statement, evidence, author and entry id plus an **All kinds** filter (both controls the same
+height) and a **+ Knowledge** add action at the row's right end. Each entry starts with its kind as an inline glyph at
+the start of the statement (no kind chip), clamps statements to three lines with a chevron to expand or close, and puts
+its action buttons left and its quiet author/time meta right on one footer row. **Show details** reveals
 the author, date, evidence, source conversation (plain text, never a link) and id; evidence is always rendered as text,
-never as a link. The **Active / Archive** switch shows archived entries with **Restore**. Empty, archive-empty and
-no-match states are distinct; searching and grouping are local to the section.
+never as a link. The **Active / Archive** switch is centered over a full-width bottom hairline and shows archived
+entries with **Restore**. A group's **Show all** is centered, all-caps and underlined by a full-width hairline. Empty,
+archive-empty and no-match states are distinct; searching and grouping are local to the section.
 
-Editors add entries inline (**Add knowledge**: kind, statement, optional evidence), and per row can **Edit** (kind,
+Editors add entries inline (**+ Knowledge**: kind, statement, optional evidence), and per row can **Edit** (kind,
 statement, evidence), toggle **Always include**, **Archive** (with an **Undo** notice) and **Restore** from the Archive
 tab. Every edit names the revision it started from: if someone else changed the entry meanwhile, the save is refused
 with a conflict message and the editor keeps the draft open (Cancel returns focus to the row's Edit button). Creation
@@ -148,6 +157,11 @@ agents to record durable context with `learn` and not add new notes to Memory. E
 server keeps a line added while a person edits, else refuses the overwrite); viewers read it read-only. It is never
 rewritten or migrated automatically.
 
+## Files
+
+The panel's **Files** tab, between Context and Machines, holds the project's pinned references and its files &
+artifacts list.
+
 **Pinned Files · N** lists what agents are asked to consult first: files, folders and artifacts (a thing's name is a
 reference, not injected content). The number counts pinned references, including unavailable ones. Press a row's pin
 button, or drag a row or a file from your computer onto the drop target shown while dragging. A pinned reference whose
@@ -155,10 +169,11 @@ file or thing can no longer be found stays visible with an **Unavailable** chip 
 
 **Files & artifacts** is one list under it. **All / Files / Artifacts** filters it, the local search matches a file's
 basename, its full path and an artifact's title, and the Name / Changed sort stays. Rows show chips where useful
-(folder, added, artifact, unavailable, pinned), the time, a **Show path** disclosure (path and machine), and open the
-native file or artifact pane. Pinned rows appear in both places, clearly marked **Pinned** in the lower list. The
-labeled **Add files** menu holds Upload files, Add a file from this machine, and Add a folder; **Refresh** sits beside
-it independently (and is available to viewers). Drag is never required; the empty state explains pinning with a row's
+(folder, added, artifact, unavailable, pinned) at the right end of the row before the relative time, a **Copy path**
+button (its glyph turns to a checkmark for a moment after copying), and open the native file or artifact pane. Pinned
+rows appear in both places, clearly marked **Pinned** in the lower list. The borderless, all-caps **+ Add files**
+button sits centered in the list's header and opens Upload files, Add a file from this machine, and Add a folder;
+**Refresh** sits beside it independently (and is available to viewers). Drag is never required; the empty state explains pinning with a row's
 pin button. Removing an added file from the project unlinks it (the file stays on disk).
 
 Adding a file doesn't copy it, and removing it from the project leaves the file where it is.

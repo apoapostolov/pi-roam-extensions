@@ -3,14 +3,13 @@
 // read from its agent thing on the server: showing the list never wakes the session's worker.
 
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
-import { checkValue, type SessionId } from "@earendil-works/pi-roam/v1";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	ArrowBackIcon,
 	ErrorLine,
 	NotAvailable,
-	type RouteShape,
 	SearchField,
 	useAction,
 	useHeld,
@@ -31,7 +30,7 @@ import {
 	useSessionSide,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type View, ViewId } from "../../contract.ts";
+import type { View } from "../../contract.ts";
 import type { ThreadsSpot } from "../../contract.web.ts";
 import { messages } from "../../messages.ts";
 import type { NoticeKind } from "../../src/shared/notices.ts";
@@ -43,6 +42,7 @@ import { useWaiting, type Waiting } from "../shared/waiting.ts";
 import { Artifacts } from "./artifacts.tsx";
 import { ContextView } from "./context-view.tsx";
 import { CustomView, PickArtifact, RenameView } from "./custom-view.tsx";
+import { FilesView } from "./files-view.tsx";
 import { Heading } from "./heading.tsx";
 import { pictureUrl, useMachineFiles } from "./machine-files.tsx";
 import { MachinesView } from "./machines-view.tsx";
@@ -53,28 +53,9 @@ import { useIsNew, useSee } from "./seen.ts";
 import { SettingsView } from "./settings-view.tsx";
 import { ThreadRow } from "./thread-row.tsx";
 
-/** The panel's piece of the address: none, `context`, `machines`, `settings`, `view/<id>` or `thread/<conversation>`, checked. */
-export const threadsRoute: RouteShape<ThreadsSpot> = {
-	parse: ([first, key, ...inner]) => {
-		if (first === undefined) return { value: undefined, inner: [] };
-		if ((first === "context" || first === "machines" || first === "settings") && key === undefined)
-			return { value: { kind: first }, inner: [] };
-		if (first === "view" && key !== undefined && checkValue(ViewId, key) === undefined)
-			return { value: { kind: "view", view: key }, inner };
-		if (first !== "thread" || key === undefined || checkValue(ConversationKey, key) !== undefined) return undefined;
-		return { value: { kind: "thread", conversation: key as ConversationKey }, inner };
-	},
-	format: (spot) => {
-		if (spot === undefined) return [];
-		if (spot.kind === "thread") return ["thread", spot.conversation];
-		return spot.kind === "view" ? ["view", spot.view] : [spot.kind];
-	},
-};
-
 const OPEN_READ = ["subagents"] as const;
 const AGENT_READ = ["subagents", "archivedSubagents"] as const;
 const READ = ["notes", "outputs", "pulls", "reports", "notices"] as const;
-/** A thread's own view only checks whether it is ready for review, so it reads just those two. */
 const THREAD_READ = ["outputs", "pulls"] as const;
 const NOTHING = { notes: {}, outputs: {}, pulls: {}, reports: {}, notices: [] };
 const NO_QUESTIONS: ReadonlyMap<string, string> = new Map();
@@ -208,7 +189,9 @@ function Tabbed({
 					)}
 				</WithThreads>
 			) : spot.kind === "context" ? (
-				<ContextView agent={agent} session={session} />
+				<ContextView session={session} />
+			) : spot.kind === "files" ? (
+				<FilesView agent={agent} session={session} />
 			) : spot.kind === "machines" ? (
 				<MachinesView session={session} />
 			) : spot.kind === "settings" ? (
@@ -314,11 +297,13 @@ function ThreadList({
 			),
 		[subagents, archivedSubagents, notes, outputs, pulls, reports, questions, main, query],
 	);
-	// A thread that moves out of its group (here or elsewhere) never keeps a stale armed circle.
+	// A thread that moves out of its group (here or elsewhere) never keeps a stale armed circle: resolving is offered
+	// to resting idle and ready-for-review threads, reopening to resolved ones.
 	useEffect(() => {
 		if (armed === undefined) return;
-		const group = armed.action === "resolve" ? "idle" : "resolved";
-		if (!groups.get(group)?.some((thread) => thread.conversation === armed.conversation)) setArmed(undefined);
+		const offered: readonly Group[] = armed.action === "resolve" ? ["idle", "ready"] : ["resolved"];
+		if (!offered.some((group) => groups.get(group)?.some((thread) => thread.conversation === armed.conversation)))
+			setArmed(undefined);
 	}, [armed, groups]);
 	usePullRefresh(held, outputs);
 	const own = main?.machine;
