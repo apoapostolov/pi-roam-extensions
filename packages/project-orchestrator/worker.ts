@@ -614,6 +614,7 @@ export default defineFacet((host) => {
 							...(tools === undefined ? {} : { tools }),
 							dependsOn: readAfter(raw.after),
 							priority: clampPriority(raw.priority),
+							claim: "spawn",
 							observedOpen: observed.open,
 							observedNames: [...observed.names],
 							observedBusy: [...observed.busy],
@@ -1780,7 +1781,10 @@ function startIntentTool(deps: StartIntentDeps) {
 			const first = await deps.read(context);
 			const queued = first.admissions.queue.find((one) => one.id === id);
 			if (queued === undefined) throw invalid("args", `projects: no queued intent ${id} in this project`);
+			let dispatchId: string;
 			if (queued.state === "waiting") {
+				// A still-waiting intent tries admission again, claiming the new attempt for start_intent atomically. A
+				// concurrent direct admission that claimed it first wins: this call dispatches nothing and fails nothing.
 				const observed = await deps.observe(context);
 				const admitted = await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
@@ -1797,6 +1801,7 @@ function startIntentTool(deps: StartIntentDeps) {
 							...(queued.tools === undefined ? {} : { tools: queued.tools }),
 							dependsOn: queued.dependsOn,
 							priority: queued.priority,
+							claim: "start",
 							observedOpen: observed.open,
 							observedNames: [...observed.names],
 							observedBusy: [...observed.busy],
@@ -1805,21 +1810,26 @@ function startIntentTool(deps: StartIntentDeps) {
 						ctx,
 					);
 				}, context);
-				if (!admitted.admitted)
-					throw invalid("args", `projects: intent ${id} cannot start yet: ${admitted.reason}`);
-			}
-			// Claim the start atomically before any spawn: one dispatch per reservation, under a stable dispatch
-			// operation id scoped to the intent (`start:<intent id>`). A concurrent call finds the claim and stops
-			// here, never spawning twice and never releasing the winner's slot; a replay of an already attached intent
-			// answers its existing conversation without spawning again.
-			const claim = await chord(async (ctx) => {
-				const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
-				return await write.claimStart({ id }, ctx);
-			}, context);
-			if (!claim.claimed) {
-				if (claim.state === "attached" && claim.conversation !== undefined)
-					return answered({ started: true, id, name: claim.name, conversation: claim.conversation });
-				throw invalid("args", `projects: intent ${id} cannot start: ${claim.reason}`);
+				if (!admitted.admitted) {
+					if (admitted.state === "attached" && admitted.conversation !== undefined)
+						return answered({ started: true, id, name: queued.name, conversation: admitted.conversation });
+					throw invalid("args", `projects: intent ${id} cannot start: ${admitted.reason}`);
+				}
+				dispatchId = admitted.dispatchId;
+			} else {
+				// A promoted (reserved) attempt is claimed atomically before any spawn: one claim wins per attempt. A
+				// concurrent direct admission or start_intent finds the claim and dispatches nothing, never releasing the
+				// winner's slot; an already attached intent answers its existing conversation without spawning again.
+				const claim = await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					return await write.claimStart({ id }, ctx);
+				}, context);
+				if (!claim.claimed) {
+					if (claim.state === "attached" && claim.conversation !== undefined)
+						return answered({ started: true, id, name: claim.name, conversation: claim.conversation });
+					throw invalid("args", `projects: intent ${id} cannot start: ${claim.reason}`);
+				}
+				dispatchId = claim.dispatchId;
 			}
 			const fresh = await deps.read(context);
 			const intent = fresh.admissions.queue.find((one) => one.id === id);
@@ -1836,7 +1846,6 @@ function startIntentTool(deps: StartIntentDeps) {
 				...(intent.location === undefined ? {} : { location: intent.location }),
 				...(intent.tools === undefined ? {} : { tools: intent.tools }),
 			};
-			const dispatchId = claim.dispatchId || intent.dispatchId;
 			deps.dispatch.set(api.callId, { project: deps.project, intentId: intent.id, dispatchId });
 			let outcome: {
 				readonly isError?: boolean;

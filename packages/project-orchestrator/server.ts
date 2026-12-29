@@ -1170,6 +1170,7 @@ export default defineFacet((host, facet) => {
 								...(args.tools === undefined ? {} : { tools: args.tools }),
 								dependsOn: args.dependsOn,
 								priority: args.priority,
+								claim: args.claim ?? "spawn",
 							},
 							inventory,
 							limits,

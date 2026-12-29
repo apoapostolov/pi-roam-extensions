@@ -856,3 +856,174 @@ it("fences a stale attempt after its lease expired and the queued intent was pro
 		else process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS = previousLease;
 	}
 });
+
+it("fences the direct retry and start_intent on one promoted attempt: one winner, the loser neither spawns nor fails it", async () => {
+	const thing = await makeProject();
+	await setLimit(thing, 1);
+	h.respond([
+		script(
+			'const spawn = tools.pi__subagents__tools__spawn; const out = {}; await spawn({ name: "First", task: "Start." }); try { await spawn({ name: "Second", task: "Trim it." }); out.second = "started"; } catch (error) { out.second = String(error); } return out;',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("First started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const before = await admissionsOf(thing, (all) =>
+		all.queue.some((one) => one.name === "Second" && one.state === "waiting"),
+	);
+	const secondId = before.queue.find((one) => one.name === "Second")!.id;
+	await setLimit(thing, 2);
+	h.respond([fauxAssistantMessage([fauxText("Noted.")])]);
+	await sweepAsServer();
+	await admissionsOf(thing, (all) =>
+		all.reservations.some((one) => one.id === secondId && one.state === "reserved" && one.claimedAt === undefined),
+	);
+	// A direct spawn retry of the queued spawn (its operation id is the intent id) claims the promoted attempt atomically.
+	const direct = await writeProject(thing, (write, ctx) =>
+		write.admitSpawn(
+			{
+				id: secondId,
+				name: "Second",
+				caller: "1" as ConversationKey,
+				task: "Trim it.",
+				context: "fresh",
+				dependsOn: [],
+				priority: 0,
+				claim: "spawn",
+				observedOpen: 0,
+				observedNames: [],
+				observedBusy: [],
+				observedConversations: [],
+			},
+			ctx,
+		),
+	);
+	assert.equal(direct.admitted, true);
+	assert.equal(direct.dispatchId, `start:${secondId}:1`);
+	// start_intent now loses the claim: it spawns nothing and fails or releases nothing.
+	h.respond([
+		script(
+			`return await tools.apo__project_orchestrator__project__start_intent({ id: ${JSON.stringify(secondId)} }).then(() => "started", (error) => String(error));`,
+		),
+		fauxAssistantMessage([fauxText("The direct retry has it.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start it.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /already being started/);
+	let state = await admissionsOf(thing, (all) =>
+		all.reservations.some((one) => one.id === secondId && one.state === "reserved"),
+	);
+	const reservation = state.reservations.find((one) => one.id === secondId)!;
+	assert.equal(reservation.claimedBy, "spawn");
+	assert.equal(state.queue.find((one) => one.id === secondId)?.state, "reserved");
+	assert.equal(
+		(await agentRows()).open.filter((row) => row.name === "Second").length,
+		0,
+		"the losing start_intent spawned no thread",
+	);
+	// The winner's own attach succeeds with its fence.
+	assert.deepEqual(
+		await writeProject(thing, (write, ctx) =>
+			write.attachAdmission(
+				{ id: secondId, dispatchId: direct.dispatchId, conversation: "41" as ConversationKey },
+				ctx,
+			),
+		),
+		{ attached: true },
+	);
+	state = await admissionsOf(thing, (all) =>
+		all.reservations.some((one) => one.id === secondId && one.state === "attached"),
+	);
+	assert.equal(state.reservations.find((one) => one.id === secondId)?.conversation, "41");
+	// A repeated start_intent answers the existing conversation without spawning a thread.
+	h.respond([
+		script(
+			`return await tools.apo__project_orchestrator__project__start_intent({ id: ${JSON.stringify(secondId)} });`,
+		),
+		fauxAssistantMessage([fauxText("Already started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start it again.", context)).status, "done");
+	const repeated = lastOutput<{ started: boolean; conversation: string }>();
+	assert.equal(repeated.started, true);
+	assert.equal(repeated.conversation, "41");
+	assert.equal((await agentRows()).open.filter((row) => row.name === "Second").length, 0);
+	// Queue a third thread behind the open First and the attached receipt (two open slots of two).
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Third", task: "Start." }); return "started"; } catch (error) { return String(error); }',
+		),
+		fauxAssistantMessage([fauxText("Queued.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Queue a third.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /"Third" was not started yet: all 2 open thread slots are in use/);
+	const queued = await admissionsOf(thing, (all) =>
+		all.queue.some((one) => one.name === "Third" && one.state === "waiting"),
+	);
+	const thirdId = queued.queue.find((one) => one.name === "Third")!.id;
+	// Release the first attempt's slot; the sweep promotes Third into an unclaimed reserved attempt.
+	assert.deepEqual(
+		await writeProject(thing, (write, ctx) =>
+			write.releaseAdmission({ id: secondId, dispatchId: direct.dispatchId, reason: "done" }, ctx),
+		),
+		{ released: true },
+	);
+	h.respond([fauxAssistantMessage([fauxText("Promoted the third.")])]);
+	await sweepAsServer();
+	await admissionsOf(thing, (all) =>
+		all.reservations.some((one) => one.id === thirdId && one.state === "reserved" && one.claimedAt === undefined),
+	);
+	// start_intent claims and starts Third; the direct retry afterwards loses and fails nothing.
+	h.respond([
+		script(
+			`return await tools.apo__project_orchestrator__project__start_intent({ id: ${JSON.stringify(thirdId)} });`,
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started the third.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start the third.", context)).status, "done");
+	const started = lastOutput<{ started: boolean; id: string; conversation: string }>();
+	assert.equal(started.started, true);
+	assert.equal(started.id, thirdId);
+	const afterStart = await admissionsOf(thing, (all) =>
+		all.reservations.some((one) => one.id === thirdId && one.state === "attached" && one.claimedBy === "start"),
+	);
+	assert.equal(afterStart.reservations.find((one) => one.id === thirdId)?.conversation, started.conversation);
+	assert.equal((await agentRows()).open.filter((row) => row.name === "Third").length, 1);
+	const retryLoser = await writeProject(thing, (write, ctx) =>
+		write.admitSpawn(
+			{
+				id: thirdId,
+				name: "Third",
+				caller: "1" as ConversationKey,
+				task: "Start.",
+				context: "fresh",
+				dependsOn: [],
+				priority: 0,
+				claim: "spawn",
+				observedOpen: 0,
+				observedNames: [],
+				observedBusy: [],
+				observedConversations: [],
+			},
+			ctx,
+		),
+	);
+	assert.equal(retryLoser.admitted, false);
+	assert.equal(retryLoser.state, "attached");
+	assert.equal(retryLoser.conversation, started.conversation);
+	const intact = await admissionsOf(thing, (all) =>
+		all.reservations.some((one) => one.id === thirdId && one.state === "attached"),
+	);
+	const intactReservation = intact.reservations.find((one) => one.id === thirdId)!;
+	assert.equal(intactReservation.state, "attached");
+	assert.equal(intactReservation.conversation, started.conversation);
+	assert.equal(intactReservation.claimedBy, "start");
+	assert.equal((await agentRows()).open.filter((row) => row.name === "Third").length, 1);
+	assert.deepEqual(h.errors, []);
+});

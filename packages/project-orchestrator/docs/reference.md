@@ -317,9 +317,20 @@ whose fence matches: an older attempt (after a lease expiry and re-promotion) ca
 the newer one, and a late fail while the expired attempt waits for re-promotion changes nothing. `admitSpawn` returns
 the attempt's fence, which the worker passes on its attach and fail calls.
 
+Each attempt is **claimed once** before anything spawns: a direct spawn admission claims the reservation atomically in
+the decision that grants it (`claimedAt`, `claimedBy: "spawn"`), while the sweep's promotion leaves the attempt
+unclaimed for `start_intent` to claim (`claimStart`, `claimedBy: "start"`). A promoted attempt therefore cannot be
+dispatched by both a direct spawn retry and `start_intent`: the first claims it, the loser gets "already being started
+(dispatch …)" and neither spawns nor attaches, fails or releases anything (so a losing call never releases the winner's
+reservation). `admitSpawn` also takes `claim: "start"` for `start_intent`'s still-waiting re-admission, which claims
+the new attempt in the same call. An already attached attempt answers its existing conversation to either side without
+spawning again (`admitSpawn` answers not admitted, state `attached`, with the conversation; `start_intent` answers
+`{ started: true, conversation }`). A direct retry of an attempt that is claimed but not yet attached is refused as
+already being started; if that attempt never attaches, lease expiry requeues it.
+
 `start_intent({ id })` (orchestrator only) starts an admitted intent as a nested subagents spawn with its saved task and
-options; a still-waiting intent first tries admission again; an expired lease is refused (the sweep requeues it).
-Before spawning, `start_intent` claims the intent atomically (`claimStart`) for its attempt's fence: a concurrent or
+options; a still-waiting intent first tries admission again (claiming it for start); an expired lease is refused (the
+sweep requeues it). Before spawning a promoted attempt it claims it atomically (`claimStart`): a concurrent or
 repeated call finds the claim ("already being started") and neither spawns a second thread nor releases the winner's
 slot, and a call on an already attached intent answers the started thread's conversation (from its reservation, which
 keeps the receipt after the slot rests or is released) without spawning again. The nested spawn's call key is derived

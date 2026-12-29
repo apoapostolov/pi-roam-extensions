@@ -123,11 +123,19 @@ it("admits a spawn into a reserved slot with a durable intent, and attaches it t
 	);
 });
 
-it("replays the same operation id without a second reservation or intent, and refuses a terminal replay", () => {
+it("claims the admitted attempt once: a second admission loses without touching it, and a terminal replay is refused", () => {
 	const first = admit(EMPTY_ADMISSIONS, request(), inventory(), limits(1, 1), 100, timing);
+	assert.equal(first.result.admitted, true);
+	assert.equal(first.admissions.reservations[0]?.claimedAt, 100);
+	assert.equal(first.admissions.reservations[0]?.claimedBy, "spawn");
+	// The same operation id again is a loser: the attempt is already claimed, so it must not dispatch a second time.
 	const replay = admit(first.admissions, request(), inventory(), limits(1, 1), 110, timing);
-	assert.equal(replay.result.admitted, true);
+	assert.equal(replay.result.admitted, false);
 	assert.equal(replay.result.replay, true);
+	assert.equal(replay.result.state, "reserved");
+	assert.equal(replay.result.dispatchId, "start:op1:1");
+	assert.match(replay.result.reason, /already being started \(dispatch start:op1:1\)/);
+	assert.deepEqual(replay.admissions, first.admissions, "the claimed attempt is untouched");
 	assert.equal(replay.admissions.reservations.length, 1);
 	assert.equal(replay.admissions.queue.length, 1);
 
@@ -822,14 +830,18 @@ it("clamps composed reasons to the stored 300-character bound", () => {
 });
 
 it("claims a reserved start atomically once, and reports an attached start's conversation idempotently", () => {
-	const reserved = admit(
+	// A promoted attempt is unclaimed until one caller claims it.
+	const waiting0 = admit(
 		EMPTY_ADMISSIONS,
 		request({ id: "op1", name: "Cut it" }),
-		inventory(),
+		inventory({ busy: ["t9"] }),
 		limits(0, 1),
 		100,
 		timing,
 	).admissions;
+	const reserved = promote(waiting0, snapshot(), limits(0, 1), timing, 150).admissions;
+	assert.equal(reserved.reservations[0]?.state, "reserved");
+	assert.equal(reserved.reservations[0]?.claimedAt, undefined);
 	const first = claimStart(reserved, "op1", 200);
 	assert.equal(first.result.claimed, true);
 	assert.equal(first.result.id, "op1");
@@ -840,6 +852,7 @@ it("claims a reserved start atomically once, and reports an attached start's con
 	assert.equal(first.admissions.reservations[0]?.dispatchId, "start:op1:1");
 	assert.equal(first.admissions.queue[0]?.generation, 1);
 	assert.equal(first.admissions.reservations[0]?.claimedAt, 200);
+	assert.equal(first.admissions.reservations[0]?.claimedBy, "start");
 	// A second concurrent claim loses: it never changes the reservation and names the existing dispatch.
 	const second = claimStart(first.admissions, "op1", 210);
 	assert.equal(second.result.claimed, false);
@@ -895,9 +908,7 @@ it("keeps the started receipt after the slot is released, so a repeated start st
 		timing,
 	).admissions;
 	const fence = attemptFence(reserved, "op1");
-	const claimed = claimStart(reserved, "op1", 150);
-	assert.equal(claimed.result.claimed, true);
-	const attached = attachReservation(claimed.admissions, "op1", fence, conv("t1"), 160).admissions;
+	const attached = attachReservation(reserved, "op1", fence, conv("t1"), 160).admissions;
 	// The thread rests: the sweep releases its executing slot while the intent keeps its started state.
 	const released = reconcile(
 		attached,
@@ -924,9 +935,7 @@ it("fences attempts: an old attempt cannot attach, fail, release or cancel a new
 	assert.equal(first.result.admitted, true);
 	const oldFence = first.result.dispatchId;
 	assert.equal(oldFence, "start:op1:1");
-	const claimed = claimStart(first.admissions, "op1", 10);
-	assert.equal(claimed.result.claimed, true);
-	const expired = reconcile(claimed.admissions, snapshot(), timing, 1_000).admissions;
+	const expired = reconcile(first.admissions, snapshot(), timing, 1_000).admissions;
 	assert.equal(expired.queue[0]?.state, "waiting");
 	const promoted = promote(expired, snapshot(), limits(0, 1), timing, 1_010);
 	assert.deepEqual(
@@ -962,6 +971,108 @@ it("fences attempts: an old attempt cannot attach, fail, release or cancel a new
 	assert.equal(staleWaitingFail.result.failed, false);
 	assert.equal(staleWaitingFail.admissions.queue[0]?.state, "waiting");
 	assert.equal(promote(staleWaitingFail.admissions, snapshot(), limits(0, 1), timing, 1_010).promoted.length, 1);
+});
+
+it("grants one claim per attempt: a direct retry and start_intent cannot both dispatch it", () => {
+	// A promoted attempt is unclaimed; whichever of a direct admission and claimStart runs first claims it atomically.
+	const waiting = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "op1", name: "Cut it" }),
+		inventory({ busy: ["t9"] }),
+		limits(0, 1),
+		0,
+		timing,
+	).admissions;
+	const reserved = promote(waiting, snapshot(), limits(0, 1), timing, 10).admissions;
+	// Direct retry wins: it claims the promoted attempt.
+	const direct = admit(
+		reserved,
+		request({ id: "op1", name: "Cut it", claim: "spawn" }),
+		inventory(),
+		limits(0, 1),
+		20,
+		timing,
+	);
+	assert.equal(direct.result.admitted, true);
+	assert.equal(direct.result.replay, true);
+	assert.equal(direct.admissions.reservations[0]?.claimedBy, "spawn");
+	assert.equal(direct.admissions.reservations[0]?.claimedAt, 20);
+	// start_intent now finds the claim and loses without changing or failing the winner.
+	const lostStart = claimStart(direct.admissions, "op1", 21);
+	assert.equal(lostStart.result.claimed, false);
+	assert.match(lostStart.result.reason, /already being started \(dispatch start:op1:1\)/);
+	assert.deepEqual(lostStart.admissions, direct.admissions);
+	// The other order: start_intent claims first, and the direct retry loses without touching the winner.
+	const waiting2 = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "op2", name: "Trim it" }),
+		inventory({ busy: ["t9"] }),
+		limits(0, 1),
+		0,
+		timing,
+	).admissions;
+	const reserved2 = promote(waiting2, snapshot(), limits(0, 1), timing, 10).admissions;
+	const wonStart = claimStart(reserved2, "op2", 20);
+	assert.equal(wonStart.result.claimed, true);
+	assert.equal(wonStart.admissions.reservations[0]?.claimedBy, "start");
+	const lostDirect = admit(
+		wonStart.admissions,
+		request({ id: "op2", name: "Trim it", claim: "spawn" }),
+		inventory(),
+		limits(0, 1),
+		21,
+		timing,
+	);
+	assert.equal(lostDirect.result.admitted, false);
+	assert.equal(lostDirect.result.state, "reserved");
+	assert.match(lostDirect.result.reason, /already being started \(dispatch start:op2:1\)/);
+	assert.deepEqual(lostDirect.admissions, wonStart.admissions, "the loser leaves the winner's reservation untouched");
+	// A waiting intent raced by both: the admission that runs first claims it for its side; the other is refused.
+	const waiting3 = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "op3", name: "Build" }),
+		inventory({ busy: ["t9"] }),
+		limits(0, 1),
+		0,
+		timing,
+	).admissions;
+	const byStart = admit(
+		waiting3,
+		request({ id: "op3", name: "Build", claim: "start" }),
+		inventory(),
+		limits(0, 1),
+		30,
+		timing,
+	);
+	assert.equal(byStart.result.admitted, true);
+	assert.equal(byStart.admissions.reservations[0]?.claimedBy, "start");
+	const bySpawn = admit(
+		byStart.admissions,
+		request({ id: "op3", name: "Build", claim: "spawn" }),
+		inventory(),
+		limits(0, 1),
+		31,
+		timing,
+	);
+	assert.equal(bySpawn.result.admitted, false);
+	assert.match(bySpawn.result.reason, /already being started/);
+	assert.deepEqual(bySpawn.admissions, byStart.admissions);
+	// An attached attempt answers its conversation idempotently to either side, never a second dispatch.
+	const attached = attachReservation(byStart.admissions, "op3", byStart.result.dispatchId, conv("t3"), 40).admissions;
+	const directAfterAttach = admit(
+		attached,
+		request({ id: "op3", name: "Build", claim: "spawn" }),
+		inventory(),
+		limits(0, 1),
+		50,
+		timing,
+	);
+	assert.equal(directAfterAttach.result.admitted, false);
+	assert.equal(directAfterAttach.result.state, "attached");
+	assert.equal(directAfterAttach.result.conversation, "t3");
+	const startAfterAttach = claimStart(attached, "op3", 51);
+	assert.equal(startAfterAttach.result.claimed, false);
+	assert.equal(startAfterAttach.result.conversation, "t3");
 });
 
 it("checks prerequisites against the newest intent of each name", () => {

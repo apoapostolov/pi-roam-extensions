@@ -150,10 +150,15 @@ export const Reservation = obj({
 	attachedAt: opt(int<EpochMs>({ min: 0 })),
 	releasedAt: opt(int<EpochMs>({ min: 0 })),
 	reason: opt(str({ max: ADMISSION_REASON_MAX })),
-	/** The stable dispatch operation id of this reservation's start (`start:<intent id>`), set atomically by claimStart. */
+	/** The attempt fence of this reservation (`start:<intent id>:<generation>`), set when the reservation is created. */
 	dispatchId: opt(str({ max: ADMISSION_DISPATCH_ID_MAX })),
-	/** When the start was claimed for dispatch. */
+	/**
+	 * When the attempt was claimed for dispatch; one claim (direct admission or claimStart) wins per attempt, and the
+	 * loser dispatches nothing. Undefined only for a promoted attempt no one has claimed yet.
+	 */
 	claimedAt: opt(int<EpochMs>({ min: 0 })),
+	/** Who holds the claim: `spawn` (a direct admission) or `start` (start_intent). */
+	claimedBy: opt(str({ min: 1, max: 32 })),
 });
 export type Reservation = Static<typeof Reservation>;
 
@@ -242,6 +247,8 @@ export const AdmitResult = obj({
 	reason: str({ max: ADMISSION_REASON_MAX }),
 	/** The attempt fence of the admission's reservation (or intent): attach and fail RPCs carry it back. */
 	dispatchId: str({ max: ADMISSION_DISPATCH_ID_MAX }),
+	/** The started thread when the answer is about an already attached attempt (idempotent, nothing to spawn). */
+	conversation: opt(ConversationKey),
 	replay: bool(),
 	counts: AdmissionCounts,
 });
@@ -319,6 +326,8 @@ export const AdmitSpawnArgs = obj({
 	observedBusy: arr(str({ min: 1, max: ADMISSION_ID_MAX }), { max: 200 }),
 	/** Conversation keys of the observed open threads, when the worker knows them (settings or agent rows). */
 	observedConversations: opt(arr(str({ min: 1, max: ADMISSION_ID_MAX }), { max: 200 })),
+	/** Who is asking for admission, and so who holds the claim when it is granted: a direct spawn (default) or start_intent. */
+	claim: opt(oneOf("spawn", "start")),
 });
 export type AdmitSpawnArgs = Static<typeof AdmitSpawnArgs>;
 
@@ -353,6 +362,8 @@ export type AdmitRequest = {
 	readonly tools?: readonly string[] | null;
 	readonly dependsOn: readonly string[];
 	readonly priority: number;
+	/** Who is asking for admission, and so who holds the claim when it is granted: a direct spawn (default) or start_intent. */
+	readonly claim?: "spawn" | "start";
 };
 
 /** The inventory of `snapshot`: open subagent rows, their names and conversation keys, and busy conversations. */
@@ -642,27 +653,88 @@ export function admit(
 	// attempt) is decided again below.
 	const sameRes = reservations.filter((one) => one.id === request.id);
 	const activeRes = sameRes.find((one) => one.state === "reserved" || one.state === "attached");
-	if (activeRes !== undefined)
+	if (activeRes !== undefined) {
+		if (activeRes.state === "reserved") {
+			const fence = activeRes.dispatchId ?? "";
+			if (activeRes.claimedAt !== undefined)
+				return finish({
+					admitted: false,
+					queued: false,
+					id: request.id,
+					state: "reserved",
+					reason: `the intent is already being started (dispatch ${fence})`,
+					dispatchId: fence,
+					replay: true,
+				});
+			// The attempt is unclaimed (a promoted reservation): this direct admission claims it atomically, so a
+			// concurrent start_intent cannot also dispatch it.
+			reservations = reservations.map((one) =>
+				one.id === request.id && one.state === "reserved" && one.claimedAt === undefined
+					? { ...one, claimedAt: now as EpochMs, claimedBy: request.claim ?? "spawn" }
+					: one,
+			);
+			return finish({
+				admitted: true,
+				queued: false,
+				id: request.id,
+				state: "reserved",
+				reason: "",
+				dispatchId: fence,
+				replay: true,
+			});
+		}
+		const started = sameRes.filter((one) => one.conversation !== undefined).at(-1) ?? activeRes;
 		return finish({
-			admitted: true,
+			admitted: false,
 			queued: false,
 			id: request.id,
-			state: activeRes.state,
-			reason: "",
+			state: "attached",
+			reason: "the thread was already started",
 			dispatchId: activeRes.dispatchId ?? "",
+			...(started.conversation === undefined ? {} : { conversation: started.conversation }),
 			replay: true,
 		});
+	}
 	let intent = queue.find((one) => one.id === request.id);
-	if (intent !== undefined && (intent.state === "reserved" || intent.state === "attached"))
+	if (intent !== undefined && (intent.state === "reserved" || intent.state === "attached")) {
+		if (intent.state === "attached") {
+			const started = reservations.filter((one) => one.id === request.id && one.conversation !== undefined).at(-1);
+			return finish({
+				admitted: false,
+				queued: false,
+				id: request.id,
+				state: "attached",
+				reason: "the thread was already started",
+				dispatchId: intent.dispatchId,
+				...(started?.conversation === undefined ? {} : { conversation: started.conversation }),
+				replay: true,
+			});
+		}
+		// A reserved intent with no reservation record: create its attempt and claim it for this admission.
+		reservations = [
+			...reservations,
+			{
+				id: request.id,
+				name: intent.name,
+				caller: request.caller,
+				state: "reserved",
+				at: now as EpochMs,
+				leaseUntil: (now + timing.leaseMs) as EpochMs,
+				dispatchId: intent.dispatchId,
+				claimedAt: now as EpochMs,
+				claimedBy: request.claim ?? "spawn",
+			},
+		];
 		return finish({
 			admitted: true,
 			queued: false,
 			id: request.id,
-			state: intent.state,
+			state: "reserved",
 			reason: "",
 			dispatchId: intent.dispatchId,
 			replay: true,
 		});
+	}
 	if (intent !== undefined && (intent.state === "failed" || intent.state === "cancelled"))
 		return finish({
 			admitted: false,
@@ -791,6 +863,8 @@ export function admit(
 			at: now as EpochMs,
 			leaseUntil: (now + timing.leaseMs) as EpochMs,
 			dispatchId,
+			claimedAt: now as EpochMs,
+			claimedBy: request.claim ?? "spawn",
 		},
 	];
 	upsert({
@@ -1053,7 +1127,7 @@ export function claimStart(
 		};
 	const reservations = state.reservations.map((one) =>
 		one.id === id && one.state === "reserved" && (one.dispatchId ?? fence) === fence
-			? { ...one, dispatchId: fence, claimedAt: now as EpochMs }
+			? { ...one, dispatchId: fence, claimedAt: now as EpochMs, claimedBy: "start" }
 			: one,
 	);
 	return {

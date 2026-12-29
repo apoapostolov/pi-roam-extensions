@@ -1324,10 +1324,13 @@ it("admits, attaches, reconciles, promotes and cancels through the server's admi
 			assert.equal(first.state, "reserved");
 			assert.equal(first.replay, false);
 			assert.deepEqual(first.counts, { reserved: 1, attached: 0, executing: 1, waiting: 0, failed: 0 });
-			// The same operation id replays its answer without a second reservation or intent.
+			// The admitted attempt is already claimed (by the direct spawn): the same operation id again is a loser that
+			// dispatches nothing and leaves the claimed attempt untouched.
 			const replay = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
-			assert.equal(replay.admitted, true);
+			assert.equal(replay.admitted, false);
 			assert.equal(replay.replay, true);
+			assert.equal(replay.state, "reserved");
+			assert.match(replay.reason, /already being started \(dispatch start:op-1:1\)/);
 			await until(
 				ref.admissions!,
 				(state) => state.reservations.length === 1 && state.queue.length === 1,
@@ -1512,8 +1515,9 @@ it("claims start_intent atomically: one concurrent claim wins, repeats are idemp
 	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000109");
 	const project = await k.thingIn(where);
 	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
-	await k.holding(ann, where, project, async (ref) => {
+	await k.holding(ann, where, project, async (ref, ctx) => {
 		assert.equal(ref.claimStart, undefined, "people do not claim starts");
+		await ref.setThreadLimit!({ limit: 1 }, ctx);
 	});
 	await k.holding(principal, where, project, async (ref, ctx) => {
 		const base = {
@@ -1527,10 +1531,16 @@ it("claims start_intent atomically: one concurrent claim wins, repeats are idemp
 			observedBusy: [] as string[],
 			observedConversations: [] as string[],
 		};
-		const admitted = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
-		assert.equal(admitted.admitted, true);
-		assert.equal(admitted.state, "reserved");
-		assert.equal(admitted.dispatchId, "start:op-1:1");
+		// A queued intent promoted by the sweep holds an unclaimed reserved attempt: start_intent claims it.
+		const queued = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it", observedOpen: 1 }, ctx);
+		assert.equal(queued.queued, true);
+		assert.equal(queued.state, "waiting");
+		const promoted = await ref.promoteQueued!({ snapshot: { known: true, open: [], archived: [], busy: [] } }, ctx);
+		assert.deepEqual(
+			promoted.promoted.map((one) => one.id),
+			["op-1"],
+		);
+		const admitted = { dispatchId: "start:op-1:1" };
 		// Two concurrent claims for the same intent: exactly one wins; the loser never touches the winner's reservation.
 		const [first, second] = await Promise.all([
 			ref.claimStart!({ id: "op-1" }, ctx),
@@ -1570,6 +1580,111 @@ it("claims start_intent atomically: one concurrent claim wins, repeats are idemp
 	});
 });
 
+it("claims on direct admission: a direct retry and start_intent cannot both dispatch, and the loser changes nothing", async () => {
+	const ann = await k.person("Ann");
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000112");
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref, ctx) => {
+		await ref.setThreadLimit!({ limit: 1 }, ctx);
+	});
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const base = {
+			caller: "1" as ConversationKey,
+			task: "Start.",
+			context: "fresh" as const,
+			dependsOn: [] as string[],
+			priority: 0,
+			observedOpen: 0,
+			observedNames: [] as string[],
+			observedBusy: [] as string[],
+			observedConversations: [] as string[],
+		};
+		// A direct admission claims its attempt at once: start_intent finds the claim and dispatches nothing.
+		const direct = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
+		assert.equal(direct.admitted, true);
+		await until(
+			ref.admissions!,
+			(state) =>
+				state.reservations.find((one) => one.id === "op-1")?.claimedBy === "spawn" &&
+				state.reservations.find((one) => one.id === "op-1")?.claimedAt !== undefined,
+			within("the direct claim", ctx),
+		);
+		const lostStart = await ref.claimStart!({ id: "op-1" }, ctx);
+		assert.equal(lostStart.claimed, false);
+		assert.match(lostStart.reason, /already being started/);
+		assert.equal(ref.admissions!.value.reservations.find((one) => one.id === "op-1")?.claimedBy, "spawn");
+		assert.deepEqual(
+			await ref.attachAdmission!(
+				{ id: "op-1", dispatchId: direct.dispatchId, conversation: "10" as ConversationKey },
+				ctx,
+			),
+			{ attached: true },
+		);
+		assert.deepEqual(
+			await ref.releaseAdmission!({ id: "op-1", dispatchId: direct.dispatchId, reason: "done" }, ctx),
+			{ released: true },
+		);
+		// A queued intent promoted by the sweep is unclaimed: a direct retry claims it atomically.
+		const queued2 = await ref.admitSpawn!({ ...base, id: "op-2", name: "Trim it", observedOpen: 1 }, ctx);
+		assert.equal(queued2.queued, true);
+		const promoted2 = await ref.promoteQueued!({ snapshot: { known: true, open: [], archived: [], busy: [] } }, ctx);
+		assert.deepEqual(
+			promoted2.promoted.map((one) => one.id),
+			["op-2"],
+		);
+		const fence2 = "start:op-2:1";
+		const retried = await ref.admitSpawn!({ ...base, id: "op-2", name: "Trim it", claim: "spawn" }, ctx);
+		assert.equal(retried.admitted, true);
+		assert.equal(retried.replay, true);
+		assert.equal(retried.dispatchId, fence2);
+		const lostStart2 = await ref.claimStart!({ id: "op-2" }, ctx);
+		assert.equal(lostStart2.claimed, false);
+		assert.match(lostStart2.reason, /already being started \(dispatch start:op-2:1\)/);
+		await until(
+			ref.admissions!,
+			(state) => state.reservations.find((one) => one.id === "op-2")?.claimedBy === "spawn",
+			within("the retried claim", ctx),
+		);
+		assert.deepEqual(
+			await ref.attachAdmission!({ id: "op-2", dispatchId: fence2, conversation: "20" as ConversationKey }, ctx),
+			{ attached: true },
+		);
+		assert.deepEqual(await ref.releaseAdmission!({ id: "op-2", dispatchId: fence2, reason: "done" }, ctx), {
+			released: true,
+		});
+		// The other order: start_intent claims the promoted attempt first; the direct retry loses and changes nothing.
+		const queued3 = await ref.admitSpawn!({ ...base, id: "op-3", name: "Colour", observedOpen: 1 }, ctx);
+		assert.equal(queued3.queued, true);
+		const promoted3 = await ref.promoteQueued!({ snapshot: { known: true, open: [], archived: [], busy: [] } }, ctx);
+		assert.deepEqual(
+			promoted3.promoted.map((one) => one.id),
+			["op-3"],
+		);
+		const fence3 = "start:op-3:1";
+		const wonStart = await ref.claimStart!({ id: "op-3" }, ctx);
+		assert.equal(wonStart.claimed, true);
+		assert.equal(wonStart.dispatchId, fence3);
+		const lostDirect = await ref.admitSpawn!({ ...base, id: "op-3", name: "Colour", claim: "spawn" }, ctx);
+		assert.equal(lostDirect.admitted, false);
+		assert.equal(lostDirect.state, "reserved");
+		assert.match(lostDirect.reason, /already being started \(dispatch start:op-3:1\)/);
+		const afterLoss = ref.admissions!.value.reservations.find((one) => one.id === "op-3")!;
+		assert.equal(afterLoss.state, "reserved");
+		assert.equal(afterLoss.claimedBy, "start");
+		assert.equal(afterLoss.conversation, undefined);
+		assert.deepEqual(
+			await ref.attachAdmission!({ id: "op-3", dispatchId: fence3, conversation: "30" as ConversationKey }, ctx),
+			{ attached: true },
+		);
+		// An attached attempt answers its conversation to a direct retry without dispatching anything again.
+		const attachedAgain = await ref.admitSpawn!({ ...base, id: "op-3", name: "Colour", claim: "spawn" }, ctx);
+		assert.equal(attachedAgain.admitted, false);
+		assert.equal(attachedAgain.state, "attached");
+		assert.equal(attachedAgain.conversation, "30");
+	});
+});
+
 it("fences attempts after lease expiry and re-promotion: stale attach, fail, release and cancel change nothing", async () => {
 	const previousLease = process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS;
 	process.env.PROJECT_ORCHESTRATOR_ADMISSION_LEASE_MS = "20";
@@ -1592,9 +1707,13 @@ it("fences attempts after lease expiry and re-promotion: stale attach, fail, rel
 			assert.equal(admitted.admitted, true);
 			const oldFence = admitted.dispatchId;
 			assert.equal(oldFence, "start:op-1:1");
-			const claimed = await ref.claimStart!({ id: "op-1" }, ctx);
-			assert.equal(claimed.claimed, true);
-			assert.equal(claimed.dispatchId, oldFence);
+			await until(
+				ref.admissions!,
+				(state) =>
+					state.reservations.find((one) => one.id === "op-1")?.claimedBy === "spawn" &&
+					state.reservations.find((one) => one.id === "op-1")?.claimedAt !== undefined,
+				within("the direct admission's claim", ctx),
+			);
 			await new Promise((resolve) => setTimeout(resolve, 40));
 			// The lease expired: reconciliation requeues the intent and promotion gives a fresh attempt with a new fence.
 			const expired = await ref.reconcileAdmission!(
