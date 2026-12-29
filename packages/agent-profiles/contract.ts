@@ -42,6 +42,10 @@ export const ProfileSchema = obj({
 
 export const Profiles = arr(ProfileSchema, { max: 100 });
 export const DefaultId = str({ max: 64 });
+/** How often a profile was bound to a conversation, for the optional most-used-first menu order. */
+export const ProfileUsage = obj({ id: str({ max: 64 }), count: int({ min: 0 }) });
+export type ProfileUsage = Static<typeof ProfileUsage>;
+export const Usage = arr(ProfileUsage, { max: 100 });
 const editors = { people: editor, agents: admin } as const;
 
 /** Version 1 of the profiles kind: profiles had no `fallbackModel` field. */
@@ -71,7 +75,17 @@ const ProfilesKindV1 = profilesPlugin.thing("profiles", {
 	seed: { name: profileTitle, input: {} },
 });
 /** Version 2 adds `fallbackModel` to each profile; older things read unchanged (the field is optional). */
-export const ProfilesKind = ProfilesKindV1.evolve((e) => e.state("profiles", Profiles));
+const ProfilesKindV2 = ProfilesKindV1.evolve((e) => e.state("profiles", Profiles));
+/** Version 3 adds the sort-by-usage switch, the profile usage counts and their methods. */
+export const ProfilesKind = ProfilesKindV2.evolve((e) =>
+	e
+		.addState("sortByUsage", bool())
+		.addState("usage", Usage)
+		.addMethod("setSortByUsage", obj({ value: bool() }), nul())
+		.addMethod("recordUse", obj({ id: str({ max: 64 }) }), nul())
+		.changeTick("read", { gives: ["profiles", "defaultId", "sortByUsage", "usage", "recordUse"] })
+		.changeTick("edit", { gives: ["read", "setProfiles", "setSortByUsage"] }),
+);
 
 const profileOrNull = union([ProfileSchema, nul()]);
 const modelOrNull = union([ModelChoice, nul()]);

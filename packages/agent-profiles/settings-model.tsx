@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { messages } from "./messages.ts";
-import type { Profile, Thinking } from "./profile.ts";
+import { fallbackModelRows, type Profile, type Thinking } from "./profile.ts";
 
 /** A model and thinking are independent overrides. Pi's picker requires a concrete level when it has a model. */
 export function ModelFields({
@@ -39,27 +39,15 @@ export function ModelFields({
 				thinking: thinking ?? "medium",
 			}
 		: null;
-	const fallbackKey = fallbackModel ? JSON.stringify([fallbackModel.provider, fallbackModel.model]) : "";
-	const fallbackOptions: { value: string; label: string }[] = [{ value: "", label: t("settingsNoFallback") }];
-	for (const row of rows ?? [])
-		for (const item of row.models)
-			fallbackOptions.push({
-				value: JSON.stringify([row.provider, item.model]),
-				label: `${row.name} · ${item.name}`,
-			});
-	if (fallbackModel && !fallbackOptions.some((option) => option.value === fallbackKey))
-		fallbackOptions.push({
-			value: fallbackKey,
-			label: `${fallbackModel.provider} · ${fallbackModel.model}`,
-		});
-	function pickFallback(key: string) {
-		if (!key) {
-			patch({ fallbackModel: undefined });
-			return;
-		}
-		const [providerId, modelId] = JSON.parse(key) as [string, string];
-		patch({ fallbackModel: { provider: providerId, model: modelId } });
-	}
+	// The fallback has no thinking level: the same picker as the main model, its rows without levels.
+	const fallbackChoice: ModelChoice | null = fallbackModel
+		? {
+				provider: fallbackModel.provider as ModelChoice["provider"],
+				model: fallbackModel.model as ModelChoice["model"],
+				thinking: "off",
+			}
+		: null;
+	const fallbackRows = rows && fallbackModelRows(rows, fallbackModel);
 	function pick(next: ModelChoice) {
 		const nextInfo = rows
 			?.find((row) => row.provider === next.provider)
@@ -126,15 +114,26 @@ export function ModelFields({
 				<>
 					<RowHeading>{t("settingsFallbackHeading")}</RowHeading>
 					<RowList>
-						<PickRow
-							label={t("settingsFallbackModel")}
-							description={t("settingsFallbackNote")}
-							presentation="dropdown"
-							options={fallbackOptions}
-							value={fallbackKey}
-							onPick={pickFallback}
-						/>
+						{rows && fallbackRows ? (
+							<ModelPicker
+								variant="rows"
+								models={fallbackRows}
+								value={fallbackChoice}
+								onChange={(next) => patch({ fallbackModel: { provider: next.provider, model: next.model } })}
+								onNone={() => patch({ fallbackModel: undefined })}
+							/>
+						) : (
+							<ValueRow
+								label={t("settingsFallbackModel")}
+								value={
+									fallbackModel
+										? `${fallbackModel.provider} · ${fallbackModel.model}`
+										: t("settingsNoFallback")
+								}
+							/>
+						)}
 					</RowList>
+					<RowNote>{t("settingsFallbackNote")}</RowNote>
 				</>
 			)}
 			<ErrorLine text={held.kind === "failed" ? held.error : held.kind === "unavailable" ? held.why : undefined} />

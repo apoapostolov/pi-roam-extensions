@@ -1,5 +1,6 @@
 import {
 	arr,
+	bool,
 	epochNow,
 	type FacetHost,
 	invalid,
@@ -12,31 +13,44 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { CatalogData } from "./catalog-io.ts";
 import { upgradeSeed } from "./catalog-v1.ts";
-import { Binding, DefaultId, HISTORY_LIMIT, messages, Profiles, ProfilesKind, type SwitchProfile } from "./contract.ts";
+import {
+	Binding,
+	DefaultId,
+	HISTORY_LIMIT,
+	messages,
+	Profiles,
+	ProfilesKind,
+	type ProfileUsage,
+	type SwitchProfile,
+	Usage,
+} from "./contract.ts";
 import { profilesPlugin } from "./plugin.ts";
 import { defaultProfiles } from "./profile.ts";
 
+export type CatalogState = CatalogData & { sortByUsage: boolean; usage: ProfileUsage[] };
+
 /**
- * Version 3 adds each profile's optional `fallbackModel`. Version 1 seeds upgrade field by field; version 2 values
- * already have the seed text and carry over unchanged.
+ * Version 3 added each profile's optional `fallbackModel`; version 4 adds the sort-by-usage switch and the usage
+ * counts. Version 1 seeds upgrade field by field; version 2 and 3 values keep their fields and start with the menu
+ * in manual order and no usage recorded.
  */
-export function migrateCatalog(old: unknown, from: number): CatalogData {
+export function migrateCatalog(old: unknown, from: number): CatalogState {
 	if (from === 1) {
 		const { profiles, defaultId } = old as CatalogData;
-		return { profiles: profiles.map(upgradeSeed), defaultId };
+		return { profiles: profiles.map(upgradeSeed), defaultId, sortByUsage: false, usage: [] };
 	}
-	if (from === 2) {
+	if (from === 2 || from === 3) {
 		const { profiles, defaultId } = old as CatalogData;
-		return { profiles, defaultId };
+		return { profiles, defaultId, sortByUsage: false, usage: [] };
 	}
 	throw new Error(`Unsupported profile catalog version ${from}.`);
 }
 
 export const Catalog = profilesPlugin.thingValue(ProfilesKind, "catalog", {
-	version: 3,
+	version: 4,
 	migrate: migrateCatalog,
-	schema: obj({ profiles: Profiles, defaultId: DefaultId }),
-	empty: { profiles: defaultProfiles, defaultId: "" },
+	schema: obj({ profiles: Profiles, defaultId: DefaultId, sortByUsage: bool(), usage: Usage }),
+	empty: { profiles: defaultProfiles, defaultId: "", sortByUsage: false, usage: [] },
 });
 
 const Snapshot = obj({ bindings: arr(Binding) });

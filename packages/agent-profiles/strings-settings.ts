@@ -6,6 +6,12 @@ export const settingsEn = {
 	settingsDefault: "New session default profile",
 	settingsNoProfile: "No profile",
 	settingsDefaultNote: "With no profile, new sessions use the default model and thinking level.",
+	settingsSortByUsage: "Order menu by usage",
+	settingsSortByUsageNote:
+		"Show the most used profiles first in the profile menu. Off keeps the order of the list below.",
+	settingsMoveUp: (name: string) => `Move ${name} up`,
+	settingsMoveDown: (name: string) => `Move ${name} down`,
+	settingsEditName: (name: string) => `Edit ${name}`,
 	settingsBlank: "Not provided",
 	settingsEmpty: "No profiles here yet.",
 	settingsSummary: (enabled: number, total: number) =>
@@ -96,6 +102,11 @@ export const settingsZh: typeof settingsEn = {
 	settingsDefault: "新会话默认角色",
 	settingsNoProfile: "不使用角色",
 	settingsDefaultNote: "不使用角色时，新会话沿用默认模型和思考级别。",
+	settingsSortByUsage: "按使用频率排序菜单",
+	settingsSortByUsageNote: "在角色菜单中把最常用的角色排在前面。关闭时按下方列表顺序显示。",
+	settingsMoveUp: (name) => `将 ${name} 上移`,
+	settingsMoveDown: (name) => `将 ${name} 下移`,
+	settingsEditName: (name) => `编辑 ${name}`,
 	settingsBlank: "未填写",
 	settingsEmpty: "这里还没有角色预设。",
 	settingsSummary: (enabled, total) =>

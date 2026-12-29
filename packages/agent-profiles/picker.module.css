@@ -17,12 +17,14 @@
 	text-align: start;
 }
 /* The footer trigger shares the model selector's typography (model-picker.module.css .ghost) and sits flush
- * in the composer's footer row instead of looking like a borderless chip above it. */
+ * in the composer's footer row instead of looking like a borderless chip above it. No leading padding keeps the
+ * footer's text edge; the trailing padding matches Elanor's compact ghost buttons, so the gap to the model picker
+ * equals the gap between the model and thinking controls. */
 .trigger {
 	min-inline-size: 0;
 	max-inline-size: 100%;
 	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
-	padding: 0 var(--semantic-dimension-space-control-padding-inline-small);
+	padding: 0 var(--semantic-dimension-space-control-padding-inline-x-small) 0 0;
 }
 .trigger span {
 	overflow: hidden;
@@ -70,8 +72,9 @@
 	padding-block-end: var(--semantic-dimension-space-padding-small);
 }
 .popup {
+	/* Match the model picker's dropdown scale (two minimum dropdown widths) rather than a modal width. */
 	inline-size: min(
-		var(--semantic-dimension-size-max-width-modal),
+		calc(2 * var(--semantic-dimension-size-min-width-dropdown)),
 		var(--available-width),
 		calc(100vw - 2 * var(--semantic-dimension-space-padding-x-large))
 	);

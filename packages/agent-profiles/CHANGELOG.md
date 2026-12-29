@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.0.2]
+
+### Added
+
+- **Reorder profiles in settings**: each profile row in **Settings → Agent tools → Agent Profiles** now has **Move up**
+  and **Move down** actions (plus an edit button); the saved list order is the order the composer profile menu shows.
+- **Order the profile menu by usage**: a new **Order menu by usage** switch (off by default) sorts main-capable
+  profiles by how often they were bound, most used first (ties keep the list order). Usage is counted on the server on
+  every successful profile bind or switch; resetting to **No profile** is not counted, and counting is best-effort so
+  it never blocks a switch. Stored shapes bumped: the `profiles` kind is version 3 (adds `sortByUsage`, `usage`,
+  `setSortByUsage` and `recordUse`) and the `catalog` value is version 4; `migrateCatalog` accepts versions 1–3,
+  defaulting older catalogs to manual order with no usage.
+
+### Changed
+
+- The per-profile button on the right of the composer profile menu now opens the plugin settings page to edit that
+  profile (edit icon) instead of starting a new session with that agent; the fresh-only message points to the project
+  home page instead of a row new-session button.
+- The **Fallback model** row in the profile editor uses the same searchable model picker popup as the main model
+  (search, provider grouping, recent ordering, phone drawer) with no thinking-level row, keeping a saved model that is
+  no longer offered visible for replacement.
+- The composer footer's profile chip has no leading padding and the same compact trailing padding as Elanor's ghost
+  triggers, so the spacing to the model picker matches the model-to-thinking gap; the profile menu panel is now two
+  dropdown widths (24rem) instead of a modal width.
+
+### Tests
+
+- Added tests for usage ordering (`orderProfiles`), the fallback picker rows (`fallbackModelRows`), `switchProfile`
+  usage counting and the sort switch, the catalog version 3 → 4 migration, and the row edit/reorder hooks; updated the
+  README (EN and zh-Hans).
+
 ## [1.0.1]
 
 ### Added

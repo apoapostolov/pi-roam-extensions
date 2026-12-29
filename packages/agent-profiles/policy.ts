@@ -1,4 +1,5 @@
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { ProfileUsage } from "./contract.ts";
 import { messages } from "./messages.ts";
 import type { Profile } from "./profile.ts";
 
@@ -47,6 +48,20 @@ export function modelChanged(p: Profile, model: ModelChoice | null) {
 			(p.thinking && p.thinking !== model?.thinking),
 	);
 }
+/** The settings' list order, or most used first when the switch is on (equal counts keep the list order). */
+export function orderProfiles(
+	profiles: readonly Profile[],
+	usage: readonly ProfileUsage[],
+	byUsage: boolean,
+): Profile[] {
+	if (!byUsage) return [...profiles];
+	const counts = new Map(usage.map((entry) => [entry.id, entry.count]));
+	return profiles
+		.map((profile, index) => ({ profile, index }))
+		.sort((a, b) => (counts.get(b.profile.id) ?? 0) - (counts.get(a.profile.id) ?? 0) || a.index - b.index)
+		.map((entry) => entry.profile);
+}
+
 export function sameProfile(a: Profile, b: Profile) {
 	return (
 		a.id === b.id &&

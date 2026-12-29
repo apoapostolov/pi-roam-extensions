@@ -23,3 +23,59 @@
 .spacer {
 	flex: 1;
 }
+
+.rowEnd {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.rowValue {
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.rowAction {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: var(--semantic-dimension-space-control-padding-block-small)
+		var(--semantic-dimension-space-control-padding-inline-small);
+	color: var(--semantic-color-text-secondary);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	cursor: pointer;
+}
+
+.rowAction svg {
+	flex: none;
+	inline-size: var(--semantic-typography-ui-secondary-font-size);
+	block-size: var(--semantic-typography-ui-secondary-font-size);
+}
+
+.rowAction:not(:disabled):hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.rowAction:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.rowAction:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+@media (pointer: coarse) {
+	.rowAction {
+		min-block-size: var(--semantic-dimension-size-x-large);
+		min-inline-size: var(--semantic-dimension-size-x-large);
+	}
+}

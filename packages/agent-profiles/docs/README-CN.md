@@ -2,7 +2,7 @@
 
 简体中文 | [English](../README.md)
 
-> 插件 ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.1` · 适用 Pi Roam：`1.12.0` · Node.js：`>=26.15.1`
+> 插件 ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.2` · 适用 Pi Roam：`1.12.0` · Node.js：`>=26.15.1`
 >
 > 插件标题在所有语言下固定为 **Agent Profiles**；描述、权限标签与界面文案跟随 Pi 的语言设置（支持 `en` 与 `zh-Hans`，英文为回退）。
 
@@ -25,7 +25,7 @@
 | --- | --- |
 | **Pi Roam** | peer 范围 `^1.12.0`（目标运行时 `1.12.0`） |
 | **Node.js** | `>=26.15.1`（运行校验、插件检查与测试） |
-| **插件清单** | ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.1` · 图标：`smart_toy` |
+| **插件清单** | ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.2` · 图标：`smart_toy` |
 | **契约导出** | `package.json` 通过 `exports["./contract"]` 暴露 `./contract.ts` |
 | **多语言** | 标题固定 **Agent Profiles**；界面文案与插件描述支持 `en`、`zh-Hans`（回退 `en`）；内置角色名称、描述、角色指令及 Agent 工具文本均为英文 |
 | **必需内置插件** | `pi.harness`、`pi.providers`、`pi.sessions`、`pi.transcript`、`pi.subagents`、`pi.coding`、`pi.mentions`、`pi.commands` |
@@ -110,6 +110,12 @@
 - 修改默认角色不会影响已存在的会话。
 - 删除、停用默认角色，或取消其 **主 Agent** 适用范围后，默认角色会自动清空。
 
+### 角色排序与使用频率
+
+- 设置页每个角色条目提供 **上移** / **下移** 按钮，保存后交换列表中的两个角色；角色菜单按该列表顺序显示角色。
+- 打开 **按使用频率排序菜单** 开关（默认关闭）后，角色菜单把最常用的角色显示在最前；使用次数相同时保持列表顺序。
+- 每次成功把角色绑定到对话（起始页发送或会话中切换）都会自动计数；重置为 **不使用角色** 不计入。计数为尽力而为，不会阻止或导致切换失败；计数设有上限，目录重建时清空。
+
 ### 工作区继承与覆盖语义
 
 - 工作区可继承上级（如 Global 或父项目）的 Agent Profiles（`ProfilesKind` 启用了 `override: true`）。
@@ -130,7 +136,7 @@
 - **手动微调模型**：绑定角色后仍可手动调整模型或思考级别。触发器会显示 `•` 并提示「模型参数已手动调整，重新选择可恢复预设。」；重新选择当前角色可恢复预设参数。
 - **还原基准配置（`baseline`）**：首次应用角色时记录应用前的模型与思考级别作为 `baseline`（**即使为 `null` 也会保留**）。在角色 A 与 B 之间连续切换时，`baseline` 始终保持为最初未绑定的配置；选择 **不使用角色** 时会按该 `baseline` 还原。
 - **先绑定、后发送**：从起始页或新建会话按钮创建会话时，必须先完成角色快照绑定才会把会话和首条消息交给 Pi。如果创建会话后绑定失败，插件不会发送消息，并会尝试归档该未使用的空会话（仅在 `attention === "none"`、`summary === null` 且父工作区可归档时执行；若无法归档，会提示手动检查）。
-- **右侧独立新建会话按钮**：在已有会话且存在父工作区时，选择器中每个角色右侧提供 **新建会话** 按钮（`以 <name> 新建会话`），在父工作区以默认目录创建私有会话（`keepPrivate: true`）。仅存在于当前会话的预设须先保存到父工作区后才可用于新建会话。
+- **角色编辑按钮**：选择器中每个角色右侧提供 **编辑 Agent 角色** 按钮，跳转到该角色所在工作区的插件设置页以修改该角色。
 
 ### 三种切换策略对照
 
@@ -453,7 +459,7 @@ npm run test:browser
 ```text
 packages/agent-profiles/
 ├── docs/README-CN.md          # 简体中文版 README
-├── plugin.json                # 插件清单（ID、版本 1.0.1、标题、图标、必需内置插件）
+├── plugin.json                # 插件清单（ID、版本 1.0.2、标题、图标、必需内置插件）
 ├── plugin.ts                  # 插件实例与固定标题常量 profileTitle
 ├── contract.ts                # ProfilesKind、SessionBindings、Schema、HISTORY_LIMIT 与权限项
 ├── profile.ts                 # 类型、validateProfile/validateProfiles、applyModel、四个内置预设

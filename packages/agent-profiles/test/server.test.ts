@@ -196,6 +196,51 @@ test("checkProfile requires the caller's nearest read list to equal the agent's 
 	}
 });
 
+test("switching a profile counts its use and the menu order switch persists", async () => {
+	const w = await world();
+	try {
+		const architect = defaultProfiles.find((p) => p.id === "architect")!;
+		const developer = defaultProfiles.find((p) => p.id === "developer")!;
+		const client = await w.server.client(w.by, ctx);
+		const catalog = await client.get(ProfilesKind.contract, { workspace: w.session, thing: w.catalog }, ctx);
+		const editCatalog = withTicks(catalog, "edit");
+		assert.ok(editCatalog);
+		try {
+			assert.equal(editCatalog.sortByUsage?.value, false);
+			assert.deepEqual(editCatalog.usage?.value, []);
+			await editCatalog.setSortByUsage!({ value: true }, ctx);
+			assert.equal(editCatalog.sortByUsage?.value, true);
+			await editCatalog.setSortByUsage!({ value: false }, ctx);
+			assert.equal(editCatalog.sortByUsage?.value, false);
+
+			const bindings = await client.get(SessionBindings, { session: w.session }, ctx);
+			const edit = withTicks(bindings, "edit");
+			assert.ok(edit);
+			try {
+				await edit.switchProfile({ conversation: ROOT_MAIN, profile: architect, baseline: null, revision: 0 }, ctx);
+				assert.deepEqual(editCatalog.usage?.value, [{ id: architect.id, count: 1 }]);
+				await edit.switchProfile({ conversation: ROOT_MAIN, profile: developer, baseline: null, revision: 1 }, ctx);
+				await edit.switchProfile({ conversation: ROOT_MAIN, profile: architect, baseline: null, revision: 2 }, ctx);
+				assert.deepEqual(editCatalog.usage?.value, [
+					{ id: architect.id, count: 2 },
+					{ id: developer.id, count: 1 },
+				]);
+				await edit.switchProfile({ conversation: ROOT_MAIN, profile: null, baseline: null, revision: 3 }, ctx);
+				assert.equal(editCatalog.usage?.value.length, 2, "resetting to no profile records no use");
+			} finally {
+				bindings.release();
+			}
+			await editCatalog.recordUse!({ id: "missing" }, ctx);
+			assert.equal(editCatalog.usage?.value.length, 2, "an unknown profile is not counted");
+		} finally {
+			catalog.release();
+		}
+		assert.deepEqual(w.server.errors, []);
+	} finally {
+		await w.server.close(ctx);
+	}
+});
+
 test("navigator.locks serializes concurrent switchProfile revisions", async () => {
 	const w = await world();
 	try {

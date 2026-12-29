@@ -2,8 +2,8 @@ import { formatTime, idOf, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
 	CheckIcon,
+	EditIcon,
 	ExpandMoreIcon,
-	OpenInNewIcon,
 	PersonIcon,
 	Popover,
 	SettingsIcon,
@@ -17,7 +17,7 @@ import { useState } from "react";
 import { ProfilesKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./picker.module.css";
-import { modelChanged, type SwitchState, sameProfile, switchPlan } from "./policy.ts";
+import { modelChanged, orderProfiles, type SwitchState, sameProfile, switchPlan } from "./policy.ts";
 import type { Profile } from "./profile.ts";
 
 export function useProfiles(workspace: WorkspaceId) {
@@ -25,8 +25,15 @@ export function useProfiles(workspace: WorkspaceId) {
 	const list = useThings(workspace, { kind: ProfilesKind });
 	const row = list.kind === "ready" ? list.rows.findLast((r) => !r.hidden) : undefined;
 	const thing = row ? idOf(ProfilesKind, row) : undefined;
-	const hold = useThing(ProfilesKind, workspace, thing, ["profiles", "defaultId"]);
-	const profiles = hold.kind === "ready" ? hold.held.data.profiles.filter((p) => p.main && p.enabled) : [];
+	const hold = useThing(ProfilesKind, workspace, thing, ["profiles", "defaultId", "sortByUsage", "usage"]);
+	const data = hold.kind === "ready" ? hold.held.data : undefined;
+	const profiles = data
+		? orderProfiles(
+				data.profiles.filter((p) => p.main && p.enabled),
+				data.usage,
+				data.sortByUsage,
+			)
+		: [];
 	const failureText =
 		list.kind === "failed"
 			? list.error
@@ -223,17 +230,23 @@ export function ProfilePicker({ workspace, value, model, onChange, state, onNew,
 													</span>
 													{value?.id === p.id ? <CheckIcon /> : null}
 												</button>
-												{onNew ? (
+												{thing ? (
 													<button
 														type="button"
 														className={styles.new}
-														data-profile-new={p.id}
-														title={t("pickerNewTitle")}
-														aria-label={t("pickerNewWith", p.name)}
+														data-profile-edit={p.id}
+														title={t("pickerEditTitle")}
+														aria-label={t("pickerEditWith", p.name)}
 														disabled={pending}
-														onClick={() => void run(p, "new")}
+														onClick={() => {
+															popup.onOpenChange(false);
+															links.open(
+																{ kind: "thing", workspace: home, thing },
+																{ kind: "settings" },
+															);
+														}}
 													>
-														<OpenInNewIcon />
+														<EditIcon />
 													</button>
 												) : null}
 											</div>

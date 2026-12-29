@@ -37,6 +37,8 @@ function checked(profiles: Profile[]) {
 }
 
 const refused: Admission<never> = deny("agent-profiles: no access to these session bindings");
+/** Usage counts only order the menu; cap them so a counter never grows without bound. */
+const MAX_USAGE = 1_000_000_000;
 const anyone: Admit<typeof SessionAgentCatalog, PiRoamPrincipal> = () => constant(allow({}));
 const admit: Admit<typeof SessionBindings, PiRoamPrincipal> = ({ session }, principal, self) => {
 	if (principal.kind !== "person" && !(principal.kind === "worker" && principal.session === session))
@@ -157,7 +159,16 @@ export default defineFacet((host, facet) => {
 		values: [Catalog],
 		making: async ({ thing, input }, ctx) => {
 			const profiles = checked(input.profiles ?? defaultProfiles);
-			await Catalog.start(thing, { profiles, defaultId: defaultMain(profiles, input.defaultId)?.id ?? "" }, ctx);
+			await Catalog.start(
+				thing,
+				{
+					profiles,
+					defaultId: defaultMain(profiles, input.defaultId)?.id ?? "",
+					sortByUsage: false,
+					usage: [],
+				},
+				ctx,
+			);
 		},
 		implement: ({ thing, workspace, caller, self }) => {
 			const catalog = Catalog.at(self, thing);
@@ -175,6 +186,8 @@ export default defineFacet((host, facet) => {
 			return {
 				profiles: () => self.derive([catalog.value], ([state]) => state.profiles),
 				defaultId: () => self.derive([catalog.value], ([state]) => state.defaultId),
+				sortByUsage: () => self.derive([catalog.value], ([state]) => state.sortByUsage),
+				usage: () => self.derive([catalog.value], ([state]) => state.usage),
 				setProfiles: ({ profiles, expected, defaultId, expectedDefaultId }, ctx) => {
 					checkWorkerNearest();
 					const next = checked(profiles);
@@ -188,7 +201,27 @@ export default defineFacet((host, facet) => {
 							(current.length !== expected.length || expected.some((p, i) => !sameProfile(p, current[i]!)))
 						)
 							refuse("serverListChanged");
-						return { profiles: next, defaultId: defaultMain(next, defaultId ?? state.defaultId)?.id ?? "" };
+						return {
+							...state,
+							profiles: next,
+							defaultId: defaultMain(next, defaultId ?? state.defaultId)?.id ?? "",
+						};
+					}, ctx);
+				},
+				setSortByUsage: ({ value }, ctx) => {
+					checkWorkerNearest();
+					return catalog.update((state) => ({ ...state, sortByUsage: value }), ctx);
+				},
+				recordUse: ({ id }, ctx) => {
+					checkWorkerNearest();
+					return catalog.update((state) => {
+						if (!state.profiles.some((p) => p.id === id)) return state;
+						const previous = state.usage.find((entry) => entry.id === id);
+						const count = Math.min((previous?.count ?? 0) + 1, MAX_USAGE);
+						const usage = previous
+							? state.usage.map((entry) => (entry.id === id ? { id, count } : entry))
+							: [...state.usage, { id, count }];
+						return { ...state, usage };
 					}, ctx);
 				},
 			};
@@ -211,10 +244,24 @@ export default defineFacet((host, facet) => {
 					exclusive(session, ctx, async () => {
 						const previous = snapshot.value.bindings.find((row) => row.conversation === change.conversation);
 						const binding = nextBinding(previous, change);
+						const thing = change.profile ? nearest(caller.value, "read") : undefined;
 						if (change.profile) await checkProfile(session, change.profile, caller, agents, ctx);
 						const rollback = await applyChange(session, agentThing, change, ctx, await readerFor(ctx));
 						try {
-							return await store.write({ session, binding }, ctx);
+							const written = await store.write({ session, binding }, ctx);
+							// Counting usage is best effort: a read-only list or a concurrent edit never blocks a switch.
+							if (thing && change.profile) {
+								try {
+									const catalog = withTicks(
+										await ctx.get(ProfilesKind.contract, { workspace: session, thing }),
+										"read",
+									);
+									await catalog?.recordUse?.({ id: change.profile.id }, ctx);
+								} catch {
+									// The binding is already saved; a missed count only changes the menu's order.
+								}
+							}
+							return written;
 						} catch (error) {
 							if (rollback && !ctx.abortSignal?.aborted) {
 								try {

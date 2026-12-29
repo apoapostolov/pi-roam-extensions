@@ -2,17 +2,45 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ModelProvider, type ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { activity, modelChanged, switchPlan } from "../policy.ts";
+import { activity, modelChanged, orderProfiles, switchPlan } from "../policy.ts";
 import {
 	applyModel,
 	clampThinking,
 	defaultProfiles,
+	fallbackModelRows,
 	resolveModel,
 	validateProfile,
 	validateProfiles,
 } from "../profile.ts";
 
 const p = defaultProfiles[1]!;
+test("profiles keep the list order, or show the most used first with ties in list order", () => {
+	const list = defaultProfiles.slice(0, 3);
+	assert.deepEqual(orderProfiles(list, [], false), list);
+	assert.deepEqual(orderProfiles(list, [{ id: list[2]!.id, count: 3 }], false), list);
+	assert.deepEqual(
+		orderProfiles(
+			list,
+			[
+				{ id: list[2]!.id, count: 3 },
+				{ id: list[1]!.id, count: 1 },
+			],
+			true,
+		).map((p) => p.id),
+		[list[2]!.id, list[1]!.id, list[0]!.id],
+	);
+	assert.deepEqual(
+		orderProfiles(
+			list,
+			[
+				{ id: list[0]!.id, count: 2 },
+				{ id: list[2]!.id, count: 2 },
+			],
+			true,
+		).map((p) => p.id),
+		[list[0]!.id, list[2]!.id, list[1]!.id],
+	);
+});
 test("policy applies to incoming profile, history and running subagents independently", () => {
 	const started = { started: true, running: 0 };
 	for (const policy of ["allow-switch", "prefer-fresh", "fresh-only"] as const) {
@@ -115,6 +143,45 @@ test("fallback model resolves only when the primary is unavailable, clamping thi
 	assert.equal(clampThinking(["off", "low"], "medium"), "low");
 	assert.equal(clampThinking([], "high"), "high");
 });
+test("fallback picker rows keep the offered models without thinking and a saved missing model", () => {
+	const provider = ids.thing("model-provider", ModelProvider);
+	const rows: ProviderRows[] = [
+		{
+			provider,
+			name: "provider",
+			providerName: "P",
+			models: [
+				{
+					model: ids.model("primary"),
+					name: "Primary",
+					reasoning: true,
+					thinkingLevels: ["off", "high"],
+					contextWindow: 16000,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+		},
+	];
+	const listed = fallbackModelRows(rows, { provider, model: "primary" });
+	assert.equal(listed[0]?.models.length, 1);
+	assert.equal(listed[0]?.models[0]?.reasoning, false, "no thinking row for the fallback");
+	assert.equal(rows[0]?.models[0]?.reasoning, true, "input rows are not mutated");
+	const missing = fallbackModelRows(rows, { provider, model: "gone" });
+	assert.deepEqual(
+		missing[0]?.models.map((m) => [m.model, m.reasoning]),
+		[
+			["primary", false],
+			["gone", false],
+		],
+	);
+	const other = fallbackModelRows(rows, { provider: "other", model: "gone" });
+	assert.equal(other.length, 2);
+	assert.deepEqual(
+		other[1]?.models.map((m) => m.model),
+		["gone"],
+	);
+});
+
 test("independent model and thinking overrides do not mutate the preset", () => {
 	const current = {
 		provider: ids.thing("model-provider", ModelProvider),

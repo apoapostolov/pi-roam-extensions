@@ -10,6 +10,9 @@ import {
 import {
 	ActionRow,
 	AddIcon,
+	ArrowDownwardIcon,
+	ArrowUpwardIcon,
+	EditIcon,
 	ErrorLine,
 	type MakeProps,
 	PickRow,
@@ -17,6 +20,7 @@ import {
 	RowNote,
 	RowSheet,
 	SmartToyIcon,
+	SwitchRow,
 	type ThingSettingsProps,
 	thingPage,
 	useAction,
@@ -29,9 +33,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { ProfilesKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { defaultMain, defaultProfiles, type Profile } from "./profile.ts";
+import styles from "./settings.module.css";
 import { ProfileEditor } from "./settings-editor.tsx";
 
-const READ = ["profiles", "defaultId"] as const;
+const READ = ["profiles", "defaultId", "sortByUsage", "usage"] as const;
 type List = { profiles: Profile[]; defaultId: string };
 const INITIAL: List = { profiles: defaultProfiles, defaultId: "" };
 function listOf(profiles: Profile[], id: string): List {
@@ -97,7 +102,7 @@ function DraftList({ start, prefill, blocked, onState, workspace }: Make & { sta
 
 function ProfilesSettings({ held, workspace, thing, readOnly }: Settings) {
 	const edit = readOnly ? undefined : held.can.edit;
-	const { profiles, defaultId } = held.data;
+	const { profiles, defaultId, sortByUsage } = held.data;
 
 	// Losing Edit also discards the open draft, even if the original thing remains readable.
 	return (
@@ -107,6 +112,8 @@ function ProfilesSettings({ held, workspace, thing, readOnly }: Settings) {
 			profiles={profiles}
 			defaultId={defaultMain(profiles, defaultId)?.id ?? ""}
 			owner={held}
+			sortByUsage={sortByUsage}
+			setSortByUsage={edit === undefined ? undefined : (value, ctx) => edit.setSortByUsage({ value }, ctx)}
 			save={
 				edit === undefined
 					? undefined
@@ -126,13 +133,28 @@ function ProfileList({
 	workspace,
 	save,
 	owner,
-}: List & { workspace: WorkspaceId; save?: SaveConfig; owner?: Settings["held"] }) {
+	sortByUsage,
+	setSortByUsage,
+}: List & {
+	workspace: WorkspaceId;
+	save?: SaveConfig;
+	owner?: Settings["held"];
+	sortByUsage?: boolean;
+	setSortByUsage?: (value: boolean, ctx: Context) => Promise<unknown>;
+}) {
 	const { t } = useMessages(messages);
 	const action = useAction(owner);
 	const options = [
 		{ value: "", label: t("settingsNoProfile") },
 		...profiles.filter((p) => p.enabled && p.main).map((p) => ({ value: p.id, label: p.name })),
 	];
+	const move = (index: number, delta: -1 | 1) => {
+		const target = index + delta;
+		if (!save || target < 0 || target >= profiles.length) return;
+		const next = [...profiles];
+		[next[index], next[target]] = [next[target]!, next[index]!];
+		void action.run((ctx) => save(listOf(next, defaultId), ctx));
+	};
 	// Remount when choices change: the native dropdown can reset to its initial ID when a choice disappears.
 	const optionKey = options.map((o) => o.value).join(",");
 	// undefined: closed, null: creating, Profile: the version at open (for conflict detection).
@@ -166,6 +188,17 @@ function ProfileList({
 						pending={action.pending}
 						onPick={save ? (id) => void action.run((ctx) => save(listOf(profiles, id), ctx)) : undefined}
 					/>
+					{setSortByUsage ? (
+						<SwitchRow
+							label={t("settingsSortByUsage")}
+							description={t("settingsSortByUsageNote")}
+							data={{ "data-profiles-sort-usage": sortByUsage === true ? "true" : "false" }}
+							checked={sortByUsage === true}
+							onChange={
+								setSortByUsage ? (value) => void action.run((ctx) => setSortByUsage(value, ctx)) : undefined
+							}
+						/>
+					) : null}
 				</RowList>
 				<ErrorLine text={action.error} />
 				<RowNote>
@@ -174,24 +207,71 @@ function ProfileList({
 						: t("settingsSummary", profiles.filter((p) => p.enabled).length, profiles.length)}
 				</RowNote>
 				<RowList>
-					{profiles.map((profile) => (
-						<ValueRow
-							key={profile.id}
-							data={{ "data-profiles-id": profile.id }}
-							label={profile.name}
-							description={profile.description || profile.id}
-							value={
-								!profile.enabled
-									? t("settingsDisabled")
-									: profile.main
-										? profile.subagent
-											? t("settingsMainAndSub")
-											: t("settingsMain")
-										: t("settingsSub")
-							}
-							onChoose={() => open(profile)}
-						/>
-					))}
+					{profiles.map((profile, index) => {
+						const value = !profile.enabled
+							? t("settingsDisabled")
+							: profile.main
+								? profile.subagent
+									? t("settingsMainAndSub")
+									: t("settingsMain")
+								: t("settingsSub");
+						if (!save)
+							return (
+								<ValueRow
+									key={profile.id}
+									data={{ "data-profiles-id": profile.id }}
+									label={profile.name}
+									description={profile.description || profile.id}
+									value={value}
+									onChoose={() => open(profile)}
+								/>
+							);
+						return (
+							<ValueRow
+								key={profile.id}
+								data={{ "data-profiles-id": profile.id }}
+								label={profile.name}
+								description={profile.description || profile.id}
+								control={
+									<span className={styles.rowEnd}>
+										<span className={styles.rowValue}>{value}</span>
+										<button
+											type="button"
+											className={styles.rowAction}
+											data-profiles-up={profile.id}
+											aria-label={t("settingsMoveUp", profile.name)}
+											title={t("settingsMoveUp", profile.name)}
+											disabled={index === 0 || action.pending}
+											onClick={() => move(index, -1)}
+										>
+											<ArrowUpwardIcon />
+										</button>
+										<button
+											type="button"
+											className={styles.rowAction}
+											data-profiles-down={profile.id}
+											aria-label={t("settingsMoveDown", profile.name)}
+											title={t("settingsMoveDown", profile.name)}
+											disabled={index === profiles.length - 1 || action.pending}
+											onClick={() => move(index, 1)}
+										>
+											<ArrowDownwardIcon />
+										</button>
+										<button
+											type="button"
+											className={styles.rowAction}
+											data-profiles-edit={profile.id}
+											aria-label={t("settingsEditName", profile.name)}
+											title={t("settingsEditName", profile.name)}
+											onClick={() => open(profile)}
+										>
+											<EditIcon />
+										</button>
+									</span>
+								}
+							/>
+						);
+					})}
 					{save && (
 						<ActionRow
 							Icon={AddIcon}

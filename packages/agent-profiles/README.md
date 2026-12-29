@@ -2,7 +2,7 @@
 
 English | [简体中文](docs/README-CN.md)
 
-> Plugin ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.1` · Target Pi Roam: `1.12.0` · Node.js: `>=26.15.1`
+> Plugin ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.2` · Target Pi Roam: `1.12.0` · Node.js: `>=26.15.1`
 >
 > The plugin title is always **Agent Profiles** in every locale; descriptions, permission labels, and UI text follow Pi's language setting (`en` and `zh-Hans`, falling back to `en`).
 
@@ -25,7 +25,7 @@ Reusable role presets for Pi Roam's **Coding** app and native subagents. Each pr
 | --- | --- |
 | **Pi Roam** | Peer range `^1.12.0` (target runtime `1.12.0`) |
 | **Node.js** | `>=26.15.1` (checks, plugin validation, and tests) |
-| **Manifest** | ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.1` · Icon: `smart_toy` |
+| **Manifest** | ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.2` · Icon: `smart_toy` |
 | **Contract export** | `package.json` exposes `./contract.ts` via `exports["./contract"]` |
 | **Localization** | Title is always **Agent Profiles**; UI labels and plugin description support `en` and `zh-Hans` (fallback `en`); built-in profile names, descriptions, role prompts, and agent tool texts are in English |
 | **Required built-in plugins** | `pi.harness`, `pi.providers`, `pi.sessions`, `pi.transcript`, `pi.subagents`, `pi.coding`, `pi.mentions`, `pi.commands` |
@@ -110,6 +110,12 @@ Click **Add profile** in settings, or click an existing entry to open the editor
 - Changing the default does not affect existing sessions.
 - Deleting, disabling, or unchecking **Main agent** on the default profile automatically clears the default.
 
+### Profile Order & Usage Sorting
+
+- Each profile row in settings has **Move up** / **Move down** buttons. Saving swaps the two entries in the stored list, and the profile menu shows profiles in that list order.
+- The **Order menu by usage** switch (off by default) instead shows the most used profiles first in the player picker; equal counts keep the list order.
+- Usage is counted automatically when a profile is bound to a conversation (start screen send or in-session switch). Resetting to **No profile** is not counted. Counting is best effort and never blocks or fails a switch; counts are capped and reset when the catalog is recreated.
+
 ### Workspace Inheritance & Overrides
 
 - Workspaces can inherit Agent Profiles from parent places (such as Global or a parent project); `ProfilesKind` sets `override: true`.
@@ -125,12 +131,12 @@ Click **Add profile** in settings, or click an existing entry to open the editor
 ### Picker Placement & Daily Workflow
 
 - **Coding start screen**: Located in the footer action row to the left of the model picker. Sending while initial settings are still loading waits for the same selection to settle; closing the screen or changing selections returns the draft and asks you to send again.
-- **Existing sessions**: Located above the composer beside the subagent summary (replaces `SubagentsBar`, preserving `data-subagents-bar=""`). Supports search by name, ID, description, or model name; **Manage profiles…** jumps to the settings page of the workspace owning the active list.
+- **Existing sessions**: Located above the composer beside the subagent summary (replaces `SubagentsBar`, preserving `data-subagents-bar=""`). Supports search by name, ID, description, or model name; profiles appear in the settings list order, or most used first when **Order menu by usage** is on; **Manage profiles…** jumps to the settings page of the workspace owning the active list.
 - **Subagent summary bar**: Native-style bar showing Failed / Running / Done groups, running and failed counts, timers, forked-from-main indicator, a filter input (shown when there are more than 8 subagents or a query is entered), archive/restore actions, and **Archive all** for completed subagents.
 - **Manual model tweaks**: You can still change the model or thinking level after binding a profile. The trigger displays `•` with a notice that model settings were changed manually; re-selecting the current profile restores its preset values.
 - **Baseline restoration (`baseline`)**: First binding captures the prior model and thinking level as `baseline` (**preserved even when `null`**). Switching across profiles A → B keeps the original unbound `baseline`; selecting **No profile** restores it.
 - **Bind before send**: When creating a session from the start screen or a picker's **New session** button, the role snapshot must finish binding before Pi receives the session and first message. If binding fails after creation, no message is sent and the plugin attempts to archive the unused empty session (only when `attention === "none"`, `summary === null`, and the parent workspace allows archiving; otherwise it prompts you to inspect it manually).
-- **Per-profile New session button**: When a parent workspace exists inside a session, each profile row offers a **New session** action (`New session with <name>`) that creates a private session (`keepPrivate: true`) in the parent workspace using its default folder. Session-only presets must be saved to the parent workspace before they can be used to start a new session.
+- **Per-profile edit button**: Each profile row offers an **Edit agent profile** action that opens the plugin settings page of the workspace owning the active list so that profile can be modified.
 
 ### Switching Policies
 
@@ -140,7 +146,7 @@ Policies are evaluated against the **incoming target profile**, so the current p
 | --- | --- | --- |
 | **Allow switching** (`allow-switch`) | Switches directly when idle and keeps history | Allowed |
 | **Prefer a new conversation** (`prefer-fresh`) | Prompts for confirmation (**Keep history and switch** / **New session** / **Cancel**) | Requires explicit `confirmFork: true` |
-| **New conversations only** (`fresh-only`) | Blocked in the current conversation (option disabled; use the New session button on the right) | Forbidden (rejected even with `confirmFork: true`) |
+| **New conversations only** (`fresh-only`) | Blocked in the current conversation (option disabled; start a new session from the project home page) | Forbidden (rejected even with `confirmFork: true`) |
 
 ### Runtime Gates
 
@@ -153,9 +159,9 @@ Policies are evaluated against the **incoming target profile**, so the current p
 | Resource | Tick | Default Threshold & Behavior |
 | --- | --- | --- |
 | Profile catalog (`ProfilesKind`) | `make` / create & override | `editor`+ for people, `admin`+ for agents |
-| Profile catalog (`ProfilesKind`) | `read` | `viewer`+; reads `profiles` and `defaultId` |
+| Profile catalog (`ProfilesKind`) | `read` | `viewer`+; reads `profiles`, `defaultId`, `sortByUsage` and `usage`, and allows `recordUse` (one count per profile id) |
 | Profile catalog (`ProfilesKind`) | `use` | For agents; `viewer`+ and implies `read` |
-| Profile catalog (`ProfilesKind`) | `edit` | `editor`+ for people, `admin`+ for agents; gives `read` and allows `setProfiles` (does **not** itself give `use`). Together with `use` and `read` on the nearest list, exposes agent write tools and `includeDisabled` |
+| Profile catalog (`ProfilesKind`) | `edit` | `editor`+ for people, `admin`+ for agents; gives `read` and allows `setProfiles` and `setSortByUsage` (does **not** itself give `use`). Together with `use` and `read` on the nearest list, exposes agent write tools and `includeDisabled` |
 | Session snapshots (`SessionBindings`) | `read` | People with session `read`, plus **that session's own** worker |
 | Session snapshots (`SessionBindings`) | `edit` (`switchProfile`) | **Only** people with session `configure` (workers cannot switch); switches apply to all participants in a shared session |
 
@@ -453,7 +459,7 @@ Test helper scripts:
 ```text
 packages/agent-profiles/
 ├── docs/README-CN.md          # Simplified Chinese README
-├── plugin.json                # Plugin manifest (ID, version 1.0.1, title, icon, required plugins)
+├── plugin.json                # Plugin manifest (ID, version 1.0.2, title, icon, required plugins)
 ├── plugin.ts                  # Plugin instance and fixed profileTitle constant
 ├── contract.ts                # ProfilesKind, SessionBindings, schemas, HISTORY_LIMIT, ticks
 ├── profile.ts                 # Types, validateProfile/validateProfiles, applyModel, 4 presets
@@ -509,7 +515,7 @@ Unchecking (omitting `tools`) inherits available tools; checking and leaving it 
 | Cannot send from the start screen due to unavailable model | Caught **before** session creation in `start.tsx` (preset model missing/unavailable, incompatible non-`off` thinking level, or `useModelNotice` error). No session is created and the bind-failure path is never entered. Select another model/profile or fix the preset in settings. |
 | First message not sent; profile binding failed after creating session | Session creation succeeded, then `bind()` failed (missing session `configure`/`edit` permission, preset changed/disabled/removed concurrently, or nearest-layer access lost). The plugin attempts to archive the unused empty session; if archiving is not possible, inspect it manually and retry. |
 | Profile selector locked and cannot switch | Main agent is generating, context is compacting, pending messages exist, session activity has not loaded yet, or you lack `configure` permission. Wait until idle or obtain permission. |
-| "New conversations only" shown and option disabled | Target profile uses `fresh-only` and this session already has history. Click the New session button on the right of that option to start a fresh session. |
+| "New conversations only" shown and option disabled | Target profile uses `fresh-only` and this session already has history. Start a fresh session from the project home page. |
 | "This profile has changed" or "This profile was disabled or removed" | Source preset changed or was deleted while this session keeps its saved snapshot. Re-select the profile to apply the latest version. |
 | "Profiles are unavailable. Profile instructions are not in effect." | This session lost access to the applicable profile list. Check workspace sharing and `read`/`use` permissions on parent places. |
 | `resolve` reports unavailable model or unsupported thinking level | The preset's `provider`/`model` is not offered in the current workspace, or a non-`off` thinking level is set on a non-reasoning model. Update the preset in settings. |

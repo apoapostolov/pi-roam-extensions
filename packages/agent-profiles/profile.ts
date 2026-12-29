@@ -137,6 +137,38 @@ export function resolveModel(
 	throw new Error(t("modelUnavailable", next.model));
 }
 
+/**
+ * The rows the fallback model picker lists: the same models as the main model picker, without thinking levels (the
+ * fallback has none), plus a saved model no provider offers now so it stays visible and can be replaced.
+ */
+export function fallbackModelRows(rows: readonly ProviderRows[], fallback: ModelRef | undefined): ProviderRows[] {
+	const copied = rows.map((row) => ({
+		...row,
+		models: row.models.map((item) => ({ ...item, reasoning: false })),
+	}));
+	if (!fallback) return copied;
+	if (copied.some((row) => row.provider === fallback.provider && row.models.some((m) => m.model === fallback.model)))
+		return copied;
+	const extra = {
+		model: fallback.model as ProviderRows["models"][number]["model"],
+		name: fallback.model,
+		reasoning: false,
+		thinkingLevels: ["off" as const],
+		contextWindow: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	};
+	const existing = copied.find((row) => row.provider === fallback.provider);
+	if (existing) existing.models = [...existing.models, extra];
+	else
+		copied.push({
+			provider: fallback.provider as ProviderRows["provider"],
+			name: fallback.provider,
+			providerName: fallback.provider,
+			models: [extra],
+		});
+	return copied;
+}
+
 /** Never infer a default from ordering, role name or the presence of built-in presets. */
 export function defaultMain(profiles: readonly Profile[], defaultId: string | undefined): Profile | undefined {
 	return defaultId ? profiles.find((p) => p.id === defaultId && p.main && p.enabled) : undefined;

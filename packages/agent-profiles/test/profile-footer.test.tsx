@@ -103,7 +103,7 @@ it("fits the phone viewport and gives every picker control a focus halo and a 44
 	await page.loaded();
 	const controls = [
 		...document.querySelectorAll<HTMLElement>(
-			"input[type=search], [data-profile-option], [data-profile-new], button",
+			"input[type=search], [data-profile-option], [data-profile-edit], button",
 		),
 	].filter((el) => !el.closest("[data-profile-trigger]"));
 	assert.ok(controls.length >= 3, "picker controls render");

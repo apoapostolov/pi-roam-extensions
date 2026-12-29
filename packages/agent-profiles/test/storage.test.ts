@@ -116,6 +116,8 @@ test("catalog migration accepts version 1 seeds and version 2 lists and keeps pr
 	assert.deepEqual(migrateCatalog({ profiles: [old], defaultId: "developer" }, 1), {
 		profiles: [seed],
 		defaultId: "developer",
+		sortByUsage: false,
+		usage: [],
 	});
 	const custom = {
 		...seed,
@@ -127,10 +129,23 @@ test("catalog migration accepts version 1 seeds and version 2 lists and keeps pr
 	assert.deepEqual(migrateCatalog({ profiles: [custom], defaultId: "developer" }, 2), {
 		profiles: [custom],
 		defaultId: "developer",
+		sortByUsage: false,
+		usage: [],
 	});
-	assert.deepEqual(migrateCatalog({ profiles: [], defaultId: "" }, 2), { profiles: [], defaultId: "" });
+	assert.deepEqual(migrateCatalog({ profiles: [custom], defaultId: "developer" }, 3), {
+		profiles: [custom],
+		defaultId: "developer",
+		sortByUsage: false,
+		usage: [],
+	});
+	assert.deepEqual(migrateCatalog({ profiles: [], defaultId: "" }, 2), {
+		profiles: [],
+		defaultId: "",
+		sortByUsage: false,
+		usage: [],
+	});
 	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 0), /Unsupported profile catalog version 0/);
-	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 3), /Unsupported profile catalog version 3/);
+	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 4), /Unsupported profile catalog version 4/);
 });
 
 /** The snapshots document of version 1: its bindings' profiles had no `fallbackModel`. */

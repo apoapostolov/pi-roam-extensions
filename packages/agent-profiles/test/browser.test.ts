@@ -154,8 +154,8 @@ test(
 			await role("");
 			await b.wait(`document.body.innerText.includes('faux-1')`);
 			await b.click(trigger);
-			await b.click('[data-profile-new="architect"]');
-			await role("architect");
+			await b.click('[data-profile-edit="architect"]');
+			await b.wait(`document.querySelector('[data-profiles-id="architect"]')`);
 			assert.deepEqual(b.errors, []);
 		} finally {
 			await page.close(ctx);
