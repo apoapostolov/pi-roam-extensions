@@ -68,6 +68,14 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
+## Skills
+
+Agent skills that pair with the extensions live in [`skills/`](skills/README.md). Copy or symlink a skill folder into Pi's skills folder (`~/.config/pi/skills/`) to use it.
+
+| Skill | What it does |
+| --- | --- |
+| [Grill Me](skills/grill-me/SKILL.md) | Matt Pocock's official `grill-me` interview, adapted for Pi Roam's Ask & Next Steps plugin: design-tree/frontier rounds run through the `grill` and `ask` cards, follow-ups and confirmations through `next_steps`, `proceed`, `consent`, `redline` and the other Ask & Next cards. |
+
 ## See the Plugins
 
 Captures of the extensions' own surfaces from the running app: Idle Compact's context popover and Settings page, the OpenCode Go pool's Settings page and quota chip in the window's title bar, Ask & Next Steps' two cards, and Todo's panel above the composer and Settings page, and GenUI's four example panels — Kyoto, the Colosseum, the Webb telescope and coffee — drawn by the plugin's board on Elanor tokens with Wikimedia Commons photos.
