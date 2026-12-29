@@ -156,7 +156,7 @@ of those originals and the procedure for regularly checking and ingesting them.
 | `packages/coordinator` (`apo.coordinator`) | [badlogic/pi-roam-coordinator](https://github.com/badlogic/pi-roam-coordinator) | `badlogic.coordinator` 0.2.0 | `88d1c8` → `f090f40` (renamed to `apo.coordinator`) | 2026-12-29 |
 | `packages/project-orchestrator` (`apo.project-orchestrator`) | [benvinegar/pi-roam-projects](https://github.com/benvinegar/pi-roam-projects) | `benv.projects` (`@benvinegar/pi-roam-projects`) 0.7.0 + fork `dev` `def2395` | fork `def2395` → `7df4a94`; upstream HEAD `aa94373` on 2026-12-29 | 2026-12-29 |
 | `packages/routines` (`apo.routines`) | [IgorWarzocha/howaboua-agent-stuff](https://github.com/IgorWarzocha/howaboua-agent-stuff) | `apo.routines` (`@howaboua/pi-roam-routines`) 0.1.0 | `@howaboua/pi-roam-routines` 0.1.0 → `bd19d19`; upstream HEAD `a18740f` on 2026-12-29 | 2026-12-29 |
-| `packages/context-reminder` (`apo.context-reminder`) | [socaseinpoint/pi-roam-context-reminder](https://github.com/socaseinpoint/pi-roam-context-reminder) | `socaseinpoint.context-reminder` 0.2.0 | `b997f31` (installed as a git source; move into this package and update this row when imported) | 2026-12-29 |
+| `packages/context-reminder` (`apo.context-reminder`) | [socaseinpoint/pi-roam-context-reminder](https://github.com/socaseinpoint/pi-roam-context-reminder) | `socaseinpoint.context-reminder` 0.2.0 | `b997f31` → `f62ba5f` (release `context-reminder-v1.0.0`) | 2026-12-29 |
 
 ### Checking upstream regularly
 
