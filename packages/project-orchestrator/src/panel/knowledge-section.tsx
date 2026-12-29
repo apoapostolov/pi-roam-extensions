@@ -502,6 +502,16 @@ function KnowledgeRow({
 						>
 							<KindIcon />
 						</span>
+						{entry.alwaysInclude === true ? (
+							<Chip.Root
+								className={styles.knowledgePriority}
+								data-projects-knowledge-priority=""
+								density="compact"
+								variant="soft"
+							>
+								<Chip.Label>{t("alwaysIncluded")}</Chip.Label>
+							</Chip.Root>
+						) : null}
 						{entry.text}
 					</p>
 					{overflows ? (
@@ -518,11 +528,6 @@ function KnowledgeRow({
 						</button>
 					) : null}
 				</div>
-				{entry.alwaysInclude === true ? (
-					<Chip.Root data-projects-knowledge-priority="" density="compact" variant="soft">
-						<Chip.Label>{t("alwaysIncluded")}</Chip.Label>
-					</Chip.Root>
-				) : null}
 			</div>
 			<div className={styles.knowledgeFoot} data-projects-knowledge-foot="">
 				<div className={styles.knowledgeActions}>

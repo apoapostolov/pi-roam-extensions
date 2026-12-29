@@ -329,6 +329,13 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 	);
 	assert.equal(
 		await browser.evaluate(
+			`(() => { const p = (${rowWith("Films are 4K HDR 10")})?.querySelector('[data-projects-knowledge-text]'); const glyph = p?.querySelector('[data-projects-knowledge-kind-icon]'); const pill = p?.querySelector('[data-projects-knowledge-priority]'); return glyph !== null && glyph !== undefined && pill !== null && glyph.nextElementSibling === pill; })()`,
+		),
+		true,
+		"the Always included pill is inline in the paragraph right after the kind glyph",
+	);
+	assert.equal(
+		await browser.evaluate(
 			`(${rowWith("Films are 4K HDR 10")}).querySelector('[data-projects-knowledge-always]').getAttribute('aria-pressed')`,
 		),
 		"true",

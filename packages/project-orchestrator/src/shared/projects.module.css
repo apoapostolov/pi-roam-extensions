@@ -1696,6 +1696,14 @@
 	block-size: 100%;
 }
 
+/* The "Always included" pill sits inline right after the kind glyph, at the start of the statement itself. */
+.knowledgePriority {
+	display: inline-flex;
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+	vertical-align: -0.125em;
+	white-space: nowrap;
+}
+
 /* The small chevron at a clamped statement's end: expand or close it. */
 .knowledgeToggle {
 	display: inline-flex;
