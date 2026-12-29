@@ -460,8 +460,9 @@ a.card:focus-visible {
 		grid-column: 4;
 		justify-self: end;
 	}
+	/* The first row starts right at the hairline under the titles, with no gap before its own fill. */
 	.head + section {
-		margin-block-start: var(--semantic-dimension-space-gap-small);
+		margin-block-start: 0;
 	}
 	/* One hairline under the titles: the first row's top line would be a second one. Between groups the line is the
 	 * next group's first row; only the last row of the table closes it. */

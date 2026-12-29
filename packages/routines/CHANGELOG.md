@@ -1,3 +1,9 @@
+## [1.3.2]
+
+### Fixed
+
+- The wide table's first row starts right at the hairline under the column titles: the gap the first group left above its first row is gone, so the row's own fill meets the hairline.
+
 ## [1.3.1]
 
 ### Changed

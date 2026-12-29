@@ -318,6 +318,13 @@ it("pins the column titles above the wide table, hides the group heading rows th
 		"the column titles pin while scrolling",
 	);
 	assert.equal(head === null ? "" : getComputedStyle(head).borderBlockEndStyle, "solid", "a hairline sits under them");
+	const firstRow = document.querySelector("[data-routines-row]");
+	assert.ok(head !== null && firstRow !== null, "the titles and the first row are drawn");
+	assert.equal(
+		Math.round(firstRow.getBoundingClientRect().top - head.getBoundingClientRect().bottom),
+		0,
+		"the first row starts at the hairline under the titles, with no gap before its fill",
+	);
 	assert.equal(
 		getComputedStyle(document.querySelector("[data-routines-group] h3") as HTMLElement).display,
 		"none",
