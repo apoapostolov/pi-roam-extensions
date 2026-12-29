@@ -2,11 +2,14 @@
 // artifacts with what adds to it (an upload, a drop, a folder or a file of the machine), followed by the legacy shared
 // memory kept for compatibility.
 
-import { Button, IconButton, Text, TextArea } from "@earendil-works/elanor-react";
+import { Button, Chip, IconButton, Text, TextArea } from "@earendil-works/elanor-react";
 import { type Context, formatBytes, type SessionId } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
-	CloseIcon,
+	ArrowDownwardIcon,
+	ArrowUpwardIcon,
+	ChevronRightIcon,
+	CloseSmallIcon,
 	DescriptionIcon,
 	ErrorLine,
 	ExpandLessIcon,
@@ -17,6 +20,7 @@ import {
 	Menu,
 	RefreshIcon,
 	SearchField,
+	UploadFileIcon,
 	useAction,
 	useKindIcon,
 	useMessages,
@@ -193,11 +197,12 @@ export function ContextView({
 					<KnowledgeSection actions={knowledgeActions} entries={knowledge} />
 					<section aria-label={t("pinned")} className={styles.field} data-projects-pinned="">
 						<h3 className={styles.fieldTitle}>
-							{t("pinned")} · {pins.length}
+							{t("pinned")}
+							<span className={styles.count}> · {pins.length}</span>
 						</h3>
 						<Text className={styles.hint}>{t("pinnedHelp")}</Text>
 						{pinnedRows.length === 0 ? (
-							<div data-projects-pinned-empty="">
+							<div className={styles.emptyBlock} data-projects-pinned-empty="">
 								<Text className={styles.hint}>{t("pinnedEmpty")}</Text>
 							</div>
 						) : (
@@ -231,15 +236,24 @@ export function ContextView({
 						)}
 					</section>
 					<section aria-label={t("files")} className={styles.field} data-projects-files="">
-						<div className={styles.filesHead}>
-							<h3 className={styles.fieldTitle}>{t("files")}</h3>
-							<div className={styles.filesControls}>
+						<div className={styles.sectionHead}>
+							<h3 className={styles.fieldTitle}>
+								{t("files")}
+								<span className={styles.count}> · {source.items.length}</span>
+							</h3>
+							<div className={styles.sectionActs}>
 								{edit === undefined ? null : (
 									<Menu.Root>
 										<Menu.Trigger
-											render={<Button density="compact" hierarchy="tertiary" data-projects-add="" />}
+											render={
+												<Button
+													data-projects-add=""
+													density="compact"
+													hierarchy="secondary"
+													iconStart={<AddIcon />}
+												/>
+											}
 										>
-											<AddIcon />
 											{t("addFiles")}
 										</Menu.Trigger>
 										<Menu.Portal>
@@ -248,6 +262,7 @@ export function ContextView({
 													<Menu.Item
 														closeOnClick
 														disabled={machine === undefined}
+														icon={<UploadFileIcon />}
 														onClick={() => input.current?.click()}
 													>
 														{t("uploadFiles")}
@@ -255,6 +270,7 @@ export function ContextView({
 													<Menu.Item
 														closeOnClick
 														disabled={where === undefined}
+														icon={<DescriptionIcon />}
 														onClick={() => sheet.open(FILE_SHEET)}
 													>
 														{t("addFile")}
@@ -262,6 +278,7 @@ export function ContextView({
 													<Menu.Item
 														closeOnClick
 														disabled={where === undefined}
+														icon={<FolderIcon />}
 														onClick={() => sheet.open(FOLDER_SHEET)}
 													>
 														{t("addFolder")}
@@ -277,6 +294,7 @@ export function ContextView({
 									density="compact"
 									hierarchy="tertiary"
 									onClick={source.refresh}
+									title={t("refreshFiles")}
 								>
 									<RefreshIcon />
 								</IconButton>
@@ -298,7 +316,7 @@ export function ContextView({
 						)}
 						<ErrorLine text={action.error} />
 						{source.items.length === 0 ? (
-							<div data-projects-files-empty="empty">
+							<div className={styles.emptyBlock} data-projects-files-empty="empty">
 								<Text className={styles.hint}>{t("noFiles")}</Text>
 							</div>
 						) : (
@@ -334,7 +352,10 @@ export function ContextView({
 									))}
 								</div>
 								{rows.length === 0 ? (
-									<div data-projects-files-empty={searching ? "match" : "filter"}>
+									<div
+										className={styles.emptyBlock}
+										data-projects-files-empty={searching ? "match" : "filter"}
+									>
 										<Text className={styles.hint}>
 											{searching
 												? t("noFileMatch")
@@ -358,7 +379,10 @@ export function ContextView({
 						)}
 						{source.cut && where !== undefined && side !== undefined ? (
 							<Button
+								className={styles.moreButton}
+								density="compact"
 								hierarchy="tertiary"
+								iconEnd={<ChevronRightIcon />}
 								onClick={() => side.open(FilesPane, { spot: { machine: where.machine, path: where.folder } })}
 							>
 								{t("moreInFolder")}
@@ -414,10 +438,12 @@ function InstructionsSection({
 			<h3 className={styles.fieldTitle}>{t("instructions")}</h3>
 			<Text className={styles.hint}>{t("instructionsHelp")}</Text>
 			{empty && save !== undefined && !adding ? (
-				<div data-projects-instructions-empty="editor">
+				<div className={styles.emptyBlock} data-projects-instructions-empty="editor">
+					<Text className={styles.hint}>{t("notSet")}</Text>
 					<Button
 						density="compact"
-						hierarchy="tertiary"
+						hierarchy="secondary"
+						iconStart={<AddIcon />}
 						onClick={() => setAdding(true)}
 						data-projects-add-instructions=""
 					>
@@ -425,7 +451,7 @@ function InstructionsSection({
 					</Button>
 				</div>
 			) : empty && save === undefined ? (
-				<div data-projects-instructions-empty="viewer">
+				<div className={styles.emptyBlock} data-projects-instructions-empty="viewer">
 					<Text className={styles.hint}>{t("notSet")}</Text>
 				</div>
 			) : (
@@ -462,8 +488,8 @@ function LegacyMemory({
 				onClick={() => setOpen(!open)}
 				type="button"
 			>
-				{open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
-				<span className={styles.fieldTitle}>{t("memory")}</span>
+				{open ? <ExpandMoreIcon /> : <ChevronRightIcon />}
+				<span className={styles.disclosureTitle}>{t("memory")}</span>
 			</button>
 			{open ? (
 				<>
@@ -472,7 +498,7 @@ function LegacyMemory({
 						ariaLabel={t("memory")}
 						max={MEMORY_MAX}
 						name="memory"
-						placeholder={t("memoryHint")}
+						placeholder=""
 						save={save}
 						value={value}
 					/>
@@ -567,22 +593,27 @@ function TextEditor({
 				rows={2}
 				value={shown}
 			/>
-			{cut || whole ? (
-				<button
-					aria-expanded={whole}
-					className={styles.quietLink}
-					data-projects-whole={name}
-					onClick={() => setWhole(!whole)}
-					type="button"
-				>
-					{t(whole ? "less" : "more")}
-				</button>
+			{cut || whole || save !== undefined ? (
+				<div className={styles.editorFoot}>
+					{cut || whole ? (
+						<button
+							aria-expanded={whole}
+							className={styles.quietLink}
+							data-projects-whole={name}
+							onClick={() => setWhole(!whole)}
+							type="button"
+						>
+							{whole ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+							{t(whole ? "less" : "more")}
+						</button>
+					) : null}
+					{save === undefined ? null : (
+						<span aria-live="polite" className={styles.saveState} data-projects-save={name}>
+							{status}
+						</span>
+					)}
+				</div>
 			) : null}
-			{save === undefined ? null : (
-				<span aria-live="polite" className={styles.saveState} data-projects-save={name}>
-					{status}
-				</span>
-			)}
 			<ErrorLine text={action.error} />
 		</>
 	);
@@ -633,7 +664,7 @@ function SortButton({
 			type="button"
 		>
 			{t(by)}
-			{on ? <span aria-hidden>{sort.down ? " ↓" : " ↑"}</span> : null}
+			{on ? sort.down ? <ArrowDownwardIcon /> : <ArrowUpwardIcon /> : null}
 		</button>
 	);
 }
@@ -651,9 +682,9 @@ function UnavailablePin({ pin, onUnpin }: { readonly pin: Pin; readonly onUnpin:
 					</span>
 					<span className={styles.itemName}>{name}</span>
 					<span className={styles.itemAbout}>
-						<span className={styles.chip} data-projects-chip="unavailable">
-							{t("chipUnavailable")}
-						</span>
+						<Chip.Root data-projects-chip="unavailable" density="compact" variant="soft">
+							<Chip.Label>{t("chipUnavailable")}</Chip.Label>
+						</Chip.Root>
 						{pin.kind === "file" ? <span className={styles.itemDetail}>{pin.file.path}</span> : null}
 					</span>
 				</div>
@@ -666,6 +697,7 @@ function UnavailablePin({ pin, onUnpin }: { readonly pin: Pin; readonly onUnpin:
 						density="compact"
 						hierarchy="tertiary"
 						onClick={onUnpin}
+						title={t("unpin", name)}
 					>
 						<KeepOffIcon />
 					</IconButton>
@@ -718,7 +750,9 @@ function ItemRow({
 						.filter((part) => part !== undefined && part !== "")
 						.join(" · ")
 				: item.kind === "folder"
-					? t(item.own === true ? "projectFolder" : "folderItem")
+					? item.own === true
+						? t("projectFolder")
+						: ""
 					: missing
 						? t("missing")
 						: t("fileItem");
@@ -749,9 +783,9 @@ function ItemRow({
 					<span className={styles.itemName}>{item.name}</span>
 					<span className={styles.itemAbout}>
 						{chips.map((chip) => (
-							<span className={styles.chip} data-projects-chip={chip.key} key={chip.key}>
-								{chip.label}
-							</span>
+							<Chip.Root data-projects-chip={chip.key} density="compact" key={chip.key} variant="soft">
+								<Chip.Label>{chip.label}</Chip.Label>
+							</Chip.Root>
 						))}
 						{detail === "" ? null : <span className={styles.itemDetail}>{detail}</span>}
 					</span>
@@ -765,24 +799,26 @@ function ItemRow({
 				) : null}
 			</div>
 			<span className={styles.itemActions}>
-				<button
+				<IconButton
 					aria-expanded={pathOpen}
 					aria-label={t(pathOpen ? "hidePath" : "showPath")}
-					className={styles.pathToggle}
 					data-projects-path-toggle={item.name}
+					density="compact"
+					hierarchy="tertiary"
 					onClick={() => setPathOpen(!pathOpen)}
-					type="button"
+					title={t(pathOpen ? "hidePath" : "showPath")}
 				>
-					{t(pathOpen ? "hidePath" : "showPath")}
-				</button>
+					{pathOpen ? <ExpandMoreIcon /> : <ChevronRightIcon />}
+				</IconButton>
 				{onRemove === undefined ? null : (
 					<IconButton
 						aria-label={t("remove", item.name)}
 						density="compact"
 						hierarchy="tertiary"
 						onClick={onRemove}
+						title={t("remove", item.name)}
 					>
-						<CloseIcon />
+						<CloseSmallIcon />
 					</IconButton>
 				)}
 				{onPin === undefined ? null : (
@@ -792,6 +828,7 @@ function ItemRow({
 						density="compact"
 						hierarchy="tertiary"
 						onClick={onPin}
+						title={t(pinned ? "unpin" : "pin", item.name)}
 					>
 						{pinned ? <KeepOffIcon /> : <KeepIcon />}
 					</IconButton>
