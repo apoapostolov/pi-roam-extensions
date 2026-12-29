@@ -5,6 +5,7 @@
 import type { Context, SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
+	CallSplitIcon,
 	CheckIcon,
 	CloseSmallIcon,
 	ComputerIcon,
@@ -120,7 +121,8 @@ export function ThreadRow({
 							data-projects-worktree={worktree.name}
 							title={worktree.folder}
 						>
-							{worktree.name}
+							<CallSplitIcon />
+							<span className={styles.threadWorktreeName}>{worktree.name}</span>
 						</span>
 					)}
 					{todos === undefined ? null : <TodoChip done={todos.done} total={todos.total} />}
