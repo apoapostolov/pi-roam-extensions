@@ -672,22 +672,14 @@ it("runs a spawn on a role's first offered backup, blocks when none is offered, 
 	assert.match(blocked, /not offered in this session/);
 	assert.match(blocked, /1 backup/);
 
-	// An explicit model object is left alone, and no role's playbook is added to its task.
+	// A raw model object is refused while the project has roles: roles are how this project gives a thread its model.
 	h.respond([
 		script(
-			`return await tools.pi__subagents__tools__spawn({ name: "Strong", task: "On your own model.", model: ${JSON.stringify({ provider, model: plain.model, thinking: "off" })} });`,
+			`try { await tools.pi__subagents__tools__spawn({ name: "Strong", task: "On your own model.", model: ${JSON.stringify({ provider, model: plain.model, thinking: "off" })} }); return "ran"; } catch (error) { return String(error); }`,
 		),
-		fauxAssistantMessage([fauxText("On it.")]),
-		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("Blocked.")]),
 	]);
 	assert.equal((await h.ask("Start a strong one.", context)).status, "done");
-	const strongSpawn = lastOutput<{ readonly conversation: string }>();
-	const strong = await open.durable.conversation(conversationId(strongSpawn.conversation as ConversationKey), context);
-	const strongTranscript = await eventually(
-		() => strong!.context(context),
-		(now) => JSON.stringify(now.messages).includes("On your own model."),
-	);
-	assert.doesNotMatch(JSON.stringify(strongTranscript.messages), /Your role:/);
-	assert.deepEqual(await modelOf(strong!), { provider, model: plain.model, thinking: "off" });
+	assert.match(h.results().at(-1)?.text ?? "", /gives threads their models by role/);
 	assert.deepEqual(h.errors, []);
 });

@@ -224,8 +224,13 @@ existed stay valid as they are.
 
 ### Resolving a role: fallback-aware
 
-The orchestrator's prompt lists the roles and tells it to pass the role's name as `model` on `spawn` (a string, e.g.
-`model: "coding"`); the plugin's worker hook swaps the name for the role's model before the subagents tool runs.
+The orchestrator's prompt lists the roles by name, description, backup count and default — never their model ids — and
+tells it to pass the role's name as `model` on `spawn` (a string, e.g. `model: "coding"`); the plugin's worker hook
+swaps the name for the role's model before the subagents tool runs. While the project has roles, the hook also
+**refuses a raw model object** on the orchestrator's `spawn` and `update`: a role's name, no `model`, or `null` (the
+thread follows the orchestrator's own model) pass, but a model object is blocked with the project's role names listed,
+so a model id copied from an earlier message or the shared memory cannot go stale when a person edits a role in
+Settings. With no roles set, an explicit model object is still allowed.
 Durable validates a tool call's arguments before its `beforeTool` hooks run and the subagents tools take a model
 choice (or null) for `model`, so the plugin contributes an always-installed extension that wraps `spawn` and
 `update`: their `model` parameter also takes a role's name, and a name no hook resolved (a spawn outside a project, or
@@ -237,10 +242,10 @@ else its first offered backup in order**, each candidate's thinking clamped to a
 (`nearestThinking`). A role all of whose models are not offered behaves as before: an explicit role name is refused
 with a message naming the role (and the number of backups tried), so the person can pick another model in Settings;
 the default-role path falls through to the cheapest offered model cheaper than the orchestrator's own. `update` takes
-a role's name too, to move a running thread to another role's model (its first offered one). An explicit model choice,
-`null` (the thread follows the orchestrator's model), or a model the person picks in a thread's composer is never
-rewritten, and no playbook is appended then. A role name the project has not is refused with the project's role names
-listed. Agents read the roles; only people change them.
+a role's name too, to move a running thread to another role's model (its first offered one). `null` (the thread
+follows the orchestrator's model) or a model the person picks in a thread's composer is never rewritten, and no
+playbook is appended then; with no roles set an explicit model object is left as given. A role name the project has
+not is refused with the project's role names listed. Agents read the roles; only people change them.
 
 ### `resolve_role`: the exact profile before spawning
 
@@ -267,7 +272,8 @@ confidence of at least 0.55 and its probability leads the next option by at leas
 model, as if the orchestrator had passed the role's name as `model`. Anything else — `other`, an unknown label, low
 confidence, a small lead, a role whose model the session does not offer, a provider error or timeout, no selected
 model, or no Decision plugin installed — silently falls back to the default role or the cheapest offered model. A
-spawn is never blocked or failed by classification, and an explicit `model` (a role name, a model object, `null`) or
+spawn is never blocked or failed by classification, and an explicit `model` (a role name, `null`, or a model object
+when no roles are set) or
 an `update` is never classified.
 
 The setting is per project: the read tick gives it (`classifierRouting`) and people edit it

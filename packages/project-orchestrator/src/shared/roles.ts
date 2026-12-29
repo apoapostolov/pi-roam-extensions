@@ -258,7 +258,10 @@ export function roleLine(role: ModelRole): string {
 	const backups = role.fallbacks?.length ?? 0;
 	const more = backups === 0 ? "" : ` (+${backups} backup${backups === 1 ? "" : "s"})`;
 	const fallback = role.default === true ? " — default" : "";
-	return `${role.name} — ${role.description} — model ${role.model.model} (thinking ${role.model.thinking})${more}${fallback}`;
+	// Never the model id here: the orchestrator gives a thread its role by name, and the plugin resolves the model
+	// (resolve_role reports it when the orchestrator needs to know). A model id in the prompt could be copied into a
+	// spawn and go stale when a person changes the role in Settings.
+	return `${role.name} — ${role.description}${more}${fallback}`;
 }
 
 /**

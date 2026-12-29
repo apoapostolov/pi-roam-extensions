@@ -205,11 +205,11 @@ it("writes a role as the prompt lists it, marking the default", () => {
 			model: choice("p", "deepseek-v4.1-flash", "high"),
 			default: true,
 		}),
-		"coding — Write code — model deepseek-v4.1-flash (thinking high) — default",
+		"coding — Write code — default",
 	);
 	assert.equal(
 		roleLine({ name: "writing", description: "Docs", model: choice("p", "hy4-flash", "off") }),
-		"writing — Docs — model hy4-flash (thinking off)",
+		"writing — Docs",
 	);
 	assert.equal(
 		roleLine({
@@ -219,7 +219,7 @@ it("writes a role as the prompt lists it, marking the default", () => {
 			default: true,
 			fallbacks: [choice("p", "a"), choice("p", "b")],
 		}),
-		"coding — Write code — model deepseek-v4.1-flash (thinking high) (+2 backups) — default",
+		"coding — Write code (+2 backups) — default",
 	);
 	assert.equal(
 		roleLine({
@@ -228,7 +228,7 @@ it("writes a role as the prompt lists it, marking the default", () => {
 			model: choice("p", "hy4-flash", "off"),
 			fallbacks: [choice("p", "a")],
 		}),
-		"writing — Docs — model hy4-flash (thinking off) (+1 backup)",
+		"writing — Docs (+1 backup)",
 	);
 });
 

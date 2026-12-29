@@ -99,11 +99,7 @@ it("lists the project's model roles and tells the orchestrator to give a thread 
 		instructions: "",
 		memory: "",
 		places: [],
-		roles: [
-			"coding — Write code — model deepseek-v4.1-flash (thinking high) — default",
-			"writing — Docs — model hy4-flash (thinking off)",
-			"review — Check work — model deepseek-v4-pro (thinking high) (+2 backups)",
-		],
+		roles: ["coding — Write code — default", "writing — Docs", "review — Check work (+2 backups)"],
 		pins: [],
 		files: [],
 	};
@@ -115,7 +111,7 @@ it("lists the project's model roles and tells the orchestrator to give a thread 
 	assert.match(text, /resolve-role/, "the tool that reads a role's profile is named");
 	assert.match(
 		text,
-		/Its model roles:\n- coding — Write code — model deepseek-v4\.1-flash \(thinking high\) — default\n- writing — Docs — model hy4-flash \(thinking off\)\n- review — Check work — model deepseek-v4-pro \(thinking high\) \(\+2 backups\)/,
+		/Its model roles:\n- coding — Write code — default\n- writing — Docs\n- review — Check work \(\+2 backups\)/,
 	);
 	assert.match(projectPrompt("orchestrator", { ...context, roles: [] }, tools), /No model roles are set/);
 	// Threads don't spawn: they are not given the role list.

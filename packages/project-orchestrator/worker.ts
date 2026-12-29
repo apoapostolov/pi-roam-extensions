@@ -266,8 +266,21 @@ export default defineFacet((host) => {
 						? { block: resolved.block }
 						: { arguments: { ...forRole(role), model: resolved.model } };
 				}
-				// A model object, or `null` (inherit the orchestrator's): an explicit choice, left as given.
-				if (Object.hasOwn(call.arguments ?? {}, "model")) return undefined;
+				// `null`: the thread follows the orchestrator's model; left as given.
+				if (Object.hasOwn(call.arguments ?? {}, "model")) {
+					if (args.model === null) return undefined;
+					// A model object while the project has roles is refused: roles are how this project gives a thread its
+					// model, and a copied model id goes stale when a person edits a role in Settings.
+					if (roles.length > 0) {
+						const example = roles[0]?.name ?? "coding";
+						const names = roles.map((one) => one.name).join(", ");
+						return {
+							block: `projects: this project gives threads their models by role, not by a model object — pass \`model\` as a role's name (a string, e.g. \`model: "${example}"\`) or leave it out, or \`null\` to follow your own model. Its model roles are: ${names}. A person can pick another model in a thread's composer.`,
+						};
+					}
+					// No roles configured: an explicit model object is allowed, as before.
+					return undefined;
+				}
 				// An update without a model changes none.
 				if (!isSpawn) return undefined;
 				// No model: classified into a role when the project asks for it and one fits with confidence.

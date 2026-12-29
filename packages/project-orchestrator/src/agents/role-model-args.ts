@@ -22,7 +22,7 @@ function roleName(): object {
 		minLength: 1,
 		maxLength: ROLE_MODEL_MAX,
 		description:
-			"A model role's name (in a project's orchestrator): the role's model is used, or its first backup the session offers.",
+			"A model role's name (in a project's orchestrator): the role decides the thread's model (its own, or its first backup the session offers). In a project with roles, a model object is refused.",
 	};
 }
 

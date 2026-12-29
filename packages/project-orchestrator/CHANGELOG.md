@@ -14,6 +14,7 @@
 
 ### Changed
 
+- **The orchestrator can no longer copy a model id from its prompt**: the role lines in the orchestrator's prompt now show only `name — description` (plus backup count and `default`), never the model id or thinking; and while a project has roles, the worker's model hook refuses a raw model object on the orchestrator's `spawn` and `update` (a role's name, no `model`, or `null` are accepted; an explicit model object still works when no roles are set). `resolve_role` reports the model a role runs on now. Fixes a stale model chosen from memory after a person edits a role's model in Settings.
 - **Projects list sits right under its header**: in the coding rail the project rows now render in the header actions stack directly below the **Projects** header (0 gap, as a folder's sessions follow its row) instead of in a body section separated by the rail's 8 px gap; the body contribution now only hides the listed projects from the sessions tree.
 - **Save roles keeps the editor in place**: after saving, the role drafts re-sync from the stored roles but keep their existing row keys (roles and their backups), so React updates the inputs in place instead of remounting every row — no panel redraw, no lost focus, no jump to the top of the panel.
 - **Context files search flush with the panel**: the files search field in the Context tab no longer carries the shared search field's focus-ring padding, so it isn't indented on the left and lines up with the rows beneath it.

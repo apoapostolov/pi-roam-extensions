@@ -434,17 +434,17 @@ it("classifies a spawn without a model into a role only when a person turns it o
 	);
 	assert.match(h.sections().get("project") ?? "", /A classifier also picks a role/);
 
-	// Explicit choices are never classified: a model object, `null`, a role name, or an update.
+	// A raw model object is refused while the project has roles — and is never classified.
 	const explicit = { ...strong };
 	h.respond([
 		script(
-			`return await tools.pi__subagents__tools__spawn({ name: "Strong", task: "Write the exporter.", model: ${JSON.stringify(explicit)} });`,
+			`try { await tools.pi__subagents__tools__spawn({ name: "Strong", task: "Write the exporter.", model: ${JSON.stringify(explicit)} }); return "ran"; } catch (error) { return String(error); }`,
 		),
-		said("Started."),
+		said("Refused."),
 	]);
 	assert.equal((await h.ask("Start a strong one.", context)).status, "done");
-	assert.deepEqual(lastAnswer().model, explicit);
-	assert.equal(sent.length, 1, "an explicit model object is not classified");
+	assert.match(h.results().at(-1)?.text ?? "", /gives threads their models by role/);
+	assert.equal(sent.length, 1, "a raw model object is not classified");
 
 	h.respond([
 		script('return await tools.pi__subagents__tools__spawn({ name: "Same", task: "Start.", model: null });'),
