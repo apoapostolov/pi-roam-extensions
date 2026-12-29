@@ -56,6 +56,7 @@ const tools = {
 	learn: "learn",
 	unlearn: "unlearn",
 	resolveRole: "resolve-role",
+	startIntent: "start-intent",
 };
 
 const names = (group: "needs" | "failed" | "working" | "idle" | "resolved", query?: string) =>

@@ -94,13 +94,15 @@ export type Room = {
 };
 
 /**
- * Whether refused threads can start now: the limit is set and the open threads are below it. Only as many refusals
- * as there are free slots are selected (oldest first), so every name told can start and only those are cleared; `at`
- * and `name` are the newest selected refusal's.
+ * Whether refused threads can start now: the open threads are below the limit, or the limit is off (0: unlimited, so
+ * every refusal can start). Only as many refusals as there are free slots are selected (oldest first), so every name
+ * told can start and only those are cleared; `at` and `name` are the newest selected refusal's.
  */
 export function roomFreed(refusals: readonly Refusal[], open: number, limit: number): Room | undefined {
-	if (limit <= 0 || refusals.length === 0 || open >= limit) return undefined;
-	const free = limit - open;
+	if (refusals.length === 0) return undefined;
+	const unlimited = limit <= 0;
+	if (!unlimited && open >= limit) return undefined;
+	const free = unlimited ? refusals.length : limit - open;
 	const selected = [...refusals].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)).slice(0, free);
 	if (selected.length === 0) return undefined;
 	const newest = selected.reduce((last, one) => (one.at >= last.at ? one : last));

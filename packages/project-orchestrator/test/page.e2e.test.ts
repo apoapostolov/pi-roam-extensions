@@ -539,6 +539,45 @@ it("refuses a thread on a machine the person didn't tick", async () => {
 	await browser.click("[data-projects-gear]");
 	await browser.settled("[data-projects-settings] [data-projects-reacts]");
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-place]')"), null);
+	// Concurrency: two honest quotas (The open-thread inventory and executing slots) and the admission counts line.
+	const concurrency = await browser.evaluate<{
+		text: string;
+		open: string;
+		executing: string;
+		openLabel: string | null;
+		executingLabel: string | null;
+		executingCount: string;
+		waitingCount: string;
+		failedCount: string;
+	}>(`(() => {
+		const limit = document.querySelector('[data-projects-limit]');
+		return {
+			text: limit.textContent,
+			open: document.querySelector('[data-projects-open-threads]').value,
+			executing: document.querySelector('[data-projects-executing-threads]').value,
+			openLabel: document.querySelector('[data-projects-open-threads]').getAttribute('aria-label'),
+			executingLabel: document.querySelector('[data-projects-executing-threads]').getAttribute('aria-label'),
+			executingCount: document.querySelector('[data-projects-admission-executing]').textContent,
+			waitingCount: document.querySelector('[data-projects-admission-waiting]').textContent,
+			failedCount: document.querySelector('[data-projects-admission-failed]').textContent,
+		};
+	})()`);
+	assert.match(concurrency.text, /Open threads/);
+	assert.match(concurrency.text, /Executing threads/);
+	assert.equal(concurrency.open, "0");
+	assert.equal(concurrency.executing, "0");
+	assert.equal(concurrency.openLabel, "Open threads");
+	assert.equal(concurrency.executingLabel, "Executing threads");
+	assert.equal(concurrency.executingCount, "Executing · 0");
+	assert.equal(concurrency.waitingCount, "Queued · 0");
+	assert.equal(concurrency.failedCount, "Failed · 0");
+	// An editor sets the executing limit: the stored value comes back to the input.
+	await browser.evaluate(`(() => {
+		const el = document.querySelector('[data-projects-executing-threads]');
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "2");
+		el.dispatchEvent(new Event("input", { bubbles: true }));
+	})()`);
+	await browser.wait("document.querySelector('[data-projects-executing-threads]').value === '2'");
 	await shot("9-settings");
 	assert.deepEqual(browser.errors, []);
 });

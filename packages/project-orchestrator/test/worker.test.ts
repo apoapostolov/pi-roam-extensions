@@ -167,6 +167,8 @@ type ProjectRead = WithTicks<(typeof ProjectKind)["contract"], ["read"]>;
 type ReadKey =
 	| "noticed"
 	| "notices"
+	| "admissions"
+	| "maxExecuting"
 	| "refusals"
 	| "asked"
 	| "verified"
@@ -348,7 +350,7 @@ async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean
 	}
 }
 
-/** Sets the project's thread limit as a person edits it. */
+/** Sets the project's open-thread limit as a person edits it. */
 async function setLimit(thing: string, limit: number): Promise<void> {
 	await asOwner(async (ctx) => {
 		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
@@ -401,27 +403,38 @@ it("keeps a report's notice once by its run and tells the orchestrator each new 
 	assert.deepEqual(h.errors, []);
 });
 
-it("refuses a spawn past the project's thread limit and remembers the refusal by name", async () => {
+it("queues a spawn past the project's open-thread limit with its task, and writes no legacy refusal name", async () => {
 	const thing = await makeProject();
 	await setLimit(thing, 1);
 	h.respond([
 		script(
-			'const spawn = tools.pi__subagents__tools__spawn; const out = {}; await spawn({ name: "First", task: "Start." }); try { await spawn({ name: "Second", task: "Start." }); out.second = "started"; } catch (error) { out.second = String(error); } return out;',
+			'const spawn = tools.pi__subagents__tools__spawn; const out = {}; await spawn({ name: "First", task: "Start." }); try { await spawn({ name: "Second", task: "Trim it." }); out.second = "started"; } catch (error) { out.second = String(error); } return out;',
 		),
 		fauxAssistantMessage([fauxText("First is at work.")]),
-		fauxAssistantMessage([fauxText("One refused.")]),
+		fauxAssistantMessage([fauxText("Second queued.")]),
 		fauxAssistantMessage([fauxText("More.")]),
 	]);
 	assert.equal((await h.ask("Go.", context)).status, "done");
 	const blocked = h.results().at(-1)?.text ?? "";
-	assert.match(blocked, /all 1 thread rooms are in use \(the project's limit\)/);
+	assert.match(blocked, /was not started yet: all 1 open thread slot is in use \(1 open\)/);
 	assert.match(blocked, /Second/);
-	assert.match(blocked, /was not started/);
-	const refusals = await projectValue(thing, "refusals", (all) => all.length === 1);
-	assert.deepEqual(
-		refusals.map(({ name }) => name),
-		["Second"],
+	assert.match(blocked, /queued durably as intent/);
+	assert.match(blocked, /start_intent\(\{ id: /);
+	const state = await projectValue(thing, "admissions", (all) =>
+		all.queue.some((one) => one.name === "Second" && one.state === "waiting"),
 	);
+	const second = state.queue.find((one) => one.name === "Second")!;
+	assert.equal(second.task, "Trim it.");
+	assert.equal(second.context, "fresh");
+	assert.equal(second.priority, 0);
+	assert.equal(second.attempts, 0);
+	assert.match(String(second.by), /\d+/);
+	const firstIntent = state.queue.find((one) => one.name === "First")!;
+	assert.equal(firstIntent.state, "attached");
+	const firstReservation = state.reservations.find((one) => one.name === "First")!;
+	assert.equal(firstReservation.state, "attached");
+	assert.ok(firstReservation.conversation !== undefined, "the admit attached to the new thread");
+	assert.deepEqual(await projectValue(thing, "refusals"), [], "no legacy refusal names were written");
 	assert.deepEqual(h.errors, []);
 });
 
@@ -1013,30 +1026,24 @@ it("a person's review button nudges the orchestrator to review a ready thread an
 	assert.deepEqual(h.errors, []);
 });
 
-it("the server's sweep tells the orchestrator once a refused thread's room is free, and forgets the refusal", async () => {
+it("the server's sweep frees legacy refusals when the limit is turned off, clearing each by its exact id", async () => {
 	const thing = await makeProject();
 	await setLimit(thing, 1);
-	h.respond([
-		script(
-			'const spawn = tools.pi__subagents__tools__spawn; await spawn({ name: "First", task: "Start." }); try { await spawn({ name: "Second", task: "Start." }); } catch {} return "asked twice";',
-		),
-		fauxAssistantMessage([fauxText("First is at work.")]),
-		fauxAssistantMessage([fauxText("One refused.")]),
-		fauxAssistantMessage([fauxText("More.")]),
-	]);
-	assert.equal((await h.ask("Go.", context)).status, "done");
+	// A legacy name-only refusal (as an older version of the plugin wrote them).
+	await writeProject(thing, async (write, ctx) => {
+		await write.refuseThread({ name: "Second", by: "1" as ConversationKey }, ctx);
+	});
 	assert.equal((await projectValue(thing, "refusals", (all) => all.length === 1)).length, 1);
-
-	// A person raises the limit to 2: one thread runs, so a room is free. The sweep (as the server's own caller) tells
-	// the orchestrator and forgets the refusal; the orchestrator's answer is there for the message it receives.
-	await setLimit(thing, 2);
+	// Turning the limit off (0: unlimited) frees every refused name: the sweep (as the server's own caller) tells the
+	// orchestrator once and clears the exact refusal ids.
+	await setLimit(thing, 0);
 	h.respond([fauxAssistantMessage([fauxText("Starting it again.")])]);
 	await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
 	const notices = await projectValue(thing, "notices", (all) => all.length === 1);
 	assert.equal(notices[0]?.kind, "room");
-	assert.match(
-		notices[0]?.text ?? "",
-		/Room is free: 1 of 2 threads run now\. Start again the thread\(s\) you tried before: "Second"\./,
+	assert.equal(
+		notices[0]?.text,
+		'The project\'s open-thread limit is off now: start again the thread(s) you tried before: "Second".',
 	);
 	assert.match(notices[0]?.id ?? "", /^room:r:\d+:[0-9a-f]+$/, "keyed by the newest refusal's exact id");
 	assert.deepEqual(await projectValue(thing, "refusals", (all) => all.length === 0), []);

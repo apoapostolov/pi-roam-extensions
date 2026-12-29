@@ -9,7 +9,7 @@ import {
 	type ThingId,
 	until,
 } from "@earendil-works/pi-roam/v1";
-import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import {
 	EMPTY_INSTRUCTIONS,
@@ -19,6 +19,7 @@ import {
 	type ModelRole,
 	ProjectKind,
 	ProjectKindV1,
+	ProjectKindV2,
 	VIEWS_KEPT,
 	type Worktree,
 } from "../contract.ts";
@@ -31,6 +32,8 @@ import server, {
 	migrateRoles,
 	migrateVerified,
 } from "../server.ts";
+
+import { counts as countsOf } from "../src/shared/admission.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -1088,15 +1091,20 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 2 so version 1 holders keep working after reload", async () => {
-	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint); version 2 evolves it, never rewrites it.
+it("evolves the project kind to version 3 so version 1 and 2 holders keep working after reload", async () => {
+	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
+	// (51a61601724133f4); version 3 evolves version 2, never rewriting either. The admissions members are added to
+	// holders with `accepts`, so old members keep their exact shapes.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
-	assert.equal(ProjectKind.contract.version, 2);
-	assert.notEqual(ProjectKind.contract.fingerprint, "d5185cb727958890");
-	assert.equal(ProjectKind.info.versions.length, 2);
+	assert.equal(ProjectKindV2.contract.version, 2);
+	assert.equal(ProjectKindV2.contract.fingerprint, "51a61601724133f4");
+	assert.equal(ProjectKind.contract.version, 3);
+	assert.notEqual(ProjectKind.contract.fingerprint, "51a61601724133f4");
+	assert.equal(ProjectKind.info.versions.length, 3);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
-	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
+	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1118,7 +1126,29 @@ it("evolves the project kind to version 2 so version 1 holders keep working afte
 	await k.holding(ann, k.pi, project, async (ref, ctx) => {
 		await until(ref.goal!, (goal) => goal === "Old holder goal", within("the old holder's goal", ctx));
 		assert.deepEqual(ref.skills!.value, [], "a project with no skills value reads empty");
+		assert.equal(ref.maxExecuting!.value, 0, "a project with no executing limit reads unlimited");
+		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 		await ref.setProjectSkill!({ name: "review-checklist", delivery: "worker-start" }, ctx);
+	});
+	// A holder built against version 2 (skills) reads and writes as before; the version 3 members are live for it too.
+	await k.host.root(
+		async (ctx) => {
+			const v2 = await ctx.get(ProjectKindV2.contract, { workspace: k.pi, thing: project as never });
+			try {
+				await v2.setProjectSkill!({ name: "v2-check", delivery: "suggested" }, ctx);
+			} finally {
+				v2.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref) => {
+		await until(
+			ref.skills!,
+			(all) => all.some((skill) => skill.name === "v2-check"),
+			within("the v2 holder's skill", context),
+		);
 	});
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
@@ -1137,9 +1167,163 @@ it("evolves the project kind to version 2 so version 1 holders keep working afte
 	);
 	await k.holding(ann, k.pi, project, async (ref, ctx) => {
 		await until(ref.goal!, (goal) => goal === "Old holder after reload", within("the reloaded goal", ctx));
-		assert.deepEqual(ref.skills!.value, [{ name: "review-checklist", delivery: "worker-start" }]);
+		assert.deepEqual(ref.skills!.value, [
+			{ name: "review-checklist", delivery: "worker-start" },
+			{ name: "v2-check", delivery: "suggested" },
+		]);
 		assert.equal(ref.setProjectSkill === undefined, false, "the current holder still has the new edit");
+		assert.equal(ref.maxExecuting!.value, 0);
+		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 	});
+});
+
+it("admits, attaches, reconciles, promotes and cancels through the server's admission methods, with people-only limits", async () => {
+	const previousRest = process.env.PROJECT_ORCHESTRATOR_ADMISSION_REST_MS;
+	process.env.PROJECT_ORCHESTRATOR_ADMISSION_REST_MS = "1";
+	try {
+		const ann = await k.person("Ann");
+		const vic = await k.person("Vic");
+		const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000107");
+		const project = await k.thingIn(where);
+		await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+		await k.role(where, project, { kind: "person", person: vic.person }, "viewer");
+		// Only a person edits the executing limit; viewers read it and agents admit (never edit) it.
+		await k.holding(ann, where, project, async (ref, ctx) => {
+			await ref.setExecutingLimit!({ limit: 1 }, ctx);
+			assert.equal(ref.admitSpawn, undefined, "people do not admit spawns");
+		});
+		await k.holding(vic, where, project, async (ref) => {
+			assert.equal(ref.setExecutingLimit, undefined, "viewers cannot change the executing limit");
+			assert.equal(ref.maxExecuting!.value, 1);
+			assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
+		});
+		await k.holding(principal, where, project, async (ref, ctx) => {
+			assert.equal(ref.setExecutingLimit, undefined, "agents do not set limits");
+			assert.equal(ref.maxExecuting!.value, 1);
+			const base = {
+				caller: "1" as ConversationKey,
+				task: "Cut it.",
+				context: "fresh" as const,
+				dependsOn: [],
+				priority: 0,
+				observedOpen: 0,
+				observedNames: [],
+				observedBusy: [],
+			};
+			const first = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
+			assert.equal(first.admitted, true);
+			assert.equal(first.state, "reserved");
+			assert.equal(first.replay, false);
+			assert.deepEqual(first.counts, { reserved: 1, attached: 0, executing: 1, waiting: 0, failed: 0 });
+			// The same operation id replays its answer without a second reservation or intent.
+			const replay = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
+			assert.equal(replay.admitted, true);
+			assert.equal(replay.replay, true);
+			await until(
+				ref.admissions!,
+				(state) => state.reservations.length === 1 && state.queue.length === 1,
+				within("one reservation and intent", ctx),
+			);
+			// Executing capacity 1: the next spawn queues with its task, options and priority preserved.
+			const second = await ref.admitSpawn!(
+				{ ...base, id: "op-2", name: "Trim it", task: "Trim the cut.", priority: 2, dependsOn: [] },
+				ctx,
+			);
+			assert.equal(second.queued, true);
+			assert.equal(second.admitted, false);
+			assert.equal(second.id, "op-2");
+			assert.equal(second.state, "waiting");
+			assert.match(second.reason, /all 1 executing slot is in use \(1 executing\)/);
+			await until(
+				ref.admissions!,
+				(state) =>
+					state.queue.some(
+						(one) =>
+							one.id === "op-2" && one.task === "Trim the cut." && one.priority === 2 && one.state === "waiting",
+					),
+				within("the queued intent", ctx),
+			);
+			// Attach the reservation to its thread: the slot is still held (the thread is busy).
+			assert.deepEqual(await ref.attachAdmission!({ id: "op-1", conversation: "10" as ConversationKey }, ctx), {
+				attached: true,
+			});
+			await until(
+				ref.admissions!,
+				(state) =>
+					state.reservations[0]?.state === "attached" &&
+					state.reservations[0]?.conversation === "10" &&
+					state.queue.find((one) => one.id === "op-1")?.state === "attached",
+				within("the attached reservation", ctx),
+			);
+			// Reconcile: the attached thread rested past the grace (env rest 1 ms), so its slot is released.
+			const rested = await ref.reconcileAdmission!(
+				{
+					snapshot: {
+						known: true,
+						open: [{ conversation: "10", name: "Cut it", busy: false, lastActivityAt: 0 as EpochMs }],
+						archived: [],
+						busy: [],
+					},
+				},
+				ctx,
+			);
+			assert.ok(rested.events.some((one) => one.kind === "released" && one.id === "op-1"));
+			await until(
+				ref.admissions!,
+				(state) => state.reservations[0]?.state === "released",
+				within("the released reservation", ctx),
+			);
+			// Promote: the queued intent takes the free slot.
+			const promoted = await ref.promoteQueued!(
+				{ snapshot: { known: true, open: [], archived: [], busy: [] } },
+				ctx,
+			);
+			assert.deepEqual(
+				promoted.promoted.map((one) => one.id),
+				["op-2"],
+			);
+			await until(
+				ref.admissions!,
+				(state) =>
+					state.queue.find((one) => one.id === "op-2")?.state === "reserved" &&
+					state.reservations.some((one) => one.id === "op-2" && one.state === "reserved"),
+				within("the promoted reservation", ctx),
+			);
+			// Cancel the reserved intent: it and its reservation end, freeing the slot.
+			const cancelled = await ref.cancelIntent!({ id: "op-2", reason: "not needed" }, ctx);
+			assert.equal(cancelled.cancelled, true);
+			assert.equal(cancelled.state, "cancelled");
+			await until(
+				ref.admissions!,
+				(state) =>
+					state.queue.find((one) => one.id === "op-2")?.state === "cancelled" &&
+					state.reservations.find((one) => one.id === "op-2")?.state === "cancelled",
+				within("the cancelled intent", ctx),
+			);
+			// A spawn whose prerequisite named nothing fails at once, and a failed admission frees its slot.
+			const bad = await ref.admitSpawn!({ ...base, id: "op-3", name: "Test", dependsOn: ["Build"] }, ctx);
+			assert.equal(bad.state, "failed");
+			assert.match(bad.reason, /no thread or queued work is named "Build"/);
+			const third = await ref.admitSpawn!({ ...base, id: "op-4", name: "Colour" }, ctx);
+			assert.equal(third.admitted, true);
+			assert.deepEqual(await ref.failAdmission!({ id: "op-4", reason: "the spawn failed" }, ctx), { failed: true });
+			await until(
+				ref.admissions!,
+				(state) => state.queue.find((one) => one.id === "op-4")?.state === "failed",
+				within("the failed intent", ctx),
+			);
+			await until(ref.admissions!, (state) => countsOf(state).executing === 0, within("no executing slot", ctx));
+		});
+		// After a reload the executing limit and admission state remain.
+		await k.reload();
+		await k.holding(ann, where, project, async (ref) => {
+			assert.equal(ref.maxExecuting!.value, 1);
+			assert.ok(ref.admissions!.value.queue.some((one) => one.id === "op-4" && one.state === "failed"));
+		});
+	} finally {
+		if (previousRest === undefined) delete process.env.PROJECT_ORCHESTRATOR_ADMISSION_REST_MS;
+		else process.env.PROJECT_ORCHESTRATOR_ADMISSION_REST_MS = previousRest;
+	}
 });
 
 it("keeps the skills role matrix: viewers read, editors curate, agents cannot write", async () => {

@@ -8,12 +8,14 @@ import {
 	allow,
 	arr,
 	bool,
+	type Ctx,
 	constant,
 	defineFacet,
 	deny,
 	type EpochMs,
 	type FacetHost,
 	forbidden,
+	idOf,
 	int,
 	invalid,
 	type JsonValue,
@@ -27,6 +29,8 @@ import {
 	type PiRoamPrincipal,
 	SessionId,
 	str,
+	ThingsList,
+	until,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
@@ -38,7 +42,7 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
-import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type AskedEntry,
 	EMPTY_INSTRUCTIONS,
@@ -94,6 +98,23 @@ import { projectsPlugin } from "./plugin.ts";
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
+import {
+	type AdmissionInventory,
+	Admissions,
+	type AdmitResult,
+	type AttachResult,
+	admissionTiming,
+	attachReservation,
+	cancelIntent as cancelIntentState,
+	admit as decideAdmission,
+	EMPTY_ADMISSIONS,
+	failReservation,
+	type PromoteResult,
+	promote as promoteIntents,
+	type ReconcileResult,
+	reconcile as reconcileAdmissionState,
+	releaseReservation,
+} from "./src/shared/admission.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
@@ -448,6 +469,18 @@ const MaxThreads = projectsPlugin.thingValue(ProjectKind, "max-threads", {
 	schema: int({ min: 0, max: 50 }),
 	empty: 0,
 });
+/** Executing threads: active reservations plus unmanaged busy threads (0: unlimited). Version 3 of the project kind. */
+const MaxExecuting = projectsPlugin.thingValue(ProjectKind, "max-executing", {
+	version: 1,
+	schema: int({ min: 0, max: 50 }),
+	empty: 0,
+});
+/** Durable admission reservations and the bounded dispatch-intent queue. Version 3 of the project kind. */
+const StoredAdmissions = projectsPlugin.thingValue(ProjectKind, "admissions", {
+	version: 1,
+	schema: Admissions,
+	empty: EMPTY_ADMISSIONS,
+});
 /** A project's refusals: version 2 gives each refusal its own id for generation-checked clears. */
 const Refusals = projectsPlugin.thingValue(ProjectKind, "refusals", {
 	version: 2,
@@ -639,9 +672,9 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Version 1 holders (before the skills member existed) bind: version 2 only added members and gave them
-		// to the existing ticks, so nothing changed in version 1's members needs mapping.
-		accepts: { 1: {} },
+		// Version 1 and 2 holders bind: versions 2 and 3 only added members and gave them to the existing ticks, so
+		// nothing changed in the older versions' members needs mapping.
+		accepts: { 1: {}, 2: {} },
 		values: [
 			Goal,
 			StoredInstructions,
@@ -664,6 +697,8 @@ export default defineFacet((host, facet) => {
 			Noticed,
 			Nudged,
 			MaxThreads,
+			MaxExecuting,
+			StoredAdmissions,
 			Refusals,
 			Asked,
 			StoredOutbox,
@@ -694,6 +729,8 @@ export default defineFacet((host, facet) => {
 			const noticed = Noticed.at(self, thing);
 			const nudged = Nudged.at(self, thing);
 			const maxThreads = MaxThreads.at(self, thing);
+			const maxExecuting = MaxExecuting.at(self, thing);
+			const admissions = StoredAdmissions.at(self, thing);
 			const refusals = Refusals.at(self, thing);
 			const asked = Asked.at(self, thing);
 			const outbox = StoredOutbox.at(self, thing);
@@ -728,6 +765,8 @@ export default defineFacet((host, facet) => {
 				noticed: () => noticed.value,
 				nudged: () => nudged.value,
 				maxThreads: () => maxThreads.value,
+				maxExecuting: () => maxExecuting.value,
+				admissions: () => admissions.value,
 				refusals: () => refusals.value,
 				asked: () => asked.value,
 				outbox: () => outbox.value,
@@ -1092,6 +1131,126 @@ export default defineFacet((host, facet) => {
 				setThreadLimit: async ({ limit }, ctx) => {
 					await maxThreads.update(() => limit, ctx);
 					return null;
+				},
+				setExecutingLimit: async ({ limit }, ctx) => {
+					await maxExecuting.update(() => limit, ctx);
+					return null;
+				},
+				admitSpawn: async (args, ctx) => {
+					const now = Date.now();
+					const live = await liveInventory(workspace as SessionId, ctx);
+					const inventory: AdmissionInventory = live ?? {
+						open: args.observedOpen,
+						openNames: args.observedNames,
+						busy: args.observedBusy,
+					};
+					const limits = {
+						maxThreads: maxThreads.value.value,
+						maxExecuting: maxExecuting.value.value,
+					};
+					const timing = admissionTiming();
+					let result: AdmitResult | undefined;
+					await admissions.update((before) => {
+						const decision = decideAdmission(
+							before,
+							{
+								id: args.id,
+								name: args.name,
+								caller: args.caller,
+								task: args.task,
+								context: args.context,
+								...(args.role === undefined ? {} : { role: args.role }),
+								...(args.model === undefined ? {} : { model: args.model }),
+								...(args.location === undefined ? {} : { location: args.location }),
+								...(args.tools === undefined ? {} : { tools: args.tools }),
+								dependsOn: args.dependsOn,
+								priority: args.priority,
+							},
+							inventory,
+							limits,
+							now,
+							timing,
+						);
+						result = decision.result;
+						return decision.admissions;
+					}, ctx);
+					if (result === undefined) throw invalid("args", "projects: the admission decision did not run");
+					return result;
+				},
+				attachAdmission: async ({ id, conversation }, ctx) => {
+					const now = Date.now();
+					let result: AttachResult = { attached: false };
+					await admissions.update((before) => {
+						const done = attachReservation(before, id, conversation, now);
+						result = done.result;
+						return done.admissions;
+					}, ctx);
+					return result;
+				},
+				failAdmission: async ({ id, reason }, ctx) => {
+					const now = Date.now();
+					let result = { failed: false };
+					await admissions.update((before) => {
+						const done = failReservation(before, id, reason, now);
+						result = done.result;
+						return done.admissions;
+					}, ctx);
+					return result;
+				},
+				releaseAdmission: async ({ id, reason }, ctx) => {
+					const now = Date.now();
+					let result = { released: false };
+					await admissions.update((before) => {
+						const done = releaseReservation(before, id, reason, now);
+						result = done.result;
+						return done.admissions;
+					}, ctx);
+					return result;
+				},
+				cancelIntent: async ({ id, reason }, ctx) => {
+					const now = Date.now();
+					let result: {
+						cancelled: boolean;
+						state?: "waiting" | "reserved" | "attached" | "failed" | "cancelled" | "released";
+					} = {
+						cancelled: false,
+					};
+					await admissions.update((before) => {
+						const done = cancelIntentState(before, id, reason, now);
+						result = done.result;
+						return done.admissions;
+					}, ctx);
+					return result;
+				},
+				promoteQueued: async ({ snapshot, upTo }, ctx) => {
+					const now = Date.now();
+					const limits = {
+						maxThreads: maxThreads.value.value,
+						maxExecuting: maxExecuting.value.value,
+					};
+					const timing = admissionTiming();
+					let result: PromoteResult = { promoted: [], failed: [], at: now as EpochMs };
+					await admissions.update((before) => {
+						const done = promoteIntents(before, snapshot, limits, timing, now, upTo ?? 20);
+						result = {
+							promoted: [...done.promoted],
+							failed: [...done.failed],
+							at: now as EpochMs,
+						};
+						return done.admissions;
+					}, ctx);
+					return result;
+				},
+				reconcileAdmission: async ({ snapshot }, ctx) => {
+					const now = Date.now();
+					const timing = admissionTiming();
+					let result: ReconcileResult = { events: [], at: now as EpochMs };
+					await admissions.update((before) => {
+						const done = reconcileAdmissionState(before, snapshot, timing, now);
+						result = { events: [...done.events], at: now as EpochMs };
+						return done.admissions;
+					}, ctx);
+					return result;
 				},
 				refuseThread: async ({ name, by }, ctx) => {
 					const at = Date.now() as EpochMs;
@@ -1507,6 +1666,62 @@ export default defineFacet((host, facet) => {
 		},
 	});
 });
+
+/** How long the server waits for the session's agent thing before falling back to the worker's observation. */
+const INVENTORY_WAIT_MS = 1_000;
+
+/**
+ * The session's live inventory for admission, read from its agent thing (the same source as the sweep): the open
+ * subagent rows, their names, and the conversations busy now. `undefined` when the session's agent thing cannot be
+ * read in time, so the caller falls back to the inventory the worker observed.
+ */
+async function liveInventory(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<AdmissionInventory | undefined> {
+	const work = (async (): Promise<AdmissionInventory | undefined> => {
+		try {
+			const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+			try {
+				const listed = await things.list.watch(ctx);
+				try {
+					const row = listed.value.rows.findLast((one) => !one.hidden);
+					if (row === undefined) return undefined;
+					const agentThing = idOf(AgentKind, row);
+					if (agentThing === undefined) return undefined;
+					const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: agentThing });
+					try {
+						const [main, subagents, conversations] = await Promise.all([
+							until(agent.main, (value) => value !== undefined && value !== null, ctx),
+							until(agent.subagents, (value) => value !== undefined, ctx),
+							until(agent.conversations, (value) => value !== undefined, ctx),
+						]);
+						const open = subagents.rows.map((one) => one.name);
+						const busy = conversations.rows
+							.filter((one) => one.conversation !== main && one.run.kind === "busy")
+							.map((one) => one.conversation as string);
+						return { open: open.length, openNames: open, busy };
+					} finally {
+						agent.release();
+					}
+				} finally {
+					await listed.stop();
+				}
+			} finally {
+				things.release();
+			}
+		} catch {
+			return undefined;
+		}
+	})();
+	work.catch(() => undefined);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), INVENTORY_WAIT_MS);
+	});
+	try {
+		return await Promise.race([work, timeout]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
 
 /** The instructions as stored: every field trimmed of surrounding whitespace. */
 function trimmedInstructions(instructions: Instructions): Instructions {

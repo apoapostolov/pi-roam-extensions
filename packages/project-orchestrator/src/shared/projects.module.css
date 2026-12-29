@@ -1407,6 +1407,16 @@
 	inline-size: 5rem;
 }
 
+/* The admission status line: executing, queued and failed counts on one quiet row. */
+.limitCounts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
 /* Context panel: section heads, instruction card, filters, knowledge entries, path details and save feedback. */
 
 /* A heading's count, quiet beside its name (" · 6"): the leading space lives in the text, so the name and count read as

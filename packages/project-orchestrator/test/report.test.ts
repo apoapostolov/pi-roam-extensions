@@ -29,6 +29,7 @@ const tools: ToolNames = {
 	learn: "learn",
 	unlearn: "unlearn",
 	resolveRole: "resolve-role",
+	startIntent: "start-intent",
 };
 
 const nothing = { instructions: "", memory: "", places: [], roles: [], pins: [], files: [] };
