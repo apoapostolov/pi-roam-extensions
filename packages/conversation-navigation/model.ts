@@ -95,6 +95,17 @@ export function turnsOf(messages: readonly Message[]): Turn[] {
 	return turns;
 }
 
+/**
+ * The entry a rail tick jumps to. Every turn lands on its own prompt, except the conversation's last turn: its tick
+ * lands on the last message (the newest reply after the prompt), since a reply can span messages below the prompt and
+ * the bottom tick is the rail's newest step. A last turn whose prompt is itself the newest message lands on the prompt.
+ */
+export function tickTarget(turn: Turn, isLastTurn: boolean, messages: readonly Message[]): number {
+	if (!isLastTurn) return turn.id;
+	const newest = messages.at(-1);
+	return newest !== undefined && newest.id > turn.id ? newest.id : turn.id;
+}
+
 export function normalized(text: string): string {
 	return text.normalize("NFKC").toLocaleLowerCase();
 }

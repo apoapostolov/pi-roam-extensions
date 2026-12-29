@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- The navigation rail's bottom tick now lands on the conversation's newest message (its last reply) instead of the last user prompt, which left the newest replies below the viewport; every other tick still lands on its own prompt.
+
 ### Changed
 
 - Adopted into `apoapostolov/pi-roam-extensions` as `apo.conversation-navigation` (`@apoapostolov/pi-roam-conversation-navigation`), targeting Pi Roam `^1.12.0`. Based on `ruter/pi-roam-plugins` (MIT; original credits preserved).
@@ -8,6 +12,7 @@
 ### Tests
 
 - Replaced the 1.10-era `pageStandIns` page suite with a `componentPage` browser test asserting the rail's vertical alignment.
+- Added a `componentPage` browser test on a real scripted conversation asserting the bottom tick links to and reveals the newest message while every other tick links to its own prompt, plus unit tests for short and paged long histories.
 
 ## [0.1.0]
 

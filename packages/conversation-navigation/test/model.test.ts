@@ -4,6 +4,7 @@ import { INPUT_ENTRY } from "@earendil-works/pi-roam/v1/harness";
 import { ChatEntry } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/web";
+import { mergeEntries } from "../history.ts";
 import { moveHistory } from "../history-index.ts";
 import {
 	authorOf,
@@ -16,6 +17,7 @@ import {
 	snippetOf,
 	suggest,
 	termsOf,
+	tickTarget,
 	turnIndexAt,
 	turnsOf,
 	vocabulary,
@@ -28,6 +30,111 @@ const messages = [
 	{ id: 2, role: "assistant" as const, text: "提交成功，已完成 git-push", time: 2 },
 	{ id: 5, role: "user" as const, text: "导航插件需要 search icon 和自动联想搜索", time: 3, person: "bob" },
 ];
+
+function userEntry(id: number, text: string): EntryRecord {
+	return { id, kind: "pi.user", model: [{ role: "user", content: text, timestamp: id }] } as unknown as EntryRecord;
+}
+
+function assistantEntry(id: number, text: string, calls = false): EntryRecord {
+	const content = calls
+		? [
+				{ type: "text", text },
+				{ type: "toolCall", id: `c${id}`, name: "read", arguments: {} },
+			]
+		: [{ type: "text", text }];
+	return {
+		id,
+		kind: "pi.assistant",
+		model: [{ role: "assistant", content, timestamp: id }],
+	} as unknown as EntryRecord;
+}
+
+function toolResultEntry(id: number): EntryRecord {
+	return {
+		id,
+		kind: "pi.tool-result",
+		model: [{ role: "toolResult", toolCallId: `c${id}`, content: [{ type: "text", text: "ok" }], timestamp: id }],
+	} as unknown as EntryRecord;
+}
+
+test("the bottom tick links to the conversation's last message, not to the last prompt above it", () => {
+	const entries = [
+		userEntry(1, "question one"),
+		assistantEntry(2, "first note", true),
+		toolResultEntry(3),
+		assistantEntry(4, "first answer"),
+		userEntry(5, "question two"),
+		assistantEntry(6, "second note", true),
+		toolResultEntry(7),
+		assistantEntry(8, "still working"),
+		assistantEntry(9, "final answer"),
+	];
+	const list = messagesOf(entries);
+	const turns = turnsOf(list);
+	assert.deepEqual(
+		turns.map((t) => t.id),
+		[1, 5],
+	);
+	const last = turns.at(-1)!;
+	// Three visible messages follow the last prompt: landing on the prompt stops that many messages above the end.
+	assert.deepEqual(
+		list.filter((m) => m.id > last.id).map((m) => m.id),
+		[6, 8, 9],
+	);
+	assert.equal(tickTarget(turns[0]!, false, list), 1, "an earlier turn links to its own prompt");
+	assert.equal(tickTarget(last, true, list), 9, "the bottom tick links to the last message");
+});
+
+test("the bottom tick stays on the last prompt while no reply follows it", () => {
+	const list = messagesOf([userEntry(1, "one"), assistantEntry(2, "reply"), userEntry(3, "two"), toolResultEntry(4)]);
+	const turns = turnsOf(list);
+	assert.deepEqual(
+		turns.map((t) => t.id),
+		[1, 3],
+	);
+	assert.equal(tickTarget(turns.at(-1)!, true, list), 3, "the prompt itself is the last message");
+	const only = messagesOf([userEntry(1, "only")]);
+	assert.equal(tickTarget(turnsOf(only)[0]!, true, only), 1);
+});
+
+test("a long paged history keeps every turn's prompt target and lands the bottom tick on the newest message", () => {
+	const all: EntryRecord[] = [];
+	let id = 0;
+	for (let turn = 1; turn <= 60; turn++) {
+		all.push(userEntry(++id, `turn ${turn}`));
+		all.push(assistantEntry(++id, `reply ${turn}`));
+	}
+	all.push(assistantEntry(++id, "trailing note", true));
+	all.push(assistantEntry(++id, "trailing answer"));
+	assert.ok(all.length > 100, "the history spans more than one page of entries");
+	// Paged as read.entries returns it (newest first) and merged back by id.
+	const descending = all.slice().reverse();
+	let merged: readonly EntryRecord[] = [];
+	for (let at = 0; at < descending.length; at += 50) merged = mergeEntries(merged, descending.slice(at, at + 50));
+	assert.deepEqual(
+		merged.map((entry) => entry.id),
+		all.map((entry) => entry.id),
+	);
+	const list = messagesOf(merged);
+	const turns = turnsOf(list);
+	assert.equal(turns.length, 60);
+	const newest = list.at(-1)!.id;
+	assert.equal(newest, all.at(-1)!.id);
+	for (const turn of turns) {
+		const isLast = turn.id === turns.at(-1)!.id;
+		assert.equal(tickTarget(turn, isLast, list), isLast ? newest : turn.id);
+	}
+	const end = windowTurns(turns, newest, 10);
+	assert.equal(end.at(-1)?.id, turns.at(-1)?.id, "at the end the bottom tick is the last turn");
+	assert.equal(
+		tickTarget(end.at(-1)!, true, list),
+		newest,
+		"the bottom tick of the end window links to the last message",
+	);
+	const top = windowTurns(turns, turns[0]!.id, 10);
+	assert.equal(top[0]?.id, turns[0]?.id);
+	assert.equal(tickTarget(top[0]!, false, list), turns[0]!.id, "the top tick still links to its prompt");
+});
 
 test("search supports Chinese and multi-term AND; user hits have priority", () => {
 	assert.equal(searchMessages(messages, "git")[0]?.message.id, 1);

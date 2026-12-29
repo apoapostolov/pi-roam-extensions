@@ -41,6 +41,7 @@ import {
 	snippetOf,
 	suggest,
 	type Turn,
+	tickTarget,
 	turnIndexAt,
 	windowCapacity,
 	windowTurns,
@@ -307,6 +308,7 @@ export function Navigator({ session, conversation, root }: Props) {
 		[history.turns, active, capacity, viewport],
 	);
 	const windowed = frozenWindow ?? computedWindow;
+	const lastTurnId = history.turns.at(-1)?.id;
 	useEffect(() => {
 		rows.current
 			?.querySelector<HTMLElement>(
@@ -347,10 +349,10 @@ export function Navigator({ session, conversation, root }: Props) {
 		};
 	}, [preview, open, position, windowed, root]);
 
-	function entryLink(entry: number, children: (href: string) => ReactNode) {
+	function entryLink(entry: number, children: (href: string) => ReactNode, key: number = entry) {
 		return (
 			<TranscriptEntryLink
-				key={entry}
+				key={key}
 				session={session}
 				conversation={conversation}
 				entry={entry as Parameters<typeof TranscriptEntryLink>[0]["entry"]}
@@ -480,43 +482,48 @@ export function Navigator({ session, conversation, root }: Props) {
 						hidePreview();
 					}}
 				>
-					{windowed.map((turn, index) =>
-						entryLink(turn.id, (href) => (
-							<a
-								key={turn.id}
-								href={href}
-								className={styles.tick}
-								data-tick-entry={turn.id}
-								data-active={turn.id === active ? "" : undefined}
-								data-saved={bookmarks.has(turn.id) ? "" : undefined}
-								aria-label={t("turnLabel", turn.number, turn.text.slice(0, 80))}
-								aria-current={turn.id === active ? "step" : undefined}
-								onFocus={(event) => {
-									showPreview(turn, event.currentTarget);
-									setHovered(index);
-								}}
-								onPointerEnter={(event) => {
-									showPreview(turn, event.currentTarget);
-									setFrozenWindow((old) => old ?? computedWindow);
-									setHovered(index);
-								}}
-								onClick={(event) => {
-									jump(event, turn.id);
-									setActive(turn.id);
-									setPreview(undefined);
-								}}
-							>
-								<span
-									style={
-										{
-											"--tick-scale":
-												hovered === undefined ? 1 : 1 + 1.1 * Math.exp(-((index - hovered) ** 2) / 2.88),
-										} as CSSProperties
-									}
-								/>
-							</a>
-						)),
-					)}
+					{windowed.map((turn, index) => {
+						const target = tickTarget(turn, turn.id === lastTurnId, history.messages);
+						return entryLink(
+							target,
+							(href) => (
+								<a
+									key={turn.id}
+									href={href}
+									className={styles.tick}
+									data-tick-entry={turn.id}
+									data-active={turn.id === active ? "" : undefined}
+									data-saved={bookmarks.has(turn.id) ? "" : undefined}
+									aria-label={t("turnLabel", turn.number, turn.text.slice(0, 80))}
+									aria-current={turn.id === active ? "step" : undefined}
+									onFocus={(event) => {
+										showPreview(turn, event.currentTarget);
+										setHovered(index);
+									}}
+									onPointerEnter={(event) => {
+										showPreview(turn, event.currentTarget);
+										setFrozenWindow((old) => old ?? computedWindow);
+										setHovered(index);
+									}}
+									onClick={(event) => {
+										jump(event, target);
+										setActive(turn.id);
+										setPreview(undefined);
+									}}
+								>
+									<span
+										style={
+											{
+												"--tick-scale":
+													hovered === undefined ? 1 : 1 + 1.1 * Math.exp(-((index - hovered) ** 2) / 2.88),
+											} as CSSProperties
+										}
+									/>
+								</a>
+							),
+							turn.id,
+						);
+					})}
 				</div>
 				<IconButton
 					type="button"
