@@ -120,11 +120,8 @@ export function TodoTasks({
 				}
 			}
 			const stacked = row.hasAttribute("data-todo-stack");
-			const parentRow = row.hasAttribute("data-todo-parent");
 			if (sublines === null) {
-				if (parentRow) {
-					if (!stacked) row.dataset.todoStack = "";
-				} else if (stacked) delete row.dataset.todoStack;
+				if (stacked) delete row.dataset.todoStack;
 				continue;
 			}
 			if (line.clientWidth <= 0) continue;
@@ -140,7 +137,7 @@ export function TodoTasks({
 				textWidth(sublines),
 			];
 			const needed = parts.reduce((sum, width) => sum + width, 0) + gap * (parts.length - 1);
-			const stack = parentRow || needed > line.clientWidth + 0.5;
+			const stack = needed > line.clientWidth + 0.5;
 			if (stack && !stacked) row.dataset.todoStack = "";
 			else if (!stack && stacked) delete row.dataset.todoStack;
 		}
@@ -299,33 +296,33 @@ export function TodoTasks({
 												{meta}
 											</span>
 										) : null}
-										{hasProgress ? (
-											<span
-												className={styles.parentProgress}
-												data-todo-parent-progress=""
-												data-todo-parent-progress-percent={progress.percent}
-												data-todo-parent-progress-done={progress.done}
-												data-todo-parent-progress-total={progress.total}
-												role="progressbar"
-												aria-label={t(
-													projectManagement ? "subtaskProgressPoints" : "subtaskProgress",
-													progress.done,
-													progress.total,
-													progress.percent,
-												)}
-												aria-valuemin={0}
-												aria-valuemax={progress.total}
-												aria-valuenow={progress.done}
-											>
-												<span className={styles.parentProgressTrack}>
-													<i style={{ inlineSize: `${progress.percent}%` }} />
-												</span>
-												<span className={styles.parentProgressCount} aria-hidden="true">
-													{t("subtaskCount", progress.done, progress.total)}
-												</span>
-											</span>
-										) : null}
 									</span>
+									{hasProgress ? (
+										<span
+											className={styles.parentProgress}
+											data-todo-parent-progress=""
+											data-todo-parent-progress-percent={progress.percent}
+											data-todo-parent-progress-done={progress.done}
+											data-todo-parent-progress-total={progress.total}
+											role="progressbar"
+											aria-label={t(
+												projectManagement ? "subtaskProgressPoints" : "subtaskProgress",
+												progress.done,
+												progress.total,
+												progress.percent,
+											)}
+											aria-valuemin={0}
+											aria-valuemax={progress.total}
+											aria-valuenow={progress.done}
+										>
+											<span className={styles.parentProgressTrack}>
+												<i style={{ inlineSize: `${progress.percent}%` }} />
+											</span>
+											<span className={styles.parentProgressCount} aria-hidden="true">
+												{t("subtaskCount", progress.done, progress.total)}
+											</span>
+										</span>
+									) : null}
 								</span>
 								{important === undefined || closed ? null : (
 									<span className={styles.steerCell}>

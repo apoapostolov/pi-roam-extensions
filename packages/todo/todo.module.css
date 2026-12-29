@@ -309,14 +309,14 @@
 .parentProgress {
 	display: flex;
 	flex: none;
+	align-self: flex-start;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	box-sizing: border-box;
 	inline-size: 100%;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-x-small);
-	margin-block-start: 1px;
-	order: 5;
+	margin-block-start: 2px;
 }
 
 .parentProgressTrack {
@@ -430,10 +430,6 @@
 
 .task[data-todo-stack] .sublines {
 	flex-basis: 100%;
-}
-
-.task[data-todo-parent] .sublines {
-	order: 6;
 }
 
 /* After the subject on one line, a middle dot sets the sublines apart; stacked under it they need none. The

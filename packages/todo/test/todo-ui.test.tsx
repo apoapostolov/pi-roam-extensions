@@ -774,13 +774,17 @@ it("renders nested tasks in tree pre-order with indentation and per-parent subta
 	assert.equal(progress(1)?.getAttribute("aria-valuenow"), "3");
 	assert.equal(progress(1)?.querySelector("i")?.style.inlineSize, "38%");
 	assert.equal(progress(1)?.querySelector("[aria-hidden]")?.textContent, "3/8");
-	// The bar sits under the parent name and before the parent's sublines.
+	// The subline stays inline with the parent name like a normal row, and the bar sits below both.
 	const rootSubject = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-subject]');
 	const rootProgress = progress(1);
 	const rootSubline = document.querySelector<HTMLElement>('[data-todo-item="1"] [data-todo-sublines]');
 	assert.ok(rootSubject !== null && rootProgress !== null && rootSubline !== null);
+	assert.ok(
+		Math.abs(rootSubject.getBoundingClientRect().top - rootSubline.getBoundingClientRect().top) < 6,
+		"the parent subline stays inline with its name",
+	);
 	assert.ok(rootProgress.getBoundingClientRect().top >= rootSubject.getBoundingClientRect().bottom - 1);
-	assert.ok(rootSubline.getBoundingClientRect().top >= rootProgress.getBoundingClientRect().bottom - 1);
+	assert.ok(rootProgress.getBoundingClientRect().top >= rootSubline.getBoundingClientRect().bottom - 1);
 
 	// Same-depth parent bars share one length even when one row has one action icon and another has three.
 	const barBox = (id: number) => progress(id)!.getBoundingClientRect();
