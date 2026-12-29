@@ -204,9 +204,12 @@ project names.
 - **Saved names Pi doesn't find here** stay listed so nothing stored is lost: they are marked "Not offered where this
   session works now" and can be unchecked (removed), pinned or unpinned like any row.
 - **Filter and counts.** The search field at the top filters the whole list case-insensitively: every whitespace-separated
-  term must appear in the name, description, source or marker. Counts show total, included and pinned (shown of total
-  while filtering); distinct loading, reading, empty, no-match (with **Clear search**), nowhere, location-unavailable and
-  failed states are shown. The old selected-only mode filter is gone.
+  term must appear in the name, description, source label or visible marker (`Project`, `Home`, `Mention only (@)`,
+  `Always include`, `included`, `Not offered where this session works now`, `Saved in this project`). Counts show total,
+  included and pinned (shown of total while filtering); distinct loading, reading, empty, no-match (with **Clear
+  search**), nowhere, location-unavailable and failed states are shown. A saved name Pi hasn't been able to check yet
+  (the list is loading or unavailable) says `Saved in this project`, never `Not offered`. The old selected-only mode
+  filter is gone.
 - **Windowed list.** A large inventory (1000+ skills) renders only the fixed-height rows the scroll viewport sees plus a
   small overscan (`src/panel/skills-window.ts`: 56 px rows, a scroll container measured with ResizeObserver, the slice
   of the filtered array and a spacer of the full height). The scroll region is keyboard scrollable (arrows, Page Up /

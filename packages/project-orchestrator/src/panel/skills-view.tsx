@@ -118,7 +118,8 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 	const stored = held?.data.skills ?? NO_SKILLS;
 	const inventory = useInventory(session);
 	const found = inventory.kind === "found" ? inventory.skills : NO_FOUND;
-	const rows = useMemo(() => skillRows(found, stored), [found, stored]);
+	const resolved = inventory.kind === "found";
+	const rows = useMemo(() => skillRows(found, stored, resolved), [found, stored, resolved]);
 	const counts = useMemo(() => skillCounts(rows), [rows]);
 	const [query, setQuery] = useState("");
 	const searching = query.trim() !== "";
@@ -379,7 +380,12 @@ const SkillRowView = memo(function SkillRowView({
 		if (result.kind === "done") clearError();
 		else if (result.kind === "failed") onError(row.name, result.error);
 	};
-	const description = row.offered ? row.description : t("skillNotOffered");
+	const description =
+		row.presence === "offered"
+			? row.description
+			: row.presence === "missing"
+				? t("skillNotOffered")
+				: t("skillSaved");
 	const source =
 		row.source === "project" ? t("skillSourceProject") : row.source === "user" ? t("skillSourceUser") : undefined;
 	const pinLabel = t(pinned ? "skillUnpinLabel" : "skillPinLabel", row.name);
@@ -391,7 +397,8 @@ const SkillRowView = memo(function SkillRowView({
 			{...{
 				"data-projects-skill-delivery": row.delivery ?? "none",
 				"data-projects-skill-name": row.name,
-				...(row.offered ? { "data-projects-skill-offered": "" } : {}),
+				"data-projects-skill-presence": row.presence,
+				...(row.presence === "offered" ? { "data-projects-skill-offered": "" } : {}),
 				"data-projects-skill-row": "",
 			}}
 		>

@@ -194,6 +194,7 @@ export const messages = projectsPlugin.messages({
 		skillMentionOnly: "Mention only (@)",
 		skillPinned: "Always include",
 		skillNotOffered: "Not offered where this session works now",
+		skillSaved: "Saved in this project",
 		skillChangeFailed: (name: string, message: string) => `Couldn’t update “${name}”: ${message}`,
 		readOnlySkills: "Only project editors can change these settings.",
 		filesTab: "Files",

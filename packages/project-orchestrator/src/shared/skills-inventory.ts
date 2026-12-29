@@ -7,6 +7,9 @@ import type { ProjectSkill, SkillDelivery } from "../../contract.ts";
 import type { Skill, SkillSource } from "./prompt-skills-contract.ts";
 import { compareSkillNames } from "./skills.ts";
 
+/** Whether a row is offered here, confirmed missing from a resolved list, or saved while the list is unresolved. */
+export type SkillPresence = "offered" | "missing" | "unknown";
+
 /** One row of the tab: a skill Pi found here, or a saved project name Pi does not find here now. */
 export type SkillRow = {
 	/** The exact Pi skill name (the stored entry's key). */
@@ -15,8 +18,11 @@ export type SkillRow = {
 	readonly description: string;
 	/** Project (working folder) or user (home folders); undefined for a saved name not found here. */
 	readonly source: SkillSource | undefined;
-	/** Whether Pi finds the skill at the session's location now. */
-	readonly offered: boolean;
+	/**
+	 * `offered`: Pi found it here; `missing`: the list resolved as found and does not have it; `unknown`: the list is
+	 * still loading or unavailable, so whether Pi finds it here is not known yet (never claim it is not offered).
+	 */
+	readonly presence: SkillPresence;
 	/** `disable-model-invocation: true`: offered only when mentioned with @. */
 	readonly mentionOnly: boolean;
 	/** How the project uses it, or null when the project does not include it. */
@@ -33,9 +39,11 @@ export type SkillCounts = {
 /**
  * The rows of the Skills tab: every unique skill name in `found` (the first of each name kept, as Pi lists project
  * ones first), each joined with the project's entry of that name, plus every saved name `found` does not have (so a
- * stored entry is never lost when the inventory changes or is unavailable). Sorted by exact name.
+ * stored entry is never lost when the inventory changes or is unavailable). `resolved` says whether `found` is Pi's
+ * answer for this location (`true`: saved names missing from it are confirmed not offered here; `false`: the list is
+ * still loading or unavailable, so they stay `unknown`). Sorted by exact name.
  */
-export function skillRows(found: readonly Skill[], stored: readonly ProjectSkill[]): SkillRow[] {
+export function skillRows(found: readonly Skill[], stored: readonly ProjectSkill[], resolved: boolean): SkillRow[] {
 	const byName = new Map<string, ProjectSkill>();
 	for (const skill of stored) byName.set(skill.name, skill);
 	const seen = new Set<string>();
@@ -47,7 +55,7 @@ export function skillRows(found: readonly Skill[], stored: readonly ProjectSkill
 			name: skill.name,
 			description: skill.description,
 			source: skill.source,
-			offered: true,
+			presence: "offered",
 			mentionOnly: skill.disableModelInvocation,
 			delivery: byName.get(skill.name)?.delivery ?? null,
 		});
@@ -58,7 +66,7 @@ export function skillRows(found: readonly Skill[], stored: readonly ProjectSkill
 			name: skill.name,
 			description: "",
 			source: undefined,
-			offered: false,
+			presence: resolved ? "missing" : "unknown",
 			mentionOnly: false,
 			delivery: skill.delivery,
 		});
@@ -78,13 +86,17 @@ export function skillCounts(rows: readonly SkillRow[]): SkillCounts {
 	return { total: rows.length, included, pinned };
 }
 
-/** What a row is searchable by: its name, description and source/markers, lowercased. */
+/** What a row is searchable by: its name, description and every visible source label and marker, lowercased. */
 function haystack(row: SkillRow): string {
 	const parts = [row.name, row.description];
 	if (row.source === "project") parts.push("project");
 	else if (row.source === "user") parts.push("user home");
 	if (row.mentionOnly) parts.push("mention only");
-	if (!row.offered) parts.push("not offered here");
+	if (row.delivery === "worker-start") parts.push("always include pinned");
+	if (row.delivery !== null) parts.push("included");
+	if (row.presence === "missing")
+		parts.push("saved in this project not offered here not offered where this session works now");
+	else if (row.presence === "unknown") parts.push("saved in this project");
 	return parts.join(" ").toLowerCase();
 }
 

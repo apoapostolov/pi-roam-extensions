@@ -238,6 +238,16 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 		),
 		"true",
 	);
+	// The pinned row visibly carries the "Always include" marker and the filter finds it by that marker.
+	await browser.type(SEARCH, "Always include");
+	await browser.wait(`${rowCount} === 1`);
+	assert.equal(
+		await browser.evaluate(`${rowExpr("requesting-code-review")} !== null`),
+		true,
+		"searching the Always include marker finds the pinned row",
+	);
+	await setField(SEARCH, "");
+	await browser.wait(`${rowCount} === 3`);
 	// Pin an included suggested skill, then unpin it back to suggested.
 	await browser.click(`${rowOf("architecture-diagram")} [data-projects-skill-pin]`);
 	await browser.wait(`${deliveryOf("architecture-diagram")} === "worker-start"`);
@@ -430,6 +440,28 @@ it("Skills tab: a viewer reads the list, counts and disabled controls, with no a
 					ctx,
 					{ principal: own },
 				);
+				// A skill the viewer can discover at the session's own folder because of their Read access there.
+				const here = await srv.host.root(
+					async (c) => {
+						const list = await c.get(ThingsList, { workspace: viewerSession, kind: AgentKind.name, from: "" });
+						const { rows } = await until(list.list, (now) => now.rows.length > 0, c);
+						const agent = await c.get(AgentKind.contract, {
+							workspace: viewerSession,
+							thing: idOf(AgentKind, rows[0]!)!,
+						});
+						try {
+							return (await until(agent.location, (value) => value !== null && value !== undefined, c)) as {
+								readonly machine: string;
+								readonly folder: string;
+							};
+						} finally {
+							agent.release();
+						}
+					},
+					ctx,
+					{ principal: own },
+				);
+				await writeSkill(here.folder, "viewer-extra", "A skill the viewer can find but hasn't included");
 				return viewer;
 			},
 			viewport: DESKTOP,
@@ -465,8 +497,135 @@ it("Skills tab: a viewer reads the list, counts and disabled controls, with no a
 		return control.disabled === true || control.getAttribute("aria-disabled") === "true";
 	})()`);
 	assert.equal(pinDisabled, true, "a viewer's pin control is disabled");
+	// A discoverable skill at the session's folder shows to the viewer too, unselected, with disabled controls.
+	await browser.wait(`${rowExpr("viewer-extra")} !== null`);
+	const extra = await browser.text(rowOf("viewer-extra"));
+	assert.match(extra, /viewer-extra/);
+	assert.match(extra, /A skill the viewer can find but hasn't included/);
+	assert.match(extra, /Project/);
+	assert.equal(await browser.evaluate(`${rowExpr("viewer-extra")}.dataset.projectsSkillPresence`), "offered");
+	assert.equal(await browser.evaluate(deliveryOf("viewer-extra")), "none", "unselected by the project");
+	const extraState = (await browser.evaluate(`(() => {
+		const row = ${rowExpr("viewer-extra")};
+		const include = row.querySelector("[data-projects-skill-include]");
+		const pin = row.querySelector("[data-projects-skill-pin]");
+		return {
+			includeChecked: include.getAttribute("aria-checked"),
+			includeDisabled: include.disabled === true || include.getAttribute("aria-disabled") === "true",
+			pinPressed: pin.getAttribute("aria-pressed"),
+			pinDisabled: pin.disabled === true || pin.getAttribute("aria-disabled") === "true",
+		};
+	})()`)) as {
+		readonly includeChecked: string | null;
+		readonly includeDisabled: boolean;
+		readonly pinPressed: string | null;
+		readonly pinDisabled: boolean;
+	};
+	assert.equal(extraState.includeChecked, "false", "the inventory row is unselected");
+	assert.equal(extraState.includeDisabled, true, "the viewer's include control is disabled on the inventory row");
+	assert.equal(extraState.pinPressed, "false");
+	assert.equal(extraState.pinDisabled, true, "the viewer's pin control is disabled on the inventory row");
 	assert.equal(viewerProject === "", false);
 	await shot("skills-6-viewer");
+	assert.deepEqual(browser.errors, []);
+	assert.deepEqual(server.errors, []);
+});
+
+it("Skills tab: saved names show a neutral state while Pi's skills list is unresolved or unavailable", async () => {
+	await page?.close(context);
+	page = undefined;
+	let unavailablePi = "" as WorkspaceId;
+	let unavailableSession = "" as WorkspaceId;
+	let unavailableProject = "";
+	page = await openPage(
+		{
+			plugins: [copy.dir, TEST_MODEL_PROVIDER],
+			leaveOut: ["prompt"],
+			as: async (srv, ctx) => {
+				const own = await owner(srv, ctx);
+				const things = await thingsStore(srv.host, ctx);
+				unavailablePi = things.pi;
+				const made = await srv.host.root(
+					async (c) =>
+						makeWorkspace(
+							await c.get(Things, {}),
+							SessionWorkspace,
+							{
+								workspace: unavailablePi,
+								name: "No prompt session",
+								input: {},
+								by: { kind: "person", person: own.person },
+							},
+							c,
+						),
+					ctx,
+				);
+				unavailableSession = made.workspace;
+				unavailableProject = await srv.host.root(
+					async (c) => {
+						const here = await c.get(Workspace, { workspace: unavailableSession });
+						return (await here.makeThing!({ kind: ProjectKind.name, name: "No prompt project", input: {} }, c))
+							.thing;
+					},
+					ctx,
+					{ principal: own },
+				);
+				await srv.host.root(
+					async (c) => {
+						const ref = await c.get(ProjectKind.contract, {
+							workspace: unavailableSession,
+							thing: unavailableProject as never,
+						});
+						try {
+							await withTicks(ref, "edit")!.setProjectSkill!(
+								{ name: "saved-skill", delivery: "worker-start" },
+								c,
+							);
+						} finally {
+							ref.release();
+						}
+					},
+					ctx,
+					{ principal: own },
+				);
+				return own;
+			},
+			viewport: DESKTOP,
+			colorScheme: "dark",
+			ownServer: "the unavailable skills case builds its own copy",
+		},
+		context,
+	);
+	const opened = page!;
+	const { browser, server } = opened;
+	await knownConflicts(browser);
+	await opened.open(
+		`/w/${unavailablePi}/${unavailableSession}/-/~side/apo.project-orchestrator.threads/skills?app=pi.coding.app`,
+	);
+	await browser.settled("[data-projects-skills]");
+	await browser.wait(`${rowExpr("saved-skill")} !== null`);
+	// Pi Prompt is left out of this Pi: the list never resolves as found, so the saved row stays neutral.
+	await browser.wait("document.querySelector('[data-projects-skills-state]') !== null");
+	const state = await browser.evaluate(
+		"document.querySelector('[data-projects-skills-state]').getAttribute('data-projects-skills-state')",
+	);
+	assert.ok(
+		state === "reading" || state === "unavailable" || state === "failed",
+		`honest unresolved state, never a resolved empty list (${String(state)})`,
+	);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-skills-empty=\"none\"]') === null"),
+		true,
+		"unresolved inventory never claims there are no skills",
+	);
+	const row = await browser.text(rowOf("saved-skill"));
+	assert.match(row, /saved-skill/);
+	assert.match(row, /Saved in this project/);
+	assert.doesNotMatch(row, /Not offered/);
+	assert.equal(await browser.evaluate(`${rowExpr("saved-skill")}.dataset.projectsSkillPresence`), "unknown");
+	assert.equal(await browser.evaluate(`${rowExpr("saved-skill")}.hasAttribute("data-projects-skill-offered")`), false);
+	assert.match(await browser.text("[data-projects-skills-counts]"), /1 skills · 1 included · 1 pinned/);
+	assert.equal(unavailableProject === "", false);
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });
