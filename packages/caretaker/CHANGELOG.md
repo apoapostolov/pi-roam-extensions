@@ -1,3 +1,17 @@
+## [1.1.0]
+
+### Added
+
+- **Enter and Option+Enter** dropdown on the Caretaker settings (Global Settings → Things → Caretaker): it reverts the
+  roles of the composer's two send keys. Pi Roam's own (default) has Enter steer a working agent and Option+Enter
+  (Alt+Enter on other keyboards) queue the message until its run ends; **swapped**, Enter queues and Option+Enter
+  steers. The dropdown explains both. The choice is applied to the signed-in person's keys (the same
+  `pi.commands.keys` preference the keys editor writes): while swapped, Send is on `alt+enter` and Queue on `enter`,
+  every other key the person changed left as it is; back to the default, those entries go again. Cmd/Ctrl+Enter (chat
+  mode's other way) is unchanged, and Pi Roam's Send menu keeps its own key hints.
+- The settings thing is at version 2 (`sendKeys`, Pi Roam's own by default); its stored value migrates from version 1
+  keeping the cleanup switch and age and adding Pi Roam's own send keys.
+
 ## [1.0.1]
 
 ### Changed

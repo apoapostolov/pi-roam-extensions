@@ -64,9 +64,21 @@ function railCss(folded: boolean): string {
 function useRootSessionsShown(): boolean {
 	const [shown, setShown] = useState(false);
 	useLayoutEffect(() => {
+		const watched = new Set<HTMLElement>();
+		const resizes = new ResizeObserver(() => check());
 		const check = () => {
-			const rows = document.querySelectorAll<HTMLElement>(ROOT_SESSIONS);
-			setShown([...rows].some((row) => getComputedStyle(row).display !== "none"));
+			const rows = [...document.querySelectorAll<HTMLElement>(ROOT_SESSIONS)];
+			for (const row of rows) {
+				if (watched.has(row)) continue;
+				watched.add(row);
+				resizes.observe(row);
+			}
+			for (const row of [...watched]) {
+				if (row.isConnected) continue;
+				watched.delete(row);
+				resizes.unobserve(row);
+			}
+			setShown(rows.some((row) => getComputedStyle(row).display !== "none"));
 		};
 		check();
 		const mutations = new MutationObserver(check);
@@ -75,11 +87,10 @@ function useRootSessionsShown(): boolean {
 			subtree: true,
 		});
 		const places = document.querySelector("[data-coding-places]");
-		const resizes = places === null ? undefined : new ResizeObserver(check);
-		if (places !== null) resizes?.observe(places);
+		if (places !== null) resizes.observe(places);
 		return () => {
 			mutations.disconnect();
-			resizes?.disconnect();
+			resizes.disconnect();
 		};
 	}, []);
 	return shown;

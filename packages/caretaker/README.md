@@ -11,8 +11,8 @@ A switch in Global Settings deletes archived sessions older than a chosen number
 age is a dropdown of 3, 7, 14, 30, 60 and 90 days, **30 days** until another is picked.
 
 The setting is the plugin's seeded configuration thing (`apo.caretaker.settings`) in Pi, so it shows in **Global
-Settings → Things → Caretaker** like any other plugin's settings; Edit turns the switch and changes the age, a reader
-sees both without an edit control.
+Settings → Things → Caretaker** like any other plugin's settings; Edit turns the switch and changes the age and the send
+keys, a reader sees them without an edit control.
 
 While the switch is on and Pi's page is open, the page reads Pi's archive list, takes the archived **sessions** whose
 archive is at least the chosen age old, and removes them through the live workspace above each (its parent's Move, as
@@ -22,6 +22,18 @@ are deleted: archived projects and the sessions inside them are left alone. A de
 The archive list is a remote Pi Roam serves to a person only (server code has no list of archived rows, only whether a
 given workspace is archived), so the cleanup checks when the page mounts and once an hour after; it does not run while
 no page is open, and a person without Move where an archived session lives cannot remove it.
+
+### Enter and Option+Enter
+
+A dropdown on the same settings thing reverts the roles of the composer's two send keys. Pi Roam's own has **Enter**
+steer a working agent (the message reaches it at its next step) and **Option+Enter** — Alt+Enter on other keyboards —
+queue the message until the run ends. Picked **swapped**, Enter queues and Option+Enter steers.
+
+The choice is applied to the signed-in person's keys, the same `pi.commands.keys` preference the keys editor writes:
+while swapped, the composer's Send is on `alt+enter` and Queue on `enter`; back to the default, those entries are taken
+out again. Any other key the person changed (on these two commands or others) stays as it is. Cmd/Ctrl+Enter (chat
+mode's other way) is unchanged, and Pi Roam's Send menu keeps its own key hints. The swap takes effect at the next
+press; the keys editor shows the person's Send and Queue keys as Yours while it applies.
 
 ### The Sessions heading in the sidebar
 
