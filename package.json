@@ -13,7 +13,9 @@
 	],
 	"chord": {
 		"plugins": [
-			"packages/*"
+			"packages/*",
+			"!packages/conductor",
+			"!packages/markdown-editor"
 		]
 	},
 	"scripts": {
