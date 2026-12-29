@@ -1,0 +1,51 @@
+# Session Highlight
+
+Highlight sessions in the coding sidebar of Pi Roam: right-click a session's name (or its ⋯ menu), pick a color from a theme and a Phosphor icon before the name, choose Bold, Pill or Chip looks, and let auto rules assign a saved look to sessions by keywords in their names. The plugin is `apo.session-highlight`; every highlight is a personal preference of the signed-in person, synced across their browsers.
+
+## Install
+
+- **Git source**: in Pi Roam, open **Plugins → Add plugin**, enter `git:github.com/apoapostolov/pi-roam-extensions`, click **Look up**, confirm **Session Highlight** (`apo.session-highlight`), then apply.
+- **npm**: `pi-roam plugin install npm:@apoapostolov/pi-roam-session-highlight`.
+- **Local development**: add the absolute path of `packages/session-highlight` as a local folder source.
+
+Requires Pi Roam 1.12 with `pi.coding`, `pi.preferences` and `pi.sessions`.
+
+## What you can do
+
+- **Highlight… on a session's row menu**: right-click a session in the coding sidebar (or use its ⋯) and choose **Highlight…**. The dialog opens with a live preview of how the row will look.
+- **Color**: pick a template from the dropdown beside **Color** — 20 themes of 10 colors each — then choose one of the 10 theme colors, **New color** for a custom color, or **No color**. The dialog shows 12 circles on two rows: the theme's 10 colors, then **New color** and **No color**. Colors are adapted for light and dark page schemes.
+- **Icon**: choose from the searchable Phosphor Icons catalog (1,512 regular icons, MIT) or **No icon**. The icon is drawn as an SVG mask in the session name color and bleeds into the gutter left of the name so names stay aligned. The picker shows 120 icons at first and lazy-loads more as the grid scrolls; search by name.
+- **Bold / Pill / Chip**: three switches in one row, each a third of the width with its switch centered in the space after the label. **Bold** makes the name bold while the session is not the one open (the selected session keeps the app's own style). **Pill** draws a same-color rounded border around the name; **Chip** fills the name as a solid chip in the selected color with black or white text by contrast and small rounded corners. Pill and chip carry 0.7em side padding in the label box itself, so the title shifts right and the border or fill never clips the label.
+- **Pinned sessions**: pinned rows get the indent and padding of a session inside a parent folder, so their icons, pills and chips line up with nested session rows.
+- **Auto rules**: save the current color, icon and Bold/Pill/Chip flags as a template matched by keywords in the session name. A session gets the first rule whose every keyword appears in its name (ignoring case), unless the session has its own highlight. The dialog shows the matching rule and offers **Use rule** when a manual highlight overrides it; **Clear highlight** clears the session's look.
+- **Settings**: **Me → Preferences** has a **Highlight theme** row under **Appearance** and a **Session Highlight** section under **Your preferences**. The section lists all 20 themes with their 10 colors (picking one sets the dialog's default palette) and edits or deletes auto rules: keywords, theme color, icon and Bold/Pill/Chip.
+
+## Storage, access and privacy
+
+All persistent data is stored by Pi Roam's `pi.preferences` plugin as the signed-in person's own preferences, synced across their browsers; the plugin writes no files, runs no programs and fetches nothing.
+
+- `apo.session-highlight.theme`: the chosen default theme's id (Office by default).
+- `apo.session-highlight.rules`: the auto rules, each `{ id, keywords, color, glyph, bold, pill, chip }` (`glyph` is a Phosphor icon id or `null`).
+- `apo.session-highlight.sessions`: manual highlights by session workspace id, each `{ color, glyph, bold, pill, chip }`.
+
+The sidebar styling is one constructed stylesheet adopted by the page while the plugin is on, keyed by each row's stable `data-coding-row` attribute; sessions without a look get no rule.
+
+## Compatibility
+
+Pi Roam peer range `^1.12.0`; developed and tested against 1.12.0. The plugin uses the coding app's `CodingRailActions` registry for the row menu item, `pageHold` for the page-lifetime styles and dialog, and `preferenceSection` / `preferenceView` for the settings in the person's settings modal.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+npm run test:page
+```
+
+`npm run test:page` runs the component tests in a real browser: it needs Chrome or Chromium (`CHROMIUM_BIN` names one it doesn't find by itself).
+
+## Credits
+
+Icons are from [Phosphor Icons](https://phosphoricons.com) (`@phosphor-icons/core` 2.1.1, MIT).

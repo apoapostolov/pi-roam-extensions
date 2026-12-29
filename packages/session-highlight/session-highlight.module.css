@@ -1,0 +1,646 @@
+/* The Session Highlight dialog, its pickers and its settings section. Elanor's tokens only: colors, spacing, radii,
+ * type and icons come from the semantic tokens, so the look follows the person's light or dark scheme. */
+
+/* The modal frame (a bottom drawer on a phone): a head with the title and close, the pickers, the actions. */
+.dialog {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	inline-size: min(24rem, 100%);
+	max-block-size: 88dvh;
+	padding: var(--semantic-dimension-space-padding-medium);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.dialog button,
+.dialog input {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.drawerViewport {
+	inset-block-start: max(
+		var(--safe-area-inset-top, 0px),
+		calc(var(--titlebar-area-y, 0px) + var(--titlebar-area-height, 0px))
+	);
+	inset-block-end: var(--drawer-keyboard-inset, 0px);
+}
+
+.dialog.drawerDialog {
+	inline-size: 100%;
+	max-block-size: min(100%, 88dvh);
+	padding: var(--semantic-dimension-space-padding-small);
+	padding-block-end: max(
+		var(--semantic-dimension-space-padding-large),
+		var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+	);
+	border-start-start-radius: var(--semantic-dimension-radius-large);
+	border-start-end-radius: var(--semantic-dimension-radius-large);
+}
+
+.drawerHandle {
+	flex: none;
+	align-self: center;
+	inline-size: var(--semantic-dimension-size-large);
+	block-size: var(--semantic-dimension-border-width-focus-halo);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-border-primary);
+}
+
+.dialogHead {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.dialogHeadText {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.dialogTitle {
+	margin: 0;
+	font: var(--semantic-typography-heading-app-5);
+}
+
+.dialogDescription {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.dialogBody {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.dialogActions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* The live preview of a session's look: its glyph before the name, colored and weighted. */
+.preview {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-xxx-small);
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.previewGlyph {
+	display: grid;
+	place-items: center;
+	flex: none;
+	inline-size: 1.05em;
+	block-size: 1.05em;
+}
+
+.previewSvg {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+.previewName {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.previewBold {
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.sectionHead {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.sectionTitle {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.sectionMeta {
+	max-inline-size: 55%;
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sectionNote {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* Color swatches: the theme's up to 8 colors in one row (they shrink to fit a phone), the chosen one ringed. */
+.palette {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.swatches {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, var(--semantic-dimension-size-x-large)));
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small) var(--semantic-dimension-space-gap-x-small);
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+}
+
+.templateTrigger {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.swatch {
+	display: grid;
+	place-items: center;
+	inline-size: 100%;
+	aspect-ratio: 1;
+	padding: 0;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	cursor: pointer;
+}
+
+.swatch[aria-pressed="true"] {
+	box-shadow:
+		0 0 0 var(--semantic-dimension-border-width-default) var(--semantic-color-background-canvas),
+		0 0 0 var(--semantic-dimension-border-width-focus-ring) var(--semantic-color-focus-ring);
+}
+
+.swatch:focus-visible,
+.swatchAdd:has(.colorInput:focus-visible),
+.noneCircle:focus-visible,
+.glyphButton:focus-visible,
+.themeCard:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.swatchCheck {
+	inline-size: 60%;
+	block-size: 60%;
+	color: var(--semantic-color-text-on-primary-fill);
+	filter: drop-shadow(0 0 var(--semantic-dimension-border-width-small) var(--semantic-color-background-scrim));
+}
+
+.swatchAdd {
+	position: relative;
+	display: grid;
+	place-items: center;
+	inline-size: 100%;
+	aspect-ratio: 1;
+	overflow: hidden;
+	border: var(--semantic-dimension-border-width-small) dashed var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.swatchAdd:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.swatchAdd.swatchAddActive {
+	border-style: solid;
+	box-shadow:
+		0 0 0 var(--semantic-dimension-border-width-default) var(--semantic-color-background-canvas),
+		0 0 0 var(--semantic-dimension-border-width-focus-ring) var(--semantic-color-focus-ring);
+}
+
+.colorInput {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	block-size: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	cursor: pointer;
+	opacity: 0;
+}
+
+.swatchAddIcon {
+	inline-size: 50%;
+	block-size: 50%;
+}
+
+.noneCircle {
+	display: grid;
+	place-items: center;
+	inline-size: 100%;
+	aspect-ratio: 1;
+	padding: 0;
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	cursor: pointer;
+}
+
+.noneCircle:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.noneCircle[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-primary);
+	box-shadow:
+		0 0 0 var(--semantic-dimension-border-width-default) var(--semantic-color-background-canvas),
+		0 0 0 var(--semantic-dimension-border-width-focus-ring) var(--semantic-color-focus-ring);
+}
+
+.noneIcon {
+	flex: none;
+	inline-size: 55%;
+	block-size: 55%;
+}
+
+/* The searchable glyph grid. */
+.glyphPicker {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.glyphGrid {
+	display: grid;
+	grid-template-columns: repeat(10, minmax(0, 1fr));
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-block-size: 14rem;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.glyphButton {
+	display: grid;
+	place-items: center;
+	aspect-ratio: 1;
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+.glyphButton:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-primary);
+}
+
+.glyphButton[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-primary);
+}
+
+.glyphSvg {
+	display: block;
+	inline-size: 72%;
+	block-size: 72%;
+}
+
+.glyphSentinel {
+	grid-column: 1 / -1;
+	block-size: 1px;
+}
+
+.glyphIcon {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.glyphEmpty {
+	display: block;
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The Bold / Pill / Chip switches in one row, each a third of the width. */
+.switchRow {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.switchCell {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.switchControl {
+	margin-inline: auto;
+}
+
+.switchLabel {
+	min-inline-size: 0;
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The bold-when-not-selected toggle row, in the dialog and in the rule form. */
+.toggleRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-inline-size: 0;
+}
+
+.toggleText {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.toggleLabel {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.toggleNote {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The auto rule line and the rule form in the dialog. */
+.ruleLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.ruleLineText {
+	flex: 1;
+	min-inline-size: 8rem;
+}
+
+.ruleForm {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.ruleInput {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.ruleHint {
+	display: block;
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+/* The Session Highlight settings section in the person's settings. */
+.settings {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.themeGrid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.themeCard {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.themeRadio {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	margin: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.themeCard:has(.themeRadio:focus-visible) {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.themeCard:hover {
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.themeCard.themeCardActive {
+	border-color: var(--semantic-color-focus-ring);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.themeCardHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.themeName {
+	min-inline-size: 0;
+	overflow: hidden;
+	font: var(--semantic-typography-ui-primary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.themeCheck {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+	color: var(--semantic-color-icon-primary);
+}
+
+.themeColors {
+	display: grid;
+	grid-template-columns: repeat(10, minmax(0, 1fr));
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.themeColor {
+	block-size: var(--semantic-dimension-size-x-small);
+	min-inline-size: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+/* The auto rules list: each a swatch, glyph, bold mark, keywords and its edit and delete buttons. */
+.ruleList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ruleRow {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-xx-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.ruleRow.ruleRowEditing {
+	border-color: var(--semantic-color-focus-ring);
+}
+
+.ruleSwatch {
+	flex: none;
+	inline-size: var(--semantic-dimension-size-x-small);
+	block-size: var(--semantic-dimension-size-x-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.ruleGlyph {
+	display: grid;
+	flex: none;
+	place-items: center;
+	min-inline-size: var(--semantic-dimension-size-icon-small);
+}
+
+.ruleGlyphSvg {
+	display: block;
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}
+
+.ruleBold {
+	flex: none;
+	padding-inline: var(--semantic-dimension-space-padding-xxx-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-secondary);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.ruleKeywords {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The rule editor: the preview, keywords, color, glyph, weight and Save. */
+.ruleEditor {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.ruleEditorHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.ruleSaved {
+	display: block;
+	color: var(--semantic-color-text-positive);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.fieldLabel {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.fieldHint {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.ruleEditorActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
