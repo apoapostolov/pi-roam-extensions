@@ -33,6 +33,7 @@ const worktree = {
 } as Worktree;
 
 const receipt: Receipt = {
+	dispatch: "spawn",
 	requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
 	route: {
 		via: "explicit-role",
@@ -107,13 +108,21 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	assert.ok(panelId !== "");
 	assert.equal(document.querySelector(`#${CSS.escape(panelId)}`)?.getAttribute("data-projects-receipt-panel"), "");
 
-	// Provenance: the orchestrator asked; Pi cannot prove which person caused a spawn; the review's actor is proved.
+	// Provenance: the orchestrator asked; Pi cannot prove which person caused the spawn; the reviewer is Ann, shown
+	// separately and never used as the dispatch actor.
 	const provenance = document.querySelector('[data-projects-receipt-section="provenance"]');
 	assert.ok(provenance !== null);
 	assert.match(text('[data-projects-receipt-section="provenance"]'), /Provenance/);
 	assert.match(text("[data-projects-receipt-requester]"), /Orchestrator \(1\)/);
-	assert.match(text("[data-projects-receipt-actor]"), /Ann/, "the review request's person is recorded as proved");
-	assert.match(text('[data-projects-receipt-section="provenance"]'), /Spawn or role resolution/);
+	assert.match(text("[data-projects-receipt-source]"), /Spawn role resolution/);
+	assert.match(text("[data-projects-receipt-actor]"), /Unknown — Pi cannot prove which person caused this dispatch/);
+	assert.equal(
+		text("[data-projects-receipt-actor]").includes("Ann"),
+		false,
+		"the reviewer is never labelled the spawn's actor",
+	);
+	assert.match(text("[data-projects-receipt-reviewer]"), /Ann/);
+	assert.match(text('[data-projects-receipt-section="provenance"]'), /Reviewer/);
 
 	// Authorization is its own section, separate from provenance, and says what this reader can do.
 	const authorization = text('[data-projects-receipt-section="authorization"]');
@@ -132,9 +141,17 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	assert.match(dispatch, /Guidance only: requesting-code-review, systematic-debugging/);
 	assert.match(dispatch, /skill catalogue is not changed or preloaded/);
 	assert.match(dispatch, /Appended to the task \(content not stored\)/);
+	assert.equal(dispatch.includes("Not appended on update"), false, "a spawn receipt reports what the spawn appended");
 	assert.match(dispatch, /m: \/w\/cut/);
-	assert.match(dispatch, /cut — \/w\/cut on m/);
+	assert.match(dispatch, /bound — \/w\/cut on m/);
+	assert.match(text("[data-projects-receipt-worktree-branch]"), /cut/, "the planned worktree branch is shown");
 	assert.match(dispatch, /origin\/main @ a{40}/);
+	assert.match(text("[data-projects-receipt-branch]"), /Unknown — no result branch is recorded/);
+	assert.equal(
+		text("[data-projects-receipt-branch]").includes("cut"),
+		false,
+		"the planned worktree branch is never labelled the observed result branch",
+	);
 	assert.match(text("[data-projects-receipt-commit]"), /Unknown — no commit is recorded/);
 	assert.equal(dispatch.includes("Run the tests"), false, "no playbook or prompt text is shown");
 
@@ -197,6 +214,55 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	assert.match(text('[data-projects-receipt-section="action"]'), /Needs review/);
 
 	page.render(null);
+	// An update receipt tells the truth about what an update delivered: the new role and model, but no spawn-only
+	// playbook, advisory tools or skill guidance, even while a review request by Ann sits beside it.
+	page.render(
+		<ReviewReceipt
+			{...baseProps}
+			key="update"
+			receipt={{
+				...receipt,
+				dispatch: "update",
+				route: {
+					via: "explicit-role",
+					role: "writing",
+					requested: choice("m-new", "low"),
+					chosen: choice("m-new", "low"),
+					inventory: "known",
+				},
+				tools: undefined,
+				skills: undefined,
+				playbook: undefined,
+			}}
+		/>,
+	);
+	await page.loaded();
+	await page.user.click(button()!);
+	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
+	assert.match(button()?.textContent ?? "", /writing/);
+	assert.match(text("[data-projects-receipt-source]"), /Role update/);
+	assert.match(text("[data-projects-receipt-actor]"), /Unknown — Pi cannot prove which person caused this dispatch/);
+	assert.match(text("[data-projects-receipt-reviewer]"), /Ann/, "the reviewer stays separate from the update actor");
+	const updateDispatch = text('[data-projects-receipt-section="dispatch"]');
+	assert.match(updateDispatch, /Not sent on this update — role tools are advisory text on spawn only/);
+	assert.match(updateDispatch, /Not sent on this update — role skill guidance, if any, follows on later turns/);
+	assert.match(updateDispatch, /Not appended on update/);
+	for (const stale of [
+		"Advisory only",
+		"Guidance only",
+		"requesting-code-review",
+		"systematic-debugging",
+		"read, bash",
+		"Appended to the task",
+	]) {
+		assert.equal(
+			updateDispatch.includes(stale),
+			false,
+			`an update receipt does not carry the stale spawn value "${stale}"`,
+		);
+	}
+
+	page.render(null);
 	// A fresh pass and a review request without a verdict each change the action, never a fresh claim without a match.
 	page.render(
 		<ReviewReceipt
@@ -232,4 +298,37 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 		text('[data-projects-receipt-section="action"]'),
 		/Review requested — waiting for an independent verdict/,
 	);
+
+	page.render(null);
+	// A failed verdict for the current result is named as such, not called stale.
+	page.render(
+		<ReviewReceipt
+			{...baseProps}
+			key="failed-current"
+			verified={{ ...stale, verdict: "failed", evidence: "Tests failed.", fingerprint: "v1:current" }}
+			revision="v1:current"
+		/>,
+	);
+	await page.loaded();
+	await page.user.click(button()!);
+	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
+	assert.equal(document.querySelector("[data-projects-receipt-verification]")?.getAttribute("data-verdict"), "failed");
+	assert.match(text("[data-projects-receipt-verification]"), /failed — for the current result/);
+	assert.equal(text("[data-projects-receipt-verification]").includes("stale"), false);
+	assert.match(text('[data-projects-receipt-section="action"]'), /Verification failed/);
+
+	page.render(null);
+	// The same failed verdict recorded for an earlier result is distinguished as stale.
+	page.render(
+		<ReviewReceipt
+			{...baseProps}
+			key="failed-stale"
+			verified={{ ...stale, verdict: "failed", evidence: "Tests failed before.", fingerprint: "v1:old" }}
+			revision="v1:current"
+		/>,
+	);
+	await page.loaded();
+	await page.user.click(button()!);
+	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
+	assert.match(text("[data-projects-receipt-verification]"), /failed — recorded for an earlier result \(stale\)/);
 });

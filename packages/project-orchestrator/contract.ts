@@ -607,8 +607,13 @@ export const ReviewRequest = obj({
 });
 export type ReviewRequest = Static<typeof ReviewRequest>;
 
+/** What kind of dispatch a receipt's route/profile came from: a new thread's spawn or an existing thread's update. */
+export const ReceiptDispatchKind = oneOf("spawn", "update");
+export type ReceiptDispatchKind = Static<typeof ReceiptDispatchKind>;
+
 /** The dispatch part of a receipt: what the worker resolved and gave the thread, never prompt text or transcript. */
 export const ReceiptDispatch = obj({
+	dispatch: opt(ReceiptDispatchKind),
 	requester: opt(ReceiptRequester),
 	route: opt(ReceiptRoute),
 	tools: opt(ReceiptTools),
@@ -620,12 +625,15 @@ export type ReceiptDispatch = Static<typeof ReceiptDispatch>;
 
 /**
  * One compact dispatch/result receipt, bound to a thread's conversation and refreshed live. It keeps only admitted
- * structured metadata: who asked (the calling conversation; a spawn's human actor is not provable), how the role and
- * model were resolved (including the offered backup actually used), the advisory tools and guidance-only skill names
- * the thread was given, whether a playbook was appended (not its text), where it started and the last person review
- * request. Verification, outputs, pull requests and the worktree are read live from their own records.
+ * structured metadata: what kind of dispatch it was (`spawn` or `update`), who asked (the calling conversation; a
+ * dispatch's human actor is not provable), how the role and model were resolved (including the offered backup
+ * actually used), what that dispatch actually delivered (advisory tools and guidance-only skill names only on a spawn
+ * task, whether a playbook was appended on that spawn, never its text), where it started and the last person review
+ * request (kept apart from the dispatch requester). Verification, outputs, pull requests and the worktree are read live
+ * from their own records.
  */
 export const Receipt = obj({
+	dispatch: opt(ReceiptDispatchKind),
 	requester: opt(ReceiptRequester),
 	route: opt(ReceiptRoute),
 	tools: opt(ReceiptTools),

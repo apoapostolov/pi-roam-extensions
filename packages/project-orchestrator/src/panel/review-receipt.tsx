@@ -123,15 +123,22 @@ export function ReviewReceipt({
 			: model !== null
 				? `${modelWords(model)} · ${t("receiptModelLive")}`
 				: t("receiptNoModel");
+	const verdictMatches = verified?.fingerprint !== undefined && verified.fingerprint === revision;
 	const verdictWords =
 		verified === undefined
 			? t("receiptNoVerdict")
 			: `${verified.verdict} — ${
-					verdict === "fresh-pass"
-						? t("receiptVerdictFresh")
-						: verified.legacy === true
+					verified.verdict === "failed"
+						? verified.legacy === true
 							? t("receiptVerdictLegacy")
-							: t("receiptVerdictStale")
+							: verdictMatches
+								? t("receiptVerdictFailedCurrent")
+								: t("receiptVerdictFailedStale")
+						: verdict === "fresh-pass"
+							? t("receiptVerdictFresh")
+							: verified.legacy === true
+								? t("receiptVerdictLegacy")
+								: t("receiptVerdictStale")
 				} · ${t("receiptVerdictBy", verified.by)}`;
 	const shortVerdict =
 		verdict === "fresh-pass"
@@ -154,21 +161,34 @@ export function ReviewReceipt({
 	]
 		.filter((part): part is string => part !== undefined && part !== "")
 		.join(t("receiptSummarySeparator"));
+	const isUpdate = receipt?.dispatch === "update";
+	const hasDispatch = route !== undefined || requester !== undefined || receipt?.dispatch !== undefined;
+	const hasRole = route?.role !== undefined;
+	// The dispatch's provenance and the review request's reviewer are different facts: never use one for the other.
 	const sourceWords =
 		route !== undefined
-			? t("receiptSourceSpawn")
-			: receipt?.review !== undefined
-				? t("receiptSourceReview")
-				: t("receiptSourceUnknown");
-	const actorWords =
-		reviewer !== undefined
-			? author(reviewer)
-			: route !== undefined
-				? t("receiptActorUnknown")
-				: t("receiptKindUnknown");
+			? isUpdate
+				? t("receiptSourceUpdate")
+				: t("receiptSourceSpawn")
+			: receipt === undefined
+				? t("receiptSourceUnknown")
+				: t("receiptNoDispatch");
+	const actorWords = hasDispatch
+		? t("receiptActorUnknown")
+		: receipt === undefined
+			? t("receiptKindUnknown")
+			: t("receiptNoDispatch");
+	const reviewerWords =
+		receipt?.review === undefined
+			? t("receiptNoReview")
+			: reviewer === undefined
+				? t("receiptReviewerUnproven")
+				: author(reviewer);
 	const requesterWords =
 		requester === undefined
-			? t("receiptKindUnknown")
+			? receipt === undefined
+				? t("receiptKindUnknown")
+				: t("receiptNoDispatch")
 			: `${t(
 					requester.kind === "orchestrator"
 						? "receiptKindOrchestrator"
@@ -215,9 +235,11 @@ export function ReviewReceipt({
 							<dt>{t("receiptRequester")}</dt>
 							<dd data-projects-receipt-requester="">{requesterWords}</dd>
 							<dt>{t("receiptSource")}</dt>
-							<dd>{sourceWords}</dd>
+							<dd data-projects-receipt-source="">{sourceWords}</dd>
 							<dt>{t("receiptActor")}</dt>
 							<dd data-projects-receipt-actor="">{actorWords}</dd>
+							<dt>{t("receiptReviewer")}</dt>
+							<dd data-projects-receipt-reviewer="">{reviewerWords}</dd>
 							{receipt === undefined ? null : (
 								<>
 									<dt>{t("receiptRecorded")}</dt>
@@ -250,9 +272,9 @@ export function ReviewReceipt({
 							<dd data-projects-receipt-tools="">
 								{receipt?.tools !== undefined
 									? t("receiptToolsAdvisory", receipt.tools.names.join(", "))
-									: route === undefined
-										? t("receiptNotRecorded")
-										: route.role === undefined
+									: isUpdate && hasRole
+										? t("receiptToolsNotSentOnUpdate")
+										: route === undefined || !hasRole
 											? t("receiptNotRecorded")
 											: t("receiptToolsInherit")}
 							</dd>
@@ -260,9 +282,11 @@ export function ReviewReceipt({
 							<dd data-projects-receipt-skills="">
 								{receipt?.skills !== undefined
 									? t("receiptSkillsGuidance", receipt.skills.names.join(", "))
-									: route === undefined || route.role === undefined
-										? t("receiptNotRecorded")
-										: t("receiptSkillsNone")}
+									: isUpdate && hasRole
+										? t("receiptSkillsLaterTurns")
+										: route === undefined || !hasRole
+											? t("receiptNotRecorded")
+											: t("receiptSkillsNone")}
 								{receipt?.skills === undefined ? null : (
 									<span className={styles.receiptNote}>{t("receiptSkillsNote")}</span>
 								)}
@@ -271,9 +295,11 @@ export function ReviewReceipt({
 							<dd>
 								{receipt?.playbook === true
 									? t("receiptPlaybookAppended")
-									: route === undefined || route.role === undefined
-										? t("receiptNotRecorded")
-										: t("receiptPlaybookNone")}
+									: isUpdate && hasRole
+										? t("receiptPlaybookNotAppendedOnUpdate")
+										: route === undefined || !hasRole
+											? t("receiptNotRecorded")
+											: t("receiptPlaybookNone")}
 							</dd>
 							<dt>{t("receiptLocation")}</dt>
 							<dd>
@@ -285,12 +311,16 @@ export function ReviewReceipt({
 							<dd data-projects-receipt-worktree="">
 								{worktree === undefined
 									? t("receiptWorktreeNone")
-									: `${worktree.branch} — ${worktree.folder}${worktree.machine === undefined ? "" : ` on ${worktree.machine}`}`}
+									: `${worktree.state} — ${worktree.folder}${worktree.machine === undefined ? "" : ` on ${worktree.machine}`}`}
+							</dd>
+							<dt>{t("receiptWorktreeBranch")}</dt>
+							<dd data-projects-receipt-worktree-branch="">
+								{worktree === undefined ? t("receiptWorktreeNone") : worktree.branch}
 							</dd>
 							<dt>{t("receiptBase")}</dt>
 							<dd>{worktree === undefined ? t("receiptUnknown") : `${worktree.base} @ ${worktree.baseSha}`}</dd>
 							<dt>{t("receiptBranch")}</dt>
-							<dd>{worktree === undefined ? t("receiptUnknown") : worktree.branch}</dd>
+							<dd data-projects-receipt-branch="">{t("receiptBranchUnknown")}</dd>
 							<dt>{t("receiptCommit")}</dt>
 							<dd data-projects-receipt-commit="">{t("receiptCommitUnknown")}</dd>
 						</dl>

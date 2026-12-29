@@ -36,6 +36,7 @@ it("hashes the same SHA-256 as Node's crypto for short, multi-block and repeated
 
 it("replaces a dispatch profile while keeping provenance, location and a review request", () => {
 	const first: ReceiptDispatch = {
+		dispatch: "spawn",
 		requester: { conversation: key("1"), kind: "orchestrator" },
 		route: {
 			via: "explicit-role",
@@ -52,6 +53,7 @@ it("replaces a dispatch profile while keeping provenance, location and a review 
 	};
 	const initial = withDispatch(undefined, first, at(100));
 	assert.equal(initial.at, 100);
+	assert.equal(initial.dispatch, "spawn");
 	assert.equal(initial.review, undefined);
 	const reviewed = withReviewRequest(
 		initial,
@@ -61,21 +63,27 @@ it("replaces a dispatch profile while keeping provenance, location and a review 
 	const updated = withDispatch(
 		reviewed,
 		{
-			requester: { conversation: key("1"), kind: "orchestrator" },
+			dispatch: "update",
+			requester: { conversation: key("99"), kind: "thread", name: "Updater" },
+			location: { machine: "m" as never, folder: "/w/elsewhere" as never },
 			route: { via: "follow-model", inventory: "unknown" },
 		},
 		at(200),
 	);
+	assert.equal(updated.dispatch, "update", "the dispatch kind follows the latest dispatch");
 	assert.equal(updated.route?.via, "follow-model");
+	assert.equal(updated.playbook, undefined, "an update clears the spawn-only playbook flag");
 	assert.equal(updated.tools, undefined, "an old advisory tool list is cleared");
 	assert.equal(updated.skills, undefined, "old skill guidance is cleared");
 	assert.equal(updated.playbook, undefined);
-	assert.equal(updated.location?.folder, "/w/cut", "location stays when the update does not carry it");
+	assert.equal(updated.location?.folder, "/w/cut", "the spawn's start location stays on an update");
 	assert.equal(updated.requester?.kind, "orchestrator");
+	assert.equal(updated.requester?.conversation, key("1"), "an update never overwrites the original requester");
 	assert.equal(updated.review?.by?.kind, "person", "a review request survives an update");
 	// A review on a thread without any receipt creates a review-only one.
 	const onlyReview = withReviewRequest(undefined, { at: at(10) }, at(10));
 	assert.equal(onlyReview.route, undefined);
+	assert.equal(onlyReview.dispatch, undefined, "a review request is not a dispatch");
 	assert.equal(onlyReview.review?.at, 10);
 });
 

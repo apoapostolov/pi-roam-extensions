@@ -8,14 +8,18 @@ import { RECEIPTS_KEPT } from "../../contract.ts";
 import type { VerdictState } from "../agents/verify.ts";
 
 /**
- * A receipt's dispatch part in `before`, with `dispatch`'s route and delegation profile replacing the old one (so a
- * role without tools, skills or a playbook clears the old ones), keeping the prior requester and start location when
- * an update does not carry them, and always keeping any review request.
+ * A receipt's dispatch part in `before`, with `dispatch`'s kind, route and delegation profile replacing the old one
+ * (so a role without tools, skills or a playbook — an update, or a role with none — clears the old ones). The original
+ * spawn's requester and start location stay when a later update carries its own calling conversation, and any review
+ * request is always kept: an update changes the thread's role and model, not who asked for the thread or where it
+ * started.
  */
 export function withDispatch(before: Receipt | undefined, dispatch: ReceiptDispatch, at: EpochMs): Receipt {
-	const requester = dispatch.requester ?? before?.requester;
-	const location = dispatch.location ?? before?.location;
+	const kind = dispatch.dispatch ?? before?.dispatch;
+	const requester = before?.requester ?? dispatch.requester;
+	const location = before?.location ?? dispatch.location;
 	return {
+		...(kind === undefined ? {} : { dispatch: kind }),
 		...(requester === undefined ? {} : { requester }),
 		...(dispatch.route === undefined ? {} : { route: dispatch.route }),
 		...(dispatch.tools === undefined ? {} : { tools: dispatch.tools }),

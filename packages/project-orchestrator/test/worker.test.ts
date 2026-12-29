@@ -1342,7 +1342,7 @@ it("runs a spawn on a role's first offered backup, blocks when none is offered, 
 	assert.deepEqual(h.errors, []);
 });
 
-it("records a compact dispatch receipt for a role spawn and keeps it through a person's review request", async () => {
+it("records a compact dispatch receipt for a role spawn and update, keeping the review request apart", async () => {
 	const thing = await makeProject();
 	const { provider, plain, stale } = faux(await offeredRows());
 	const fallback: ModelChoice = { provider, model: plain.model, thinking: "low" };
@@ -1361,7 +1361,15 @@ it("records a compact dispatch receipt for a role spawn and keeps it through a p
 		skills: ["requesting-code-review", "systematic-debugging"],
 		fallbacks: [stale("also-gone"), fallback],
 	};
-	await setRoles(thing, [coding]);
+	const writing: ModelRole = {
+		name: "writing",
+		description: "Docs and summaries",
+		model: fallback,
+		prompt: "Write clearly.",
+		tools: ["read"],
+		skills: ["docs-style"],
+	};
+	await setRoles(thing, [coding, writing]);
 	h.respond([
 		script(
 			'return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Fix the build.", model: "coding" });',
@@ -1378,6 +1386,7 @@ it("records a compact dispatch receipt for a role spawn and keeps it through a p
 		"orchestrator",
 		"the calling conversation is recorded, not invented as a person",
 	);
+	assert.equal(receipt.dispatch, "spawn", "the receipt says it came from a spawn");
 	assert.equal(receipt.route?.via, "explicit-role");
 	assert.equal(receipt.route?.role, "coding");
 	assert.equal(receipt.route?.fallback, 1, "the first offered backup is named by its index");
@@ -1394,7 +1403,26 @@ it("records a compact dispatch receipt for a role spawn and keeps it through a p
 	assert.ok(receipt.location !== undefined, "where the spawn started is recorded");
 	assert.equal(receipt.review, undefined);
 
-	// A person's Review click records the reviewer (server-proved) on the receipt and keeps the dispatch.
+	// Updating the thread's role records the update truthfully: the new role/model route, but no spawn-only playbook,
+	// advisory tools or skill guidance (an update leaves the task history untouched and sends none of that on the call).
+	h.respond([
+		script('return await tools.pi__subagents__tools__update({ name: "Coder", model: "writing" });'),
+		fauxAssistantMessage([fauxText("Updated.")]),
+	]);
+	assert.equal((await h.ask("Switch it to writing.", context)).status, "done");
+	const updated = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.dispatch === "update");
+	const afterUpdate = updated[spawned.conversation]!;
+	assert.equal(afterUpdate.route?.role, "writing");
+	assert.deepEqual(afterUpdate.route?.chosen, expected);
+	assert.equal(afterUpdate.route?.requested?.model, plain.model);
+	assert.equal(afterUpdate.route?.fallback, undefined, "the new role's own model is offered");
+	assert.equal(afterUpdate.tools, undefined, "an update does not reuse the spawn's advisory tools");
+	assert.equal(afterUpdate.skills, undefined, "an update does not reuse the spawn's skill guidance");
+	assert.equal(afterUpdate.playbook, undefined, "an update does not append a playbook");
+	assert.deepEqual(afterUpdate.location, receipt.location, "the spawn location stays");
+	assert.deepEqual(afterUpdate.requester, receipt.requester, "the original spawn requester stays");
+
+	// A person's Review click records the reviewer (server-proved) apart from the dispatch and keeps the update receipt.
 	h.respond([fauxAssistantMessage([fauxText("I will review it.")])]);
 	await asOwner(async (ctx) => {
 		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
@@ -1409,8 +1437,9 @@ it("records a compact dispatch receipt for a role spawn and keeps it through a p
 	const after = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.review !== undefined);
 	const reviewed = after[spawned.conversation]!;
 	assert.equal(reviewed.review?.by?.kind, "person");
-	assert.equal(reviewed.route?.via, "explicit-role", "the dispatch is kept beside the review request");
-	assert.deepEqual(reviewed.skills, receipt.skills);
+	assert.equal(reviewed.dispatch, "update", "the dispatch is kept beside the review request");
+	assert.equal(reviewed.route?.role, "writing", "the updated role is kept beside the review request");
+	assert.equal(reviewed.tools, undefined);
 	assert.deepEqual(h.errors, []);
 });
 

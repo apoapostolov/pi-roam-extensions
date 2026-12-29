@@ -448,8 +448,9 @@ export default defineFacet((host) => {
 								folder: place.folder as ReceiptLocation["folder"],
 							};
 				const base = { requester, ...(location === undefined ? {} : { location }) };
-				const remember = (dispatch: Omit<ReceiptDispatch, "requester" | "location">) => {
-					pendingReceipts.set(call.id, { ...base, ...dispatch });
+				const dispatchKind = isSpawn ? ("spawn" as const) : ("update" as const);
+				const remember = (dispatch: Omit<ReceiptDispatch, "dispatch" | "requester" | "location">) => {
+					pendingReceipts.set(call.id, { ...base, dispatch: dispatchKind, ...dispatch });
 				};
 				const routeOf = (
 					via: ReceiptRoute["via"],
@@ -477,7 +478,7 @@ export default defineFacet((host) => {
 					pendingRoles.set(call.id, role.name);
 					remember({
 						route: routeOf("explicit-role", role, resolved.resolved),
-						...roleReceiptFields(role),
+						...roleReceiptFields(role, isSpawn),
 					});
 					return { arguments: { ...forRole(role), model: resolved.model } };
 				}
@@ -518,7 +519,7 @@ export default defineFacet((host) => {
 							pendingRoles.set(call.id, role.name);
 							remember({
 								route: routeOf("classified-role", role, resolved.resolved),
-								...roleReceiptFields(role),
+								...roleReceiptFields(role, isSpawn),
 							});
 							return { arguments: { ...forRole(role), model: resolved.model } };
 						}
@@ -532,7 +533,7 @@ export default defineFacet((host) => {
 						pendingRoles.set(call.id, fallback.name);
 						remember({
 							route: routeOf("default-role", fallback, picked.resolved),
-							...roleReceiptFields(fallback),
+							...roleReceiptFields(fallback, isSpawn),
 						});
 						return { arguments: { ...forRole(fallback), model: picked.model } };
 					}
@@ -1278,11 +1279,16 @@ function unavailableDefaultBlock(role: ModelRole, roles: readonly ModelRole[]): 
 }
 
 /**
- * What the thread actually gets from a chosen role's delegation profile, for its dispatch receipt: the advisory tool
- * allowlist, the exact skill names delivered as guidance only, and whether a playbook was appended (its text is never
- * stored on the receipt). Empty parts are left out.
+ * What the thread actually got from a chosen role's delegation profile on this dispatch, for its receipt: the
+ * advisory tool allowlist, the exact skill names delivered as guidance only, and whether a playbook was appended (its
+ * text is never stored). Only a spawn's task carries these; an update leaves the task history untouched (the new
+ * role's skill reminder arrives in later turns' prompt, not on the update), so an update records none of them.
  */
-function roleReceiptFields(role: ModelRole): Pick<ReceiptDispatch, "tools" | "skills" | "playbook"> {
+function roleReceiptFields(
+	role: ModelRole,
+	delivered: boolean,
+): Pick<ReceiptDispatch, "tools" | "skills" | "playbook"> {
+	if (!delivered) return {};
 	const tools: ReceiptTools | undefined =
 		role.tools === undefined || role.tools.length === 0 ? undefined : { names: [...role.tools], policy: "advisory" };
 	const names = (role.skills ?? []).filter((skill) => skill.trim() !== "");

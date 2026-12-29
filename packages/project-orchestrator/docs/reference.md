@@ -61,10 +61,11 @@ a quiet **Evidence** disclosure (and the thread view shows it for every thread),
 
 The receipt separates what is known from what is not, and provenance from authorization:
 
-- **Provenance**: who asked (the calling conversation — the orchestrator or a thread — recorded by the worker), the
-  source (spawn/role resolution or a person's review request), the person only when Pi's server principal proved one
-  (a person's **Review** click; a spawn's human actor is shown as unknown because Pi cannot prove it), and when the
-  receipt was recorded.
+- **Provenance**: who asked for the dispatch (the calling conversation — the orchestrator or a thread — recorded by
+  the worker), the dispatch source and kind (spawn role resolution or role update), the dispatch actor (shown as
+  unknown because Pi cannot prove which person caused a spawn or update), the reviewer separately when a person
+  clicked **Review** (proved by the edit-tick server principal; unknown when not proved, and never reused as the
+  dispatch actor), and when the receipt was recorded.
 - **Authorization**: the reader's own access (Project edit access for the Review nudge, the session's archive access
   for Resolve/Reopen) and the verification gate, kept apart from who asked; a viewer reads the receipt without the
   edit-only actions.
@@ -73,9 +74,12 @@ The receipt separates what is known from what is not, and provenance from author
   and the model actually passed (thinking clamped; the offered backup used, with its index, when a fallback ran; or
   the configured model when the session's offered models were unknown); the role's advisory tool allowlist (labelled
   advisory, never an enforced sandbox); the exact skill names delivered as guidance only (never a preload or a change
-  to Pi's skill catalogue); whether a playbook was appended (its text is never stored); the start location; the
-  bound worktree's branch, folder and intended base (`base @ baseSha`) when one is recorded; and the result branch
-  and commit when known (no commit is recorded today, so that row says so).
+  to Pi's skill catalogue); and on a role update, the new role and model without the spawn-only playbook, advisory
+  tools or skill guidance (an update leaves the task untouched and shows the new role's skills only on later turns);
+  whether a playbook was appended on that spawn (its text is never stored); the start location; the
+  bound worktree's state, folder, planned branch and intended base (`base @ baseSha`) when one is recorded;
+  and the result branch and commit as unknown (no result branch or commit is observed or recorded today; the planned
+  worktree branch is shown on its own row, never as the result branch).
 - **Result and verification**: the live verification verdict with its evidence, verifier and freshness (the panel
   recomputes the same revision fingerprint as the worker, so a pass after new work shows as stale; a legacy unbound
   verdict is always stale), the person's last Review request, pull request states and GitHub checks, changed files,
@@ -88,7 +92,7 @@ reaches the receipt. The receipt is bound to the thread's conversation and read 
 the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact version 1 `receipts`
 thing value, bounded to the newest 200 conversations), and the server adds a person's review request (with the actor
 only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to contract
-version 6 (`ProjectKindV5.evolve(...)`, fingerprint `57ab9e3fea521ae4`), adding the `receipts` state member and
+version 6 (`ProjectKindV5.evolve(...)`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and
 `recordReceipt` method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`,
 `51a61601724133f4`, `d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`,
 with version 5 needing no mapping.
@@ -558,7 +562,7 @@ is `ModelRole` with skills, the new state members are `rolesSource`, `effectiveR
 (`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly (`4f1b7d9f1f4fc7d0`), and maps the
 worktree claim and removal hold out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also
 carry the version 4 roles mappings). Dispatch/result receipts evolve version 5 to contract version 6
-(`ProjectKind`, fingerprint `57ab9e3fea521ae4`); version 5 stays `2d6f5ce4f296ec53` and binds with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
+(`ProjectKind`, fingerprint `12fc65097cbad246`); version 5 stays `2d6f5ce4f296ec53` and binds with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
 plugin leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups

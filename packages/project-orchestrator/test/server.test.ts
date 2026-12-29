@@ -453,6 +453,7 @@ it("records compact dispatch receipts on the worker's write tick and merges upda
 					{
 						conversation,
 						dispatch: {
+							dispatch: "spawn",
 							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
 							route: {
 								via: "explicit-role",
@@ -476,6 +477,7 @@ it("records compact dispatch receipts on the worker's write tick and merges upda
 					within("the dispatch receipt", ctx),
 				);
 				const first = ref.receipts!.value[conversation]!;
+				assert.equal(first.dispatch, "spawn");
 				assert.equal(first.requester?.kind, "orchestrator");
 				assert.equal(first.route?.requested?.model, "m-one");
 				assert.equal(first.route?.chosen?.model, "m-two");
@@ -490,6 +492,7 @@ it("records compact dispatch receipts on the worker's write tick and merges upda
 					{
 						conversation,
 						dispatch: {
+							dispatch: "update",
 							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
 							route: { via: "follow-model", inventory: "unknown" },
 						},
@@ -502,6 +505,7 @@ it("records compact dispatch receipts on the worker's write tick and merges upda
 					within("the updated receipt", ctx),
 				);
 				const second = ref.receipts!.value[conversation]!;
+				assert.equal(second.dispatch, "update", "the receipt says it came from an update");
 				assert.equal(second.tools, undefined, "an update clears the old advisory tools");
 				assert.equal(second.skills, undefined, "an update clears the old skill guidance");
 				assert.equal(second.playbook, undefined);
@@ -1569,7 +1573,7 @@ it("evolves the project kind to version 6 so versions 1 through 5 holders keep w
 	assert.equal(ProjectKindV5.contract.version, 5);
 	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKind.contract.version, 6);
-	assert.equal(ProjectKind.contract.fingerprint, "57ab9e3fea521ae4");
+	assert.equal(ProjectKind.contract.fingerprint, "12fc65097cbad246");
 	assert.equal(ProjectKind.info.versions.length, 6);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
