@@ -759,27 +759,10 @@
 	flex: none;
 }
 
-/* A pointer sees a row's actions in its time's place, on that row; the keyboard's focus too. A finger always does. */
+/* Actions stay reachable without hover; a pointer gets a row's hover fill only. */
 @media (hover: hover) {
-	.item {
-		position: relative;
-	}
-
-	.itemActions {
-		position: absolute;
-		inset-inline-end: 0;
-	}
-
 	.item:hover {
 		background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	}
-
-	.item:not(:hover, :focus-within) .itemActions {
-		opacity: 0;
-	}
-
-	.item:is(:hover, :focus-within) .itemTime {
-		visibility: hidden;
 	}
 }
 
@@ -1267,4 +1250,342 @@
 
 .limitInput {
 	inline-size: 5rem;
+}
+
+/* Context panel: section heads, filters, knowledge entries, path details and save feedback. */
+.sectionHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.sectionHead > :first-child {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.filesHead {
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.filesControls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.filters .searchField {
+	flex: 1 1 8rem;
+	min-inline-size: 0;
+}
+
+.select,
+.input {
+	max-inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.input {
+	inline-size: 100%;
+	box-sizing: border-box;
+}
+
+.select:focus-visible,
+.input:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.segmented {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.filterButton {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: var(--semantic-dimension-size-medium);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+.filterButton[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-primary);
+}
+
+.filterButton:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.linkAction {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 1.5rem;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--semantic-color-text-link);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+}
+
+.linkAction[aria-pressed="true"] {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-label);
+}
+
+.linkAction:focus-visible,
+.pathToggle:focus-visible,
+.disclosure:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+}
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+.knowledgeGroup {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.knowledgeGroupTitle {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.knowledgeItem {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+}
+
+.knowledgeHead {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.knowledgeText {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.knowledgeMeta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.knowledgeActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.knowledgeDetail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.detailLabel {
+	color: var(--semantic-color-text-secondary);
+}
+
+.knowledgeForm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+}
+
+.formField {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.formLabel {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.formActions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.noticeLine {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-fill-ghost-neutral-hover);
+}
+
+.noticeText {
+	flex: 1;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.disclosure {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small) 0;
+	border: 0;
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	cursor: pointer;
+	text-align: start;
+}
+
+.disclosure svg {
+	flex: none;
+	inline-size: 1rem;
+	block-size: 1rem;
+	color: var(--semantic-color-icon-secondary);
+}
+
+.saveState {
+	display: block;
+	min-block-size: 1rem;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.item {
+	flex-wrap: wrap;
+}
+
+.itemBody {
+	display: flex;
+	flex: 1 1 12rem;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.itemOpen {
+	inline-size: 100%;
+}
+
+.itemOpenStatic {
+	display: grid;
+	flex: 1;
+	grid-template-columns: 2.25rem minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: var(--semantic-dimension-space-padding-x-small) 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+}
+
+.itemAbout {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	white-space: normal;
+}
+
+.itemDetail {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	white-space: nowrap;
+}
+
+.itemPath {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block-end: var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	overflow-wrap: anywhere;
+}
+
+.itemPathMachine {
+	color: var(--semantic-color-text-secondary);
+}
+
+.pathToggle {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--semantic-color-text-link);
+	font: var(--semantic-typography-ui-tertiary);
+	cursor: pointer;
+}
+
+.itemActions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	margin-inline-start: auto;
 }

@@ -60,7 +60,7 @@ Or a checklist, or a map. Pi makes it in the project and gives it a tab beside t
 
 ## The rest
 
-Shared memory, pinned files, limits and the tools agents get (among them a thread's `report` to the orchestrator, and
+Durable knowledge, project instructions, pinned files, limits and the tools agents get (among them a thread's `report` to the orchestrator, and
 the todo count beside it when the Todo plugin is installed) are in the [reference](docs/reference.md). What changed is in
 the [changelog](CHANGELOG.md).
 

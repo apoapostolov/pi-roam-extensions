@@ -207,7 +207,9 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 	assert.match(orchestrator, /Only once a passed verdict exists, resolve it with stop/);
 	assert.match(orchestrator, /you are told once a thread's question is settled \(do not re-ask or duplicate it\)/);
 	assert.match(orchestrator, /runs at most 2 threads at once/);
-	assert.match(orchestrator, /Prefer learn over remember/);
+	assert.match(orchestrator, /Record anything another thread will rely on with learn/);
+	assert.match(orchestrator, /Do not add new notes to it: record durable context with learn instead/);
+	assert.doesNotMatch(orchestrator, /Add a line with remember/);
 	assert.match(
 		orchestrator,
 		/decision:\n- \[decision\] Use bun, not npm — by Research \(evidence: README\) \[a1b2c3d4\]/,
@@ -218,6 +220,37 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 	assert.match(thread, /Record what another thread will rely on with learn/);
 	assert.match(thread, /A verifier records its verdict with verify/);
 	assert.match(projectPrompt("orchestrator", nothing, names), /The project's knowledge[^\n]*\nIt is empty so far\./);
+});
+
+it("lists always-included knowledge first and leaves archived knowledge out of the prompt", () => {
+	const text = projectPrompt(
+		"thread",
+		{
+			...nothing,
+			knowledge: [
+				{ id: "aaa11111", kind: "decision", text: "Keep me close", by: "Ann", alwaysInclude: true },
+				{ id: "bbb22222", kind: "decision", text: "Archived old call", by: "Ann", archivedAt: 5 },
+				{ id: "ccc33333", kind: "fact", text: "Films are 4K", by: "Orchestrator" },
+			],
+		},
+		names,
+	);
+	assert.match(text, /Entries marked always included are listed first/);
+	assert.match(text, /always included:\n- \[decision\] Keep me close — by Ann \[aaa11111\]/);
+	assert.match(text, /fact:\n- \[fact\] Films are 4K — by Orchestrator \[ccc33333\]/);
+	assert.doesNotMatch(text, /Archived old call/);
+	// An entry marked always included is not listed a second time under its kind.
+	assert.equal(text.split("Keep me close").length - 1, 1);
+	const allArchived = projectPrompt(
+		"orchestrator",
+		{
+			...nothing,
+			knowledge: [{ id: "ddd44444", kind: "fact", text: "Old", by: "Ann", archivedAt: 1 }],
+		},
+		names,
+	);
+	assert.match(allArchived, /The project's knowledge[^\n]*\nIt is empty so far\./);
+	assert.doesNotMatch(allArchived, /\[fact\] Old/);
 });
 
 it("tells the orchestrator about classifier routing only when it is on and there are roles to pick", () => {

@@ -19,6 +19,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	PersonId,
 	participant,
 	Server,
 	SessionId,
@@ -179,6 +180,58 @@ export type View = Static<typeof View>;
 /** The longest shared memory: all of it is in every request of the project's agents. */
 export const MEMORY_MAX = 12_000;
 
+/** How many active knowledge entries a project keeps, and how many archived ones it keeps. */
+export const KNOWLEDGE_ACTIVE_KEPT = 100;
+export const KNOWLEDGE_ARCHIVED_KEPT = 200;
+
+/** The bounds of one knowledge entry: its statement, evidence and author label. */
+export const KNOWLEDGE_TEXT_MAX = 600;
+export const KNOWLEDGE_EVIDENCE_MAX = 300;
+export const KNOWLEDGE_BY_MAX = 200;
+
+/** What a knowledge entry is about: a decision, fact, requirement, pitfall or preference. */
+export const KNOWLEDGE_KINDS = ["decision", "fact", "requirement", "pitfall", "preference"] as const;
+export const KnowledgeKind = oneOf("decision", "fact", "requirement", "pitfall", "preference");
+export type KnowledgeKind = Static<typeof KnowledgeKind>;
+
+/** Where a knowledge entry was learned or recorded: its conversation and (when known) the entry within it. */
+export const KnowledgeSource = obj({
+	conversation: ConversationKey,
+	entry: opt(str({ max: 200 })),
+});
+export type KnowledgeSource = Static<typeof KnowledgeSource>;
+
+/** Who wrote a knowledge entry, as the server identified them: a person or a session's agent. */
+export const KnowledgeAuthor = union([
+	obj({ kind: lit("person"), person: PersonId, name: str({ min: 1, max: KNOWLEDGE_BY_MAX }) }),
+	obj({ kind: lit("agent"), session: SessionId }),
+]);
+export type KnowledgeAuthor = Static<typeof KnowledgeAuthor>;
+
+/**
+ * One durable knowledge record: its statement, kind, who first said it (`by`, `author`, and for an agent `from` and
+ * `source`), when it was said (`at`), and its curation state (`revision`, `updatedAt`, archived timestamp, superseding
+ * entry, always-included priority). Revision is optimistic: every edit names the revision it started from.
+ */
+export const KnowledgeEntry = obj({
+	id: str({ max: 8 }),
+	kind: KnowledgeKind,
+	text: str({ min: 1, max: KNOWLEDGE_TEXT_MAX }),
+	by: str({ max: KNOWLEDGE_BY_MAX }),
+	from: opt(ConversationKey),
+	at: int<EpochMs>({ min: 0 }),
+	evidence: opt(str({ max: KNOWLEDGE_EVIDENCE_MAX })),
+	revision: int({ min: 1 }),
+	updatedAt: int<EpochMs>({ min: 0 }),
+	author: opt(KnowledgeAuthor),
+	editedBy: opt(KnowledgeAuthor),
+	source: opt(KnowledgeSource),
+	archivedAt: opt(int<EpochMs>({ min: 0 })),
+	supersededBy: opt(str({ max: 8 })),
+	alwaysInclude: opt(lit(true)),
+});
+export type KnowledgeEntry = Static<typeof KnowledgeEntry>;
+
 /** What the thread that opened a pull request was last told of it: the commit of each, the time of the newest word. */
 export const Watched = obj({
 	conversation: ConversationKey,
@@ -259,18 +312,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				at: int<EpochMs>({ min: 0 }),
 			}),
 		),
-		knowledge: arr(
-			obj({
-				id: str({ max: 8 }),
-				kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
-				text: str({ min: 1, max: 600 }),
-				by: str({ max: 200 }),
-				from: ConversationKey,
-				at: int<EpochMs>({ min: 0 }),
-				evidence: opt(str({ max: 300 })),
-			}),
-			{ max: 100 },
-		),
+		knowledge: arr(KnowledgeEntry, { max: KNOWLEDGE_ACTIVE_KEPT + KNOWLEDGE_ARCHIVED_KEPT }),
 		notices: arr(Notice, { max: 50 }),
 	},
 	methods: {
@@ -351,15 +393,51 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		),
 		learn: method(
 			obj({
-				kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
-				text: str({ min: 1, max: 600 }),
-				evidence: opt(str({ max: 300 })),
-				by: str({ max: 200 }),
+				kind: KnowledgeKind,
+				text: str({ min: 1, max: KNOWLEDGE_TEXT_MAX }),
+				evidence: opt(str({ max: KNOWLEDGE_EVIDENCE_MAX })),
+				by: str({ max: KNOWLEDGE_BY_MAX }),
 				from: ConversationKey,
 			}),
 			obj({ id: str({ max: 8 }) }),
 		),
+		/** Archives a knowledge entry: the calling agent's own, else refused. */
 		unlearn: method(obj({ id: str({ min: 1, max: 8 }) })),
+		/** Adds a knowledge entry as the calling person; identical active entries (same kind and text) are kept once. */
+		addKnowledge: method(
+			obj({
+				kind: KnowledgeKind,
+				text: str({ min: 1, max: KNOWLEDGE_TEXT_MAX }),
+				evidence: opt(str({ max: KNOWLEDGE_EVIDENCE_MAX })),
+			}),
+			obj({ id: str({ max: 8 }), revision: int({ min: 1 }) }),
+		),
+		/** Corrects a knowledge entry, naming the revision it started from; creation attribution stays. */
+		correctKnowledge: method(
+			obj({
+				id: str({ min: 1, max: 8 }),
+				revision: int({ min: 1 }),
+				kind: opt(KnowledgeKind),
+				text: opt(str({ min: 1, max: KNOWLEDGE_TEXT_MAX })),
+				evidence: opt(str({ max: KNOWLEDGE_EVIDENCE_MAX })),
+			}),
+			obj({ revision: int({ min: 1 }) }),
+		),
+		/** Archives a knowledge entry, naming the revision it started from. */
+		archiveKnowledge: method(
+			obj({ id: str({ min: 1, max: 8 }), revision: int({ min: 1 }) }),
+			obj({ revision: int({ min: 1 }) }),
+		),
+		/** Restores an archived knowledge entry, naming the revision it started from. */
+		restoreKnowledge: method(
+			obj({ id: str({ min: 1, max: 8 }), revision: int({ min: 1 }) }),
+			obj({ revision: int({ min: 1 }) }),
+		),
+		/** Marks a knowledge entry as always included (prompt priority) or not, naming the revision it started from. */
+		setKnowledgeAlwaysInclude: method(
+			obj({ id: str({ min: 1, max: 8 }), revision: int({ min: 1 }), alwaysInclude: bool() }),
+			obj({ revision: int({ min: 1 }) }),
+		),
 		notice: method(
 			obj({
 				id: str({ min: 1, max: 160 }),
@@ -437,6 +515,11 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"removeFile",
 				"setPin",
 				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
 				"setReacts",
 				"setClassifierRouting",
 				"setPlace",

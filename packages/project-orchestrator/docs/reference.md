@@ -103,19 +103,63 @@ panel their state is at most a minute old. They are followed only while Pi is ru
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/context-dark.png">
-  <img src="images/context-light.png" alt="The Context tab: instructions, shared memory, two pinned files and the project's files.">
+  <img src="images/context-light.png" alt="The Context tab: instructions, durable knowledge grouped by kind, pinned files and the project's files.">
 </picture></p>
 
-**Instructions** are yours, and every agent of the project gets them. **Memory** is what the agents tell each other:
-decisions, requirements, pitfalls. You can edit both.
+**Project instructions** are the durable direction a person writes for this project's agents: a goal or rules that
+apply across threads. Leave the field blank for one-off work — nothing is prefilled or inferred from chat or files.
+Editors get a clear **Add instructions** empty state; viewers see **Not set**. The field saves itself a moment after
+typing stops (or on leaving it) and shows a visible **Saving… / Saved** state and its errors. It keeps the existing
+replace-the-whole-value behaviour (no optimistic concurrency; the last write wins). The same text is the classifier's
+project goal when classifier routing is on, so its meaning does not change.
 
-**Knowledge** is the typed list agents add to with `learn`: each entry is a decision, fact, requirement, pitfall or
-preference, with who said it (the orchestrator or the thread's name), what conversation it came from, and optional
-evidence. `unlearn` removes one by its id; the newest 100 are kept. It is in every agent's prompt, grouped by kind.
+**Knowledge · N** is the project's durable ledger, immediately under instructions. Each entry is a decision, requirement,
+pitfall, preference or fact, with who recorded it, when, optional evidence and its revision. The panel groups active
+entries by kind with counts, previews the three most recently updated per group with **Show all** (and **Show fewer**),
+and keeps a search across statement, evidence, author and entry id plus an **All kinds** filter. **Show details** reveals
+the author, date, evidence, source conversation (plain text, never a link) and id; evidence is always rendered as text,
+never as a link. The **Active / Archive** switch shows archived entries with **Restore**. Empty, archive-empty and
+no-match states are distinct; searching and grouping are local to the section.
 
-Agents are told to read **pinned** files and artifacts first. Press a row's pin, or drag a row or a file from your
-computer. **Files** lists the project's folder, artifacts, what agents added, and what you add with **+** or by dropping
-it. A folder Pi made for the project lists its files; any other folder, such as a repository, is one row.
+Editors add entries inline (**Add knowledge**: kind, statement, optional evidence), and per row can **Edit** (kind,
+statement, evidence), toggle **Always include**, **Archive** (with an **Undo** notice) and **Restore** from the Archive
+tab. Every edit names the revision it started from: if someone else changed the entry meanwhile, the save is refused
+with a conflict message and the editor keeps the draft open (Cancel returns focus to the row's Edit button). Creation
+attribution (`by`, `author`, `from`, `source`, `at`) is kept on edits; `editedBy` records the person who corrected it.
+Identical active entries — the same kind and the same statement with runs of whitespace collapsed — are kept once;
+differing evidence, source or author is never merged silently. Editing another active entry into a duplicate is
+refused.
+
+Agents add entries with `learn` and keep their id to `unlearn`. The server derives the author from the caller's
+session principal, never from tool arguments; a person's entries carry a distinct `person` author and no fake
+conversation. `learn` is idempotent for the same kind and normalized statement (it answers the existing entry's id and
+keeps its first evidence, source and author). `unlearn` now **archives** the entry instead of deleting it and only an
+agent's own entries — one that session's worker learned; another agent's or a person's is refused. Editors moderate
+all entries. The stored `knowledge` thing value is version 2 (`migrateKnowledge` upgrades version 1 records in place,
+adding revision 1 and `updatedAt = at`); the active list holds at most 100 entries and a separate archive holds at
+most 200. Reaching either cap refuses the write with a capacity message instead of silently dropping an older entry;
+restoring also refuses while the active list is full. Archived entries stay in the stored value and are omitted from
+agents' prompts. **Always include** marks a prompt priority (listed first under `always included:` in the prompt); it is
+not a file pin. Recall tools and prompt budgeting are not part of this release.
+
+**Legacy shared memory** is the older single text field, kept at the end of Context as a collapsed disclosure. Agents
+still read it and the `remember` / `edit_memory` tools still work for existing notes, but the agent prompt now tells
+agents to record durable context with `learn` and not add new notes to Memory. Editors can edit it as before (the
+server keeps a line added while a person edits, else refuses the overwrite); viewers read it read-only. It is never
+rewritten or migrated automatically.
+
+**Pinned Files · N** lists what agents are asked to consult first: files, folders and artifacts (a thing's name is a
+reference, not injected content). The number counts pinned references, including unavailable ones. Press a row's pin
+button, or drag a row or a file from your computer onto the drop target shown while dragging. A pinned reference whose
+file or thing can no longer be found stays visible with an **Unavailable** chip and an **Unpin** action for editors.
+
+**Files & artifacts** is one list under it. **All / Files / Artifacts** filters it, the local search matches a file's
+basename, its full path and an artifact's title, and the Name / Changed sort stays. Rows show chips where useful
+(folder, added, artifact, unavailable, pinned), the time, a **Show path** disclosure (path and machine), and open the
+native file or artifact pane. Pinned rows appear in both places, clearly marked **Pinned** in the lower list. The
+labeled **Add files** menu holds Upload files, Add a file from this machine, and Add a folder; **Refresh** sits beside
+it independently (and is available to viewers). Drag is never required; the empty state explains pinning with a row's
+pin button. Removing an added file from the project unlinks it (the file stays on disk).
 
 Adding a file doesn't copy it, and removing it from the project leaves the file where it is.
 
@@ -181,8 +225,11 @@ the orchestrator as they work: after a milestone, when they stall, and when they
 The orchestrator is told how to answer each kind of report: send the thread what unblocks it, scope its work again or
 start another thread for the part that can go on, or ask you when the decision is yours.
 
-The exact words are in [`src/agents/prompt.ts`](../src/agents/prompt.ts) and, for shared work, in
-[`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
+They are told to record durable context with `learn`, that people curate knowledge in the Context tab, that entries
+marked always included are listed first, and that they may archive a wrong or stale entry of their own with `unlearn`;
+the legacy shared memory is described as older notes that still reach the prompt, with `remember` / `edit_memory` kept
+for correcting old notes only. The exact words are in [`src/agents/prompt.ts`](../src/agents/prompt.ts) and, for shared
+work, in [`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
 
 ## Model roles
 
@@ -305,13 +352,13 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `report({ kind, summary, details? })` | Reports to the orchestrator as a message it reads at its next step: `progress`, `stalled` or `problem`. A stall or a problem flags the thread's row until a `progress` report or a result |
 | `add_files({ paths })` | Puts files into Context |
 | `show_artifact({ artifact })` | Shows an artifact in a custom view |
-| `remember({ line })` | Adds a line to the shared memory |
-| `edit_memory({ old, new })` | Corrects the shared memory |
+| `remember({ line })` | Adds a line to the legacy shared memory (still works; new durable context belongs in `learn`) |
+| `edit_memory({ old, new })` | Corrects the legacy shared memory |
 | `make_worktree({ repo, branch })` | Gives a thread a branch and folder of its own |
 | `remove_worktree({ folder })` | Removes that folder; the branch stays |
 | `verify({ name, verdict, evidence })` | Records an independent verdict (`passed` or `failed`) of a thread's work, by its name; who is recorded as the orchestrator or the thread's name |
-| `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with who it is by; answers its id |
-| `unlearn({ id })` | Removes one knowledge entry |
+| `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
+| `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; read-only |
 
 ## Known limits
@@ -352,6 +399,24 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   them and the playbook section names them), so the orchestrator passes them to `spawn` when it wants them.
 - Backups are chosen before a spawn, never after: a thread that fails on its model is not restarted on a backup
   automatically (that could duplicate edits or spend twice). Start it again with the role's name or another model.
+- **Knowledge retention**: at most 100 active entries and 200 archived entries per project. Hitting either cap is
+  refused with a capacity message, not silent loss; there is no permanent-delete or export action in the panel yet
+  (archived entries stay restorable, and the stored value can be exported with Pi's data tools).
+- **Knowledge provenance is data, not a link**: evidence and the source conversation are shown as plain text. The
+  panel does not link to a transcript (which would have to pass the session's own access checks), and `source.entry`
+  is reserved for a later recall path; a legacy version 1 record has `by`/`from` but no `author` variant, so agents
+  cannot archive it — an editor can.
+- **Dedupe is whitespace-only**: knowledge dedupe compares the same kind and the trimmed, whitespace-collapsed
+  statement (case-sensitive). It never merges differing evidence or sources; two wordings of one idea stay two entries
+  and are curated by people. `supersededBy` is stored optional shape only; editing an entry into a duplicate of
+  another active entry is refused.
+- **Always include is ordering, not budgeting**: marked entries are listed first in agents' prompts, but all active
+  knowledge is still rendered in full (no character budget, truncation or omitted count yet).
+- **Legacy shared memory is not migrated**: its text is never rewritten into knowledge automatically and the old
+  tools keep working; only new agent guidance points to `learn`.
+- **Pinned Files counts references, not unique items**: an unavailable pin stays in the count until an editor unpins
+  it. Files & artifacts marks pinned rows instead of duplicating a separate pinned-free list, so a pinned row appears
+  both under Pinned Files and in the lower list.
 - The `spawn`/`update` wrap that lets `model` take a role's name is an always-installed extension of the session, so
   outside a project the two tools also accept a string in `model`, which they then refuse with a plain message.
 

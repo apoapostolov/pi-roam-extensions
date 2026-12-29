@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import {
+	type Context,
 	BACKGROUND_CONTEXT as context,
 	idOf,
 	ThingsList,
@@ -26,7 +27,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { type ModelRole, ProjectKind } from "../contract.ts";
+import { type KnowledgeEntry, type ModelRole, ProjectKind } from "../contract.ts";
 import { nearestThinking } from "../src/shared/roles.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
@@ -131,7 +132,7 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 
 /** The project's read tick, and the fields of it the tests wait for. */
 type ProjectRead = WithTicks<(typeof ProjectKind)["contract"], ["read"]>;
-type ReadKey = "noticed" | "notices" | "refusals" | "asked" | "verified" | "knowledge";
+type ReadKey = "noticed" | "notices" | "refusals" | "asked" | "verified" | "knowledge" | "memory";
 type ReadValue<K extends ReadKey> = ProjectRead[K] extends { readonly value: infer T } ? T : never;
 
 /** Runs `work` on the test server as the machine's owner. */
@@ -358,7 +359,7 @@ it("blocks resolving a thread until a passed verification is recorded, and a fai
 	assert.deepEqual(h.errors, []);
 });
 
-it("records typed knowledge with who said it, and removes it by its id", async () => {
+it("records typed knowledge with who said it, and archives it by its id", async () => {
 	const thing = await makeProject();
 	h.respond([
 		script('return await tools.pi__subagents__tools__spawn({ name: "Research", task: "Find out." });'),
@@ -377,6 +378,10 @@ it("records typed knowledge with who said it, and removes it by its id", async (
 	assert.equal(decision.evidence, "README");
 	assert.equal(decision.by, "Research", "a thread's entry is by the thread's name");
 	assert.equal(decision.from, "19");
+	assert.deepEqual(decision.author, { kind: "agent", session: h.session });
+	assert.deepEqual(decision.source, { conversation: "19" });
+	assert.equal(decision.revision, 1);
+	assert.equal(decision.updatedAt, decision.at);
 	assert.match(decision.id, /^[0-9a-f]{8}$/);
 
 	// The orchestrator records one of its own: it is by Orchestrator.
@@ -392,7 +397,7 @@ it("records typed knowledge with who said it, and removes it by its id", async (
 	const requirement = both.find((entry) => entry.kind === "requirement");
 	assert.equal(requirement?.by, "Orchestrator");
 	assert.equal(requirement?.from, "1");
-	assert.deepEqual(h.errors, []);
+	assert.deepEqual(requirement?.author, { kind: "agent", session: h.session });
 
 	h.respond([
 		script(`return await tools.apo__project_orchestrator__project__unlearn({ id: "${decision.id}" });`),
@@ -400,11 +405,122 @@ it("records typed knowledge with who said it, and removes it by its id", async (
 		fauxAssistantMessage([fauxText("More.")]),
 	]);
 	assert.equal((await h.ask("Drop that one.", context)).status, "done");
-	const left = await projectValue(thing, "knowledge", (all) => all.length === 1);
+	const left = await projectValue(
+		thing,
+		"knowledge",
+		(all) => all.find((e) => e.id === decision.id)?.archivedAt !== undefined,
+	);
+	assert.equal(left.length, 2, "unlearn archives instead of deleting");
+	assert.equal(left.find((entry) => entry.id === decision.id)?.revision, 2);
 	assert.deepEqual(
-		left.map((entry) => entry.text),
+		left.filter((entry) => entry.archivedAt === undefined).map((entry) => entry.text),
 		["Films are 4K"],
 	);
+	assert.deepEqual(h.errors, []);
+});
+
+/** Runs `work` on the project's edit tick as the machine's owner. */
+async function editProject<V>(
+	thing: string,
+	work: (edit: WithTicks<(typeof ProjectKind)["contract"], ["edit"]>, ctx: Context) => Promise<V>,
+): Promise<V> {
+	return asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			const edit = withTicks(project, "edit");
+			if (edit === undefined) throw new Error("projects: no edit tick on the project");
+			return await work(edit, ctx);
+		} finally {
+			project.release();
+		}
+	});
+}
+
+/** Waits until the worker holds updated knowledge. */
+async function workerKnowledge(thing: string, done: (all: readonly KnowledgeEntry[]) => boolean): Promise<void> {
+	await h.held(
+		thing as never,
+		({ ref }) => done((ref as { knowledge?: { value: readonly KnowledgeEntry[] } }).knowledge?.value ?? []),
+		context,
+	);
+}
+
+it("keeps learn idempotent, labels always-included entries, omits archived ones, and keeps legacy memory", async () => {
+	const thing = await makeProject();
+	// A person's entry exists too: the agents must not archive it.
+	let annEntry = "";
+	await editProject(thing, async (edit, ctx) => {
+		const added = await edit.addKnowledge!({ kind: "preference", text: "Short replies" }, ctx);
+		annEntry = added.id;
+	});
+	await workerKnowledge(thing, (all) => all.some((entry) => entry.id === annEntry));
+	h.respond([
+		script(
+			`const learn = tools.apo__project_orchestrator__project__learn;
+const a = await learn({ kind: "decision", text: "Use bun, not npm", evidence: "README" });
+const b = await learn({ kind: "decision", text: "  Use   bun, not npm ", evidence: "Other" });
+const c = await learn({ kind: "fact", text: "Films are 4K" });
+await tools.apo__project_orchestrator__project__remember({ line: "Old note first" });
+await tools.apo__project_orchestrator__project__edit_memory({ old: "first", new: "second" });
+const refused = await tools.apo__project_orchestrator__project__unlearn({ id: ${JSON.stringify(annEntry)} }).then(() => "archived", (e) => "refused");
+return JSON.stringify({ same: a.id === b.id, fact: c.id, refused });`,
+		),
+		fauxAssistantMessage([fauxText("Learned.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Learn things.", context)).status, "done");
+	const entries = await projectValue(thing, "knowledge", (all) => all.length === 3);
+	const decision = entries.find((entry) => entry.kind === "decision")!;
+	assert.equal(decision.text, "Use bun, not npm");
+	assert.equal(decision.evidence, "README", "the first evidence stays; differing evidence is not merged");
+	assert.equal(decision.by, "Orchestrator", "the first attribution stays");
+	assert.deepEqual(
+		decision.author,
+		{ kind: "agent", session: h.session },
+		"the author is the calling worker's session, never a tool argument",
+	);
+	assert.equal(
+		entries.filter((entry) => entry.kind === "decision").length,
+		1,
+		"same kind and normalized text is one entry",
+	);
+	const ann = entries.find((entry) => entry.id === annEntry)!;
+	assert.equal(ann.archivedAt, undefined, "an agent may not archive a person's entry");
+	assert.match(
+		h
+			.results()
+			.map(({ text }) => text)
+			.join("\n"),
+		/"same":true/,
+	);
+	assert.equal(
+		await projectValue(thing, "memory", (memory) => memory.includes("Old note second")),
+		"- Old note second",
+	);
+
+	// A person marks the fact always included and archives the decision: the next prompt shows one and omits the other.
+	const current = await projectValue(thing, "knowledge", (all) => all.length === 3);
+	const fact = current.find((entry) => entry.kind === "fact")!;
+	const decisionEntry = current.find((entry) => entry.kind === "decision")!;
+	await editProject(thing, async (edit, ctx) => {
+		await edit.setKnowledgeAlwaysInclude!({ id: fact.id, revision: fact.revision, alwaysInclude: true }, ctx);
+		await edit.archiveKnowledge!({ id: decisionEntry.id, revision: decisionEntry.revision }, ctx);
+	});
+	await workerKnowledge(
+		thing,
+		(all) =>
+			all.some((entry) => entry.kind === "fact" && entry.alwaysInclude === true) &&
+			all.some((entry) => entry.kind === "decision" && entry.archivedAt !== undefined),
+	);
+	h.respond([fauxAssistantMessage([fauxText("Ready.")]), fauxAssistantMessage([fauxText("More.")])]);
+	assert.equal((await h.ask("What now?", context)).status, "done");
+	const section = h.sections().get("project") ?? "";
+	assert.match(section, /always included:\n- \[fact\] Films are 4K/);
+	assert.doesNotMatch(section, /Use bun, not npm/, "archived knowledge is omitted from the prompt");
+	assert.match(section, /legacy shared memory/i);
+	assert.match(section, /Do not add new notes to it/);
+	assert.match(section, /Old note second/, "legacy memory still reaches the prompt");
+	assert.doesNotMatch(section, /Add a line with remember/);
 	assert.deepEqual(h.errors, []);
 });
 

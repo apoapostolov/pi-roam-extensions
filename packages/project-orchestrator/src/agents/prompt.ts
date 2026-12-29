@@ -45,6 +45,10 @@ export type KnowledgeLine = {
 	readonly text: string;
 	readonly by: string;
 	readonly evidence?: string;
+	/** Priority: listed under "always included" before the rest. */
+	readonly alwaysInclude?: boolean;
+	/** Archived entries are not in the prompt. */
+	readonly archivedAt?: number;
 };
 
 /** What a person gave the project, as the prompt lists it: each file its path, each pin its words. */
@@ -77,18 +81,18 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 	const { instructions, memory, places, roles, pins, files } = context;
 	if (instructions.trim() !== "")
 		lines.push("", "The project's instructions, as a person wrote them:", instructions.trim());
+	const knowledge = (context.knowledge ?? []).filter((entry) => entry.archivedAt === undefined);
 	lines.push(
 		"",
-		`The project has a shared memory that you and all its other agents read. Threads don't see each other's conversations, so what others must know goes there: decisions with their reason, requirements, pitfalls, what the person prefers. Add a line with ${names.remember} when you learn one, and correct what is no longer true with ${names.editMemory}. Leave out progress, and what the code or the instructions say already.`,
-		memory.trim() === "" ? "It is empty so far." : `The shared memory now:\n${memory.trim()}`,
-	);
-	const knowledge = context.knowledge ?? [];
-	lines.push(
-		"",
-		`The project's knowledge: durable facts, decisions, requirements, pitfalls and preferences, each with who said it. Prefer ${names.learn} over ${names.remember} for anything another thread will rely on; remove a wrong or stale entry with ${names.unlearn}, by its id.`,
+		`The project's knowledge: durable facts, decisions, requirements, pitfalls and preferences, each with who said it. Record anything another thread will rely on with ${names.learn}; archive a wrong or stale entry of your own with ${names.unlearn}, by its id. People curate the entries in the project's Context tab. Entries marked always included are listed first.`,
 	);
 	if (knowledge.length === 0) lines.push("It is empty so far.");
 	else lines.push(...knowledgeLines(knowledge));
+	lines.push(
+		"",
+		`This project also has a legacy shared memory that you and all its other agents still read. Do not add new notes to it: record durable context with ${names.learn} instead. ${names.remember} and ${names.editMemory} remain only for correcting old notes. Leave out progress, and what the code or the instructions say already.`,
+		memory.trim() === "" ? "It is empty so far." : `The legacy shared memory now:\n${memory.trim()}`,
+	);
 	if (role === "orchestrator" && context.maxThreads !== undefined && context.maxThreads > 0)
 		lines.push(
 			"",
@@ -124,17 +128,21 @@ function listed(lines: readonly string[]): string[] {
 	return lines.map((line) => `- ${line}`);
 }
 
-/** The knowledge entries, grouped by kind, each with its author, evidence and id. */
+/** The knowledge entries: always included first, then the rest grouped by kind, each with its author, evidence and id. */
 function knowledgeLines(entries: readonly KnowledgeLine[]): string[] {
 	const lines: string[] = [];
+	const line = (entry: KnowledgeLine) =>
+		`- [${entry.kind}] ${entry.text} — by ${entry.by}${entry.evidence === undefined ? "" : ` (evidence: ${entry.evidence})`} [${entry.id}]`;
+	const always = entries.filter((entry) => entry.alwaysInclude === true);
+	if (always.length > 0) {
+		lines.push("always included:");
+		for (const entry of always) lines.push(line(entry));
+	}
 	for (const kind of KNOWLEDGE_KINDS) {
-		const of = entries.filter((entry) => entry.kind === kind);
+		const of = entries.filter((entry) => entry.kind === kind && entry.alwaysInclude !== true);
 		if (of.length === 0) continue;
 		lines.push(`${kind}:`);
-		for (const entry of of)
-			lines.push(
-				`- [${entry.kind}] ${entry.text} — by ${entry.by}${entry.evidence === undefined ? "" : ` (evidence: ${entry.evidence})`} [${entry.id}]`,
-			);
+		for (const entry of of) lines.push(line(entry));
 	}
 	return lines;
 }

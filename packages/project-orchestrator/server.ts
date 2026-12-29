@@ -33,6 +33,14 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import {
 	FILES_KEPT,
 	GOAL_MAX,
+	KNOWLEDGE_ACTIVE_KEPT,
+	KNOWLEDGE_ARCHIVED_KEPT,
+	KNOWLEDGE_BY_MAX,
+	KNOWLEDGE_EVIDENCE_MAX,
+	KNOWLEDGE_KINDS,
+	KNOWLEDGE_TEXT_MAX,
+	KnowledgeEntry,
+	type KnowledgeKind,
 	Listed,
 	MEMORY_MAX,
 	MODEL_ROLES_KEPT,
@@ -65,6 +73,7 @@ import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
+import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
 import { Notice } from "./src/shared/notices.ts";
 import { planned } from "./src/shared/plan.ts";
 import { roleProblem } from "./src/shared/roles.ts";
@@ -150,6 +159,120 @@ function isChoice(value: unknown): value is ModelChoice {
 	);
 }
 
+/**
+ * A stored knowledge list of version 1 as the list of version 2: every record kept as it was (id, kind, text, by,
+ * from, at, evidence), with a first revision and its creation time as the last update time; an entry that is no
+ * knowledge record at all is dropped. Optional v2 fields already present are kept when they have their shape.
+ */
+export function migrateKnowledge(old: JsonValue, from: number): KnowledgeEntry[] {
+	if (from > 2 || !Array.isArray(old)) return [];
+	const entries: KnowledgeEntry[] = [];
+	for (const raw of old) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as { readonly [key: string]: unknown };
+		const id = typeof record.id === "string" && record.id !== "" && record.id.length <= 8 ? record.id : undefined;
+		const kind =
+			typeof record.kind === "string" && (KNOWLEDGE_KINDS as readonly string[]).includes(record.kind)
+				? (record.kind as KnowledgeKind)
+				: undefined;
+		const text =
+			typeof record.text === "string" && record.text.trim() !== "" && record.text.length <= KNOWLEDGE_TEXT_MAX
+				? record.text
+				: undefined;
+		const by = typeof record.by === "string" && record.by.length <= KNOWLEDGE_BY_MAX ? record.by : undefined;
+		const fromKey = typeof record.from === "string" && record.from !== "" ? record.from : undefined;
+		const at =
+			typeof record.at === "number" && Number.isFinite(record.at) && record.at >= 0
+				? (record.at as EpochMs)
+				: undefined;
+		if (id === undefined || kind === undefined || text === undefined || by === undefined || at === undefined)
+			continue;
+		const evidence =
+			typeof record.evidence === "string" && record.evidence.trim() !== ""
+				? record.evidence.slice(0, KNOWLEDGE_EVIDENCE_MAX)
+				: undefined;
+		const revision =
+			typeof record.revision === "number" && Number.isInteger(record.revision) && record.revision >= 1
+				? record.revision
+				: 1;
+		const updatedAt =
+			typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) && record.updatedAt >= 0
+				? (record.updatedAt as EpochMs)
+				: at;
+		const author = knowledgeAuthorOfJson(record.author);
+		const editedBy = knowledgeAuthorOfJson(record.editedBy);
+		const source = knowledgeSourceOfJson(record.source);
+		const archivedAt =
+			typeof record.archivedAt === "number" && Number.isFinite(record.archivedAt) && record.archivedAt >= 0
+				? (record.archivedAt as EpochMs)
+				: undefined;
+		const supersededBy =
+			typeof record.supersededBy === "string" && record.supersededBy.length <= 8 ? record.supersededBy : undefined;
+		entries.push({
+			id,
+			kind,
+			text,
+			by,
+			...(fromKey === undefined ? {} : { from: fromKey as KnowledgeEntry["from"] }),
+			at,
+			...(evidence === undefined ? {} : { evidence }),
+			revision,
+			updatedAt,
+			...(author === undefined ? {} : { author }),
+			...(editedBy === undefined ? {} : { editedBy }),
+			...(source === undefined ? {} : { source }),
+			...(archivedAt === undefined ? {} : { archivedAt }),
+			...(supersededBy === undefined ? {} : { supersededBy }),
+			...(record.alwaysInclude === true ? { alwaysInclude: true as const } : {}),
+		});
+	}
+	// The active list keeps its 100 newest; an archived record stays in the archive.
+	const active = entries.filter((entry) => entry.archivedAt === undefined).slice(-KNOWLEDGE_ACTIVE_KEPT);
+	const archived = entries.filter((entry) => entry.archivedAt !== undefined).slice(-KNOWLEDGE_ARCHIVED_KEPT);
+	return [...active, ...archived];
+}
+
+function knowledgeAuthorOfJson(value: unknown): KnowledgeEntry["author"] {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+	const author = value as { readonly [key: string]: unknown };
+	if (author.kind === "person" && typeof author.person === "string" && typeof author.name === "string") {
+		if (author.person === "" || author.name === "" || author.name.length > KNOWLEDGE_BY_MAX) return undefined;
+		return { kind: "person", person: author.person as never, name: author.name };
+	}
+	if (author.kind === "agent" && typeof author.session === "string" && author.session !== "")
+		return { kind: "agent", session: author.session as never };
+	return undefined;
+}
+
+function knowledgeSourceOfJson(value: unknown): KnowledgeEntry["source"] {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+	const source = value as { readonly [key: string]: unknown };
+	if (typeof source.conversation !== "string" || source.conversation === "") return undefined;
+	const entry = typeof source.entry === "string" && source.entry.length <= 200 ? source.entry : undefined;
+	return {
+		conversation: source.conversation as never,
+		...(entry === undefined ? {} : { entry }),
+	};
+}
+
+/** A knowledge entry's server-derived author: a person (their name) or a session's agent (its session). */
+type AgentAuthor = Extract<NonNullable<KnowledgeEntry["author"]>, { readonly kind: "agent" }>;
+
+function knowledgeAuthorOf(principal: PiRoamPrincipal | undefined): NonNullable<KnowledgeEntry["author"]> {
+	if (principal?.kind === "person") {
+		const name = principal.name.trim().slice(0, KNOWLEDGE_BY_MAX) || "Person";
+		return { kind: "person", person: principal.person, name };
+	}
+	if (principal?.kind === "worker") return { kind: "agent", session: principal.session };
+	throw forbidden("projects: only a person or a session's agent writes knowledge");
+}
+
+function knowledgeAgentSession(principal: PiRoamPrincipal | undefined): AgentAuthor {
+	if (principal?.kind !== "worker")
+		throw forbidden("projects: only a session's agent writes knowledge through the agents' tools");
+	return { kind: "agent", session: principal.session };
+}
+
 /** The model roles a project keeps: version 2 adds each role's delegation profile (playbook, tools, backup models). */
 const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
 	version: 2,
@@ -194,20 +317,12 @@ const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
 	),
 	empty: {},
 });
+/** A project's knowledge: version 2 adds revisions, edition provenance, archive state and always-included priority. */
 const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
-	version: 1,
-	schema: arr(
-		obj({
-			id: str({ max: 8 }),
-			kind: oneOf("decision", "fact", "requirement", "pitfall", "preference"),
-			text: str({ min: 1, max: 600 }),
-			by: str({ max: 200 }),
-			from: ConversationKey,
-			at: int<EpochMs>({ min: 0 }),
-			evidence: opt(str({ max: 300 })),
-		}),
-	),
+	version: 2,
+	schema: arr(KnowledgeEntry, { max: KNOWLEDGE_ACTIVE_KEPT + KNOWLEDGE_ARCHIVED_KEPT }),
 	empty: [],
+	migrate: migrateKnowledge,
 });
 const Notices = projectsPlugin.thingValue(ProjectKind, "notices", { version: 1, schema: arr(Notice), empty: [] });
 
@@ -217,6 +332,12 @@ const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1
 const WATCHED_KEPT = 200;
 
 const MEMORY_FULL = `projects: the shared memory holds ${MEMORY_MAX} characters: shorten or drop what no longer matters first`;
+
+const KNOWLEDGE_FULL = `projects: the project has ${KNOWLEDGE_ACTIVE_KEPT} active knowledge entries: archive one before adding another`;
+
+const KNOWLEDGE_ARCHIVE_FULL = `projects: the knowledge archive holds ${KNOWLEDGE_ARCHIVED_KEPT} entries: restore one before archiving another`;
+
+const KNOWLEDGE_DUPLICATE = "projects: another active knowledge entry has the same kind and text";
 
 const VIEWS_FULL = `projects: a project has at most ${VIEWS_KEPT} custom views: remove one first`;
 
@@ -699,18 +820,202 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				learn: async ({ kind, text, evidence, by, from }, ctx) => {
-					const id = crypto.randomUUID().slice(0, 8);
+					const author = knowledgeAgentSession(ctx.principal);
 					const at = Date.now() as EpochMs;
-					await knowledge.update(
-						(before) =>
-							[...before, { id, kind, text, by, from, at, ...(evidence ? { evidence } : {}) }].slice(-100),
-						ctx,
-					);
-					return { id };
+					const fresh = crypto.randomUUID().slice(0, 8);
+					const clean = text.trim();
+					if (clean === "") throw invalid("args", "projects: a knowledge entry needs some text");
+					const withEvidence = evidence?.trim() ?? "";
+					let answer = fresh;
+					await knowledge.update((before) => {
+						const same = before.find(
+							(entry) => entry.archivedAt === undefined && sameKnowledgeClaim(entry, { kind, text: clean }),
+						);
+						if (same !== undefined) {
+							// The same claim again: one entry, its first evidence and source kept.
+							answer = same.id;
+							return before;
+						}
+						if (before.filter((entry) => entry.archivedAt === undefined).length >= KNOWLEDGE_ACTIVE_KEPT)
+							throw invalid("args", KNOWLEDGE_FULL);
+						const label = by.trim().slice(0, KNOWLEDGE_BY_MAX) || "Agent";
+						const entry = {
+							id: fresh,
+							kind,
+							text: clean,
+							by: label,
+							from,
+							at,
+							...(withEvidence === "" ? {} : { evidence: withEvidence }),
+							revision: 1,
+							updatedAt: at,
+							author,
+							source: { conversation: from },
+						};
+						return [...before, entry];
+					}, ctx);
+					return { id: answer };
 				},
 				unlearn: async ({ id }, ctx) => {
-					await knowledge.update((before) => before.filter((e) => e.id !== id), ctx);
+					const { session } = knowledgeAgentSession(ctx.principal);
+					const at = Date.now() as EpochMs;
+					await knowledge.update((before) => {
+						const at_index = before.findIndex((entry) => entry.id === id);
+						if (at_index === -1) throw invalid("args", "projects: that knowledge entry was not found");
+						const entry = before[at_index]!;
+						if (!knowledgeOwnedBy(entry, session))
+							throw forbidden("projects: an agent may only archive a knowledge entry it added itself");
+						if (entry.archivedAt !== undefined) return before;
+						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
+							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
+						return before.with(at_index, {
+							...entry,
+							archivedAt: at,
+							revision: entry.revision + 1,
+							updatedAt: at,
+						});
+					}, ctx);
 					return null;
+				},
+				addKnowledge: async ({ kind, text, evidence }, ctx) => {
+					const author = knowledgeAuthorOf(ctx.principal);
+					const name = author.kind === "person" ? author.name : "Person";
+					const clean = text.trim();
+					if (clean === "") throw invalid("args", "projects: a knowledge entry needs some text");
+					const withEvidence = evidence?.trim() ?? "";
+					const at = Date.now() as EpochMs;
+					const fresh = crypto.randomUUID().slice(0, 8);
+					let answer: { id: string; revision: number } = { id: fresh, revision: 1 };
+					await knowledge.update((before) => {
+						const same = before.find(
+							(entry) => entry.archivedAt === undefined && sameKnowledgeClaim(entry, { kind, text: clean }),
+						);
+						if (same !== undefined) {
+							answer = { id: same.id, revision: same.revision };
+							return before;
+						}
+						if (before.filter((entry) => entry.archivedAt === undefined).length >= KNOWLEDGE_ACTIVE_KEPT)
+							throw invalid("args", KNOWLEDGE_FULL);
+						const entry: KnowledgeEntry = {
+							id: fresh,
+							kind,
+							text: clean,
+							by: name,
+							at,
+							...(withEvidence === "" ? {} : { evidence: withEvidence }),
+							revision: 1,
+							updatedAt: at,
+							author,
+						};
+						return [...before, entry];
+					}, ctx);
+					return answer;
+				},
+				correctKnowledge: async ({ id, revision, kind, text, evidence }, ctx) => {
+					const author = knowledgeAuthorOf(ctx.principal);
+					const at = Date.now() as EpochMs;
+					let nextRevision = revision + 1;
+					await knowledge.update((before) => {
+						const at_index = before.findIndex((entry) => entry.id === id);
+						if (at_index === -1) throw invalid("args", "projects: that knowledge entry was not found");
+						const entry = before[at_index]!;
+						if (entry.revision !== revision) throw knowledgeChanged();
+						if (entry.archivedAt !== undefined)
+							throw invalid("args", "projects: restore an archived knowledge entry before editing it");
+						const nextKind = kind ?? entry.kind;
+						const nextText = text === undefined ? entry.text : text.trim();
+						if (nextText === "") throw invalid("args", "projects: a knowledge entry needs some text");
+						const nextEvidence =
+							evidence === undefined ? entry.evidence : evidence.trim() === "" ? undefined : evidence.trim();
+						if (
+							before.some(
+								(other) =>
+									other.id !== entry.id &&
+									other.archivedAt === undefined &&
+									sameKnowledgeClaim(other, { kind: nextKind, text: nextText }),
+							)
+						)
+							throw invalid("args", KNOWLEDGE_DUPLICATE);
+						const { evidence: _old, ...rest } = entry;
+						nextRevision = entry.revision + 1;
+						return before.with(at_index, {
+							...rest,
+							kind: nextKind,
+							text: nextText,
+							...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
+							revision: nextRevision,
+							updatedAt: at,
+							editedBy: author,
+						});
+					}, ctx);
+					return { revision: nextRevision };
+				},
+				archiveKnowledge: async ({ id, revision }, ctx) => {
+					const at = Date.now() as EpochMs;
+					let nextRevision = revision;
+					await knowledge.update((before) => {
+						const at_index = before.findIndex((entry) => entry.id === id);
+						if (at_index === -1) throw invalid("args", "projects: that knowledge entry was not found");
+						const entry = before[at_index]!;
+						if (entry.revision !== revision) throw knowledgeChanged();
+						if (entry.archivedAt !== undefined) {
+							nextRevision = entry.revision;
+							return before;
+						}
+						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
+							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
+						nextRevision = entry.revision + 1;
+						return before.with(at_index, {
+							...entry,
+							archivedAt: at,
+							revision: nextRevision,
+							updatedAt: at,
+						});
+					}, ctx);
+					return { revision: nextRevision };
+				},
+				restoreKnowledge: async ({ id, revision }, ctx) => {
+					const at = Date.now() as EpochMs;
+					let nextRevision = revision;
+					await knowledge.update((before) => {
+						const at_index = before.findIndex((entry) => entry.id === id);
+						if (at_index === -1) throw invalid("args", "projects: that knowledge entry was not found");
+						const entry = before[at_index]!;
+						if (entry.revision !== revision) throw knowledgeChanged();
+						if (entry.archivedAt === undefined) {
+							nextRevision = entry.revision;
+							return before;
+						}
+						if (before.filter((one) => one.archivedAt === undefined).length >= KNOWLEDGE_ACTIVE_KEPT)
+							throw invalid("args", KNOWLEDGE_FULL);
+						const { archivedAt: _archived, ...rest } = entry;
+						nextRevision = entry.revision + 1;
+						return before.with(at_index, {
+							...rest,
+							revision: nextRevision,
+							updatedAt: at,
+						});
+					}, ctx);
+					return { revision: nextRevision };
+				},
+				setKnowledgeAlwaysInclude: async ({ id, revision, alwaysInclude }, ctx) => {
+					const at = Date.now() as EpochMs;
+					let nextRevision = revision;
+					await knowledge.update((before) => {
+						const at_index = before.findIndex((entry) => entry.id === id);
+						if (at_index === -1) throw invalid("args", "projects: that knowledge entry was not found");
+						const entry = before[at_index]!;
+						if (entry.revision !== revision) throw knowledgeChanged();
+						const { alwaysInclude: _old, ...rest } = entry;
+						nextRevision = entry.revision + 1;
+						return before.with(at_index, {
+							...rest,
+							...(alwaysInclude ? { alwaysInclude: true as const } : {}),
+							revision: nextRevision,
+							updatedAt: at,
+						});
+					}, ctx);
+					return { revision: nextRevision };
 				},
 				notice: async ({ id, kind, conversation, text }, ctx) => {
 					const at = Date.now() as EpochMs;
@@ -727,6 +1032,13 @@ export default defineFacet((host, facet) => {
 		},
 	});
 });
+
+/** The refusal of a knowledge edit that started from another revision. */
+function knowledgeChanged() {
+	return forbidden("projects: the knowledge entry changed meanwhile", {
+		message: messages.message("knowledgeChanged"),
+	});
+}
 
 /** A new custom view's id. */
 function newViewId(): string {
