@@ -2,7 +2,7 @@
 
 English | [简体中文](docs/README-CN.md)
 
-> Plugin ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `0.2.0` · Target Pi Roam: `1.10.0` · Node.js: `>=26.15.1`
+> Plugin ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.0` · Target Pi Roam: `1.12.0` · Node.js: `>=26.15.1`
 >
 > The plugin title is always **Agent Profiles** in every locale; descriptions, permission labels, and UI text follow Pi's language setting (`en` and `zh-Hans`, falling back to `en`).
 
@@ -23,9 +23,9 @@ Reusable role presets for Pi Roam's **Coding** app and native subagents. Each pr
 
 | Item | Details |
 | --- | --- |
-| **Pi Roam** | Peer range `^1.10.0` (target runtime `1.10.0`; developed and tested against `1.11.0`) |
+| **Pi Roam** | Peer range `^1.12.0` (target runtime `1.12.0`) |
 | **Node.js** | `>=26.15.1` (checks, plugin validation, and tests) |
-| **Manifest** | ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `0.2.0` · Icon: `smart_toy` |
+| **Manifest** | ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.0` · Icon: `smart_toy` |
 | **Contract export** | `package.json` exposes `./contract.ts` via `exports["./contract"]` |
 | **Localization** | Title is always **Agent Profiles**; UI labels and plugin description support `en` and `zh-Hans` (fallback `en`); built-in profile names, descriptions, role prompts, and agent tool texts are in English |
 | **Required built-in plugins** | `pi.harness`, `pi.providers`, `pi.sessions`, `pi.transcript`, `pi.subagents`, `pi.coding`, `pi.mentions`, `pi.commands` |
@@ -390,7 +390,7 @@ Copy and paste (or adapt) the prompts below in the main conversation of a sessio
 
 - **Runtime**: `Node.js >=26.15.1` (install dependencies at the monorepo root with `npm install --ignore-scripts`).
 - **TypeScript / Biome**: `tsconfig.json` extends `@earendil-works/pi-roam/tsconfig.plugin.json`; `biome.json` extends `@earendil-works/pi-roam/biome.plugin.json`.
-- **Key `devDependencies`**: `@earendil-works/pi-roam` `1.11.0`, `@biomejs/biome` `2.3.5`, `typescript` `5.9.3`, `jsdom` `31.0.1`, `@testing-library/dom` `10.4.2`, `@testing-library/user-event` `14.6.14`, `@types/node` `22.19.19`.
+- **Key `devDependencies`**: `@earendil-works/pi-roam` `1.12.0`, `@biomejs/biome` `2.3.5`, `typescript` `7.1.1-rc`, `jsdom` `31.0.1`, `@testing-library/dom` `10.4.2`, `@testing-library/user-event` `14.6.14`, `@types/node` `22.19.19`, `@apoapostolov/pi-roam-project-orchestrator` `^1.0.2` (tests only).
 
 ### Commands
 
@@ -446,7 +446,7 @@ Test helper scripts:
 ```text
 packages/agent-profiles/
 ├── docs/README-CN.md          # Simplified Chinese README
-├── plugin.json                # Plugin manifest (ID, version 0.2.0, title, icon, required plugins)
+├── plugin.json                # Plugin manifest (ID, version 1.0.0, title, icon, required plugins)
 ├── plugin.ts                  # Plugin instance and fixed profileTitle constant
 ├── contract.ts                # ProfilesKind, SessionBindings, schemas, HISTORY_LIMIT, ticks
 ├── profile.ts                 # Types, validateProfile/validateProfiles, applyModel, 4 presets
@@ -515,5 +515,5 @@ Unchecking (omitting `tools`) inherits available tools; checking and leaving it 
 
 ## License
 
-[MIT License](LICENSE) © 2026 Ruter
+[MIT License](LICENSE) © 2026 Ruter, Apoapostolov. Based on [ruter/pi-roam-plugins](https://github.com/ruter/pi-roam-plugins); adapted for [pi-roam-extensions](https://github.com/apoapostolov/pi-roam-extensions).
 

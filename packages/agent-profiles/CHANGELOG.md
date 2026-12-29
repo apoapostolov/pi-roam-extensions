@@ -1,16 +1,51 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0]
+
+Agent Profiles is adopted into `apoapostolov/pi-roam-extensions` as `apo.agent-profiles`
+(`@apoapostolov/pi-roam-agent-profiles`, folder `packages/agent-profiles`), targeting Pi Roam `^1.12.0`. Based on
+`ruter/pi-roam-plugins` (MIT; original credits preserved). This is the first release under the new id, and it folds
+in 0.1.0 and 0.2.0 below.
+
+### Added
+
+- **Assigned project role in the composer footer**: Agent Profiles reads the session-scoped `ThreadRoles` remote
+  (`apo.project-orchestrator.thread-roles`, version 1) that the Project Orchestrator worker writes on spawn/update
+  (explicit role name, classifier, default role) and shows the role name as a read-only label in the composer's footer
+  when the conversation has no explicit profile binding; the main-conversation picker keeps its behaviour. The remote
+  declaration lives in `thread-roles-contract.ts` and is verified against the worker's real writes in
+  `test/thread-roles.test.ts`.
+- **Session agent catalog** (`apo.agent-profiles.session-agent-catalog`, version 1): the picker now knows which
+  profile list the session's agent is actually given, so it can tell a person when the agent only reaches a different,
+  nearer list.
 
 ### Changed
 
-- Adopted into `apoapostolov/pi-roam-extensions` as `apo.agent-profiles` (`@apoapostolov/pi-roam-agent-profiles`), targeting Pi Roam `^1.12.0`. Based on `ruter/pi-roam-plugins` (MIT; original credits preserved).
-- In a working session, the profile selector now sits in the composer's footer before the model picker through the `footer` `ComposerParts` slot, instead of as a borderless chip above the composer beside the subagent summary. Its trigger uses the model selector's typography, bolds the selected profile's name, and keeps the icon and chevron dim.
+- In a working session, the profile selector sits in the composer's footer before the model picker through the
+  `footer` `ComposerParts` slot, instead of as a borderless chip above the composer beside the subagent summary. Its
+  trigger uses the model selector's typography, bolds the selected profile's name, and keeps the icon and chevron dim.
 - Added a focus halo and a 48px coarse-pointer touch target to the picker trigger.
+- The picker and session bar use Elanor's semantic tokens, failure rows show readable failure words with the raw reason
+  as a native tooltip, and row icon actions carry localized tooltips.
+- Gate and refusal messages from the server are rendered in the caller's language instead of plain English, and the
+  picker surfaces a refused/unavailable catalog and the nearest-list gate mismatch with dedicated messages.
+
+### Fixed
+
+- **`resolve` compares the re-read profile by value** (`sameProfile`) instead of object identity, so a valid spawn
+  delegation no longer fails with "The profile has changed. Call resolve again." after the catalog is re-read, and the
+  spawn arguments are built from the latest profile.
+- Refused catalogs, a gate mismatch between the person's nearest list and the agent's list, and localized errors are
+  surfaced instead of being swallowed or shown in English.
 
 ### Tests
 
-- Replaced the 1.10-era `pageStandIns` page test with a `componentPage` browser test asserting the footer trigger's typography and colors.
+- Replaced the 1.10-era `pageStandIns` page test with a `componentPage` browser test asserting the footer trigger's
+  typography and colors.
+- Added tests for the project-role label and thread-roles contract (`composer-binding.test.ts`, `role-label.test.tsx`,
+  `thread-roles.test.ts`), the session bar and footer (`session-bar.test.tsx`, `profile-footer.test.tsx`), the
+  picker's refusal and gate states (`picker.test.tsx`), the server's catalog/error paths (`server.test.ts`), and
+  `resolve`'s value comparison (`worker.test.ts`).
 
 ## [0.2.0]
 

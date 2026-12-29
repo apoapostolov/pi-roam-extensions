@@ -2,7 +2,7 @@
 
 简体中文 | [English](../README.md)
 
-> 插件 ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`0.2.0` · 适用 Pi Roam：`1.10.0` · Node.js：`>=26.15.1`
+> 插件 ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.0` · 适用 Pi Roam：`1.12.0` · Node.js：`>=26.15.1`
 >
 > 插件标题在所有语言下固定为 **Agent Profiles**；描述、权限标签与界面文案跟随 Pi 的语言设置（支持 `en` 与 `zh-Hans`，英文为回退）。
 
@@ -23,9 +23,9 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| **Pi Roam** | peer 范围 `^1.10.0`（目标运行时 `1.10.0`；开发与测试依赖 `1.11.0`） |
+| **Pi Roam** | peer 范围 `^1.12.0`（目标运行时 `1.12.0`） |
 | **Node.js** | `>=26.15.1`（运行校验、插件检查与测试） |
-| **插件清单** | ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`0.2.0` · 图标：`smart_toy` |
+| **插件清单** | ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.0` · 图标：`smart_toy` |
 | **契约导出** | `package.json` 通过 `exports["./contract"]` 暴露 `./contract.ts` |
 | **多语言** | 标题固定 **Agent Profiles**；界面文案与插件描述支持 `en`、`zh-Hans`（回退 `en`）；内置角色名称、描述、角色指令及 Agent 工具文本均为英文 |
 | **必需内置插件** | `pi.harness`、`pi.providers`、`pi.sessions`、`pi.transcript`、`pi.subagents`、`pi.coding`、`pi.mentions`、`pi.commands` |
@@ -390,7 +390,7 @@ return await tools.apo__agent_profiles__profiles__delete({ id: 'security_auditor
 
 - **运行环境**：`Node.js >=26.15.1`（在仓库根目录执行 `npm install --ignore-scripts` 安装依赖）。
 - **TypeScript / Biome**：`tsconfig.json` 继承 `@earendil-works/pi-roam/tsconfig.plugin.json`；`biome.json` 继承 `@earendil-works/pi-roam/biome.plugin.json`。
-- **核心 devDependencies**：`@earendil-works/pi-roam` `1.11.0`、`@biomejs/biome` `2.3.5`、`typescript` `5.9.3`、`jsdom` `31.0.1`、`@testing-library/dom` `10.4.2`、`@testing-library/user-event` `14.6.14`、`@types/node` `22.19.19`。
+- **核心 devDependencies**：`@earendil-works/pi-roam` `1.12.0`、`@biomejs/biome` `2.3.5`、`typescript` `7.1.1-rc`、`jsdom` `31.0.1`、`@testing-library/dom` `10.4.2`、`@testing-library/user-event` `14.6.14`、`@types/node` `22.19.19`、`@apoapostolov/pi-roam-project-orchestrator` `^1.0.2`（仅测试）。
 
 ### 常用命令
 
@@ -446,7 +446,7 @@ npm run test:browser
 ```text
 packages/agent-profiles/
 ├── docs/README-CN.md          # 简体中文版 README
-├── plugin.json                # 插件清单（ID、版本 0.2.0、标题、图标、必需内置插件）
+├── plugin.json                # 插件清单（ID、版本 1.0.0、标题、图标、必需内置插件）
 ├── plugin.ts                  # 插件实例与固定标题常量 profileTitle
 ├── contract.ts                # ProfilesKind、SessionBindings、Schema、HISTORY_LIMIT 与权限项
 ├── profile.ts                 # 类型、validateProfile/validateProfiles、applyModel、四个内置预设
@@ -515,5 +515,5 @@ packages/agent-profiles/
 
 ## 许可证
 
-[MIT License](../LICENSE) © 2026 Ruter
+[MIT License](../LICENSE) © 2026 Ruter、Apoapostolov。基于 [ruter/pi-roam-plugins](https://github.com/ruter/pi-roam-plugins)，适配 [pi-roam-extensions](https://github.com/apoapostolov/pi-roam-extensions)。
 
