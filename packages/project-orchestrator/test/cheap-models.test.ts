@@ -9,6 +9,7 @@ import {
 	BACKGROUND_CONTEXT as context,
 	idOf,
 	type KindName,
+	type ThingId,
 	ThingsList,
 	until,
 	Workspace,
@@ -27,11 +28,27 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { ProjectKind } from "../contract.ts";
+import { type ModelRole, ProjectKind } from "../contract.ts";
 import { cheaperModel } from "../src/agents/cheap-model.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const said = (text: string) => fauxAssistantMessage([fauxText(text)]);
+
+/** The person who owns the test Pi, the project thing held in the session and the role list set on it. */
+let project: ThingId;
+let by: Awaited<ReturnType<typeof owner>>;
+
+/** Sets the project's model roles as its owner (people edit the roles; agents only read them). */
+async function setRoles(roles: readonly ModelRole[]): Promise<void> {
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project });
+			await withTicks(ref, "edit")!.setRoles({ roles: [...roles] }, ctx);
+		},
+		context,
+		{ principal: by },
+	);
+}
 
 const ECHO_PLUGIN = "benv.test-spawn-echo";
 
@@ -132,7 +149,7 @@ beforeEach(async () => {
 	await echoPlugin(echo);
 	t = await testServer({ plugins: [copy.dir, models, echo, TEST_MODEL_PROVIDER] }, context);
 	h = await testHarness(t, { plugins: [copy.dir, echo], settings: "agent thing" }, context);
-	const by = await owner(t, context);
+	by = await owner(t, context);
 	const provider = await t.host.root(
 		async (ctx) => {
 			const here = await ctx.get(Workspace, { workspace: h.workspace });
@@ -160,7 +177,7 @@ beforeEach(async () => {
 		{ principal: by },
 	);
 	// A project thing held in the session installs the plugin's hooks.
-	const project = await t.host.root(
+	project = await t.host.root(
 		async (ctx) => {
 			const here = await ctx.get(Workspace, { workspace: h.workspace });
 			return (await here.makeThing!({ kind: ProjectKind.name, name: "Films", input: {} }, ctx)).thing;
@@ -241,4 +258,139 @@ it("gives an orchestrator's spawn without a model the cheapest offered one, and 
 	]);
 	assert.equal((await h.ask("Switch a thread.", context)).status, "done");
 	assert.deepEqual(lastAnswer().model, explicit);
+});
+
+it("gives a thread the model of the role it is given by name, and the default role's when none is named", async () => {
+	h.respond([script("return await tools.benv__test_spawn_echo__models({});"), said("Offered.")]);
+	assert.equal((await h.ask("Which models?", context)).status, "done");
+	const rows = lastAnswer().rows!;
+	const pick = (id: string): ModelChoice => {
+		for (const row of rows)
+			for (const info of row.models)
+				if (info.model === id)
+					return {
+						provider: row.provider,
+						model: info.model,
+						thinking: info.thinkingLevels[1] ?? info.thinkingLevels[0] ?? "off",
+					};
+		throw new Error(`no offered model ${id}`);
+	};
+	const strong = pick("faux-thinking");
+	const other = pick("faux-1");
+	assert.notEqual(strong.model, other.model, "two offered models to tell roles apart by");
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: strong,
+		default: true,
+	};
+	const writing: ModelRole = { name: "writing", description: "Docs and summaries", model: other };
+	await setRoles([coding, writing]);
+
+	// A role's name as a string on `model`: the thread runs on that role's model (thinking clamped to an offered level).
+	const written: ModelChoice = { ...strong, thinking: "max" };
+	await setRoles([{ ...coding, model: written }, writing]);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Fix it", model: "coding" });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start a coder.", context)).status, "done");
+	const got = lastAnswer().model!;
+	assert.equal(got.provider, strong.provider);
+	assert.equal(got.model, strong.model);
+	const offeredLevels = rows
+		.find(({ provider }) => provider === strong.provider)
+		?.models.find(({ model }) => model === strong.model)?.thinkingLevels;
+	assert.ok(offeredLevels?.includes(got.thinking), "the thinking is clamped to a level the model offers");
+
+	// Another role runs on its own model.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Writer", task: "Document it", model: "writing" });',
+		),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start a writer.", context)).status, "done");
+	assert.equal(lastAnswer().model?.model, other.model);
+
+	// No `model`: the default role's model (coding), not the cheapest offered one.
+	await setRoles([{ ...coding, model: strong }, writing]);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Default", task: "Start." });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start without a model.", context)).status, "done");
+	assert.equal(lastAnswer().model?.model, strong.model);
+
+	// `update` takes a role's name too.
+	h.respond([
+		script('return await tools.pi__subagents__tools__update({ name: "Default", model: "writing" });'),
+		said("Updated."),
+	]);
+	assert.equal((await h.ask("Switch it to writing.", context)).status, "done");
+	assert.equal(lastAnswer().model?.model, other.model);
+
+	// No default role: no `model` falls back to the cheapest offered model.
+	await setRoles([{ ...coding, default: false }, writing]);
+	const cheap = cheaperModel(rows, expensive);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cheap", task: "Start." });'),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start with no default role.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, cheap);
+});
+
+it("refuses a role name the project has not, and a role whose model is not offered", async () => {
+	h.respond([script("return await tools.benv__test_spawn_echo__models({});"), said("Offered.")]);
+	assert.equal((await h.ask("Which models?", context)).status, "done");
+	const rows = lastAnswer().rows!;
+	const row = rows.find((one) => one.models.some((info) => info.model === "faux-thinking"))!;
+	const info = row.models.find((one) => one.model === "faux-thinking")!;
+	const good: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: { provider: row.provider, model: info.model, thinking: info.thinkingLevels[0] ?? "off" },
+		default: true,
+	};
+	const gone: ModelRole = {
+		name: "gone",
+		description: "A model this session does not offer",
+		model: { provider: row.provider, model: "no-such-model" as ModelChoice["model"], thinking: "off" },
+	};
+	await setRoles([good, gone]);
+
+	// Unknown role: the spawn is blocked with the project's role names.
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Bad", task: "Start.", model: "design" }); return "ran"; } catch (error) { return String(error); }',
+		),
+		said("Blocked."),
+	]);
+	assert.equal((await h.ask("Start an unknown role.", context)).status, "done");
+	const unknown = h.results().at(-1)!;
+	assert.match(unknown.text, /no model role "design"/);
+	assert.match(unknown.text, /coding/);
+
+	// A role whose model is not offered: blocked, with the role named.
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Gone", task: "Start.", model: "gone" }); return "ran"; } catch (error) { return String(error); }',
+		),
+		said("Blocked."),
+	]);
+	assert.equal((await h.ask("Start an unoffered role.", context)).status, "done");
+	assert.match(h.results().at(-1)!.text, /model role "gone".*not offered/i);
+
+	// The default role whose model is gone falls back to the cheap model instead of blocking every spawn.
+	await setRoles([
+		{ ...gone, default: true },
+		{ ...good, default: false },
+	]);
+	h.respond([
+		script(`return await tools.pi__subagents__tools__spawn({ name: "Fallback", task: "Start." });`),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Start with a broken default role.", context)).status, "done");
+	assert.deepEqual(lastAnswer().model, cheaperModel(rows, expensive));
 });

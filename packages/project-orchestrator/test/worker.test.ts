@@ -54,7 +54,8 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 	const section = h.sections().get("project") ?? "";
 	assert.match(section, /you are its orchestrator/);
 	assert.match(section, /Make five films/);
-	assert.match(section, /Threads are cheaper by default/);
+	assert.match(section, /Threads get a model by role/);
+	assert.match(section, /No model roles are set in this project yet/);
 	assert.match(section, /pi__providers__model_provider__models/);
 	assert.match(section, /cost\.input \+ cost\.output/);
 	assert.match(h.sections().get("shared-work") ?? "", /give each a worktree of its own/);

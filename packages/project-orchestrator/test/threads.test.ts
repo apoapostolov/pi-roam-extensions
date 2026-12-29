@@ -73,13 +73,14 @@ it("shows the question over the note, and searches both names and lines", () => 
 });
 
 it("tells the two roles apart, and adds what a person gave the project only when there is some", () => {
-	const nothing = { instructions: " ", memory: "", places: [], pins: [], files: [] };
+	const nothing = { instructions: " ", memory: "", places: [], roles: [], pins: [], files: [] };
 	assert.match(projectPrompt("orchestrator", nothing, tools), /you are its orchestrator/);
 	assert.doesNotMatch(projectPrompt("orchestrator", nothing, tools), /as a person wrote them|Pinned in|Also added/);
 	const context = {
 		instructions: "Ship it",
 		memory: "- Use bun",
 		places: ["hornet"],
+		roles: [],
 		pins: ["/w/brief.md"],
 		files: ["/w/a.png"],
 	};
@@ -87,6 +88,30 @@ it("tells the two roles apart, and adds what a person gave the project only when
 		projectPrompt("thread", context, tools),
 		/You are a thread[\s\S]*Ship it[\s\S]*- Use bun[\s\S]*Pinned[\s\S]*- \/w\/brief\.md[\s\S]*- \/w\/a\.png$/,
 	);
+});
+
+it("lists the project's model roles and tells the orchestrator to give a thread its role by name", () => {
+	const context = {
+		instructions: "",
+		memory: "",
+		places: [],
+		roles: [
+			"coding — Write code — model deepseek-v4.1-flash (thinking high) — default",
+			"writing — Docs — model hy4-flash (thinking off)",
+		],
+		pins: [],
+		files: [],
+	};
+	const text = projectPrompt("orchestrator", context, tools);
+	assert.match(text, /model roles/i);
+	assert.match(text, /passing `model` as the role's name/);
+	assert.match(
+		text,
+		/Its model roles:\n- coding — Write code — model deepseek-v4\.1-flash \(thinking high\) — default\n- writing — Docs — model hy4-flash \(thinking off\)/,
+	);
+	assert.match(projectPrompt("orchestrator", { ...context, roles: [] }, tools), /No model roles are set/);
+	// Threads don't spawn: they are not given the role list.
+	assert.doesNotMatch(projectPrompt("thread", context, tools), /Its model roles:/);
 });
 
 it("knows the calls that would hold the orchestrator", () => {
@@ -161,7 +186,7 @@ it("keeps threads to the machines the person ticked, and says which", () => {
 });
 
 it("tells only the orchestrator where to start threads", () => {
-	const context = { instructions: "", memory: "", places: ["hornet: x"], pins: [], files: [] };
+	const context = { instructions: "", memory: "", places: ["hornet: x"], roles: [], pins: [], files: [] };
 	assert.doesNotMatch(projectPrompt("thread", context, tools), /hornet/);
 	assert.match(projectPrompt("orchestrator", context, tools), /- hornet: x/);
 });

@@ -37,6 +37,7 @@ import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { planned } from "./src/shared/plan.ts";
+import { roleProblem } from "./src/shared/roles.ts";
 
 /** How many threads' notes a project keeps, the newest: a long project's old ones go. */
 const NOTES_KEPT = 200;
@@ -350,13 +351,14 @@ export default defineFacet((host) => {
 					return null;
 				},
 				setRoles: async ({ roles: given }, ctx) => {
-					// normalise
-					const normalised = given.map((r) => ({
-						name: r.name.trim(),
-						description: r.description.trim(),
-						model: r.model,
-						...(r.default === true ? { default: true } : {}),
+					const normalised = given.map((role) => ({
+						name: role.name.trim(),
+						description: role.description.trim(),
+						model: role.model,
+						...(role.default === true ? { default: true } : {}),
 					}));
+					const problem = roleProblem(normalised);
+					if (problem !== undefined) throw invalid("args", problem);
 					await roles.update(() => normalised, ctx);
 					return null;
 				},

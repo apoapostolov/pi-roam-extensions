@@ -26,7 +26,7 @@ const tools: ToolNames = {
 	removeWorktree: "remove",
 };
 
-const nothing = { instructions: "", memory: "", places: [], pins: [], files: [] };
+const nothing = { instructions: "", memory: "", places: [], roles: [], pins: [], files: [] };
 
 it("says what kind of report it is on its first line, and keeps details under it", () => {
 	assert.equal(reportText("problem", "  No sandbox token  "), `${REPORT_HEAD} (problem): No sandbox token`);

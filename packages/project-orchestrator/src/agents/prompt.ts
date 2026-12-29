@@ -39,6 +39,8 @@ export type ProjectContext = {
 	readonly memory: string;
 	/** The machines threads may run on, a line each; none: where the project does. */
 	readonly places: readonly string[];
+	/** The project's model roles, a line each (name — description — model); none: no role set yet. */
+	readonly roles: readonly string[];
 	readonly pins: readonly string[];
 	readonly files: readonly string[];
 };
@@ -49,7 +51,7 @@ const FILES_LISTED = 40;
 /** The section of a project's prompt for its orchestrator or one of its threads. */
 export function projectPrompt(role: "orchestrator" | "thread", context: ProjectContext, names: ToolNames): string {
 	const lines = role === "orchestrator" ? orchestrator(names) : thread(names);
-	const { instructions, memory, places, pins, files } = context;
+	const { instructions, memory, places, roles, pins, files } = context;
 	if (instructions.trim() !== "")
 		lines.push("", "The project's instructions, as a person wrote them:", instructions.trim());
 	lines.push(
@@ -63,6 +65,14 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 			"The person chose where threads run, so that no one machine carries all the work. Start every thread with one of these locations, the one with the fewest open threads first unless the work needs a certain machine. Files are not shared between machines: say where things are.",
 			...listed(places),
 		);
+	if (role === "orchestrator")
+		lines.push(
+			"",
+			roles.length > 0
+				? "The project has model roles, each a kind of work and the model a thread on it runs with. Give every thread the role that fits its work by passing `model` as the role's name (a string, e.g. `model: \"coding\"`) to spawn — or to update — and the role's model is used. Never pass a raw model id or copy your own model for a role. With no `model` on spawn, the default role's model is used, else a cheap model is."
+				: "No model roles are set in this project yet: leave `model` out of spawn and a cheaper offered model is used, or name a model yourself from the offered ones.",
+		);
+	if (role === "orchestrator" && roles.length > 0) lines.push("", "Its model roles:", ...listed(roles));
 	if (pins.length > 0)
 		lines.push("", "Pinned in the project. Read what bears on your work before you start:", ...listed(pins));
 	if (files.length > 0)
@@ -80,7 +90,7 @@ function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWork
 		"A thread is a subagent. The person sees all threads in the Project panel beside this conversation and can open one and reply in it.",
 		"- Stay free to talk. While you work, the person's messages wait in a queue, so keep your turns short: decide who does what, start the threads, say in a sentence or two what you started, and end your turn. Threads go on without you, and their reports start a new turn for you.",
 		`- Start a thread with ${spawn}, never with \`wait\` or \`once\` (they are refused here, whatever the tool's own examples show). Its name is the title people read: a short phrase such as "Test narrow terminals", never a slug.`,
-		`- Keep your own model: the person chose it for this conversation. Threads are cheaper by default: this project starts each thread on a cheaper offered model when you leave \`model\` out of ${spawn}. Leave it out unless the work needs a stronger or reasoning model. If you do name one, call ${MODELS_TOOL} to compare \`cost.input + cost.output\` per million tokens across the offered providers and pick a cheap model instead of copying yours; never hard-code a model id. An explicit \`model\` on a spawn or update, or a model the person picks in a thread's composer, always takes precedence.`,
+		`- Keep your own model: the person chose it for this conversation. Threads get a model by role: pass the role's name as \`model\` (a string) on ${spawn} (or on update to change a running thread's model) — the role decides which model the thread runs on. With no \`model\`, the project's default role is used, else the cheapest offered model cheaper than yours. Only if a role fits nothing, name a model object yourself after calling ${MODELS_TOOL} to compare \`cost.input + cost.output\` per million tokens; never hard-code a model id. An explicit model (or \`null\`, the thread following yours), or a model the person picks in a thread's composer, always takes precedence.`,
 		"- Give a thread everything it needs in its task: the aim, the limits, the relevant files and what to report back. A thread doesn't see this conversation.",
 		`- A thread that changes code in a git repository works in a worktree of its own, which it makes itself with ${makeWorktree}: name the repository in its task, by its GitHub address when it may not be on that machine. Tell it how to set up a fresh copy, which has no installed dependencies or untracked files such as \`.env\`. Threads can still conflict when they change the same code: plan them apart, or one after the other.`,
 		"- Work on several things at once. Start every piece that depends on nothing else in the same turn. When the person brings up something new while threads run, start another thread for it right away instead of finishing the earlier work first.",

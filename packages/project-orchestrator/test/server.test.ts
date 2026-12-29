@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, type ThingId, until } from "@earendil-works/pi-roam/v1";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectKind, VIEWS_KEPT } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
@@ -67,5 +68,38 @@ it("keeps a view's name and artifact apart", async () => {
 		await assert.rejects(ref.setView!({ view, name: "Late" }, ctx));
 		for (let n = 0; n < VIEWS_KEPT; n++) await ref.addView!({}, ctx);
 		await assert.rejects(ref.addView!({}, ctx));
+	});
+});
+
+it("stores the model roles a person sets, and refuses duplicates, empty descriptions and two defaults", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	const model = (id: string): ModelChoice =>
+		({ provider: "prov", model: id, thinking: "high" }) as unknown as ModelChoice;
+	const coding = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: model("deepseek-v4.1-flash"),
+		default: true,
+	};
+	const research = { name: "research", description: "Read code and docs", model: model("gpt-5.6-luna") };
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding, research] }, ctx);
+		let seen: readonly { name: string; default?: boolean }[] = [];
+		await until(
+			ref.roles!,
+			(roles) => {
+				seen = roles;
+				return roles.length === 2 && roles[0]?.name === "coding" && roles[1]?.name === "research";
+			},
+			within("the roles", ctx),
+		);
+		assert.equal(seen[0]?.default, true, "the default is kept");
+		assert.equal(seen[1]?.default, undefined, "no default flag on the other");
+		await assert.rejects(ref.setRoles!({ roles: [coding, { ...research, name: "coding" }] }, ctx));
+		await assert.rejects(ref.setRoles!({ roles: [{ ...coding, description: "  " }] }, ctx));
+		await assert.rejects(ref.setRoles!({ roles: [coding, { ...research, default: true }] }, ctx));
+		await assert.rejects(ref.setRoles!({ roles: [{ ...coding, name: "Bad Name" }] }, ctx));
 	});
 });

@@ -1,21 +1,67 @@
-// The project's settings: whether threads follow up on their pull requests.
+// The project's settings: whether threads follow up on their pull requests, and the model roles a thread is given
+// on spawn (a role names a kind of work and the model its threads run on).
 
-import { Text } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, Stack, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { DeleteIcon, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
+import { useEffect, useMemo, useState } from "react";
+import type { ModelRole } from "../../contract.ts";
 import { messages } from "../../messages.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
+import { roleProblem, suggestedRoles } from "../shared/roles.ts";
 import { NotProject } from "./not-project.tsx";
 import { Tick } from "./tick.tsx";
 
-const READ = ["reacts"] as const;
+const READ = ["reacts", "roles"] as const;
+
+/** One role as the form edits it: its model may still be unchosen; `id` is the row's key while it is edited. */
+type DraftRole = {
+	readonly id: number;
+	readonly name: string;
+	readonly description: string;
+	readonly model: ModelChoice | null;
+	readonly isDefault: boolean;
+};
+
+/** The next draft row's key. */
+let drafts = 0;
+
+const toDraft = (role: ModelRole): DraftRole => ({
+	id: ++drafts,
+	name: role.name,
+	description: role.description,
+	model: role.model,
+	isDefault: role.default === true,
+});
 
 export function SettingsView({ session }: { readonly session: SessionId }) {
 	const { t } = useMessages(messages);
 	const project = useProject(session, READ);
 	const held = project.kind === "ready" ? project.held : undefined;
 	const action = useAction(held);
+	const offered = useSessionModels(session, "own");
+	const models = offered.kind === "ready" ? offered.rows : undefined;
+	const { reacts, roles } = held?.data ?? { reacts: true, roles: [] };
+	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map(toDraft));
+	// The stored roles as one key: the drafts follow them when they change (a save, another reader).
+	const stored = JSON.stringify(roles);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-sync the drafts only when the stored roles change.
+	useEffect(() => setDraft(roles.map(toDraft)), [stored]);
+	const suggested = useMemo(() => (models === undefined ? [] : suggestedRoles(models)), [models]);
+	const problem = useMemo(() => {
+		if (draft.some((role) => role.model === null)) return t("roleModelNeeded");
+		return roleProblem(
+			draft.map((role) => ({
+				name: role.name,
+				description: role.description,
+				model: role.model!,
+				...(role.isDefault ? { default: true } : {}),
+			})),
+		);
+	}, [draft, t]);
 	if (project.kind === "none")
 		return (
 			<div className={styles.context}>
@@ -25,7 +71,22 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	if (project.kind === "failed") return <ErrorLine text={project.error} />;
 	if (held === undefined) return null;
 	const edit = held.can.edit;
-	const { reacts } = held.data;
+	const change = (index: number, patch: Partial<DraftRole>) =>
+		setDraft((before) => before.map((role, at) => (at === index ? { ...role, ...patch } : role)));
+	const chooseDefault = (index: number, on: boolean) =>
+		setDraft((before) =>
+			before.map((role, at) => (at === index ? { ...role, isDefault: on } : { ...role, isDefault: false })),
+		);
+	const save = () => {
+		if (edit === undefined || problem !== undefined) return;
+		const clean: ModelRole[] = draft.map((role) => ({
+			name: role.name.trim(),
+			description: role.description.trim(),
+			model: role.model!,
+			...(role.isDefault ? { default: true } : {}),
+		}));
+		void action.overlap((ctx) => edit.setRoles({ roles: clean }, ctx));
+	};
 	return (
 		<div className={styles.context} data-projects-settings="">
 			<div data-projects-reacts="">
@@ -41,7 +102,94 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 				</div>
 				<Text className={styles.hint}>{t("reactsHint")}</Text>
 			</div>
-			<ErrorLine text={action.error} />
+			<div className={styles.roles} data-projects-roles="">
+				<Text className={styles.rolesTitle}>{t("modelRoles")}</Text>
+				<Text className={styles.hint}>{t("modelRolesHint")}</Text>
+				{draft.length === 0 ? <Text className={styles.hint}>{t("roleEmpty")}</Text> : null}
+				{draft.map((role, index) => (
+					<div className={styles.roleRow} data-projects-role={role.name} key={role.id}>
+						<div className={styles.roleTop}>
+							<Input
+								aria-label={t("roleName")}
+								className={styles.roleName}
+								disabled={edit === undefined}
+								maxLength={30}
+								onChange={(event) => change(index, { name: event.currentTarget.value })}
+								placeholder={t("roleName")}
+								value={role.name}
+							/>
+							<IconButton
+								aria-label={t("roleRemove")}
+								density="compact"
+								disabled={edit === undefined}
+								hierarchy="tertiary"
+								onClick={() => setDraft((before) => before.filter((_, at) => at !== index))}
+							>
+								<DeleteIcon />
+							</IconButton>
+						</div>
+						<Input
+							aria-label={t("roleDescription")}
+							disabled={edit === undefined}
+							maxLength={200}
+							onChange={(event) => change(index, { description: event.currentTarget.value })}
+							placeholder={t("roleDescription")}
+							value={role.description}
+						/>
+						<div className={styles.roleModel}>
+							<ModelPicker
+								models={models}
+								onChange={edit === undefined ? undefined : (model) => change(index, { model })}
+								value={role.model}
+								variant="field"
+							/>
+							<Tick
+								checked={role.isDefault}
+								disabled={edit === undefined}
+								label={t("roleDefault")}
+								onChange={(on) => chooseDefault(index, on)}
+							/>
+						</div>
+					</div>
+				))}
+				<Stack align="center" className={styles.roleActions} direction="row" gap="small">
+					<Button
+						disabled={edit === undefined || draft.length >= 12}
+						hierarchy="tertiary"
+						onClick={() =>
+							setDraft((before) => [
+								...before,
+								{
+									id: ++drafts,
+									name: "",
+									description: "",
+									model: models === undefined ? null : firstOffered(models),
+									isDefault: false,
+								},
+							])
+						}
+					>
+						{t("roleAdd")}
+					</Button>
+					<Button
+						disabled={edit === undefined || suggested.length === 0}
+						hierarchy="tertiary"
+						onClick={() => setDraft(suggested.map(toDraft))}
+					>
+						{t("roleSuggest")}
+					</Button>
+					<Button
+						disabled={edit === undefined || problem !== undefined}
+						hierarchy="secondary"
+						onClick={save}
+						pending={action.pending}
+					>
+						{t("roleSave")}
+					</Button>
+				</Stack>
+				{problem === undefined || draft.length === 0 ? null : <Text className={styles.hint}>{problem}</Text>}
+				<ErrorLine text={action.error} />
+			</div>
 		</div>
 	);
 }
