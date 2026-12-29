@@ -491,7 +491,13 @@ it("falls back to the default role when the classification is unsure, unoffered 
 		description: "A role whose model this session does not offer",
 		model: { provider: row.provider, model: "no-such-model" as ModelChoice["model"], thinking: "off" },
 	};
-	await setRoles([coding, research, ghost]);
+	const backup: ModelRole = {
+		name: "backup",
+		description: "A role whose own model is gone but whose backup is offered",
+		model: { provider: row.provider, model: "no-such-model" as ModelChoice["model"], thinking: "off" },
+		fallbacks: [other],
+	};
+	await setRoles([coding, research, ghost, backup]);
 	await setClassify(true);
 
 	// Low confidence.
@@ -509,6 +515,10 @@ it("falls back to the default role when the classification is unsure, unoffered 
 	// The classifier picks a configured role whose model this session does not offer: fall back, don't block.
 	answers("ghost", 0.9, { ghost: 0.86, research: 0.08, coding: 0.04, other: 0.02 });
 	assert.deepEqual(await spawnWithoutModel("Ghost", "Do something odd."), strong, "an unoffered role: the default");
+
+	// The classifier picks a role whose own model is gone but whose backup is offered: the backup runs it.
+	answers("backup", 0.9, { backup: 0.86, research: 0.08, coding: 0.04, ghost: 0.01, other: 0.01 });
+	assert.deepEqual(await spawnWithoutModel("Backup", "Do something else."), other, "a role's offered backup");
 
 	// The provider fails: a 500 is retried once and fails as a result; the spawn goes on with the default role.
 	reply = () => new Response("provider exploded", { status: 500 });

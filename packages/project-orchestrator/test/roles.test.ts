@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
-import type { ModelRole } from "../contract.ts";
+import { type ModelRole, ROLE_FALLBACKS_MAX, ROLE_PROMPT_MAX, ROLE_TOOL_MAX, ROLE_TOOLS_MAX } from "../contract.ts";
 import {
 	CLASSIFY_OTHER,
 	CLASSIFY_QUESTION,
@@ -13,10 +13,15 @@ import {
 	classifiedRole,
 	classifierRequest,
 	nearestThinking,
+	offeredChoice,
 	offeredRole,
+	roleCandidates,
 	roleLine,
 	roleProblem,
+	roleProfile,
+	roleTask,
 	suggestedRoles,
+	withRoleTask,
 } from "../src/shared/roles.ts";
 
 const choice = (provider: string, model: string, thinking: ThinkingLevel = "high"): ModelChoice =>
@@ -65,6 +70,25 @@ it("accepts well-formed roles and refuses bad names, duplicates, empty descripti
 	assert.equal(roleProblem([role("coding", { default: false })]), undefined, "false is not a default");
 });
 
+it("accepts a delegation profile and refuses one whose playbook, tools or backups are out of bounds", () => {
+	const profile = role("coding", {
+		prompt: "Run the tests before you answer.",
+		tools: ["read", "bash", "codemode"],
+		fallbacks: [choice("p", "other"), choice("p", "third")],
+	});
+	assert.equal(roleProblem([profile]), undefined, "a profile within its bounds is valid");
+	assert.match(
+		roleProblem([role("coding", { prompt: "x".repeat(ROLE_PROMPT_MAX + 1) })]) ?? "",
+		/playbook.*longer than 2000 characters/i,
+	);
+	const tooManyTools = Array.from({ length: ROLE_TOOLS_MAX + 1 }, (_, at) => `tool-${at}`);
+	assert.match(roleProblem([role("coding", { tools: tooManyTools })]) ?? "", /more than 40 tools/);
+	assert.match(roleProblem([role("coding", { tools: ["read", "  "] })]) ?? "", /tool with no name/);
+	assert.match(roleProblem([role("coding", { tools: ["t".repeat(ROLE_TOOL_MAX + 1)] })]) ?? "", /longer than 100/);
+	const tooManyBackups = Array.from({ length: ROLE_FALLBACKS_MAX + 1 }, (_, at) => choice("p", `m${at}`));
+	assert.match(roleProblem([role("coding", { fallbacks: tooManyBackups })]) ?? "", /more than 5 backup models/);
+});
+
 it("clamps a role's thinking to the nearest offered level", () => {
 	assert.equal(nearestThinking(["low", "high", "max"], "high"), "high");
 	assert.equal(nearestThinking(["low", "high", "max"], "medium"), "high", "next up when not offered");
@@ -78,6 +102,75 @@ it("offers a role's model with its thinking clamped, or none when no provider li
 	assert.deepEqual(offered?.model, choice("prov", "deepseek-v4.1-flash", "high"));
 	assert.equal(offeredRole(rows, role("gone", { model: choice("prov", "not-a-model") })), undefined);
 	assert.equal(offeredRole(rows, role("gone", { model: choice("other", "deepseek-v4.1-flash") })), undefined);
+});
+
+it("offers a role's own model first, then its backups in order, each clamped to an offered thinking level", () => {
+	const primary = choice("prov", "deepseek-v4.1-flash", "medium");
+	const stale = choice("prov", "not-a-model", "high");
+	const backup = choice("prov", "hy4-flash", "low");
+	const later = choice("prov", "qwen3.8-flash", "medium");
+	const withBackups = role("coding", { model: primary, fallbacks: [stale, backup, later] });
+	assert.deepEqual(roleCandidates(withBackups), [primary, stale, backup, later], "the order the choices are tried in");
+
+	// Its own model offered: it is used, its thinking clamped to "high", and no backup is named.
+	const first = offeredRole(rows, withBackups);
+	assert.deepEqual(first?.model, choice("prov", "deepseek-v4.1-flash", "high"));
+	assert.equal(first?.backup, undefined);
+	assert.deepEqual(offeredChoice(rows, primary)?.model, choice("prov", "deepseek-v4.1-flash", "high"));
+	assert.equal(offeredChoice(rows, stale), undefined, "a model no provider offers");
+
+	// Its own model stale: the first offered backup, skipping stale ones before it; its thinking clamped too.
+	const viaBackup = offeredRole(
+		rows,
+		role("coding", { model: stale, fallbacks: [choice("prov", "gone-too"), backup, later] }),
+	);
+	assert.deepEqual(viaBackup?.model, choice("prov", "hy4-flash", "high"), "low clamps up to high");
+	assert.equal(viaBackup?.backup, 1, "the first backup is index 0, so the second is 1");
+
+	// None of its models offered: none.
+	assert.equal(
+		offeredRole(rows, role("coding", { model: stale, fallbacks: [choice("prov", "gone-too")] })),
+		undefined,
+	);
+	assert.equal(offeredRole(rows, role("coding", { model: choice("other", "deepseek-v4.1-flash") })), undefined);
+});
+
+it("builds a role's delegation profile: the model it would run on now, its backups, tools and playbook", () => {
+	const stale = choice("prov", "not-a-model", "off");
+	const coding = role("coding", {
+		model: stale,
+		default: true,
+		prompt: "  Run the tests first.  ",
+		tools: ["read", "bash"],
+		fallbacks: [choice("prov", "not-a-model-2", "off"), choice("prov", "hy4-flash", "low")],
+	});
+	const profile = roleProfile(coding, rows);
+	assert.equal(profile.role, "coding");
+	assert.equal(profile.description, "What coding is for");
+	assert.equal(profile.default, true);
+	assert.equal(profile.offered, true);
+	assert.deepEqual(profile.model, choice("prov", "hy4-flash", "high"), "the first offered backup, clamped");
+	assert.deepEqual(
+		profile.fallbacks,
+		[choice("prov", "not-a-model-2", "off"), choice("prov", "hy4-flash", "high")],
+		"each backup clamped where the session offers it",
+	);
+	assert.deepEqual(profile.tools, ["read", "bash"]);
+	assert.equal(profile.prompt, "Run the tests first.");
+
+	// None of its models offered: no model, not offered; no tools and no playbook when it has none.
+	const gone = roleProfile(role("gone", { model: stale, fallbacks: [choice("prov", "gone-too", "off")] }), rows);
+	assert.equal(gone.model, null);
+	assert.equal(gone.offered, false);
+	assert.equal(gone.default, false);
+	assert.equal(gone.tools, null, "absent tools: inherit all");
+	assert.equal(gone.prompt, null, "no playbook");
+
+	// While the session's models aren't known: the role's own choice, as configured.
+	const unknown = roleProfile(coding, undefined);
+	assert.deepEqual(unknown.model, stale);
+	assert.equal(unknown.offered, true);
+	assert.deepEqual(unknown.fallbacks, [choice("prov", "not-a-model-2", "off"), choice("prov", "hy4-flash", "low")]);
 });
 
 it("suggests the roles from the offered models: coding on DeepSeek V4.1 Flash 1214 as the default", () => {
@@ -118,6 +211,46 @@ it("writes a role as the prompt lists it, marking the default", () => {
 		roleLine({ name: "writing", description: "Docs", model: choice("p", "hy4-flash", "off") }),
 		"writing — Docs — model hy4-flash (thinking off)",
 	);
+	assert.equal(
+		roleLine({
+			name: "coding",
+			description: "Write code",
+			model: choice("p", "deepseek-v4.1-flash", "high"),
+			default: true,
+			fallbacks: [choice("p", "a"), choice("p", "b")],
+		}),
+		"coding — Write code — model deepseek-v4.1-flash (thinking high) (+2 backups) — default",
+	);
+	assert.equal(
+		roleLine({
+			name: "writing",
+			description: "Docs",
+			model: choice("p", "hy4-flash", "off"),
+			fallbacks: [choice("p", "a")],
+		}),
+		"writing — Docs — model hy4-flash (thinking off) (+1 backup)",
+	);
+});
+
+it("appends a role's playbook to a spawn's task as a delimited section, leaving the task as given", () => {
+	// A role without a playbook leaves the task alone.
+	const plain = { name: "writing", description: "Docs", model: choice("p", "hy4-flash", "off") };
+	assert.equal(roleTask(plain), undefined);
+	assert.equal(withRoleTask("Write the docs", plain), "Write the docs");
+
+	// A playbook is a delimited section after the task; the tools the role reaches for are named when it has some.
+	const played = role("coding", { prompt: "  Run the tests first.\n", tools: ["read", "bash"] });
+	assert.equal(
+		roleTask(played),
+		"\n\n---\nYour role: coding — What coding is for\nRun the tests first.\nTools this role reaches for: read, bash\n---",
+	);
+	assert.equal(
+		withRoleTask("Fix the build", played),
+		"Fix the build\n\n---\nYour role: coding — What coding is for\nRun the tests first.\nTools this role reaches for: read, bash\n---",
+	);
+	// No tools: the section only names the role and its playbook.
+	const bare = role("review", { prompt: "Check the evidence." });
+	assert.equal(roleTask(bare), "\n\n---\nYour role: review — What review is for\nCheck the evidence.\n---");
 });
 
 /** A `ClassifierResult`-like object for the role mapping: only the fields routing reads. */

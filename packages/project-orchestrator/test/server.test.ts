@@ -11,9 +11,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
-import { ProjectKind, VIEWS_KEPT } from "../contract.ts";
+import { type ModelRole, ProjectKind, VIEWS_KEPT } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server from "../server.ts";
+import server, { migrateRoles } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -108,6 +108,88 @@ it("stores the model roles a person sets, and refuses duplicates, empty descript
 		await assert.rejects(ref.setRoles!({ roles: [coding, { ...research, default: true }] }, ctx));
 		await assert.rejects(ref.setRoles!({ roles: [{ ...coding, name: "Bad Name" }] }, ctx));
 	});
+});
+
+it("keeps each role's playbook, tools and backup models, and refuses profiles out of bounds", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	const model = (id: string): ModelChoice =>
+		({ provider: "prov", model: id, thinking: "high" }) as unknown as ModelChoice;
+	const coding = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: model("deepseek-v4.1-flash"),
+		default: true,
+		prompt: "  Run the tests before you answer.  ",
+		tools: [" read ", "bash"],
+		fallbacks: [model("gpt-5.6-luna"), model("hy4-flash")],
+	};
+	const writing = { name: "writing", description: "Docs", model: model("hy4-flash"), prompt: "  " };
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding, writing] }, ctx);
+		await until(
+			ref.roles!,
+			(roles) => roles.length === 2 && roles[0]?.prompt === "Run the tests before you answer.",
+			within("the profile's roles", ctx),
+		);
+		const seen: readonly ModelRole[] = ref.roles!.value;
+		assert.equal(seen[0]?.prompt, "Run the tests before you answer.");
+		assert.deepEqual(seen[0]?.tools, ["read", "bash"]);
+		assert.deepEqual(seen[0]?.fallbacks, [model("gpt-5.6-luna"), model("hy4-flash")]);
+		assert.equal(seen[1]?.prompt, undefined, "a blank playbook is left out");
+		assert.equal(seen[1]?.tools, undefined, "no tools: inherit all");
+		assert.equal(seen[1]?.fallbacks, undefined, "no backups");
+
+		// Out of bounds: refused, the stored roles staying as they were.
+		await assert.rejects(ref.setRoles!({ roles: [{ ...coding, prompt: "x".repeat(2_001) }] }, ctx));
+		await assert.rejects(ref.setRoles!({ roles: [{ ...coding, tools: ["read", "  "] }] }, ctx), /tool with no name/i);
+		await assert.rejects(
+			ref.setRoles!({ roles: [{ ...coding, tools: Array.from({ length: 41 }, (_, at) => `t${at}`) }] }, ctx),
+		);
+		await assert.rejects(
+			ref.setRoles!(
+				{ roles: [{ ...coding, fallbacks: Array.from({ length: 6 }, (_, at) => model(`m${at}`)) }] },
+				ctx,
+			),
+		);
+		assert.equal(ref.roles!.value.length, 2);
+	});
+});
+
+it("migrates stored roles of version 1 to the profile shape, keeping their fields and dropping what is no role", () => {
+	const model = { provider: "prov", model: "deepseek-v4.1-flash", thinking: "high" };
+	assert.deepEqual(
+		migrateRoles(
+			[
+				{ name: "coding", description: "Write code", model, default: true },
+				{ name: "writing", description: "Docs", model },
+				{
+					name: "design",
+					description: "Design",
+					model,
+					prompt: "  ",
+					tools: [" read ", "", 7],
+					fallbacks: [model, "nope"],
+				},
+				{ name: "", description: "not a role" },
+				"junk",
+			],
+			1,
+		),
+		[
+			{ name: "coding", description: "Write code", model, default: true },
+			{ name: "writing", description: "Docs", model },
+			{ name: "design", description: "Design", model, tools: [" read "], fallbacks: [model] },
+		],
+	);
+	assert.deepEqual(migrateRoles([], 2), []);
+	assert.deepEqual(migrateRoles("junk", 1), []);
+	assert.deepEqual(
+		migrateRoles([{ name: "coding", description: "Write code", model }], 3),
+		[],
+		"a value newer than this code's version migrates to none",
+	);
 });
 
 it("keeps classifier routing off until a person turns it on, and leaves it to people", async () => {

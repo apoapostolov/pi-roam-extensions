@@ -27,6 +27,7 @@ const tools: ToolNames = {
 	verify: "verify",
 	learn: "learn",
 	unlearn: "unlearn",
+	resolveRole: "resolve-role",
 };
 
 const nothing = { instructions: "", memory: "", places: [], roles: [], pins: [], files: [] };

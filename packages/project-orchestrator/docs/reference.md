@@ -193,15 +193,67 @@ offers at spawn) and one role marked **Default**. **Use suggested roles** starts
 (OpenCode Go, thinking high, the default), research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and
 testing → Qwen3.8 Flash, built only from the models the session is offered; edit them before saving.
 
+### Delegation profiles: playbook, tools and backups
+
+A role can carry more than its model — its **delegation profile**, edited in the same role row in Settings:
+
+- **Playbook** (`prompt`, at most 2,000 characters): how a thread of that role should work. When a spawn is given a
+  role whose profile has a non-empty playbook, the plugin's model hook appends it to the spawn's `task` as a
+  delimited section right after the task the orchestrator wrote:
+
+  ```text
+  ---
+  Your role: coding — Write, change and fix code
+  <the playbook>
+  Tools this role reaches for: read, bash
+  ---
+  ```
+
+  The orchestrator's own task is kept as given. Updates never get a playbook appended.
+- **Tools** (`tools`, at most 40 names, each at most 100 characters): the allowlist a thread of that role reaches for,
+  named as the subagents `spawn` `tools` takes them (a direct tool, `codemode`, or a whole code-mode namespace). Absent
+  means inherit all of the orchestrator's. **Advisory for now**: the plugin does not set a thread's tools from the
+  role; `resolve_role` reports the list so the orchestrator can pass it to `spawn` itself, and the playbook section
+  names the tools too.
+- **Backups** (`fallbacks`, at most 5 model choices, in the order they are tried): the models a spawn falls back to
+  when the session does not offer the role's own model.
+
+The server trims each field, leaves an empty playbook, tools list or backups list out, and refuses a profile out of
+bounds with a message naming the role (see `roleProblem` in `src/shared/roles.ts`). Roles saved before profiles
+existed stay valid as they are.
+
+### Resolving a role: fallback-aware
+
 The orchestrator's prompt lists the roles and tells it to pass the role's name as `model` on `spawn` (a string, e.g.
-`model: "coding"`); the plugin's worker hook swaps the name for the role's model before the subagents tool checks the
-call. `update` takes a role's name too, to move a running thread to another role's model. With no `model` on `spawn`
-the default role's model is used; with no default role, or a default role whose model is no longer offered, the
-cheapest offered model cheaper than the orchestrator's own is used. An explicit model choice, `null` (the thread
-follows the orchestrator's model), or a model the person picks in a thread's composer is never rewritten. A role name
-the project has not is refused with the project's role names listed; a role whose model is no longer offered is
-refused, naming the role, so the person can pick another model in Settings. Agents read the roles; only people change
-them.
+`model: "coding"`); the plugin's worker hook swaps the name for the role's model before the subagents tool runs.
+Durable validates a tool call's arguments before its `beforeTool` hooks run and the subagents tools take a model
+choice (or null) for `model`, so the plugin contributes an always-installed extension that wraps `spawn` and
+`update`: their `model` parameter also takes a role's name, and a name no hook resolved (a spawn outside a project, or
+one whose hook did not run) is refused with a plain message.
+
+Wherever a role's model is resolved — a role's name given as `model` on `spawn` or `update`, the default role on a
+spawn without a model, and a role the classifier picked — the role's **own model is used when the session offers it,
+else its first offered backup in order**, each candidate's thinking clamped to a level the model offers
+(`nearestThinking`). A role all of whose models are not offered behaves as before: an explicit role name is refused
+with a message naming the role (and the number of backups tried), so the person can pick another model in Settings;
+the default-role path falls through to the cheapest offered model cheaper than the orchestrator's own. `update` takes
+a role's name too, to move a running thread to another role's model (its first offered one). An explicit model choice,
+`null` (the thread follows the orchestrator's model), or a model the person picks in a thread's composer is never
+rewritten, and no playbook is appended then. A role name the project has not is refused with the project's role names
+listed. Agents read the roles; only people change them.
+
+### `resolve_role`: the exact profile before spawning
+
+The orchestrator can call `resolve_role({ name })` (the project namespace's `resolve_role` tool) to read one role's
+delegation profile as the session offers it now: `{ role, description, default, model, offered, fallbacks, tools,
+prompt }`. `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
+offered, else its first offered backup, thinking clamped) or `null` with `offered: false` when the session offers none
+of the role's models (a spawn given the role by name would then be refused); `fallbacks` are the role's backups in
+order, each clamped where the session offers it; `tools` is the allowlist, or `null` to inherit all; `prompt` is the
+playbook, or `null` when the role has none. An unknown role is refused with the project's role names listed. It is
+read-only (`replay: "safe"`) and uses the same resolution the spawn hook does, so there is one source of truth. The
+orchestrator's prompt tells it that roles can carry a playbook, tools and backups, and to call `resolve_role` when it
+needs the exact profile.
 
 ## Classifier routing
 
@@ -239,6 +291,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `verify({ name, verdict, evidence })` | Records an independent verdict (`passed` or `failed`) of a thread's work, by its name; who is recorded as the orchestrator or the thread's name |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with who it is by; answers its id |
 | `unlearn({ id })` | Removes one knowledge entry |
+| `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; read-only |
 
 ## Known limits
 
@@ -272,8 +325,14 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   projects whose text may leave the machine (never the person's raw message or the transcript, which are not sent).
   It needs the Decision API plugin installed with a selected classifier model and its key; without them, and on any
   error, timeout, `other` or uncertain answer, the spawn silently uses the default role or the cheapest offered model.
-  A classified role whose model is no longer offered falls back the same way. Classification happens at delegation
-  time, on the `spawn` call's task.
+  A classified role whose own model is no longer offered runs on its first offered backup; one with no model offered at
+  all falls back the same way. Classification happens at delegation time, on the `spawn` call's task.
+- A role's tool allowlist is advisory: the plugin does not give a thread those tools itself (only `resolve_role` reports
+  them and the playbook section names them), so the orchestrator passes them to `spawn` when it wants them.
+- Backups are chosen before a spawn, never after: a thread that fails on its model is not restarted on a backup
+  automatically (that could duplicate edits or spend twice). Start it again with the role's name or another model.
+- The `spawn`/`update` wrap that lets `model` take a role's name is an always-installed extension of the session, so
+  outside a project the two tools also accept a string in `model`, which they then refuse with a plain message.
 
 ## Develop
 

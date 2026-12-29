@@ -15,6 +15,7 @@ import {
 	isFullPath,
 	Locate,
 	NOT_ASKED,
+	nul,
 	obj,
 	oneOf,
 	opt,
@@ -27,14 +28,21 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { FilePath } from "@earendil-works/pi-roam/v1/files";
-import { conversationId, conversationKey, type InputAuthor, inputDraft } from "@earendil-works/pi-roam/v1/harness";
+import {
+	conversationId,
+	conversationKey,
+	type InputAuthor,
+	inputDraft,
+	ModelChoice,
+} from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
-import { chord, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import { chord, defineExtension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
 	getThingWith,
+	HarnessPlugins,
 	SessionSettings,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -60,6 +68,7 @@ import { spawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
+import { roleModelWrap } from "./src/agents/role-model-args.ts";
 import { sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
 import { type OutgoingNotice, sendNotice } from "./src/agents/tell.ts";
 import { byOf, needsVerification, threadNamed } from "./src/agents/verify.ts";
@@ -68,7 +77,14 @@ import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { samePin } from "./src/shared/items.ts";
 import { reportNotice } from "./src/shared/notices.ts";
-import { classifiedRole, classifierRequest, offeredRole, roleLine } from "./src/shared/roles.ts";
+import {
+	classifiedRole,
+	classifierRequest,
+	offeredRole,
+	roleLine,
+	roleProfile,
+	withRoleTask,
+} from "./src/shared/roles.ts";
 
 const NOTE = agentTool(ProjectKind.name, "note");
 const REPORT = agentTool(ProjectKind.name, "report");
@@ -81,6 +97,7 @@ const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
 const VERIFY = agentTool(ProjectKind.name, "verify");
 const LEARN = agentTool(ProjectKind.name, "learn");
 const UNLEARN = agentTool(ProjectKind.name, "unlearn");
+const RESOLVE_ROLE = agentTool(ProjectKind.name, "resolve-role");
 
 const UPDATE_TOOL = agentTool(SubagentToolsKind.name, "update");
 const NAMES: ToolNames = {
@@ -99,10 +116,20 @@ const NAMES: ToolNames = {
 	verify: VERIFY,
 	learn: LEARN,
 	unlearn: UNLEARN,
+	resolveRole: RESOLVE_ROLE,
 };
 
 export default defineFacet((host) => {
 	contribute(host, projectsPlugin.id("project-part"), (self) => {
+		// The orchestrator names a model role as `model` on the subagents' `spawn` and `update`. Their own schema takes
+		// a model choice or null and would refuse the name before the model hook below swaps it for the role's model, so
+		// the wrap widens `model` to take a role's name too and refuses a name no hook swapped.
+		self.contribute(HarnessPlugins, [
+			defineExtension({
+				name: projectsPlugin.id("role-model"),
+				wraps: [roleModelWrap(NAMES.spawn), roleModelWrap(UPDATE_TOOL)],
+			}),
+		]);
 		const settings = self.registry(SessionSettings);
 		/** Whether a conversation is the orchestrator's; `undefined` while the session's settings aren't known. */
 		const orchestrates = (conversation: Parameters<typeof conversationKey>[0]) => {
@@ -186,8 +213,9 @@ export default defineFacet((host) => {
 			}
 		};
 		/**
-		 * Role `role`'s model as the session offers it: its choice with the thinking clamped, or a refusal when no
-		 * offered provider offers that model. No offered rows to check against: the role's own choice, as given.
+		 * Role `role`'s model as the session offers it: its own model when the session offers it, else its first offered
+		 * backup, in order, the thinking clamped to a level the model has. A refusal naming the role when the session offers
+		 * none of its models. No offered rows to check against: the role's own choice, as given.
 		 */
 		const roleModel = async (
 			role: ModelRole,
@@ -196,16 +224,19 @@ export default defineFacet((host) => {
 			const rows = await offeredRows(context);
 			if (rows === undefined) return { model: role.model };
 			const offered = offeredRole(rows, role);
-			return offered === undefined
-				? {
-						block: `projects: the model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session; ask the person to pick another model for that role in Settings.`,
-					}
-				: { model: offered.model };
+			if (offered !== undefined) return { model: offered.model };
+			const backups = role.fallbacks?.length ?? 0;
+			const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
+			return {
+				block: `projects: the model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}; ask the person to pick another model for that role in Settings.`,
+			};
 		};
 		/**
 		 * Threads get their model by role or by default: `model: "<role name>"` on the orchestrator's `spawn` or `update`
-		 * becomes that role's model; no `model` on `spawn` is the default role's model, else the cheapest offered model
-		 * cheaper than the orchestrator's; an explicit model (or `null`) is left as given.
+		 * becomes that role's model — its own when the session offers it, else its first offered backup; no `model` on
+		 * `spawn` is the default role's model the same way, else the cheapest offered model cheaper than the orchestrator's;
+		 * an explicit model (or `null`) is left as given. A spawn given a role whose profile has a playbook also gets that
+		 * playbook appended to its task.
 		 */
 		const threadModel = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
@@ -214,6 +245,12 @@ export default defineFacet((host) => {
 				if ((!isSpawn && !isUpdate) || orchestrates(api.conversationId) !== true) return undefined;
 				const args = (call.arguments ?? {}) as { readonly model?: unknown; readonly task?: unknown };
 				const roles = rolesNow();
+				// A spawn given a role gets its playbook appended to the task; the task itself stays as given.
+				const forRole = (role: ModelRole) => {
+					if (!isSpawn || typeof args.task !== "string") return call.arguments;
+					const task = withRoleTask(args.task, role);
+					return task === args.task ? call.arguments : { ...call.arguments, task };
+				};
 				// A string in `model` is a role's name: the role's model replaces it before the call is validated.
 				if (typeof args.model === "string") {
 					const given = args.model.trim();
@@ -227,7 +264,7 @@ export default defineFacet((host) => {
 					const resolved = await roleModel(role, context);
 					return "block" in resolved
 						? { block: resolved.block }
-						: { arguments: { ...call.arguments, model: resolved.model } };
+						: { arguments: { ...forRole(role), model: resolved.model } };
 				}
 				// A model object, or `null` (inherit the orchestrator's): an explicit choice, left as given.
 				if (Object.hasOwn(call.arguments ?? {}, "model")) return undefined;
@@ -239,14 +276,14 @@ export default defineFacet((host) => {
 					const role = chosen === undefined ? undefined : roles.find((one) => one.name === chosen);
 					if (role !== undefined) {
 						const resolved = await roleModel(role, context);
-						if ("model" in resolved) return { arguments: { ...call.arguments, model: resolved.model } };
+						if ("model" in resolved) return { arguments: { ...forRole(role), model: resolved.model } };
 					}
 				}
 				// No model: the default role's model, when the session offers it.
 				const fallback = roles.find((one) => one.default === true);
 				if (fallback !== undefined) {
 					const resolved = await roleModel(fallback, context);
-					if ("model" in resolved) return { arguments: { ...call.arguments, model: resolved.model } };
+					if ("model" in resolved) return { arguments: { ...forRole(fallback), model: resolved.model } };
 				}
 				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
@@ -427,6 +464,7 @@ export default defineFacet((host) => {
 					...memoryTools(project.thing),
 					verifyTool(project.thing, () => settings.value),
 					...knowledgeTools(project.thing, () => settings.value),
+					resolveRoleTool(rolesNow, offeredRows),
 					...worktreeTools(async (conversation, folder, context) => {
 						const at = locationOf(conversation);
 						if (at === null || orchestrates(conversation) !== false) return;
@@ -800,6 +838,57 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 				context,
 			);
 			return answered({});
+		},
+	});
+}
+
+/**
+ * Reads one of the project's model roles as a delegation profile: the model a thread given that role would run on now
+ * (its own when the session offers it, else its first offered backup, thinking clamped; null with `offered: false`
+ * when none of them is offered), its backups, the tools it reaches for and its playbook. Read-only: the same role
+ * resolution a spawn goes through, so the orchestrator can pass the exact model, tools and playbook on.
+ */
+function resolveRoleTool(
+	roles: () => readonly ModelRole[],
+	rows: (context: Context) => Promise<readonly ProviderRows[] | undefined>,
+) {
+	return defineTool({
+		name: RESOLVE_ROLE,
+		description:
+			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's name. Answers `{ role, description, default, model, offered, fallbacks, tools, prompt }`: `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none). An unknown role is refused with the project's role names listed.",
+		parameters: obj({ name: str({ min: 1, max: 30 }) }),
+		structuredOutputSchema: obj({
+			role: str(),
+			description: str(),
+			default: bool(),
+			model: union([ModelChoice, nul()]),
+			offered: bool(),
+			fallbacks: arr(ModelChoice),
+			tools: union([arr(str()), nul()]),
+			prompt: union([str(), nul()]),
+		}),
+		replay: "safe",
+		execute: async ({ name }, _api, context) => {
+			const all = roles();
+			const role = all.find((one) => one.name.toLowerCase() === name.trim().toLowerCase());
+			if (role === undefined) {
+				const names = all.map((one) => one.name).join(", ");
+				throw invalid(
+					"args",
+					`projects: no model role "${name}" in this project. Its model roles are: ${names || "none yet"}.`,
+				);
+			}
+			const profile = roleProfile(role, await rows(context));
+			return answered({
+				role: profile.role,
+				description: profile.description,
+				default: profile.default,
+				model: profile.model,
+				offered: profile.offered,
+				fallbacks: [...profile.fallbacks],
+				tools: profile.tools === null ? null : [...profile.tools],
+				prompt: profile.prompt,
+			});
 		},
 	});
 }

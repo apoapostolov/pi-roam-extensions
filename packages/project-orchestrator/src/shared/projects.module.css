@@ -1160,6 +1160,33 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
+/* A role's playbook: a short text box; its backups: one model picker a row, an add button under them. */
+.rolePlaybook {
+	min-block-size: 3.25rem;
+	resize: vertical;
+}
+
+.roleFallbacks {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.roleFallback {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.roleFallback > :first-child {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.roleBackupAdd {
+	align-self: flex-start;
+}
+
 /* The latest notice the orchestrator was sent: quiet, no border, its kind word and its text. */
 .notice {
 	display: flex;

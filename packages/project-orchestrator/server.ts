@@ -10,13 +10,14 @@ import {
 	forbidden,
 	int,
 	invalid,
+	type JsonValue,
 	map,
 	obj,
 	oneOf,
 	opt,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { serveMarks, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
 import {
 	FILES_KEPT,
@@ -96,10 +97,51 @@ const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, sc
 
 const Views = projectsPlugin.thingValue(ProjectKind, "views", { version: 1, schema: arr(View), empty: [] });
 
+/**
+ * A stored roles value of an older version as the roles of version 2: every role as it was (version 1 roles carry only
+ * name, description, model and default) and its delegation profile — playbook, tools, backup models — when it has
+ * one. An entry that is no role at all is dropped.
+ */
+export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
+	if (from > 2 || !Array.isArray(old)) return [];
+	const roles: ModelRole[] = [];
+	for (const entry of old) {
+		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+		const role = entry as { readonly [key: string]: unknown };
+		if (typeof role.name !== "string" || typeof role.description !== "string" || !isChoice(role.model)) continue;
+		const prompt = typeof role.prompt === "string" && role.prompt.trim() !== "" ? { prompt: role.prompt } : {};
+		const tools = Array.isArray(role.tools)
+			? role.tools.filter((tool): tool is string => typeof tool === "string" && tool.trim() !== "")
+			: [];
+		const fallbacks = Array.isArray(role.fallbacks) ? role.fallbacks.filter(isChoice) : [];
+		roles.push({
+			name: role.name,
+			description: role.description,
+			model: role.model,
+			...(role.default === true ? { default: true } : {}),
+			...prompt,
+			...(tools.length === 0 ? {} : { tools }),
+			...(fallbacks.length === 0 ? {} : { fallbacks }),
+		});
+	}
+	return roles.slice(-MODEL_ROLES_KEPT);
+}
+
+/** Whether `value` has a model choice's shape: a provider, a model and a thinking level, each text. */
+function isChoice(value: unknown): value is ModelChoice {
+	if (typeof value !== "object" || value === null) return false;
+	const choice = value as { readonly [key: string]: unknown };
+	return (
+		typeof choice.provider === "string" && typeof choice.model === "string" && typeof choice.thinking === "string"
+	);
+}
+
+/** The model roles a project keeps: version 2 adds each role's delegation profile (playbook, tools, backup models). */
 const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
-	version: 1,
+	version: 2,
 	schema: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
 	empty: [],
+	migrate: migrateRoles,
 });
 const Noticed = projectsPlugin.thingValue(ProjectKind, "noticed", {
 	version: 1,
@@ -458,12 +500,21 @@ export default defineFacet((host) => {
 					return null;
 				},
 				setRoles: async ({ roles: given }, ctx) => {
-					const normalised = given.map((role) => ({
-						name: role.name.trim(),
-						description: role.description.trim(),
-						model: role.model,
-						...(role.default === true ? { default: true } : {}),
-					}));
+					// Each role keeps its delegation profile: trimmed, and absent when it is empty.
+					const normalised = given.map((role) => {
+						const prompt = role.prompt?.trim() ?? "";
+						const tools = (role.tools ?? []).map((tool) => tool.trim());
+						const fallbacks = role.fallbacks ?? [];
+						return {
+							name: role.name.trim(),
+							description: role.description.trim(),
+							model: role.model,
+							...(role.default === true ? { default: true } : {}),
+							...(prompt === "" ? {} : { prompt }),
+							...(tools.length === 0 ? {} : { tools }),
+							...(fallbacks.length === 0 ? {} : { fallbacks: [...fallbacks] }),
+						};
+					});
 					const problem = roleProblem(normalised);
 					if (problem !== undefined) throw invalid("args", problem);
 					await roles.update(() => normalised, ctx);

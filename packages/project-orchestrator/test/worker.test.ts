@@ -14,6 +14,8 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { type ConversationKey, conversationId, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import {
 	owner,
 	TEST_MODEL_PROVIDER,
@@ -24,7 +26,8 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { ProjectKind } from "../contract.ts";
+import { type ModelRole, ProjectKind } from "../contract.ts";
+import { nearestThinking } from "../src/shared/roles.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
 
@@ -166,6 +169,55 @@ async function projectValue<K extends ReadKey>(
 			project.release();
 		}
 	});
+}
+
+/** Sets the project's model roles as its owner, waiting until the worker holds them. */
+async function setRoles(thing: string, roles: readonly ModelRole[]): Promise<void> {
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			await withTicks(project, "edit")!.setRoles({ roles: [...roles] }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => {
+			const held = (ref as { roles?: { value: readonly ModelRole[] } }).roles?.value ?? [];
+			return (
+				held.length === roles.length &&
+				held.every((one, at) => one.name === roles[at]?.name && one.prompt === roles[at]?.prompt)
+			);
+		},
+		context,
+	);
+}
+
+/** The models the session's agents are offered, as the server lists them. */
+async function offeredRows(): Promise<readonly ProviderRows[]> {
+	const held = await t.host.get(SessionModels, { workspace: h.workspace, agents: "own" }, context);
+	await until(held.complete, (now) => now === true, within("the offered models", context));
+	return held.list === undefined ? [] : await held.list({}, context);
+}
+
+/** The last codemode tool result's text, parsed as JSON. */
+function lastOutput<T>(): T {
+	const result = h.results().at(-1);
+	assert.equal(result?.tool, "codemode");
+	assert.equal(result?.isError, false, result?.text);
+	return JSON.parse(result!.text.split("Output:\n").at(-1)!) as T;
+}
+
+/** Waits up to five seconds for `read` to give a value `done` accepts. */
+async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+	const deadline = Date.now() + 5_000;
+	for (;;) {
+		const value = await read();
+		if (done(value)) return value;
+		if (Date.now() > deadline) throw new Error("timed out waiting for what was expected");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
 }
 
 /** Sets the project's thread limit as a person edits it. */
@@ -411,5 +463,231 @@ it("the server's sweep tells the orchestrator once a refused thread's room is fr
 	);
 	assert.match(notices[0]?.id ?? "", /^room:Second:\d+$/);
 	assert.deepEqual(await projectValue(thing, "refusals", (all) => all.length === 0), []);
+	assert.deepEqual(h.errors, []);
+});
+
+/** The faux provider's offered row and its two models' info. */
+function faux(rows: readonly ProviderRows[]) {
+	const row = rows.find((one) => one.models.some((info) => info.model === "faux-thinking"));
+	assert.ok(row !== undefined, "the faux provider is offered");
+	const strong = row.models.find((info) => info.model === "faux-thinking")!;
+	const plain = row.models.find((info) => info.model === "faux-1")!;
+	/** A choice on a model this session does not offer. */
+	const stale = (model = "no-such-model"): ModelChoice => ({
+		provider: row.provider,
+		model: model as ModelChoice["model"],
+		thinking: "off",
+	});
+	return { provider: row.provider, strong, plain, stale };
+}
+
+it("resolve_role answers a role's delegation profile as the session offers it, and refuses an unknown role", async () => {
+	const thing = await makeProject();
+	const { provider, strong, plain, stale } = faux(await offeredRows());
+	const primary: ModelChoice = { provider, model: strong.model, thinking: "high" };
+	const backup: ModelChoice = { provider, model: plain.model, thinking: "max" };
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: primary,
+		default: true,
+		prompt: "Run the tests before you answer.",
+		tools: ["read", "bash"],
+		fallbacks: [stale(), backup],
+	};
+	const ghost: ModelRole = {
+		name: "ghost",
+		description: "A role this session cannot run",
+		model: stale(),
+		fallbacks: [stale("also-gone")],
+	};
+	await setRoles(thing, [coding, ghost]);
+
+	h.respond([
+		script(
+			'const resolve = tools.apo__project_orchestrator__project__resolve_role; const coding = await resolve({ name: "Coding" }); const ghost = await resolve({ name: "ghost" }); let unknown = ""; try { await resolve({ name: "design" }); } catch (error) { unknown = String(error); } return { coding, ghost, unknown };',
+		),
+		fauxAssistantMessage([fauxText("Read.")]),
+	]);
+	assert.equal((await h.ask("What does coding run on?", context)).status, "done");
+	type Profile = {
+		readonly role: string;
+		readonly description: string;
+		readonly default: boolean;
+		readonly model: ModelChoice | null;
+		readonly offered: boolean;
+		readonly fallbacks: readonly ModelChoice[];
+		readonly tools: readonly string[] | null;
+		readonly prompt: string | null;
+	};
+	const answer = lastOutput<{ readonly coding: Profile; readonly ghost: Profile; readonly unknown: string }>();
+
+	// Its own model is offered: that is the one it runs on, thinking clamped, its backups listed (each clamped where offered).
+	assert.equal(answer.coding.role, "coding");
+	assert.equal(answer.coding.description, "Write, change and fix code");
+	assert.equal(answer.coding.default, true);
+	assert.equal(answer.coding.offered, true);
+	assert.deepEqual(answer.coding.model, {
+		provider,
+		model: strong.model,
+		thinking: nearestThinking(strong.thinkingLevels, "high"),
+	});
+	assert.deepEqual(answer.coding.fallbacks, [
+		stale(),
+		{ provider, model: plain.model, thinking: nearestThinking(plain.thinkingLevels, "max") },
+	]);
+	assert.deepEqual(answer.coding.tools, ["read", "bash"]);
+	assert.equal(answer.coding.prompt, "Run the tests before you answer.");
+
+	// None of its models is offered: no model, not offered; no tools and no playbook when it has none.
+	assert.equal(answer.ghost.role, "ghost");
+	assert.equal(answer.ghost.offered, false);
+	assert.equal(answer.ghost.model, null);
+	assert.deepEqual(answer.ghost.fallbacks, [stale("also-gone")]);
+	assert.equal(answer.ghost.tools, null, "absent tools: inherit all");
+	assert.equal(answer.ghost.prompt, null, "no playbook");
+	assert.equal(answer.ghost.default, false);
+
+	// An unknown role names the project's roles.
+	assert.match(answer.unknown, /no model role "design"/);
+	assert.match(answer.unknown, /coding, ghost/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("runs a spawn on a role's first offered backup, blocks when none is offered, and appends its playbook to the task", async () => {
+	const thing = await makeProject();
+	const { provider, plain, stale } = faux(await offeredRows());
+	const fallback: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const expected: ModelChoice = {
+		provider,
+		model: plain.model,
+		thinking: nearestThinking(plain.thinkingLevels, "low"),
+	};
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: stale(),
+		default: true,
+		prompt: "Run the tests before you answer.",
+		tools: ["read", "bash"],
+		fallbacks: [stale("also-gone"), fallback],
+	};
+	const writing: ModelRole = { name: "writing", description: "Docs and summaries", model: fallback };
+	const gone: ModelRole = {
+		name: "gone",
+		description: "A role with nothing offered",
+		model: stale(),
+		fallbacks: [stale("also-gone")],
+	};
+	await setRoles(thing, [coding, writing, gone]);
+	const open = await h.harness(context);
+
+	// A role whose own model is stale: its first offered backup runs the thread, and its playbook follows the task.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Fix the build.", model: "coding" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a coder.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	assert.ok(thread !== undefined, "the thread's conversation exists");
+	const transcript = await eventually(
+		() => thread.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: coding"),
+	);
+	const task = JSON.stringify(transcript.messages);
+	assert.match(task, /Fix the build\./);
+	assert.match(task, /Your role: coding — Write, change and fix code/);
+	assert.match(task, /Run the tests before you answer\./);
+	assert.match(task, /Tools this role reaches for: read, bash/);
+
+	// The thread runs on the backup, clamped to an offered thinking level.
+	type Conversation = NonNullable<Awaited<ReturnType<typeof open.durable.conversation>>>;
+	const modelOf = async (conversation: Conversation): Promise<ModelChoice | null> => {
+		const deadline = Date.now() + 5_000;
+		for (;;) {
+			const agent = await conversation.agent(context);
+			if (agent.model !== undefined)
+				return {
+					provider: agent.model.provider as ModelChoice["provider"],
+					model: agent.model.modelId as ModelChoice["model"],
+					thinking: agent.thinkingLevel as ModelChoice["thinking"],
+				};
+			if (Date.now() > deadline) return null;
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+	};
+	assert.deepEqual(await modelOf(thread), expected);
+
+	// A spawn without a model takes the default role's backup the same way, and its playbook too.
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Default", task: "Start." });'),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start without a model.", context)).status, "done");
+	const fallbackSpawn = lastOutput<{ readonly conversation: string }>();
+	const defaultThread = await open.durable.conversation(
+		conversationId(fallbackSpawn.conversation as ConversationKey),
+		context,
+	);
+	const defaultTranscript = await eventually(
+		() => defaultThread!.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: coding"),
+	);
+	assert.match(JSON.stringify(defaultTranscript.messages), /Run the tests before you answer\./);
+	assert.deepEqual(await modelOf(defaultThread!), expected);
+
+	// A role with no playbook leaves the task as it was given.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Writer", task: "Document it.", model: "writing" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a writer.", context)).status, "done");
+	const writerSpawn = lastOutput<{ readonly conversation: string }>();
+	const writer = await open.durable.conversation(conversationId(writerSpawn.conversation as ConversationKey), context);
+	const writerTranscript = await eventually(
+		() => writer!.context(context),
+		(now) => JSON.stringify(now.messages).includes("Document it."),
+	);
+	assert.doesNotMatch(JSON.stringify(writerTranscript.messages), /Your role:/);
+	assert.deepEqual(await modelOf(writer!), expected);
+
+	// A role all of whose models are stale is refused with its name and its backups named.
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Gone", task: "Start.", model: "gone" }); return "ran"; } catch (error) { return String(error); }',
+		),
+		fauxAssistantMessage([fauxText("Blocked.")]),
+	]);
+	assert.equal((await h.ask("Start a gone role.", context)).status, "done");
+	const blocked = h.results().at(-1)?.text ?? "";
+	assert.match(blocked, /model role "gone"/);
+	assert.match(blocked, /not offered in this session/);
+	assert.match(blocked, /1 backup/);
+
+	// An explicit model object is left alone, and no role's playbook is added to its task.
+	h.respond([
+		script(
+			`return await tools.pi__subagents__tools__spawn({ name: "Strong", task: "On your own model.", model: ${JSON.stringify({ provider, model: plain.model, thinking: "off" })} });`,
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a strong one.", context)).status, "done");
+	const strongSpawn = lastOutput<{ readonly conversation: string }>();
+	const strong = await open.durable.conversation(conversationId(strongSpawn.conversation as ConversationKey), context);
+	const strongTranscript = await eventually(
+		() => strong!.context(context),
+		(now) => JSON.stringify(now.messages).includes("On your own model."),
+	);
+	assert.doesNotMatch(JSON.stringify(strongTranscript.messages), /Your role:/);
+	assert.deepEqual(await modelOf(strong!), { provider, model: plain.model, thinking: "off" });
 	assert.deepEqual(h.errors, []);
 });
