@@ -8,7 +8,7 @@ import type { ReportKind } from "../../contract.ts";
 import { reportText } from "./report.ts";
 
 /** The kinds of notice the plugin sends the orchestrator. */
-export const NoticeKind = oneOf("report", "nudge", "room", "question", "verify");
+export const NoticeKind = oneOf("report", "nudge", "room", "question", "verify", "review");
 export type NoticeKind = Static<typeof NoticeKind>;
 
 /** The longest text of a notice the project keeps: the message sent may be longer (a report's details). */
@@ -43,6 +43,11 @@ export function roomNotice(free: number, limit: number, names: readonly string[]
 /** The notice the server sends once a thread's question to a person is settled. */
 export function questionNotice(name: string): string {
 	return `Thread "${name}" asked the person a question, and it is settled now (answered or closed): the thread carries on with it. Open the thread to see what was decided.`;
+}
+
+/** The notice the server sends when a person asks the orchestrator to review a thread that is ready for review. */
+export function reviewNotice(name: string): string {
+	return `Project Orchestrator notice: the person asked you to review the thread "${name}" — it is ready for review. Open it in the Project panel, verify its result, and resolve it if it is done (or send it back with what is missing).`;
 }
 
 /** The notice of a verification's verdict, as a line. */

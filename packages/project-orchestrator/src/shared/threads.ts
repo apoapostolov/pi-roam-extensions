@@ -119,6 +119,12 @@ function threadOf(
 	};
 }
 
+/** Whether a thread is in the "ready for review" group: resting, its own status ready (or none and an open pull). */
+export function readyForReview(row: SubagentRow, output: Outputs[string] | undefined, pulls: Pulls): boolean {
+	const own = (output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
+	return restGroup(row, output?.status, own) === "ready";
+}
+
 /**
  * A resting thread's group: what it says, else ready while a pull request of its own is open for review. What its run
  * came to goes first.

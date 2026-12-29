@@ -14,6 +14,7 @@ import {
 	nudgeNotice,
 	questionNotice,
 	reportNotice,
+	reviewNotice,
 	roomNotice,
 } from "../src/shared/notices.ts";
 import { missedRuns, roomFreed, settledQuestions } from "../src/shared/sweep.ts";
@@ -102,6 +103,14 @@ it("counts the open thread rooms: named, not archived, never the main conversati
 	assert.equal(refused(2, 1), false);
 	assert.equal(refused(0, 99), false, "0 is no limit");
 	assert.match(noRoom(2, "Cut it"), /all 2 thread rooms are in use \(the project's limit\): "Cut it" was not started/);
+});
+
+it("words the review nudge with the thread's name and what the orchestrator should do", () => {
+	const text = reviewNotice("Cut it");
+	assert.match(text, /review the thread "Cut it"/);
+	assert.match(text, /ready for review/);
+	assert.match(text, /verify its result/);
+	assert.match(text, /resolve it if it is done/);
 });
 
 it("words each notice once and clips what the project keeps", () => {

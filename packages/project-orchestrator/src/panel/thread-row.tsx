@@ -40,6 +40,7 @@ export function ThreadRow({
 	arm,
 	onCircle,
 	onLeave,
+	onReview,
 }: {
 	readonly thread: Thread;
 	/** The session the thread is in: its conversation's own todo list is read by it. */
@@ -58,6 +59,8 @@ export function ThreadRow({
 	readonly onCircle: ((conversation: ConversationKey, action: "resolve" | "reopen") => void) | undefined;
 	/** Drops an armed confirmation when the pointer or focus leaves the row. */
 	readonly onLeave: () => void;
+	/** Nudges the orchestrator to review a thread that is ready for review; left out where the person may not edit. */
+	readonly onReview: ((conversation: ConversationKey, name: string) => void) | undefined;
 }) {
 	const { t } = useMessages(messages);
 	// This thread's own todo list; none while it has none, or the todo plugin isn't installed.
@@ -99,6 +102,7 @@ export function ThreadRow({
 	// Only a thread at work or at rest shows its worktree: one that needs the person, is on hold, failed or is resolved
 	// speaks for itself.
 	const worktree = thread.group === "working" || thread.group === "idle" ? thread.worktree : undefined;
+	const canReview = thread.group === "ready" && onReview !== undefined;
 	return (
 		<div className={styles.threadRow}>
 			<div className={styles.threadHead}>
@@ -165,9 +169,9 @@ export function ThreadRow({
 					</button>
 				)}
 			</div>
-			{chips || pictures.length > 0 ? (
+			{chips || canReview || pictures.length > 0 ? (
 				<div className={styles.outputs} data-projects-outputs="">
-					{chips ? (
+					{chips || canReview ? (
 						<div className={styles.output}>
 							{machine === undefined ? null : (
 								<span className={styles.machine} data-projects-machine="">
@@ -194,6 +198,21 @@ export function ThreadRow({
 									<span className={styles.artifactName}>{fileName(file.path)}</span>
 								</button>
 							))}
+							{canReview ? (
+								<button
+									className={styles.outputChip}
+									data-projects-review={thread.conversation}
+									onClick={(event) => {
+										event.stopPropagation();
+										onReview?.(thread.conversation, thread.name);
+									}}
+									title={t("reviewThreadHint")}
+									type="button"
+								>
+									<CheckIcon />
+									<span className={styles.artifactName}>{t("reviewThread")}</span>
+								</button>
+							) : null}
 						</div>
 					) : null}
 					{pictures.length > 0 ? (

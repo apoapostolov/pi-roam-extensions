@@ -552,6 +552,33 @@ it("never blocks a spawn with classifier routing on when the Decision plugin is 
 	assert.deepEqual(h.errors, []);
 });
 
+it("a person's review button nudges the orchestrator to review a ready thread and keeps the notice", async () => {
+	const thing = await makeProject();
+	h.respond([fauxAssistantMessage([fauxText("Hello.")])]);
+	assert.equal((await h.ask("Hi", context)).status, "done");
+	h.respond([fauxAssistantMessage([fauxText("I will review it.")])]);
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			const edit = withTicks(project, "edit");
+			assert.ok(edit?.reviewThread !== undefined, "a person may nudge a review");
+			await edit.reviewThread({ conversation: "123" as never, name: "Cut it" }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	const notices = await projectValue(thing, "notices", (all) => all.length === 1);
+	assert.equal(notices[0]?.kind, "review");
+	assert.match(notices[0]?.text ?? "", /review the thread "Cut it"/);
+	assert.match(notices[0]?.id ?? "", /^review:123:/);
+	await h.held(
+		thing as never,
+		({ ref }) => (ref as { notices?: { value: unknown[] } }).notices?.value.length === 1,
+		context,
+	);
+	assert.deepEqual(h.errors, []);
+});
+
 it("the server's sweep tells the orchestrator once a refused thread's room is free, and forgets the refusal", async () => {
 	const thing = await makeProject();
 	await setLimit(thing, 1);

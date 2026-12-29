@@ -28,8 +28,16 @@ import {
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { callerKey, SessionAccess, serveMarks, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerKey,
+	ServerRuntime,
+	SessionAccess,
+	serveMarks,
+	serveSelections,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
+import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	FILES_KEPT,
 	GOAL_MAX,
@@ -74,7 +82,7 @@ import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
-import { Notice } from "./src/shared/notices.ts";
+import { Notice, noticeText, reviewNotice } from "./src/shared/notices.ts";
 import { planned } from "./src/shared/plan.ts";
 import { roleProblem } from "./src/shared/roles.ts";
 import { serveSweep } from "./src/sweep.ts";
@@ -164,6 +172,12 @@ function isChoice(value: unknown): value is ModelChoice {
  * from, at, evidence), with a first revision and its creation time as the last update time; an entry that is no
  * knowledge record at all is dropped. Optional v2 fields already present are kept when they have their shape.
  */
+/** Stored notices of an older version as notices of version 2: their shape is unchanged (only a new kind joined). */
+export function migrateNotices(old: JsonValue, from: number): Notice[] {
+	if (from > 2 || !Array.isArray(old)) return [];
+	return old as Notice[];
+}
+
 export function migrateKnowledge(old: JsonValue, from: number): KnowledgeEntry[] {
 	if (from > 2 || !Array.isArray(old)) return [];
 	const entries: KnowledgeEntry[] = [];
@@ -324,7 +338,13 @@ const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
 	empty: [],
 	migrate: migrateKnowledge,
 });
-const Notices = projectsPlugin.thingValue(ProjectKind, "notices", { version: 1, schema: arr(Notice), empty: [] });
+/** A project's notices: version 2 adds the "review" kind (a person asking the orchestrator to review a thread). */
+const Notices = projectsPlugin.thingValue(ProjectKind, "notices", {
+	version: 2,
+	schema: arr(Notice),
+	empty: [],
+	migrate: migrateNotices,
+});
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -340,6 +360,9 @@ const KNOWLEDGE_ARCHIVE_FULL = `projects: the knowledge archive holds ${KNOWLEDG
 const KNOWLEDGE_DUPLICATE = "projects: another active knowledge entry has the same kind and text";
 
 const VIEWS_FULL = `projects: a project has at most ${VIEWS_KEPT} custom views: remove one first`;
+
+/** The plugin's author on the messages it sends the orchestrator. */
+const AUTHOR = { kind: "plugin", plugin: projectsPlugin.name, name: "Project Orchestrator" } as const;
 
 /** How long a pull request's state holds before it is asked for again. */
 const PULL_LASTS_MS = 60_000;
@@ -489,6 +512,7 @@ export default defineFacet((host, facet) => {
 			const verified = Verified.at(self, thing);
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
+			const runtime = self.registry(ServerRuntime);
 			/** Changes one thread's outputs. */
 			const change = (
 				conversation: string,
@@ -1026,6 +1050,30 @@ export default defineFacet((host, facet) => {
 							{ id, kind, ...(conversation === undefined ? {} : { conversation }), text, at },
 						].slice(-50);
 					}, ctx);
+					return null;
+				},
+				reviewThread: async ({ conversation, name }, ctx) => {
+					const at = Date.now() as EpochMs;
+					const id = `review:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
+					const text = reviewNotice(name);
+					// As the server (SessionControl admits no one else): the person's click decided the send.
+					await runtime.value.host.root(async (root) => {
+						const control = await root.get(SessionControl, { session: workspace as SessionId });
+						await control.send(
+							{
+								text,
+								author: AUTHOR,
+								requestId: `projects:${id}`,
+								whenBusy: "followUp",
+							},
+							root,
+						);
+					}, ctx);
+					await notices.update(
+						(before) =>
+							[...before, { id, kind: "review" as const, conversation, text: noticeText(text), at }].slice(-50),
+						ctx,
+					);
 					return null;
 				},
 			};

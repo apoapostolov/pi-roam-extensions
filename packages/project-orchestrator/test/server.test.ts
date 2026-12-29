@@ -13,7 +13,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { KNOWLEDGE_ARCHIVED_KEPT, type KnowledgeEntry, type ModelRole, ProjectKind, VIEWS_KEPT } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server, { migrateKnowledge, migrateRoles } from "../server.ts";
+import server, { migrateKnowledge, migrateNotices, migrateRoles } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -722,6 +722,14 @@ it("separately caps active and archived knowledge with capacity refusals and no 
 			ref.knowledge!.value.some((one: KnowledgeEntry) => one.id === overflow.id && one.archivedAt === undefined),
 		);
 	});
+});
+
+it("migrates version 1 notices to version 2 unchanged and drops junk", () => {
+	const notice = { id: "report:1:2", kind: "report", conversation: "1", text: "Half done", at: 5 };
+	assert.deepEqual(migrateNotices([notice], 1), [notice]);
+	assert.deepEqual(migrateNotices([], 2), []);
+	assert.deepEqual(migrateNotices("junk", 1), []);
+	assert.deepEqual(migrateNotices([notice], 3), []);
 });
 
 it("keeps the project's notices once by id, newest last up to 50", async () => {

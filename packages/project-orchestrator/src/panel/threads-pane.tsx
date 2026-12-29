@@ -38,7 +38,7 @@ import type { NoticeKind } from "../../src/shared/notices.ts";
 import { usePullRefresh } from "../pull-requests/pull-refresh.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
-import { GROUPS, type Group, threadGroups } from "../shared/threads.ts";
+import { GROUPS, type Group, readyForReview, threadGroups } from "../shared/threads.ts";
 import { useWaiting, type Waiting } from "../shared/waiting.ts";
 import { Artifacts } from "./artifacts.tsx";
 import { ContextView } from "./context-view.tsx";
@@ -289,6 +289,14 @@ function ThreadList({
 	const isNew = useIsNew(session);
 	const { subagents, archivedSubagents } = agent.data;
 	const held = project.kind === "ready" ? project.held : undefined;
+	const reviewAction = useAction(held);
+	const review = held?.can.edit;
+	const onReview =
+		review === undefined
+			? undefined
+			: (conversation: ConversationKey, name: string) => {
+					void reviewAction.run((ctx) => review.reviewThread({ conversation, name }, ctx));
+				};
 	const { notes, outputs, pulls, reports, notices } = held?.data ?? NOTHING;
 	const notice = notices.at(-1);
 	const questions = waiting.get(session) ?? NO_QUESTIONS;
@@ -334,6 +342,7 @@ function ThreadList({
 				{project.kind === "none" ? <NotProject session={session} /> : null}
 				{project.kind === "failed" ? <ErrorLine text={project.error} /> : null}
 				{failed ? <ErrorLine text={t("needsFailed")} /> : null}
+				<ErrorLine text={reviewAction.error} />
 				{notice === undefined ? null : (
 					<div className={styles.notice} data-projects-notice={notice.kind}>
 						<span className={styles.noticeKind}>{t(NOTICE_WORDS[notice.kind])}</span>
@@ -368,6 +377,7 @@ function ThreadList({
 											}
 											onLeave={() => setArmed(undefined)}
 											onOpen={onOpen}
+											onReview={onReview}
 											session={session}
 											thread={thread}
 											machine={nameOf(thread.machine)}
@@ -389,6 +399,7 @@ const NOTICE_WORDS = {
 	room: "noticeRoom",
 	question: "noticeQuestion",
 	verify: "noticeVerify",
+	review: "noticeReview",
 } as const satisfies Record<NoticeKind, string>;
 
 const HEADINGS = {
@@ -419,6 +430,14 @@ function ThreadView({
 	const archived = agent.data.archivedSubagents.rows.find((row) => row.conversation === conversation);
 	useSee(session, conversation, (open ?? archived)?.lastActivityAt);
 	const archive = agent.can.archive;
+	const project = useProject(session, READ);
+	const held = project.kind === "ready" ? project.held : undefined;
+	const edit = held?.can.edit;
+	const reviewAction = useAction(held);
+	const ready =
+		open !== undefined &&
+		held !== undefined &&
+		readyForReview(open, held.data.outputs[conversation], held.data.pulls);
 	// Resolving stops a thread, so it is offered only once the thread rests.
 	const offers = archive !== undefined && (archived !== undefined || (open !== undefined && open.run.kind !== "busy"));
 	const feed = useHeld(AgentConversation, { session, conversation }, NO_READ);
@@ -433,6 +452,22 @@ function ThreadView({
 					<ArrowBackIcon />
 				</IconButton>
 				<h2 className={styles.threadTitle}>{(open ?? archived)?.name ?? t("thread")}</h2>
+				{ready && edit !== undefined ? (
+					<Button
+						data-projects-review=""
+						density="compact"
+						hierarchy="tertiary"
+						onClick={() =>
+							void reviewAction.run((ctx) =>
+								edit.reviewThread({ conversation, name: (open ?? archived)?.name ?? "thread" }, ctx),
+							)
+						}
+						pending={reviewAction.pending}
+						title={t("reviewThreadHint")}
+					>
+						{t("reviewThread")}
+					</Button>
+				) : null}
 				{offers ? (
 					<Button
 						data-projects-resolve=""
@@ -450,6 +485,7 @@ function ThreadView({
 				) : null}
 			</div>
 			<ErrorLine text={action.error} />
+			<ErrorLine text={reviewAction.error} />
 			<AttachDrop to={composer}>
 				<div className={styles.conversation}>
 					<Transcript

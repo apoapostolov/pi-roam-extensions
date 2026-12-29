@@ -446,6 +446,8 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				text: str({ min: 1, max: 400 }),
 			}),
 		),
+		/** Sends the orchestrator a nudge to review a thread that is ready for review, and remembers the notice. */
+		reviewThread: method(obj({ conversation: ConversationKey, name: str({ min: 1, max: 200 }) }), nul()),
 	},
 	ticks: {
 		read: {
@@ -528,6 +530,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"removeView",
 				"setRoles",
 				"setThreadLimit",
+				"reviewThread",
 			],
 			atLeast: editor,
 		},
