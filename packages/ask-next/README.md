@@ -4,7 +4,7 @@ How the agent asks you: proper questions with choices, your own words, comments 
 only you can do, and clickable next steps at the end of a reply. Two tools, two card layouts, one plugin and one
 visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next Steps) extensions to Pi Roam.
 
-## New in 1.2.1
+## New in 1.2.2
 
 Beyond questions, next steps, artifacts and the Proceed approval card, the plugin now offers the full interactive asking suite:
 
@@ -18,6 +18,7 @@ Beyond questions, next steps, artifacts and the Proceed approval card, the plugi
 - **Prioritize** (`prioritize`): rank items, compare pairs, split points or a budget, or set 0–10 weights with live totals, share bars and smart capping that moves others back proportionally.
 - **Point at images** (`point`): border-only point, box, lasso or polygon marks in 16 compatible colors matching their comment boxes, with keyboard nudging and optional PNG crops.
 - **Proceed** (`proceed`): a tool for one natural next action with a minimal Proceed and Propose alternative button row, used only when there is no decision or branching to make.
+- **Artifact darkroom (1.2.2):** clicking an image, or a video thumbnail outside its Play button, opens a 90% viewport detail overlay; Close, Escape or the scrim dismisses it while clicks inside the panel stay open.
 - **Corrected AI tool guidance (1.2.1):** the on-demand catalog lists all 13 tools with signatures, return shape and when-to-use rules, with clearer routing between overlapping tools and corrected vote, next-steps, proceed, ask, consent, secret, prefer, point and prioritize descriptions.
 - **Typed questions and evidence** on Ask: number, range, date, datetime, time, time window and availability grid questions, plus file attachments uploaded through Files.
 

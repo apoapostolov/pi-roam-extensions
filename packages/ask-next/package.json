@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-ask-next",
-	"version": "1.2.1",
+	"version": "1.2.2",
 	"description": "Ask questions with choices, typed answers, evidence and handoffs; vote, secret, consent, target, redline, grill, preference, prioritize and image pointing cards; next steps, artifact choices and a minimal Proceed approval row.",
 	"keywords": [
 		"pi-roam-plugin",

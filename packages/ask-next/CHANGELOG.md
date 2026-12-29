@@ -1,3 +1,15 @@
+## [1.2.2]
+
+A darkroom detail view for image and video artifacts.
+
+### Added
+
+- **Artifact darkroom overlay**: in the artifact choice card, clicking an image — or a video thumbnail outside its Play button — opens a 90% viewport overlay with the full image or a video player with controls. Close, Escape, or clicking the scrim dismisses it; clicks on the panel, image or video stay open. The Play button keeps inline playback, opening detail does not change the artifact pick, and the overlay uses semantic tokens with en/de labels.
+
+### Tests
+
+- Artifact card browser tests: image opens the 90% overlay and closes by Close, Escape and backdrop; clicking the panel/media does not close it; video opens from the thumbnail outside Play while Play keeps inline playback; selection still works from the tile body.
+
 ## [1.2.1]
 
 Corrected the tool guidance and usage so the AI knows what every Ask & Next tool does and when to use it.
