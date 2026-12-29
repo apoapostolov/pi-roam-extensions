@@ -139,6 +139,57 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
    live iterations — keep those edits small and verify geometry in `componentPage` tests (real Chromium layout) rather than
    guessing CSS.
 
+## Follow and ingest progress from upstream
+
+Several extensions here were adopted from someone else's repository. We keep our own identity
+(`apo.<extension>`, `@apoapostolov/pi-roam-<extension>`, our UI, fixes and local features), but we do not
+let them drift from upstream development unnoticed: fixes, security work, Pi Roam compatibility changes and
+new features that upstream ships should be reviewed and ported where they fit. This section is the registry
+of those originals and the procedure for regularly checking and ingesting them.
+
+### Ingested plugins (original repositories and baselines)
+
+| Folder / plugin | Upstream repository | Original id and version at ingest | Ingested baseline (upstream commit → local commit) | Last checked |
+| --- | --- | --- | --- | --- |
+| `packages/agent-profiles` (`apo.agent-profiles`) | [ruter/pi-roam-plugins](https://github.com/ruter/pi-roam-plugins) | `ruter.agent-profiles` 0.2.0 | adopted in `4269203` (local fork of `ruter/pi-roam-plugins`); upstream HEAD `991397b` on 2026-12-29 | 2026-12-29 |
+| `packages/conversation-navigation` (`apo.conversation-navigation`) | [ruter/pi-roam-plugins](https://github.com/ruter/pi-roam-plugins) | `ruter.conversation-navigation` 0.1.0 | adopted in `4269203`; upstream HEAD `991397b` on 2026-12-29 | 2026-12-29 |
+| `packages/coordinator` (`apo.coordinator`) | [badlogic/pi-roam-coordinator](https://github.com/badlogic/pi-roam-coordinator) | `badlogic.coordinator` 0.2.0 | `88d1c8` → `f090f40` (renamed to `apo.coordinator`) | 2026-12-29 |
+| `packages/project-orchestrator` (`apo.project-orchestrator`) | [benvinegar/pi-roam-projects](https://github.com/benvinegar/pi-roam-projects) | `benv.projects` (`@benvinegar/pi-roam-projects`) 0.7.0 + fork `dev` `def2395` | fork `def2395` → `7df4a94`; upstream HEAD `aa94373` on 2026-12-29 | 2026-12-29 |
+| `packages/routines` (`apo.routines`) | [IgorWarzocha/howaboua-agent-stuff](https://github.com/IgorWarzocha/howaboua-agent-stuff) | `apo.routines` (`@howaboua/pi-roam-routines`) 0.1.0 | `@howaboua/pi-roam-routines` 0.1.0 → `bd19d19`; upstream HEAD `a18740f` on 2026-12-29 | 2026-12-29 |
+| `packages/context-reminder` (`apo.context-reminder`) | [socaseinpoint/pi-roam-context-reminder](https://github.com/socaseinpoint/pi-roam-context-reminder) | `socaseinpoint.context-reminder` 0.2.0 | `b997f31` (installed as a git source; move into this package and update this row when imported) | 2026-12-29 |
+
+### Checking upstream regularly
+
+Run this check on a schedule (weekly, and before a release of an ingested extension) and update the **Last
+checked** column and the upstream HEAD SHA even when nothing new appears:
+
+1. For each git upstream, `git ls-remote <repo> HEAD` and `git ls-remote --tags <repo>`. Use `git ls-remote`
+   rather than the GitHub REST API, which is often rate-limited on a shared IP. For an npm-origin ingest, also
+   `npm view <upstream-package> version` with the runtime npm CLI (see item 5 of "Versions and releases").
+2. Compare the upstream SHA/tag with the **Ingested baseline** above. Equal means no new upstream work.
+3. When upstream moved, shallow-clone or fetch into a scratch folder outside this repo (for example
+   `~/.pi-projects/<upstream-name>`), never into `packages/`. Read `git log <baseline>..<upstream HEAD>`
+   and `git diff` to find fixes, schema/migration changes, compatibility updates and features worth porting.
+4. Report what moved and what is worth ingesting; do not copy files blindly over our packages.
+
+### Ingesting upstream changes without losing our work
+
+Our packages intentionally differ from upstream in plugin id, npm name, tool prefixes (`apo__<extension>__*`),
+stored kind/thing names, attribution, target Pi Roam version (`^1.12.0`), Elanor UI conformance and local
+features. Those are ours; upstream commits are inputs, not replacements.
+
+1. Port each selected upstream change as a small, scoped commit into the affected `packages/<extension>`,
+   adapting identifiers and keeping our improvements. If an upstream change conflicts with one of ours, decide
+   explicitly which behaviour wins and say so in the commit message and CHANGELOG.
+2. Any change to a stored shape needs a version bump, a `migrate` accepting every older `from`, and a
+   migration test that opens the old store; live Pi refuses a changed schema without a version bump. Remember
+   that a plugin-name rename gives a new identity, so stored data under the old id does not follow.
+3. Keep attribution and credits in the package README/LICENSE, and keep this table's baseline SHA and check
+   date in step with the last ingested commit in the same change.
+4. Verify before tagging: `format`, `check`, `npm test`, `npm run test:page` for the touched extension, the
+   repo's `check_whats_new.py` and script tests, then `pi__control__plugins__apply` and confirm the plugin is
+   `loaded` with no failures. Release only per "Versions and releases" and only when asked.
+
 ## What's new
 
 `README.md` carries one "What's new" section: a rolling 7-day record of newly added extensions and extension releases tagged in this repo, with one paragraph per new product or update version and one entry per extension.
