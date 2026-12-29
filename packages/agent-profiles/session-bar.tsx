@@ -382,6 +382,7 @@ export const SubagentRowView = memo(function Row({
 				<RowAction
 					button={
 						<IconButton
+							className={styles.rowAction}
 							data-subagents-archive={archived ? undefined : name}
 							data-subagents-restore={archived ? name : undefined}
 							disabled={pending}

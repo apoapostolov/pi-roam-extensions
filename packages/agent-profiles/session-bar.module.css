@@ -155,6 +155,11 @@
 	color: var(--semantic-color-text-negative);
 }
 
+/* A row's archive/restore glyph is quiet beside the row's words: a dim icon, not the text's brightness. */
+.row .rowAction {
+	color: var(--semantic-color-icon-secondary);
+}
+
 .open .failure {
 	grid-column: 1 / -1;
 	font: var(--semantic-typography-ui-tertiary);
