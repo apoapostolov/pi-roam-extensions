@@ -1166,10 +1166,15 @@
 
 /* A role's pickers (main model and each backup) take the whole row like the other fields: the picker grows and its
    model trigger stretches, the backup glyph and the borderless default tick stay their own size. */
+.roleModel {
+	flex-wrap: nowrap;
+}
+
+/* The picker takes the space left beside the plus glyph and the default tick, never pushing them onto another row. */
 .roleModel > fieldset,
 .roleFallback > fieldset {
-	flex: 1 1 auto;
-	inline-size: 100%;
+	flex: 1 1 0%;
+	inline-size: auto;
 	max-inline-size: none;
 	min-inline-size: 0;
 }
@@ -1181,7 +1186,8 @@
 	min-inline-size: 0;
 }
 
-.roleModel > .tick {
+.roleModel > .tick,
+.roleModel > button {
 	flex: 0 0 auto;
 }
 
