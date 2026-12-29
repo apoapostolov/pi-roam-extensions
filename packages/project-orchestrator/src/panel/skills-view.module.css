@@ -1,5 +1,6 @@
-/* The Skills tab's row hierarchy on top of the shared Context/Files layout: the exact name as the row's title, a quiet
- * exact-name line and read-first note under it, the mode control at the row's end, and the settings/slots line. */
+/* The Skills tab's rows and windowed list on top of the shared Context/Files layout: a fixed-height row with the
+ * include checkbox, a two-line body (exact name with quiet source/markers, description ellipsized to one line) and the
+ * always-include pin at the end. The row height matches SKILL_ROW_HEIGHT in skills-window.ts. */
 
 .meta {
 	display: flex;
@@ -10,46 +11,130 @@
 	min-inline-size: 0;
 }
 
+.stats {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+}
+
+.stateNote {
+	min-inline-size: 0;
+}
+
+.scroll {
+	--skill-row-height: 56px;
+	max-block-size: min(58vh, 460px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.scroll:focus-visible {
+	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
+	outline-offset: calc(-1 * var(--semantic-dimension-border-width-focus-halo));
+}
+
+.spacer {
+	position: relative;
+	inline-size: 100%;
+}
+
+.list {
+	position: absolute;
+	inset-inline: 0;
+	top: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
 .row {
-	padding-block: var(--semantic-dimension-space-padding-x-small);
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	block-size: var(--skill-row-height);
+	box-sizing: border-box;
+	min-inline-size: 0;
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.include {
+	flex: none;
+}
+
+.body {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+	overflow: hidden;
+}
+
+.line {
+	display: flex;
+	align-items: baseline;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+	overflow: hidden;
 }
 
 .name {
+	flex: 0 1 auto;
 	min-inline-size: 0;
+	overflow: hidden;
 	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-primary);
 	font-weight: var(--semantic-font-weight-ui-selected);
-	overflow-wrap: anywhere;
-}
-
-.exact,
-.note {
-	display: block;
-	min-inline-size: 0;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-tertiary);
-	overflow-wrap: anywhere;
-}
-
-.mode {
-	display: inline-flex;
-	align-items: center;
-	min-block-size: var(--semantic-dimension-size-small);
-	padding-inline: var(--semantic-dimension-space-padding-x-small);
-	border-radius: var(--semantic-dimension-radius-small);
-	background: var(--semantic-color-background-fill-ghost-neutral-hover);
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.modeButton {
+.tag {
+	flex: none;
 	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	white-space: nowrap;
+}
+
+.tagPinned {
+	color: var(--semantic-color-text-primary);
+}
+
+.description {
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pinWrap,
+.pinWrapActive {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+}
+
+.pinWrap button {
+	color: var(--semantic-color-icon-secondary);
+}
+
+.pinWrapActive button {
+	color: var(--semantic-color-icon-primary);
+}
+
+.pin,
+.pinActive {
+	color: inherit;
 }
 
 @media (hover: hover) {
-	.modeButton:hover {
-		color: var(--semantic-color-text-primary);
+	.row:hover {
+		background: var(--semantic-color-background-fill-ghost-neutral-hover);
 	}
 }
