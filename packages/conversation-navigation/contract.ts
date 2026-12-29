@@ -31,6 +31,8 @@ export const SEARCH_HISTORY_LIMIT = 40;
 export const SEARCH_QUERY_MAX = 200;
 /** The most bookmarks kept for one person in one conversation. */
 export const BOOKMARK_LIMIT = 500;
+/** The most distinct conversation keys one person may have rows for in one session across bookmarks, search history and stashes. */
+export const MAX_CONVERSATIONS_PER_SESSION = 200;
 /** The largest entry id or baseline accepted on the wire (a safe 32-bit integer). */
 export const MAX_ENTRY_ID = 2_147_483_647;
 /** The most segments one stashed draft may hold. */
@@ -172,7 +174,7 @@ export const RestoreResult = oneOf("restored", "stale");
 export type RestoreResult = Static<typeof RestoreResult>;
 export const DiscardResult = oneOf("discarded", "stale", "busy");
 export type DiscardResult = Static<typeof DiscardResult>;
-/** What setting a bookmark answers; `limit` when the person already has `BOOKMARK_LIMIT` bookmarks here. */
+/** What setting a bookmark answers; `limit` when the person has `BOOKMARK_LIMIT` bookmarks here or has reached `MAX_CONVERSATIONS_PER_SESSION`. */
 export const BookmarkResult = oneOf("ok", "limit");
 export type BookmarkResult = Static<typeof BookmarkResult>;
 
@@ -187,7 +189,8 @@ const ClaimId = str({ min: 1, max: 100 });
  * `conversation` is checked as a `ConversationKey` on the wire. Confirming that the key names a live conversation
  * would require reaching the session's worker (or the sessions plugin's internal store), which would wake a worker on
  * every search or bookmark write; instead each row is scoped by session, person and conversation and access is gated
- * by the session's live `SessionAccess` answer, so an unknown key is harmless and still access-checked.
+ * by the session's live `SessionAccess` answer, so an unknown key is harmless and still access-checked. The store
+ * transactionally caps distinct conversation keys per person and session at `MAX_CONVERSATIONS_PER_SESSION`.
  */
 export const ConversationLibrary = conversationNavPlugin.remote("library", {
 	version: 1,

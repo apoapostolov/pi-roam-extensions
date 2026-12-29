@@ -3,7 +3,14 @@ import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useEffect, useId, useState } from "react";
 import { messages } from "./messages.ts";
 import styles from "./navigator.module.css";
-import { DEFAULT_SETTINGS, NavigationPreference, PromptHistoryPreference, parseSettings } from "./preferences.ts";
+import {
+	DEFAULT_SETTINGS,
+	NavigationPreference,
+	PromptHistoryPreference,
+	parseSettings,
+	SETTINGS_MAX,
+	SETTINGS_MIN,
+} from "./preferences.ts";
 import { ShortcutSettings } from "./shortcut-settings.tsx";
 
 export function GeneralSettings() {
@@ -65,8 +72,8 @@ export function GeneralSettings() {
 					<input
 						id={`${id}-min`}
 						type="number"
-						min={3}
-						max={120}
+						min={SETTINGS_MIN}
+						max={SETTINGS_MAX}
 						step={1}
 						required
 						value={minimum}
@@ -81,8 +88,8 @@ export function GeneralSettings() {
 					<input
 						id={`${id}-max`}
 						type="number"
-						min={3}
-						max={120}
+						min={SETTINGS_MIN}
+						max={SETTINGS_MAX}
 						step={1}
 						required
 						value={maximum}
