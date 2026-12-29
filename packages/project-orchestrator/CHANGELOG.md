@@ -14,6 +14,7 @@
 
 ### Changed
 
+- **Roles editor layout**: the model roles in Settings are separated by a hairline between roles; a role's backup models now sit directly under its main model, in order, and the add-backup control is a borderless `+` glyph button on the main model row (no longer a text button under the tools row).
 - **No runtime npm dependencies**: the `Classifiers` (Decision API) and `TodoThreadBoard` (Todo) remotes are declared locally in `src/shared/decision-contract.ts` and `src/shared/todo-contract.ts`, identical in name, version and shape to the plugins that serve them (same `plugin("apo.decision")` / `plugin("apo.todo")` makers), and the two packages moved from `dependencies` to `devDependencies` (used by the tests only). This fixes the "Needs install" state on the Plugins page after a `package.json` change on the monorepo source checkout, and the Chord bundler's `resolves outside the node_modules its package.json installs to` build failure that came from importing sibling workspace packages through the root `node_modules` symlinks.
 - **Row menu label and glyph**: the project row's menu item is now **Remove from Projects** (was "Remove from Project Orchestrator") and carries a `KeepOffIcon` glyph like the rail's other unlist actions.
 

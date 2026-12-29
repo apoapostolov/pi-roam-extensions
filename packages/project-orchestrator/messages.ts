@@ -133,7 +133,7 @@ export const messages = projectsPlugin.messages({
 		rolePlaybookPlaceholder: "How threads of this role work — added to their task (optional)",
 		roleTools: "Role tools",
 		roleToolsPlaceholder: "Tools, comma-separated — blank inherits them all (optional)",
-		roleBackupAdd: "Add backup",
+		roleBackupAdd: "Add backup model",
 		roleBackupRemove: "Remove backup",
 		roleEmpty: "No model roles yet. Add one, or start from the suggested roles.",
 		pinned: "Pinned",

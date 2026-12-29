@@ -5,7 +5,7 @@
 import { Button, IconButton, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { DeleteIcon, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { AddIcon, DeleteIcon, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useEffect, useMemo, useState } from "react";
 import { type ModelRole, ROLE_FALLBACKS_MAX, ROLE_PROMPT_MAX } from "../../contract.ts";
@@ -203,6 +203,17 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								value={role.model}
 								variant="field"
 							/>
+							<IconButton
+								aria-label={t("roleBackupAdd")}
+								className={styles.roleBackupAdd}
+								data-projects-role-add-backup=""
+								density="compact"
+								disabled={edit === undefined || role.fallbacks.length >= ROLE_FALLBACKS_MAX}
+								hierarchy="tertiary"
+								onClick={() => addBackup(index)}
+							>
+								<AddIcon />
+							</IconButton>
 							<Tick
 								checked={role.isDefault}
 								disabled={edit === undefined}
@@ -210,23 +221,6 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								onChange={(on) => chooseDefault(index, on)}
 							/>
 						</div>
-						<TextArea
-							aria-label={t("rolePlaybook")}
-							className={styles.rolePlaybook}
-							maxLength={ROLE_PROMPT_MAX}
-							onChange={(event) => change(index, { prompt: event.currentTarget.value })}
-							placeholder={t("rolePlaybookPlaceholder")}
-							readOnly={edit === undefined}
-							rows={2}
-							value={role.prompt}
-						/>
-						<Input
-							aria-label={t("roleTools")}
-							disabled={edit === undefined}
-							onChange={(event) => change(index, { tools: event.currentTarget.value })}
-							placeholder={t("roleToolsPlaceholder")}
-							value={role.tools}
-						/>
 						{role.fallbacks.length === 0 ? null : (
 							<div className={styles.roleFallbacks} data-projects-role-backups="">
 								{role.fallbacks.map((backup, at) => (
@@ -250,15 +244,23 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								))}
 							</div>
 						)}
-						<Button
-							className={styles.roleBackupAdd}
-							density="compact"
-							disabled={edit === undefined || role.fallbacks.length >= ROLE_FALLBACKS_MAX}
-							hierarchy="tertiary"
-							onClick={() => addBackup(index)}
-						>
-							{t("roleBackupAdd")}
-						</Button>
+						<TextArea
+							aria-label={t("rolePlaybook")}
+							className={styles.rolePlaybook}
+							maxLength={ROLE_PROMPT_MAX}
+							onChange={(event) => change(index, { prompt: event.currentTarget.value })}
+							placeholder={t("rolePlaybookPlaceholder")}
+							readOnly={edit === undefined}
+							rows={2}
+							value={role.prompt}
+						/>
+						<Input
+							aria-label={t("roleTools")}
+							disabled={edit === undefined}
+							onChange={(event) => change(index, { tools: event.currentTarget.value })}
+							placeholder={t("roleToolsPlaceholder")}
+							value={role.tools}
+						/>
 					</div>
 				))}
 				<Stack align="center" className={styles.roleActions} direction="row" gap="small">

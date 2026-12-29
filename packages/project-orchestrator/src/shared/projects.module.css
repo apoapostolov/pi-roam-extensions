@@ -1137,6 +1137,10 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+/* A hairline between roles, never above the first: each role after another opens with one. */
+.roleRow + .roleRow {
 	padding-block-start: var(--semantic-dimension-space-padding-x-small);
 	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 }
@@ -1160,7 +1164,12 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
-/* A role's playbook: a short text box; its backups: one model picker a row, an add button under them. */
+.roleModel > :first-child {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+/* A role's playbook: a short text box; its backups: one model picker a row, under the main model in order, added by the glyph button on the model row. */
 .rolePlaybook {
 	min-block-size: 3.25rem;
 	resize: vertical;
@@ -1181,10 +1190,6 @@
 .roleFallback > :first-child {
 	flex: 1;
 	min-inline-size: 0;
-}
-
-.roleBackupAdd {
-	align-self: flex-start;
 }
 
 /* The latest notice the orchestrator was sent: quiet, no border, its kind word and its text. */
