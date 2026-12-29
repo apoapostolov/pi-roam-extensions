@@ -183,10 +183,12 @@ async function projectRolesOf(session: WorkspaceId): Promise<{
 	);
 }
 
-/** Opens the project's Settings gear if it isn't already showing. */
+/** Opens the project's Settings gear if the panel isn't already on it, and waits for the settings contents. */
 async function openProjectSettings(): Promise<void> {
-	if (await page.browser.evaluate("document.querySelector('[data-projects-settings]') !== null")) return;
-	await page.browser.click("[data-projects-gear]");
+	const pressed = await page.browser.evaluate(
+		"document.querySelector('[data-projects-gear]')?.getAttribute('aria-pressed') === 'true'",
+	);
+	if (!pressed) await page.browser.click("[data-projects-gear]");
 	await page.browser.wait("document.querySelector('[data-projects-settings]') !== null");
 }
 
@@ -370,6 +372,42 @@ it("follows Pi defaults live, edits a project copy, keeps its own roles over lat
 	await openProjectSettings();
 	await browser.wait("document.querySelector('[data-projects-roles][data-projects-roles-source=\"pi\"]') !== null");
 	assert.match(await preview(), /review — Check all work \(\+1 skill\) — default/);
+	// Saving an unchanged project copy pins Pi's current defaults as the project's own list.
+	await browser.click("[data-projects-roles-edit-copy]");
+	await browser.wait("document.querySelector('[data-roles-editor]') !== null");
+	await browser.wait("document.querySelector('[data-projects-roles-save]').disabled === false");
+	await browser.click("[data-projects-roles-save]");
+	await browser.wait(
+		"document.querySelector('[data-projects-roles][data-projects-roles-source=\"project\"]') !== null",
+	);
+	const pinned = await eventually(
+		() => projectRolesOf(session),
+		(now) => now.source === "project" && now.roles[0]?.description === "Check all work",
+	);
+	assert.deepEqual(
+		pinned.roles.map((role) => role.description),
+		["Check all work", "Docs and summaries"],
+		"the unchanged copy saved Pi's roles as the project's own",
+	);
+	// Reset to Pi again; then with Pi's default list empty, an empty project copy can still be selected and saved.
+	await browser.click("[data-projects-roles-reset]");
+	await browser.wait("document.querySelector('[data-projects-roles-reset-confirm]') !== null");
+	await browser.click("[data-projects-roles-reset-confirm]");
+	await browser.wait("document.querySelector('[data-projects-roles][data-projects-roles-source=\"pi\"]') !== null");
+	await setPiRoles([]);
+	await browser.wait('document.querySelector("[data-projects-roles]").textContent.includes("No model roles yet")');
+	await browser.click("[data-projects-roles-edit-copy]");
+	await browser.wait("document.querySelector('[data-roles-editor]') !== null");
+	await browser.wait("document.querySelector('[data-projects-roles-save]').disabled === false");
+	await browser.click("[data-projects-roles-save]");
+	await browser.wait(
+		"document.querySelector('[data-projects-roles][data-projects-roles-source=\"project\"]') !== null",
+	);
+	const optedOut = await eventually(
+		() => projectRolesOf(session),
+		(now) => now.source === "project" && now.roles.length === 0,
+	);
+	assert.deepEqual(optedOut.effective, [], "the deliberately empty project list disables roles");
 	assert.deepEqual(browser.errors, []);
 });
 

@@ -392,3 +392,62 @@ it("draws Pi's Project Orchestrator defaults page from its seeded settings thing
 	}
 	assert.equal(document.querySelectorAll("[data-projects-role]").length, 0, "Pi's defaults start empty");
 });
+
+it("offers Save for an unchanged or empty project copy only when allowUnchangedSave is set", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const saved: (readonly ModelRole[])[] = [];
+	const roles = [role("coding", { default: true, skills: ["requesting-code-review"] })];
+	const models = { kind: "ready" as const, rows: rowsWith("m-one") };
+	// Ordinary editing: an unchanged draft has nothing to save.
+	page.render(
+		<RolesEditor
+			canEdit
+			models={models}
+			onSave={(next) => void saved.push([...next])}
+			pending={false}
+			roles={roles}
+		/>,
+	);
+	await page.loaded();
+	const saveButton = () => document.querySelector<HTMLButtonElement>("[data-projects-roles-save]");
+	assert.equal(saveButton()?.disabled, true, "no Save without a change");
+	// A project copy may be saved as-is: the same roles become the project's own list.
+	page.render(null);
+	page.render(
+		<RolesEditor
+			allowUnchangedSave
+			canEdit
+			key="copy"
+			models={models}
+			onSave={(next) => void saved.push([...next])}
+			pending={false}
+			roles={roles}
+		/>,
+	);
+	await page.loaded();
+	assert.equal(saveButton()?.disabled, false, "Save is offered for the unchanged copy");
+	await press(page, saveButton() ?? null);
+	assert.equal(saved.length, 1);
+	assert.deepEqual(saved[0], roles);
+	// An empty copy can be saved while Pi's defaults are empty: it selects an intentionally empty project list.
+	page.render(null);
+	page.render(
+		<RolesEditor
+			allowUnchangedSave
+			canEdit
+			key="empty-copy"
+			models={models}
+			onSave={(next) => void saved.push([...next])}
+			pending={false}
+			roles={[]}
+		/>,
+	);
+	await page.loaded();
+	assert.equal(saveButton()?.disabled, false, "Save is offered for an empty copy");
+	await press(page, saveButton() ?? null);
+	assert.equal(saved.length, 2);
+	assert.deepEqual(saved[1], []);
+});

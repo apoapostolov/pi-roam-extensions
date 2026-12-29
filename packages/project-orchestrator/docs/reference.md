@@ -459,7 +459,7 @@ The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings
 Orchestrator**) at Pi, fixed there, with the default model roles **empty** until a person saves roles. Its standard
 Settings face is in Pi Settings → Things (no session open), rendering the same shared roles editor as a project's
 Settings under the place's real new-session model offer (`useSessionModels(workspace, "new")`); it is read by
-Viewers, edited with Edit by people, and has no agent tool. Saving roles there affects every project that uses Pi
+Viewers, edited with Edit by people — both ticks are people-only (`for: "people"`), so a session's agent is refused even when granted Viewer or Editor on the seed — and has no agent tool. Saving roles there affects every project that uses Pi
 defaults from its next routing decision on (threads already running keep their model and task); a project list is
 never copied at make time, and editing Pi's defaults changes the live list of every inheriting project at once.
 
@@ -504,7 +504,7 @@ A role can carry more than its model — its **delegation profile**, edited in t
   ---
   Your role: coding — Write, change and fix code
   <the playbook>
-  Skills to load first: requesting-code-review, systematic-debugging
+  Skills to load first (JSON array of exact names): ["requesting-code-review","systematic-debugging"]
   Match each exact name in your available skills and read its SKILL.md at the listed location before starting.
   If a skill is not listed or cannot be read, tell the orchestrator which skill is missing; do not guess a path or bypass restrictions.
   Tools this role reaches for: read, bash
@@ -514,7 +514,9 @@ A role can carry more than its model — its **delegation profile**, edited in t
   The orchestrator's own task is kept as given. Updates never get a playbook appended.
 - **Skills** (`skills`, up to 12 exact Pi skill names): names only, never paths, descriptions or bodies, and never
   rejected because the skill isn't offered on this machine. Each name is collapsed to one line of data and listed
-  after the playbook under `Skills to load first: …` with the instruction above: the thread matches the exact name in
+  after the playbook as a JSON array of exact names, `Skills to load first (JSON array of exact names): […]`, so
+  spaces, repeated spaces, commas, quotes and escaped line breaks inside a name stay exact, with the instruction above: the
+  thread matches the exact name in
   its own available skills, reads that `SKILL.md` at the path Pi lists for it before starting, reports a missing
   skill to the orchestrator, and never guesses a path or bypasses restrictions. The instruction rides on the spawn
   task (first turn); on every later turn a thread-only prompt section (`thread-role`) reads the assigned role name

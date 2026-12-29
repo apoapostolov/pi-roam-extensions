@@ -14,7 +14,7 @@ import {
 	ROLE_TOOLS_MAX,
 } from "../../contract.ts";
 import type { ClassifyInput } from "./decision-contract.ts";
-import { canonicalSkillName, skillNameProblem, unsafeSkillChar } from "./skills.ts";
+import { canonicalSkillName, skillNameProblem } from "./skills.ts";
 
 /** Thinking levels, cheapest first: what a model's offered levels and a role's asked one are compared in. */
 const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -363,29 +363,14 @@ export function roleLine(role: ModelRole): string {
 	return `${role.name} — ${role.description}${more}${skillWords}${fallback}`;
 }
 
-/** How many skill names the shared skill instruction names before the list ends, for one inline line. */
-function inlineSkills(skills: readonly string[]): string {
-	return skills
-		.map((skill) => {
-			// Every whitespace, control or bidi character inside one name becomes a single joining space, so a name can
-			// never break the line or add instructions of its own.
-			let out = "";
-			let gap = false;
-			for (const ch of skill) {
-				if (/\s/.test(ch) || unsafeSkillChar(ch)) {
-					if (out !== "") gap = true;
-					continue;
-				}
-				if (gap) {
-					out += " ";
-					gap = false;
-				}
-				out += ch;
-			}
-			return out;
-		})
-		.filter((skill) => skill !== "")
-		.join(", ");
+/**
+ * The exact skill names as a JSON array of strings: whitespace inside a name (single or repeated spaces, tabs),
+ * commas, quotes and backslashes stay exactly as stored, with JSON escaping any quote, backslash or control character.
+ * A blank name is left out; no name is collapsed or trimmed, so a prompt reading the array back sees each name as it
+ * is. Names are data, never a joined list punctuation could split.
+ */
+function skillNamesJson(skills: readonly string[]): string {
+	return JSON.stringify(skills.filter((skill) => skill.trim() !== ""));
 }
 
 /** What a thread told to read skills must do: exact names, missing reporting, no guessed paths or bypassed limits. */
@@ -393,14 +378,15 @@ export const ROLE_SKILLS_NOTE =
 	"Match each exact name in your available skills and read its SKILL.md at the listed location before starting.\nIf a skill is not listed or cannot be read, tell the orchestrator which skill is missing; do not guess a path or bypass restrictions.";
 
 /**
- * The skills instruction lines for `names`: the names as one inline list (`Skills to load first: a, b`) and the
- * shared note under them. Empty when there are no names. Each name is data on one line: line breaks and control
- * characters inside one are made spaces, so a name can never add a line of instructions of its own.
+ * The skills instruction lines for `names`: the exact names as a JSON array (`Skills to load first (JSON array of
+ * exact names): ["a","b"]`) and the shared note under them. Empty when there are no names. The JSON keeps every name
+ * exact — spaces, commas and quotes included — and escapes line breaks, so a name can never add a line of
+ * instructions of its own.
  */
 export function roleSkillsLines(names: readonly string[]): readonly string[] {
-	const words = inlineSkills(names);
-	if (words === "") return [];
-	return [`Skills to load first: ${words}`, ...ROLE_SKILLS_NOTE.split("\n")];
+	const data = skillNamesJson(names);
+	if (data === "[]") return [];
+	return [`Skills to load first (JSON array of exact names): ${data}`, ...ROLE_SKILLS_NOTE.split("\n")];
 }
 
 /**
@@ -428,11 +414,11 @@ export function roleTask(role: ModelRole): string | undefined {
  * skills instruction in force for the whole assignment.
  */
 export function roleSkillsPrompt(role: ModelRole): string | undefined {
-	const words = inlineSkills(role.skills ?? []);
-	if (words === "") return undefined;
+	const data = skillNamesJson(role.skills ?? []);
+	if (data === "[]") return undefined;
 	return [
 		`Your assigned role: ${role.name} — ${role.description}`,
-		`Required skills for this assignment: ${words}`,
+		`Required skills for this assignment (JSON array of exact names): ${data}`,
 		"Read any required skills not yet loaded for this assignment, and re-check when your location changes.",
 		...ROLE_SKILLS_NOTE.split("\n"),
 	].join("\n");

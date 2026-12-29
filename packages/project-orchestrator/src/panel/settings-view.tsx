@@ -176,6 +176,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 							<>
 								<Text className={styles.hint}>{t("rolesCopyNote")}</Text>
 								<RolesEditor
+									allowUnchangedSave
 									canEdit={edit !== undefined}
 									error={action.error}
 									models={offered}

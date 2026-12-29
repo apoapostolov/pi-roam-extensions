@@ -68,6 +68,25 @@ afterEach(async () => {
 
 const script = (code: string) => fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
 
+/** The text parts of messages with role (raw text, not JSON-escaped), joined by newlines. */
+function textOfMessages(messages: readonly unknown[], role: string): string {
+	const parts: string[] = [];
+	for (const message of messages) {
+		const entry = message as { readonly role?: string; readonly content?: unknown };
+		if (entry.role !== role) continue;
+		if (typeof entry.content === "string") {
+			parts.push(entry.content);
+			continue;
+		}
+		if (!Array.isArray(entry.content)) continue;
+		for (const part of entry.content) {
+			const text = (part as { readonly text?: unknown }).text;
+			if (typeof text === "string") parts.push(text);
+		}
+	}
+	return parts.join("\n");
+}
+
 it("tells the orchestrator its role and goal, and takes a note", async () => {
 	const principal = await owner(t, context);
 	const asOwner = <V>(work: Parameters<typeof t.host.root<V>>[0]) => t.host.root(work, context, { principal });
@@ -1236,7 +1255,7 @@ it("runs a spawn on a role's first offered backup, blocks when none is offered, 
 		() => thread.context(context),
 		(now) => JSON.stringify(now.messages).includes("Your role: coding"),
 	);
-	const task = JSON.stringify(transcript.messages);
+	const task = JSON.stringify(transcript.messages.filter((message) => message.role === "user"));
 	assert.match(task, /Fix the build\./);
 	assert.match(task, /Your role: coding — Write, change and fix code/);
 	assert.match(task, /Run the tests before you answer\./);
@@ -1659,7 +1678,7 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 		default: true,
 		prompt: "Cite the evidence.",
 		tools: ["read", "bash"],
-		skills: ["requesting-code-review", "systematic-debugging"],
+		skills: ["requesting-code-review", "systematic-debugging", "code review", "a  b, c"],
 	};
 	const writing: ModelRole = {
 		name: "writing",
@@ -1684,11 +1703,14 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 		() => thread.context(context),
 		(now) => JSON.stringify(now.messages).includes("Your role: review"),
 	);
-	const task = JSON.stringify(transcript.messages.filter((message) => message.role === "user"));
+	const task = textOfMessages(transcript.messages, "user");
 	assert.match(task, /Review the change./);
 	assert.match(task, /Your role: review — Check another thread's work/);
 	assert.match(task, /Cite the evidence./);
-	assert.match(task, /Skills to load first: requesting-code-review, systematic-debugging/);
+	assert.match(
+		task,
+		/Skills to load first \(JSON array of exact names\): \["requesting-code-review","systematic-debugging","code review","a {2}b, c"\]/,
+	);
 	assert.match(
 		task,
 		/Match each exact name in your available skills and read its SKILL\.md at the listed location before starting./,
@@ -1713,15 +1735,20 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 		const systems = now.messages.filter(
 			(message): message is { role: string } => (message as { role?: string }).role === "system",
 		);
-		return JSON.stringify(systems.at(-1) ?? {});
+		const last = systems.at(-1) as
+			| { readonly content?: string; readonly sections?: Readonly<Record<string, string>> }
+			| undefined;
+		if (last === undefined) return "";
+		return [last.content ?? "", ...Object.values(last.sections ?? {})].join("\n");
 	};
 	const updated = await eventually(
 		() => thread.context(context),
-		(now) => systemOf(now).includes("Required skills for this assignment: docs-style"),
+		(now) =>
+			systemOf(now).includes('Required skills for this assignment (JSON array of exact names): ["docs-style"]'),
 	);
 	const latestSystem = systemOf(updated);
 	assert.match(latestSystem, /Your assigned role: writing — Docs and summaries/);
-	assert.match(latestSystem, /Required skills for this assignment: docs-style/);
+	assert.match(latestSystem, /Required skills for this assignment \(JSON array of exact names\): \["docs-style"\]/);
 	assert.match(
 		latestSystem,
 		/Read any required skills not yet loaded for this assignment, and re-check when your location changes\./,
@@ -1729,7 +1756,7 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 	assert.match(latestSystem, /tell the orchestrator which skill is missing/);
 	assert.doesNotMatch(latestSystem, /requesting-code-review/, "the old role's skills are no longer required");
 	// The spawn task in the transcript is untouched by the update.
-	assert.match(JSON.stringify(updated.messages.filter((message) => message.role === "user")), /Review the change\./);
+	assert.match(textOfMessages(updated.messages, "user"), /Review the change\./);
 
 	// Clearing the assignment (an explicit null model) removes the reminder on the next turn.
 	h.respond([
@@ -1778,9 +1805,9 @@ it("uses Pi's default roles live for a project that follows them, and stops once
 		() => thread!.context(context),
 		(now) => JSON.stringify(now.messages).includes("Your role: coding"),
 	);
-	const task = JSON.stringify(transcript.messages);
+	const task = textOfMessages(transcript.messages, "user");
 	assert.match(task, /Run the tests before you answer\./);
-	assert.match(task, /Skills to load first: requesting-code-review/);
+	assert.match(task, /Skills to load first \(JSON array of exact names\): \["requesting-code-review"\]/);
 	// A raw model object is refused while the project inherits nonempty roles.
 	h.respond([
 		script(
@@ -1813,9 +1840,9 @@ it("uses Pi's default roles live for a project that follows them, and stops once
 		() => writer!.context(context),
 		(now) => JSON.stringify(now.messages).includes("Your role: writing"),
 	);
-	const writerTask = JSON.stringify(writerTranscript.messages);
+	const writerTask = textOfMessages(writerTranscript.messages, "user");
 	assert.match(writerTask, /Write clearly\./);
-	assert.match(writerTask, /Skills to load first: docs-style/);
+	assert.match(writerTask, /Skills to load first \(JSON array of exact names\): \["docs-style"\]/);
 	assert.doesNotMatch(writerTask, /requesting-code-review/, "the replaced default role's skills are gone");
 
 	// Saving the project's own empty list stops following Pi: the effective roles are empty.

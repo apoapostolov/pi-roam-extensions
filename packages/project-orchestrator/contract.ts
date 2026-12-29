@@ -1132,8 +1132,11 @@ export const ProjectSettingsKind = projectsPlugin.thing("settings", {
 		setRoles: method(obj({ roles: Roles }), nul()),
 	},
 	ticks: {
+		// Both ticks are people-only: no agent (a session's worker, even granted a role on the seed) can read or edit
+		// Pi's default roles; projects resolve them on the server through the root.
 		read: {
 			label: messages.message("tickRead"),
+			for: "people",
 			gives: ["roles"],
 			atLeast: viewer,
 		},

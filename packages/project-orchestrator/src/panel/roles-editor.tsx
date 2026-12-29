@@ -114,13 +114,27 @@ export type RolesEditorProps = {
 	readonly unavailableDefault?: UnavailableDefault;
 	/** Saves `roles`: the caller writes them (the project copy, or Pi's defaults). */
 	readonly onSave: (roles: readonly ModelRole[]) => void;
+	/**
+	 * Whether Save is offered for the draft exactly as it stands without an edit: a project copy may be saved unchanged
+	 * (pinning Pi's defaults as the project's own list, or selecting an empty project list while Pi has no defaults).
+	 */
+	readonly allowUnchangedSave?: boolean;
 };
 
 /**
  * The model roles editor: it edits the saved `roles` as one draft, shows validation and the default role's health,
  * keeps the draft on a failed save, and asks before an external change replaces a dirty draft. Read-only without Edit.
  */
-export function RolesEditor({ roles, models, canEdit, pending, error, unavailableDefault, onSave }: RolesEditorProps) {
+export function RolesEditor({
+	roles,
+	models,
+	canEdit,
+	pending,
+	error,
+	unavailableDefault,
+	onSave,
+	allowUnchangedSave = false,
+}: RolesEditorProps) {
 	const { t } = useMessages(messages);
 	const rows = models.kind === "ready" ? models.rows : undefined;
 	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map((role) => toDraft(role)));
@@ -234,8 +248,9 @@ export function RolesEditor({ roles, models, canEdit, pending, error, unavailabl
 		setDraft(suggested.map((role) => toDraft(role)));
 		setConfirmResetSuggest(false);
 	};
+	const canSave = dirty || allowUnchangedSave;
 	const save = () => {
-		if (!canEdit || problem !== undefined || !dirty) return;
+		if (!canEdit || problem !== undefined || !canSave) return;
 		onSave(draft.map(roleOfDraft));
 	};
 
@@ -482,7 +497,7 @@ export function RolesEditor({ roles, models, canEdit, pending, error, unavailabl
 						</Button>
 						<Button
 							data-projects-roles-save=""
-							disabled={problem !== undefined || !dirty}
+							disabled={problem !== undefined || !canSave}
 							hierarchy="secondary"
 							onClick={save}
 							pending={pending}

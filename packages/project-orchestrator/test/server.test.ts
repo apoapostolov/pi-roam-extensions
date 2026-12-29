@@ -2053,13 +2053,36 @@ it("seeds Pi's Project Orchestrator default roles empty, editable by people only
 		assert.equal(ref.roles!.value.length, 1);
 		assert.equal(ref.setRoles, undefined, "viewers cannot change Pi's default roles");
 	});
-	const { principal } = await agentOf("01999999-0000-7000-8000-000000000131");
+	const session = "01999999-0000-7000-8000-000000000131";
+	const { principal } = await agentOf(session);
+	const agent = { ...principal, kind: "worker" } as unknown as PiRoamPrincipal;
+	// Both ticks are people-only: even a worker granted Viewer or Editor on the seed itself is refused read and edit.
 	await assert.rejects(
-		withPiSettings({ ...principal, kind: "worker" } as unknown as PiRoamPrincipal, async (ref, ctx) => {
+		withPiSettings(agent, async () => "read"),
+		/nothing given here|no access/,
+	);
+	await k.role(k.pi, thing, { kind: "agent", session: session as SessionId }, "viewer");
+	await assert.rejects(
+		withPiSettings(agent, async (ref) => {
+			assert.equal(ref.setRoles, undefined, "a viewer agent has no edit member");
+			return ref.roles!.value;
+		}),
+		/nothing given here|no access/,
+	);
+	await k.role(k.pi, thing, { kind: "agent", session: session as SessionId }, "editor");
+	await assert.rejects(
+		withPiSettings(agent, async (ref, ctx) => {
 			await ref.setRoles!({ roles: [] }, ctx);
 		}),
 		/nothing given here|no access/,
 	);
+	// A person with Edit on the seed still reads and edits it.
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	await withPiSettings(ann, async (ref, ctx) => {
+		assert.equal(ref.roles!.value.length, 1);
+		await ref.setRoles!({ roles: [] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 0, within("the reset roles", ctx));
+	});
 });
 
 it("gives a project Pi's default roles live while it follows them, saves its own list (even empty) and resets to Pi", async () => {
@@ -2124,5 +2147,56 @@ it("gives a project Pi's default roles live while it follows them, saves its own
 			within("Pi's roles again", ctx),
 		);
 		assert.equal(ref.roles!.value.length, 0);
+	});
+});
+
+it("keeps Pi's defaults live across a server reload and refuses removing the fixed seed", async () => {
+	const thing = await piSettingsThing();
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: roleModel("deepseek-v4.1-flash"),
+		default: true,
+		skills: ["requesting-code-review"],
+	};
+	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 1, within("Pi's default roles", ctx));
+	});
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults", ctx));
+		assert.deepEqual(await until(ref.effectiveRoles!, (roles) => roles.length === 1, within("one default", ctx)), [
+			coding,
+		]);
+	});
+	// The seed is fixed in Pi: a removal is refused, so it cannot be deleted out from under the live projection.
+	await assert.rejects(k.things.remove({ workspace: k.pi, thing } as never, context), /fixed in its workspace/);
+	// The live projection still sees edits after the refused removal.
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding, review] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 2, within("Pi's updated defaults", ctx));
+	});
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.effectiveRoles!, (roles) => roles.length === 2, within("two defaults", ctx));
+	});
+	// A server facet restart reattaches the live read to the same seed: the project reads its saved defaults again.
+	await k.reload();
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults after reload", ctx));
+		const effective = await until(
+			ref.effectiveRoles!,
+			(roles) => roles.length === 2,
+			within("the effective defaults after reload", ctx),
+		);
+		assert.deepEqual(effective, [coding, review]);
+		assert.equal(ref.rolesSource!.value, "pi");
+	});
+	await withPiSettings(ann, async (ref) => {
+		assert.deepEqual(ref.roles!.value, [coding, review], "the seeded roles survived the reload");
 	});
 });
