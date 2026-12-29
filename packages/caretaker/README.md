@@ -28,12 +28,13 @@ no page is open, and a person without Move where an archived session lives canno
 The coding app's sidebar draws the sessions without a project directly in its tree, at the tree's root, with no
 heading of their own and no indentation. Caretaker adds a **Sessions** heading above them, styled as the rail's other
 group labels ("Pinned", "Global") with a glyph in the rail's lead column, and indents those rows one level, exactly
-as the sessions inside a project are indented. The heading shows only while the sidebar lists a session at its root:
-no heading when there are none, none while the level loads, and none for sessions that the Pinned section lists
-instead.
+as the sessions inside a project are indented. The heading shows only while a session at its root is really drawn in
+the sidebar: no heading when there are none, none while the level loads, none for sessions that the Pinned section
+lists instead, and none for rows another plugin hides in the tree (Project Orchestrator hides the sessions it lists as
+projects there).
 
-- **Click the heading** to fold its sessions closed and click it again to reveal them; the chevron turns while
-they are folded, and the fold is kept per person on this device.
+- **Click the heading** to fold its sessions closed and click it again to reveal them; the fold is kept per person on
+this device (the heading carries no fold chevron, as the rail's other headings have none).
 - **The + at the heading's end** opens the rail's own add sheet at the rail's root (the "+ New" section's New Thing…
 sheet), to make a new session, document or other thing without a project: a session picked there opens the start
 screen, a document its make form. It shows only while the reader may make something at the root.

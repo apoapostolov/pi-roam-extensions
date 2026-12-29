@@ -1,11 +1,13 @@
 // The coding rail's Sessions heading: the sessions right below the rail's root (the threads with no project) sit under
 // a "Sessions" heading, with a glyph, and indent one level, as the sessions inside a project are indented. Pressing the
-// heading folds those sessions closed and open again (kept per person on this device); the + at its end makes a new
-// thing at the rail's root, as the rail's own + New does (a session opens the start screen, a document its make form).
-// The coding app draws the root's sessions in its tree with no heading of their own and offers a plugin no hook into
-// that level, so the heading is a body section just above Places (hidden while the tree lists no session at its root)
-// and the indentation and the fold come from adopted style rules on the tree's own rows (the page's content policy
-// takes no style element).
+// heading folds those sessions closed and open again (kept per person on this device), as the rail's other headings
+// have no chevron of their own; the + at its end makes a new thing at the rail's root, as the rail's own + New does (a
+// session opens the start screen, a document its make form). The coding app draws the root's sessions in its tree with
+// no heading of their own and offers a plugin no hook into that level, so the heading is a body section just above
+// Places and the indentation and the fold come from adopted style rules on the tree's own rows (the page's content
+// policy takes no style element). The heading shows only while at least one session row of the tree's root level is
+// really drawn: none while the level loads, none for sessions listed in Pinned (the tree leaves those out), and none
+// for rows another plugin hides there with a style rule (Project Orchestrator hides its project sessions so).
 
 import { Button, IconButton, SideNavigation, Stack } from "@earendil-works/elanor-react";
 import { bool, type WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -14,7 +16,6 @@ import {
 	AddIcon,
 	AddThing,
 	ForumIcon,
-	KeyboardArrowDownIcon,
 	MakeElsewhere,
 	plugin,
 	useMessages,
@@ -30,9 +31,6 @@ import styles from "./rail.module.css";
 /** The section's name in the rail (`data-coding-section`). */
 const PART = caretakerPlugin.id("sessions");
 
-/** The coding plugin's own Places section, drawn right after this one (`order` 50). */
-const PLACES = "pi.coding.places";
-
 /** The rows of a session right below the rail's root, in the tree the coding plugin draws. */
 const ROOT_SESSIONS = "[data-coding-places] > [data-coding-level] > ul > li[data-coding-item-of='session']";
 
@@ -47,18 +45,44 @@ const SessionsFolded = caretakerWeb.pageSlot<boolean>("sessions-folded", {
 
 /**
  * The rail's rules for this section: a root session's row indents one level in (`--rail-depth`: the CSS every row's
- * padding reads, a nested level's own wrapper sets it to 1), a folded heading hides those rows, and the heading shows
- * only while the Places section lists such a row: no heading over an empty group, none while the level loads, and none
- * for sessions listed in Pinned instead (the tree leaves those out).
+ * padding reads, a nested level's own wrapper sets it to 1), and a folded heading hides the rows' content while each
+ * row itself keeps its place in the tree (so the heading still knows a session stands at the root, and another
+ * plugin's hiding of one row stays that plugin's).
  */
 function railCss(folded: boolean): string {
-	return [
-		`${ROOT_SESSIONS} { --rail-depth: 1; }`,
-		folded ? `${ROOT_SESSIONS} { display: none; }` : "",
-		`section[data-coding-section='${PART}']:not(:has(~ section[data-coding-section='${PLACES}'] ${ROOT_SESSIONS})) { display: none; }`,
-	]
+	return [`${ROOT_SESSIONS} { --rail-depth: 1; }`, folded ? `${ROOT_SESSIONS} > * { display: none; }` : ""]
 		.filter((rule) => rule !== "")
 		.join("\n");
+}
+
+/**
+ * Whether the rail's tree draws at least one session right below its root: a row hidden with `display: none` (by this
+ * heading's fold? never, it hides the row's content; by another plugin: yes) is no drawn session. Watches the rail's
+ * DOM, as the tree's sessions, Pinned's list and another plugin's list change without this section's props changing,
+ * and the places tree's size, as another plugin's stylesheet hides rows without touching the DOM.
+ */
+function useRootSessionsShown(): boolean {
+	const [shown, setShown] = useState(false);
+	useLayoutEffect(() => {
+		const check = () => {
+			const rows = document.querySelectorAll<HTMLElement>(ROOT_SESSIONS);
+			setShown([...rows].some((row) => getComputedStyle(row).display !== "none"));
+		};
+		check();
+		const mutations = new MutationObserver(check);
+		mutations.observe(document.querySelector("[data-coding-rail]") ?? document.body, {
+			childList: true,
+			subtree: true,
+		});
+		const places = document.querySelector("[data-coding-places]");
+		const resizes = places === null ? undefined : new ResizeObserver(check);
+		if (places !== null) resizes?.observe(places);
+		return () => {
+			mutations.disconnect();
+			resizes?.disconnect();
+		};
+	}, []);
+	return shown;
 }
 
 /**
@@ -69,9 +93,11 @@ export function SessionsSection({ root, model }: { readonly root: WorkspaceId; r
 	const { t } = useMessages(messages);
 	const label = useId();
 	const [folded, setFolded] = usePageSlot(SessionsFolded, root);
-	useRule(railCss(folded));
+	const shown = useRootSessionsShown();
 	const facts = model.source.useFacts(root);
 	const offers = model.offersAny(facts.kind === "ready" ? facts.value : undefined);
+	useRule(railCss(folded));
+	if (!shown) return null;
 	return (
 		<SideNavigation.Root aria-labelledby={label} className={styles.root} data-caretaker-sessions={root}>
 			<SideNavigation.Group aria-labelledby={label} className={styles.group} role="group">
@@ -82,7 +108,6 @@ export function SessionsSection({ root, model }: { readonly root: WorkspaceId; r
 						className={styles.toggle}
 						data-caretaker-sessions-toggle=""
 						hierarchy="tertiary"
-						iconEnd={<KeyboardArrowDownIcon />}
 						iconStart={<ForumIcon />}
 						onClick={() => setFolded(!folded)}
 					>

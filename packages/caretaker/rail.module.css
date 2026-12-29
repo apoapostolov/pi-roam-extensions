@@ -22,7 +22,8 @@
 }
 
 /* The label as the rail's group label: the rows' secondary ink and type, starting in the tree's column, its label
- * text one lead column in (under the indented sessions' names) with the fold's chevron at its end. */
+ * text one lead column in (under the indented sessions' names). Pressing it folds the sessions closed and open again;
+ * no chevron of its own, as the rail's other headings have none. */
 .head .toggle {
 	flex: 1;
 	justify-content: flex-start;
@@ -33,16 +34,6 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-label);
 	background: transparent;
-}
-
-.head .toggle > span:last-child {
-	rotate: 0deg;
-	transition: rotate var(--semantic-transition-movement-disclosure);
-}
-
-/* Folded: the chevron turns as the rail's fold chevrons do (› folded, ⌄ open). */
-.head .toggle[aria-expanded="false"] > span:last-child {
-	rotate: -90deg;
 }
 
 .text {
