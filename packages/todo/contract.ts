@@ -132,6 +132,9 @@ export type TodoId = Static<typeof TodoId>;
 export const TASKS_MAX = 500;
 export const BATCH_MAX = 50;
 
+/** The deepest a task may sit below a root (root depth 0, up to 8 levels of subtasks). */
+export const TREE_DEPTH_MAX = 8;
+
 /** The most tags one task carries, and the allowed story-point multiplier range for a tag (1 is normal). */
 export const TAGS_MAX = 8;
 export const TAG_NAME_MAX = 32;
@@ -145,12 +148,13 @@ export const TodoTag = obj({
 });
 export type TodoTag = Static<typeof TodoTag>;
 
-/** One task: its subject, optional detail, present-continuous label, status, the ids it waits on, its owner,
- * whether a person marked it important (to be done before the rest of the list), the AI-judged tags with their
- * story-point weights, its dense list order, why it was cancelled, and when it was created, last updated, completed
- * or cancelled. */
+/** One task: its parent in the tree (`null` for a root), its subject, optional detail, present-continuous label,
+ * status, the ids it waits on, its owner, whether a person marked it important (to be done before the rest of the
+ * list), the AI-judged tags with their story-point weights, its sibling order under that parent, why it was
+ * cancelled, and when it was created, last updated, completed or cancelled. */
 export const TodoItem = obj({
 	id: TodoId,
+	parentId: union([TodoId, nul()]),
 	subject: str({ min: 1, max: 400 }),
 	description: str({ max: 4000 }),
 	activeForm: str({ max: 400 }),
@@ -178,6 +182,7 @@ export type TodoListData = Static<typeof TodoListData>;
 /** The fields a new task carries besides its id and status. */
 export const NewTaskFields = {
 	subject: str({ min: 1, max: 400 }),
+	parentId: opt(union([TodoId, nul()])),
 	description: opt(str({ max: 4000 })),
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
@@ -190,6 +195,7 @@ export type NewTask = Static<typeof NewTask>;
 /** What a create takes: one task (`subject` and fields) or a batch (`tasks[]`), never both. */
 export const CreateFields = {
 	subject: opt(str({ min: 1, max: 400 })),
+	parentId: opt(union([TodoId, nul()])),
 	description: opt(str({ max: 4000 })),
 	activeForm: opt(str({ max: 400 })),
 	owner: opt(str({ max: 120 })),
@@ -205,6 +211,9 @@ export type CreateArgs = Static<typeof CreateArgs>;
 /** What an update takes: the task's id and at least one field to change, each field changed only as named. */
 export const UpdateFields = {
 	id: TodoId,
+	parentId: opt(union([TodoId, nul()])),
+	insertAfterId: opt(TodoId),
+	insertBeforeId: opt(TodoId),
 	subject: opt(str({ min: 1, max: 400 })),
 	description: opt(str({ max: 4000 })),
 	activeForm: opt(str({ max: 400 })),
@@ -240,7 +249,7 @@ export type ListArgs = Static<typeof ListArgs>;
 export const TaskIdArgs = obj({ id: TodoId });
 export type TaskIdArgs = Static<typeof TaskIdArgs>;
 
-/** What a reorder takes: every non-deleted task id exactly once, in the order they should show. */
+/** What a reorder takes: every non-deleted task id exactly once, in a valid tree pre-order. */
 export const ReorderFields = { ids: arr(TodoId, { max: TASKS_MAX }) };
 export const ReorderArgs = obj(ReorderFields);
 export type ReorderArgs = Static<typeof ReorderArgs>;
@@ -252,6 +261,7 @@ export type NextArgs = Static<typeof NextArgs>;
 /** What a bulk change takes: the tasks, and the status, reason, importance, delete or move to apply to all of them. */
 export const BulkFields = {
 	ids: arr(TodoId, { max: BATCH_MAX }),
+	parentId: opt(union([TodoId, nul()])),
 	status: opt(TodoStatus),
 	cancelReason: opt(str({ max: 400 })),
 	important: opt(bool()),
@@ -294,7 +304,7 @@ export type TodoReordered = Static<typeof TodoReordered>;
 export const TodoBulkEdited = obj({ tasks: arr(TodoItem), changed: bool() });
 export type TodoBulkEdited = Static<typeof TodoBulkEdited>;
 
-/** What a next query answers: the first ready task in important-first, list order, or null when none is ready. */
+/** What a next query answers: the first ready task in important-first, tree pre-order, or null when none is ready. */
 export const TodoNext = obj({ task: union([TodoItem, nul()]) });
 export type TodoNext = Static<typeof TodoNext>;
 
@@ -342,7 +352,7 @@ const BoardTicks = { edit: { gives: BOARD_EDIT_GIVES } };
  * handoff keep.
  */
 export const TodoBoard = todoPlugin.remote("board", {
-	version: 4,
+	version: 5,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -358,7 +368,7 @@ export const TodoBoard = todoPlugin.remote("board", {
  * it; the session's pages, the `/todo` command and the `TODO.md` handoff stay on `TodoBoard`.
  */
 export const TodoThreadBoard = todoPlugin.remote("thread-board", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: () => Server(),
 	admission: obj({}),

@@ -1,8 +1,8 @@
 // The todo list's content: the heading, the cleanup action, every task with its status glyph, present-continuous
 // label of what is in progress, what it waits on, who owns it, the important mark and status actions. Drawn in the
-// pill's expanding panel; one line per task (the subject and its sublines stay on it whenever their measured text
-// fits beside the icons shown, moving the sublines under only when it does not), ellipsis instead of wrapping,
-// Elanor's tokens only.
+// pill's expanding panel; tasks are nested by parent in tree pre-order, one row each, with parent rows carrying a
+// thin subtask progress bar. The subject and its sublines stay on one line whenever they fit beside the icons shown,
+// moving the sublines under only when they do not; parent rows stack name, bar, then sublines. Elanor's tokens only.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import {
@@ -13,10 +13,11 @@ import {
 	RestartAltIcon,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { TodoItem, TodoStatus } from "./contract.ts";
 import { messages } from "./messages.ts";
 import styles from "./todo.module.css";
+import { subtaskProgress, todoTree } from "./todo.ts";
 
 /** The natural rendered width of an element's text, even while its flex box is squeezed or positioned out of flow. */
 function textWidth(el: Element | null): number {
@@ -55,7 +56,8 @@ export function TodoTasks({
 }) {
 	const { t } = useMessages(messages);
 	const list = useRef<HTMLOListElement>(null);
-	const shown = tasks.filter((item) => item.status !== "deleted");
+	const tree = todoTree(tasks);
+	const shown = tree.map(({ task }) => task);
 	const showIds = shown.some((task) => task.blockedBy.length > 0);
 	const status = (state: TodoStatus): string => {
 		switch (state) {
@@ -80,6 +82,8 @@ export function TodoTasks({
 	const sync = useCallback(() => {
 		const root = list.current;
 		if (root === null) return;
+		const progressRows = [...root.querySelectorAll<HTMLElement>("[data-todo-parent-progress]")];
+		for (const bar of progressRows) bar.style.inlineSize = "";
 		for (const line of root.querySelectorAll<HTMLElement>("[data-todo-line]")) {
 			const row = line.closest<HTMLElement>("[data-todo-item]");
 			const subject = line.querySelector<HTMLElement>("[data-todo-subject]");
@@ -137,6 +141,24 @@ export function TodoTasks({
 			if (stack && !stacked) row.dataset.todoStack = "";
 			else if (!stack && stacked) delete row.dataset.todoStack;
 		}
+		// All parent bars at one depth share one lane: the shortest content column of the parents at that depth, so
+		// a parent row with more action icons or a longer count never makes its bar shorter than a sibling's.
+		const minByDepth = new Map<string, number>();
+		for (const bar of progressRows) {
+			const row = bar.closest<HTMLElement>("[data-todo-item]");
+			const line = row?.querySelector<HTMLElement>("[data-todo-line]");
+			if (row == null || line == null) continue;
+			const width = line.clientWidth;
+			if (width <= 0) continue;
+			const depth = row.dataset.todoDepth ?? "0";
+			const previous = minByDepth.get(depth);
+			if (previous === undefined || width < previous) minByDepth.set(depth, width);
+		}
+		for (const bar of progressRows) {
+			const row = bar.closest<HTMLElement>("[data-todo-item]");
+			const width = minByDepth.get(row?.dataset.todoDepth ?? "0");
+			if (width !== undefined) bar.style.inlineSize = `${Math.floor(width)}px`;
+		}
 	}, []);
 	useLayoutEffect(() => {
 		sync();
@@ -182,7 +204,11 @@ export function TodoTasks({
 				</span>
 			) : (
 				<ol ref={list} className={styles.list}>
-					{shown.map((task) => {
+					{tree.map(({ task, depth }, rowIndex) => {
+						const prevDepth = rowIndex > 0 ? (tree[rowIndex - 1]?.depth ?? -1) : -1;
+						const nextDepth = rowIndex + 1 < tree.length ? (tree[rowIndex + 1]?.depth ?? -1) : -1;
+						const progress = subtaskProgress(tasks, task.id, projectManagement);
+						const hasProgress = progress.total > 0;
 						const now = task.status === "in_progress" ? task.activeForm : "";
 						const meta = [
 							...(task.status === "cancelled" && task.cancelReason !== ""
@@ -202,54 +228,99 @@ export function TodoTasks({
 								key={task.id}
 								className={styles.task}
 								data-todo-item={task.id}
+								data-todo-depth={depth}
+								data-todo-parent={hasProgress ? "" : undefined}
 								data-status={task.status}
 								data-important={task.important ? "" : undefined}
 								data-todo-icons={icons}
+								style={{ "--todo-depth": depth } as CSSProperties}
 							>
+								{Array.from({ length: depth }, (_, guideIndex) => {
+									const level = guideIndex + 1;
+									return (
+										<span
+											key={level}
+											className={styles.guide}
+											data-todo-guide={level}
+											data-connect-up={prevDepth >= level ? "" : undefined}
+											data-connect-down={nextDepth >= level ? "" : undefined}
+											aria-hidden="true"
+											style={{ "--todo-guide-level": level } as CSSProperties}
+										/>
+									);
+								})}
 								<span className={styles.glyph} data-status={task.status} aria-hidden="true">
 									{task.status === "completed" ? <CheckIcon /> : null}
 								</span>
-								<span className={styles.taskLine} data-todo-line="">
-									{projectManagement && task.tags.length > 0 ? (
-										<span className={styles.tags} data-todo-tags="">
-											{task.tags.map((tag, index) => (
-												<span
-													key={`${tag.name}-${index}`}
-													className={styles.tag}
-													data-todo-tag={tag.name}
-													data-todo-tag-weight={tag.weight}
-													title={`${tag.name} · ×${tag.weight}`}
-												>
-													{tag.name}
+								<span className={styles.taskMain}>
+									<span className={styles.taskLine} data-todo-line="">
+										{projectManagement && task.tags.length > 0 ? (
+											<span className={styles.tags} data-todo-tags="">
+												{task.tags.map((tag, index) => (
+													<span
+														key={`${tag.name}-${index}`}
+														className={styles.tag}
+														data-todo-tag={tag.name}
+														data-todo-tag-weight={tag.weight}
+														title={`${tag.name} · ×${tag.weight}`}
+													>
+														{tag.name}
+													</span>
+												))}
+												<span className={`${styles.tag} ${styles.tagMore}`} data-todo-tag-more="" hidden>
+													+0
 												</span>
-											))}
-											<span className={`${styles.tag} ${styles.tagMore}`} data-todo-tag-more="" hidden>
-												+0
 											</span>
+										) : null}
+										{showIds ? (
+											<span className={styles.taskId} data-todo-task-id={task.id}>
+												#{task.id}
+											</span>
+										) : null}
+										<span className={styles.subject} data-todo-subject="" data-done={closed ? "" : undefined}>
+											{task.subject}
 										</span>
-									) : null}
-									{showIds ? (
-										<span className={styles.taskId} data-todo-task-id={task.id}>
-											#{task.id}
-										</span>
-									) : null}
-									<span className={styles.subject} data-todo-subject="" data-done={closed ? "" : undefined}>
-										{task.subject}
+										{hasSubline ? (
+											<span className={styles.inlineSeparator} data-todo-separator="" aria-hidden="true">
+												·
+											</span>
+										) : null}
+										{hasSubline ? (
+											<span className={styles.sublines} data-todo-sublines="">
+												{now === "" ? null : <span data-todo-active="">{now}</span>}
+												{now !== "" && meta !== "" ? (
+													<span className={styles.separator} aria-hidden="true">
+														·
+													</span>
+												) : null}
+												{meta}
+											</span>
+										) : null}
 									</span>
-									{hasSubline ? (
-										<span className={styles.inlineSeparator} data-todo-separator="" aria-hidden="true">
-											·
-										</span>
-									) : null}
-									{hasSubline ? (
-										<span className={styles.sublines} data-todo-sublines="">
-											{now === "" ? null : <span data-todo-active="">{now}</span>}
-											{now !== "" && meta !== "" ? (
-												<span className={styles.separator} aria-hidden="true">
-													·
-												</span>
-											) : null}
-											{meta}
+									{hasProgress ? (
+										<span
+											className={styles.parentProgress}
+											data-todo-parent-progress=""
+											data-todo-parent-progress-percent={progress.percent}
+											data-todo-parent-progress-done={progress.done}
+											data-todo-parent-progress-total={progress.total}
+											role="progressbar"
+											aria-label={t(
+												projectManagement ? "subtaskProgressPoints" : "subtaskProgress",
+												progress.done,
+												progress.total,
+												progress.percent,
+											)}
+											aria-valuemin={0}
+											aria-valuemax={progress.total}
+											aria-valuenow={progress.done}
+										>
+											<span className={styles.parentProgressTrack}>
+												<i style={{ inlineSize: `${progress.percent}%` }} />
+											</span>
+											<span className={styles.parentProgressCount} aria-hidden="true">
+												{t("subtaskCount", progress.done, progress.total)}
+											</span>
 										</span>
 									) : null}
 								</span>

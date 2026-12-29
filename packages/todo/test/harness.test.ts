@@ -109,6 +109,7 @@ it("creates, updates, reads and lists tasks through the session's board, and ask
 		{ ...movedTask, createdAt: 0, updatedAt: 0 },
 		{
 			id: 1,
+			parentId: null,
 			subject: "Write the parser",
 			description: "",
 			activeForm: "writing the parser",
@@ -374,4 +375,34 @@ it("gives the main conversation's list and each other conversation a list of its
 		"the main list keeps counting from its own tasks",
 	);
 	assert.ok(!value.listed.tasks.some((task) => task.subject.includes("thread")), JSON.stringify(value.listed));
+});
+
+it("creates nested subtasks and reads them in tree pre-order through the tools", async () => {
+	answer(`
+		const root = await tools.${TODO_CREATE}({ subject: "Root" });
+		const child = await tools.${TODO_CREATE}({ subject: "Child", parentId: 1 });
+		const grandchild = await tools.${TODO_CREATE}({ subject: "Grandchild", parentId: 2 });
+		const listed = await tools.${TODO_LIST}({});
+		const done = await tools.${TODO_UPDATE}({ id: 1, status: "completed" });
+		const next = await tools.${TODO_NEXT}({});
+		return { root, child, grandchild, listed, done, next };
+	`);
+	assert.equal((await h.ask("Track the tree.", context)).status, "done");
+	const result = h.results().at(-1);
+	assert.ok(result !== undefined && !result.isError, result?.text);
+	const value = jsonValue(result.text) as {
+		listed: { tasks: { id: number; parentId: number | null; order: number }[] };
+		done: { task: { status: string } };
+		next: { task: { id: number } | null };
+	};
+	assert.deepEqual(
+		value.listed.tasks.map((task) => [task.id, task.parentId, task.order]),
+		[
+			[1, null, 0],
+			[2, 1, 0],
+			[3, 2, 0],
+		],
+	);
+	assert.equal(value.done.task.status, "completed");
+	assert.equal(value.next.task?.id, 2);
 });

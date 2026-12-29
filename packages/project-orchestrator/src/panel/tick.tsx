@@ -10,6 +10,7 @@ export function Tick({
 	onChange,
 	hideLabel = false,
 	hint,
+	className,
 }: {
 	readonly checked: boolean;
 	readonly disabled: boolean;
@@ -19,10 +20,15 @@ export function Tick({
 	readonly hideLabel?: boolean;
 	/** The native hover hint (a `title`) when the text isn't drawn; left out, `label` is the hint. */
 	readonly hint?: string;
+	/** An extra class from a caller's CSS module (the checkboxes of the shared roles editor size themselves). */
+	readonly className?: string;
 }) {
 	return (
 		// biome-ignore lint/a11y/noLabelWithoutControl: Elanor's checkbox is the control.
-		<label className={styles.tick} title={hideLabel ? (hint ?? label) : undefined}>
+		<label
+			className={className === undefined ? styles.tick : `${styles.tick} ${className}`}
+			title={hideLabel ? (hint ?? label) : undefined}
+		>
 			<Checkbox.Root
 				aria-label={hideLabel ? label : undefined}
 				checked={checked}

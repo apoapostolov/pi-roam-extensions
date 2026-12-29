@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -113,6 +114,33 @@ class CheckerTest(unittest.TestCase):
         code, out = self._run()
         self.assertEqual(code, 1, out)
         self.assertIn("no tag for Fresh Extension 1.0.0", out)
+
+    def test_entry_longer_than_five_readme_lines_fails(self):
+        def entry(words):
+            return "**Fresh Extension 1.0.0** " + " ".join(["word"] * words)
+
+        words = 1
+        while len(textwrap.wrap(entry(words), 96)) <= 5:
+            words += 1
+        self._write(entry(words))
+        self._fresh_commit_and_tag("fresh-extension-v1.0.0")
+        code, out = self._run()
+        self.assertEqual(code, 1, out)
+        self.assertIn("lines at README width (5 max)", out)
+
+    def test_entry_of_exactly_five_readme_lines_passes(self):
+        def entry(words):
+            return "**Fresh Extension 1.0.0** " + " ".join(["word"] * words)
+
+        words = 1
+        while len(textwrap.wrap(entry(words + 1), 96)) <= 5:
+            words += 1
+        self.assertEqual(len(textwrap.wrap(entry(words), 96)), 5)
+        self._write(entry(words))
+        self._fresh_commit_and_tag("fresh-extension-v1.0.0")
+        code, out = self._run()
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK (1 entries", out)
 
 
 if __name__ == "__main__":

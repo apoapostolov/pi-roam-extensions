@@ -2,19 +2,36 @@
 """Check the root README's What's new block against the release rule.
 
 Fails when the block holds two entries for one extension, an entry with no tag,
-or an entry whose release tag is older than seven days.
+an entry whose release tag is older than seven days, or an entry longer than
+five README lines.
 """
 from __future__ import annotations
 
 import re
 import subprocess
 import sys
+import textwrap
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTION = "## What's new"
 ENTRY = re.compile(r"^\*\*(.+?) (\d+\.\d+\.\d+)\*\*", re.MULTILINE)
+# Wrapped at the width of GitHub's README column: an entry may take at most five lines.
+README_LINE_CHARS = 96
+MAX_ENTRY_LINES = 5
+
+
+def entries(body: str) -> list[str]:
+    """The section's entry paragraphs, in order."""
+    body = body.removeprefix(SECTION).lstrip("\n")
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+    return [p for p in paragraphs if ENTRY.match(p)]
+
+
+def entry_lines(paragraph: str) -> int:
+    """How many README lines the entry wraps to (its own newlines ignored)."""
+    return len(textwrap.wrap(" ".join(paragraph.split()), width=README_LINE_CHARS))
 
 
 def section(text: str) -> str:
@@ -57,12 +74,19 @@ def main() -> int:
     problems: list[str] = []
     seen: dict[str, str] = {}
 
-    for name, version in ENTRY.findall(body):
+    for paragraph in entries(body):
+        name, version = ENTRY.match(paragraph).groups()
         k = key(name)
         if k in seen:
             problems.append(f"duplicate extension: {name} ({seen[k]} and {version})")
             continue
         seen[k] = version
+        lines = entry_lines(paragraph)
+        if lines > MAX_ENTRY_LINES:
+            problems.append(
+                f"{name} {version} is {lines} lines at README width "
+                f"({MAX_ENTRY_LINES} max)"
+            )
         matches = [
             tag
             for tag in tags
@@ -84,7 +108,11 @@ def main() -> int:
         for problem in problems:
             print(f"  - {problem}")
         return 1
-    print(f"What's new: OK ({len(seen)} entries, within 7 days)")
+    longest = max((entry_lines(p) for p in entries(body)), default=0)
+    print(
+        f"What's new: OK ({len(seen)} entries, within 7 days, "
+        f"longest entry {longest} lines)"
+    )
     return 0
 
 

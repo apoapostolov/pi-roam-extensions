@@ -1,3 +1,30 @@
+## [1.1.3]
+
+### Fixed
+
+- **Connected per-depth tree guides**: subtask indentation guides now render one continuous hairline per ancestor depth through each row and across row gaps, instead of separate row borders. Deeper guides sit further in (with a clear 12px indent step) so level 3 and deeper no longer collapse onto level 2, and each guide stops cleanly when the tree returns to a shallower depth.
+- **Parent sublines stay inline**: a parent task's subtitle follows normal ellipsis normalization — inline after the subject when it fits, wrapping under the subject only when it does not — never forced underneath the parent progress bar. The progress bar remains on its own line below the name line.
+- **Other columns align with the name line**: the status glyph, steer button, status action icons and the state word sit vertically centered on the parent name line, not centered over the taller row including its progress bar.
+
+### Tests
+
+- Page test covering a depth-4 tree: distinct guide positions per level, same-level alignment across rows, connections across row gaps, and deeper guides stopping before shallower rows; parent subline inline assertion in the progress-bar test.
+
+## [1.1.2]
+
+### Added
+
+- **Subtasks and tree order**: tasks carry `parentId` (`null` for roots; up to 8 levels below a root) and a sibling-local `order` under that parent. Lists and `next()` read in depth-first tree pre-order (important first, then tree order); `create` accepts `parentId`, `update` can reparent a task and its subtree or place it among siblings, `reorder` takes a valid tree pre-order, and cycles, self-parenting, descendant-parenting and depth overruns are refused. `delete`/`bulk delete` tombstone the whole non-deleted subtree; `cleanup` reparents surviving children to the nearest surviving ancestor. `TODO.md` renders nested children with indented checkboxes and metadata. Tools, prompt guidance, `/todo` build and README describe subtasks.
+- **Parent progress bars in the panel**: a parent with active descendants shows a thin neutral hairline bar directly under its name, before its sublines, with a compact `done/total` count (no unit suffix). It counts active descendants recursively, excluding cancelled and deleted; Project Management switches it between simple items and story points weighted by each descendant's highest tag weight. All bars at the same depth share one lane length regardless of row action icons, tags or count text, with `progressbar` semantics and accessible labels.
+
+### Storage and compatibility
+
+- Stored shapes bump: `lists` table version 4 to 5 (tasks gain `parentId`), `threads` table version 1 to 2, `todo` local store version 5 to 6, `TodoBoard` remote version 4 to 5 and `TodoThreadBoard` remote version 1 to 2; old cells migrate when read. Project Orchestrator's mirrored Todo thread contract and fixture are updated to board version 2 for compatibility.
+
+### Tests
+
+- Pure tree rules, sibling insertion, reparenting subtrees, cycle/depth refusals, cascade delete, cleanup reparenting, tree pre-order reorder, `next()` tree order, parent subtask progress and subtree bulk moves; `lists` v5 and `threads` v2 migrations; harness creation of nested subtasks; markdown nested checkboxes; page tests for nested indentation, parent progress bars in items and story-point modes, equal bar lengths per depth and no `pts` suffix.
+
 ## [1.1.1]
 
 ### Fixed

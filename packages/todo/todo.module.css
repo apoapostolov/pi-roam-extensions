@@ -177,9 +177,11 @@
 }
 
 .list {
+	--todo-list-gap: var(--semantic-dimension-space-gap-small);
+	--todo-indent-step: calc(var(--semantic-dimension-space-padding-medium) * 1.5);
 	display: flex;
 	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-small);
+	gap: var(--todo-list-gap);
 	margin: 0;
 	padding: 0;
 	list-style: none;
@@ -189,11 +191,38 @@
  * state. The icon columns take only the width of the icons a row actually shows; fixed margins keep the state column
  * and the right edge of the actions aligned down the list. */
 .task {
-	display: flex;
+	position: relative;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto auto auto;
 	align-items: center;
-	gap: 0;
+	row-gap: 2px;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-small);
+	padding-inline-start: calc(var(--todo-indent-step) * var(--todo-depth, 0));
+}
+
+/* Connected tree guides: one hairline per ancestor level, running through every row at or below that depth and
+ * bridging the list gap wherever the next row continues the same level. */
+.guide {
+	position: absolute;
+	inset-block-start: 0;
+	inset-block-end: 0;
+	inset-inline-start: calc(var(--todo-indent-step) * (var(--todo-guide-level, 1) - 0.5));
+	inline-size: var(--semantic-dimension-border-width-default);
+	background: var(--semantic-color-border-secondary);
+	pointer-events: none;
+}
+
+.guide[data-connect-up] {
+	inset-block-start: calc(-1 * var(--todo-list-gap));
+}
+
+.guide[data-connect-down] {
+	inset-block-end: calc(-1 * var(--todo-list-gap));
+}
+
+.taskMain {
+	display: contents;
 }
 
 .task[data-todo-stack] {
@@ -202,7 +231,8 @@
 
 .steerCell {
 	display: grid;
-	flex: none;
+	grid-column: 3;
+	grid-row: 1;
 	place-items: center;
 	inline-size: var(--semantic-dimension-size-small);
 	block-size: var(--semantic-dimension-size-small);
@@ -210,7 +240,8 @@
 
 .actionsCell {
 	display: flex;
-	flex: none;
+	grid-column: 4;
+	grid-row: 1;
 	align-items: center;
 	gap: 0;
 	block-size: var(--semantic-dimension-size-small);
@@ -218,7 +249,8 @@
 
 .glyph {
 	display: grid;
-	flex: none;
+	grid-column: 1;
+	grid-row: 1;
 	margin-inline-end: var(--semantic-dimension-space-gap-small);
 	place-items: center;
 	box-sizing: border-box;
@@ -261,7 +293,8 @@
 .taskLine {
 	position: relative;
 	display: flex;
-	flex: 1;
+	grid-column: 2;
+	grid-row: 1;
 	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	min-inline-size: 0;
@@ -271,6 +304,50 @@
 
 .task[data-todo-stack] .taskLine {
 	flex-wrap: wrap;
+}
+
+/* A parent's hairline subtask progress: one equal lane per depth, with a fixed trailing count slot. */
+.parentProgress {
+	display: flex;
+	grid-column: 2;
+	grid-row: 2;
+	justify-self: start;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-inline-size: 0;
+	min-block-size: var(--semantic-dimension-size-x-small);
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+}
+
+.parentProgressTrack {
+	flex: 1 1 0;
+	min-inline-size: 0;
+	block-size: var(--semantic-dimension-border-width-medium);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-border-secondary);
+	overflow: hidden;
+}
+
+.parentProgressTrack > i {
+	display: block;
+	block-size: 100%;
+	border-radius: inherit;
+	background: var(--semantic-color-text-primary);
+}
+
+.parentProgressCount {
+	flex: none;
+	inline-size: 5.5em;
+	text-align: end;
+	font: var(--semantic-typography-ui-tertiary);
+	color: var(--semantic-color-text-secondary);
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .taskId {
@@ -376,7 +453,8 @@
 }
 
 .status {
-	flex: none;
+	grid-column: 5;
+	grid-row: 1;
 	margin-inline-start: var(--semantic-dimension-space-gap-small);
 	inline-size: calc(var(--semantic-dimension-size-large) * 2 + var(--semantic-dimension-size-x-small));
 	font: var(--semantic-typography-ui-tertiary);

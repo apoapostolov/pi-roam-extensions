@@ -43,6 +43,7 @@ import {
 	type ListArgs,
 	ListFields,
 	ReorderFields,
+	TAGS_MAX,
 	TASKS_MAX,
 	TodoBulkEdited,
 	TodoCleared,
@@ -56,6 +57,7 @@ import {
 	TodoRemoved,
 	TodoReordered,
 	TodoStatus,
+	TodoTag,
 	TodoUpdated,
 	type UpdateArgs,
 	UpdateFields,
@@ -122,6 +124,26 @@ export const TodoItemV3 = obj({
 });
 export type TodoItemV3 = Static<typeof TodoItemV3>;
 
+/** A task as version 4 of the lists table stored it: with tags, before the tree parent. */
+export const TodoItemV4 = obj({
+	id: TodoId,
+	subject: str({ min: 1, max: 400 }),
+	description: str({ max: 4000 }),
+	activeForm: str({ max: 400 }),
+	status: TodoStatus,
+	blockedBy: arr(TodoId, { max: BATCH_MAX }),
+	owner: str({ max: 120 }),
+	important: bool(),
+	tags: arr(TodoTag, { max: TAGS_MAX }),
+	order: int({ min: 0, max: TASKS_MAX }),
+	cancelReason: str({ max: 400 }),
+	createdAt: EpochMs,
+	updatedAt: EpochMs,
+	completedAt: union([EpochMs, nul()]),
+	cancelledAt: union([EpochMs, nul()]),
+});
+export type TodoItemV4 = Static<typeof TodoItemV4>;
+
 /** The lists table at version 1, kept for the migrations and their tests. */
 export const ListsV1 = todoPlugin.table("lists", {
 	version: 1,
@@ -162,8 +184,13 @@ export function migrateTodoItemsV3(old: readonly TodoItemV2[]): TodoItemV3[] {
 }
 
 /** Adds an empty tags array to every task a version 3 cell stored. */
-export function migrateTodoItemsV4(old: readonly TodoItemV3[]): TodoItem[] {
+export function migrateTodoItemsV4(old: readonly TodoItemV3[]): TodoItemV4[] {
 	return old.map((item) => ({ ...item, tags: [] }));
+}
+
+/** Adds a null parent to every task a version 4 cell stored; existing roots keep their order. */
+export function migrateTodoItemsV5(old: readonly TodoItemV4[]): TodoItem[] {
+	return old.map((item) => ({ ...item, parentId: null }));
 }
 
 /**
@@ -183,45 +210,66 @@ export const ListsV3 = evolveTable(ListsV2, (t) =>
 	),
 );
 
+/** Turns any older stored task cell into the version 4 task shape. */
+function tasksV4(old: unknown, from: number): TodoItemV4[] {
+	const v2 = from < 2 ? migrateTodoItems(old as readonly TodoItemV1[]) : (old as unknown as readonly TodoItemV2[]);
+	const v3 = from < 3 ? migrateTodoItemsV3(v2) : (old as unknown as readonly TodoItemV3[]);
+	return from < 4 ? migrateTodoItemsV4(v3) : [...(old as unknown as readonly TodoItemV4[])];
+}
+
 /**
  * One row per session with tasks: its tasks (tombstones kept as JSON) and the next id. The key: the session.
- * Version 4 adds AI-judged tags with story-point weights; older cells migrate when read.
+ * Version 4 adds AI-judged tags with story-point weights; kept for the version 5 migration.
  */
-export const Lists = evolveTable(ListsV3, (t) =>
+export const ListsV4 = evolveTable(ListsV3, (t) =>
 	t.json(
 		"items",
-		json(arr(TodoItem), {
+		json(arr(TodoItemV4), {
 			version: 4,
-			migrate: (old, from) => {
-				const v2 =
-					from < 2
-						? migrateTodoItems(old as unknown as readonly TodoItemV1[])
-						: (old as unknown as readonly TodoItemV2[]);
-				const v3 = from < 3 ? migrateTodoItemsV3(v2) : (old as unknown as readonly TodoItemV3[]);
-				return migrateTodoItemsV4(v3);
-			},
+			migrate: (old, from) => tasksV4(old, from),
 		}),
 	),
 );
 
+/** One row per session with tasks: tasks now carry their tree parent; older cells migrate when read. */
+export const Lists = evolveTable(ListsV4, (t) =>
+	t.json(
+		"items",
+		json(arr(TodoItem), {
+			version: 5,
+			migrate: (old, from) => migrateTodoItemsV5(tasksV4(old, from)),
+		}),
+	),
+);
 /**
- * One row per conversation of a session with tasks of its own: a subagent conversation's todo list, holding its tasks
- * as `Lists` does (tombstones kept as JSON) and its next id. The key: the session and the conversation key. The table
- * starts empty with its version 1, so its cells are stored in the latest task shape (`TodoItem`) at that version and
- * have no earlier store to migrate from. The conversation column carries no pattern or bounds, as every column does
- * not: `ConversationKey`'s are the wire's.
+ * The thread lists at version 1, kept for the migration: one row per conversation of a session, with version 4
+ * tasks and no tree parent yet.
  */
-export const Threads = todoPlugin.table("threads", {
+export const ThreadsV1 = todoPlugin.table("threads", {
 	version: 1,
 	columns: {
 		session: SessionId,
 		conversation: str<ConversationKey>(),
-		items: json(arr(TodoItem), { version: 1 }),
+		items: json(arr(TodoItemV4), { version: 1 }),
 		nextId: int(),
 	},
 	key: ["session", "conversation"],
 });
 
+/**
+ * One row per conversation of a session with tasks of its own: a subagent conversation's todo list, holding its tasks
+ * as Lists does (tombstones kept as JSON) and its next id. The key: the session and the conversation key.
+ * Version 2 adds the tree parent to every stored task; version 1 cells migrate when read.
+ */
+export const Threads = evolveTable(ThreadsV1, (t) =>
+	t.json(
+		"items",
+		json(arr(TodoItem), {
+			version: 2,
+			migrate: (old) => migrateTodoItemsV5(old as unknown as readonly TodoItemV4[]),
+		}),
+	),
+);
 /** Which list a store call names: the session's own (`conversation` none) or a conversation's thread list. */
 const ListWhereFields = { session: SessionId, conversation: opt(ConversationKey) };
 
@@ -231,7 +279,7 @@ const ListWhereFields = { session: SessionId, conversation: opt(ConversationKey)
  * optional `conversation`); the session's own list is unchanged.
  */
 export const TodoStore = todoPlugin.local("store", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		/** The session's own list rows by session (`ofSession`: the key, one row or none). */

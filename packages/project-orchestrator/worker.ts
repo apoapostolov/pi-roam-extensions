@@ -18,6 +18,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	type Reference,
 	type SessionId,
 	str,
 	union,
@@ -39,7 +40,7 @@ import {
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
-import { chord, defineExtension, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import { chord, defineExtension, hold, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
@@ -135,6 +136,7 @@ import {
 	offeredRole,
 	roleLine,
 	roleProfile,
+	roleSkillsPrompt,
 	withRoleTask,
 } from "./src/shared/roles.ts";
 
@@ -302,6 +304,8 @@ export default defineFacet((host) => {
 		};
 		/** The project's model roles as held last: what a role name given to `spawn`/`update` resolves through. */
 		let rolesNow: () => readonly ModelRole[] = () => [];
+		/** The session's thread-role assignments, held live while this session's project part is installed. */
+		let threadRoles: Reference<typeof ThreadRoles> | undefined;
 		/** Whether the project classifies a spawn without a model into a role. */
 		let classifyNow: () => boolean = () => false;
 		/** What a spawn without a model does when the default role has no model offered: cheapest model or refused. */
@@ -363,7 +367,7 @@ export default defineFacet((host) => {
 			const backups = role.fallbacks?.length ?? 0;
 			const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
 			return {
-				block: `projects: the model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}; ask the person to pick another model for that role in Settings.`,
+				block: `projects: the model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}; ask the person to pick another model for that role in the project's Settings (or in Pi's default roles, if the project uses them).`,
 			};
 		};
 		/**
@@ -980,7 +984,17 @@ export default defineFacet((host) => {
 			};
 			workspaceNow = () => here.info.value.workspace;
 			sessionNow = () => here.info.value.workspace as SessionId;
-			rolesNow = () => read?.roles.value ?? [];
+			// The project's effective roles: its own saved list, or Pi's defaults when it follows them. A server older
+			// than the effectiveRoles member answers only `roles` (the project's stored list), which stays the fallback.
+			rolesNow = () => {
+				const now = read as
+					| {
+							readonly effectiveRoles?: { readonly value?: readonly ModelRole[] };
+							readonly roles?: { readonly value?: readonly ModelRole[] };
+					  }
+					| undefined;
+				return now?.effectiveRoles?.value ?? now?.roles?.value ?? [];
+			};
 			classifyNow = () => read?.classifierRouting.value === true;
 			unavailableDefaultNow = () => read?.unavailableDefault.value ?? "continue";
 			goalNow = () => read?.goal.value ?? "";
@@ -1013,6 +1027,19 @@ export default defineFacet((host) => {
 			return {
 				description:
 					"This session's project: the line each thread shows in the person's list, the project's files and shared memory, and worktrees for threads.",
+				// Holds the session's thread-role assignments for this part's life, so a thread's prompt reads its
+				// assigned role live without a call of its own.
+				effect: async (_h, context) => {
+					const ref = hold(ThreadRoles, { session: here.info.value.workspace as SessionId }, context);
+					threadRoles = ref;
+					context.abortSignal?.addEventListener(
+						"abort",
+						() => {
+							if (threadRoles === ref) threadRoles = undefined;
+						},
+						{ once: true },
+					);
+				},
 				hooks: [
 					neverWait,
 					onlyPlaces,
@@ -1120,6 +1147,24 @@ export default defineFacet((host) => {
 							if (main === undefined) return undefined;
 							const curated = read?.skills.value ?? [];
 							return projectSkillsPrompt(main ? "orchestrator" : "thread", curated);
+						},
+					},
+					{
+						// A thread's assigned role, on later turns: the required skills stay in force for the whole assignment
+						// (the spawn task carries them on the first turn), with the reminder to re-check after a move and
+						// report a missing skill. Never the orchestrator's own thread, and nothing for unknown or cleared
+						// assignments or a role that no longer exists.
+						key: "thread-role",
+						render: ({ conversationId: asking }) => {
+							if (orchestrates(asking) !== false) return undefined;
+							const held = threadRoles;
+							if (held === undefined) return undefined;
+							const assigned = withTicks(held, "read");
+							if (assigned === undefined) return undefined;
+							const name = assigned.roles.value[conversationKey(asking)];
+							if (name === undefined) return undefined;
+							const role = rolesNow().find((one) => one.name === name);
+							return role === undefined ? undefined : roleSkillsPrompt(role);
 						},
 					},
 				],
@@ -1817,7 +1862,7 @@ function resolveRoleTool(
 	return defineTool({
 		name: RESOLVE_ROLE,
 		description:
-			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's name. Answers `{ role, description, default, model, offered, fallbacks, tools, prompt }`: `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none). An unknown role is refused with the project's role names listed.",
+			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's name. Answers `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`: `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none); `skills` are the exact skill names the role's threads are told to load first (empty: none). The plugin sends a role's playbook and skill instruction with the thread itself: do not copy skill paths into the task. An unknown role is refused with the project's role names listed.",
 		parameters: obj({ name: str({ min: 1, max: 30 }) }),
 		structuredOutputSchema: obj({
 			role: str(),
@@ -1828,6 +1873,7 @@ function resolveRoleTool(
 			fallbacks: arr(ModelChoice),
 			tools: union([arr(str()), nul()]),
 			prompt: union([str(), nul()]),
+			skills: arr(str()),
 		}),
 		replay: "safe",
 		execute: async ({ name }, _api, context) => {
@@ -1850,6 +1896,7 @@ function resolveRoleTool(
 				fallbacks: [...profile.fallbacks],
 				tools: profile.tools === null ? null : [...profile.tools],
 				prompt: profile.prompt,
+				skills: [...profile.skills],
 			});
 		},
 	});

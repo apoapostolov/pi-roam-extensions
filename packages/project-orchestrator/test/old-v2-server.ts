@@ -61,7 +61,7 @@ import {
 	Listed,
 	MEMORY_MAX,
 	MODEL_ROLES_KEPT,
-	ModelRole,
+	ModelRoleV1 as ModelRole,
 	Notes,
 	OUTPUTS_KEPT,
 	Outputs,

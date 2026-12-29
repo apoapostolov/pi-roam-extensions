@@ -3,14 +3,18 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	type EpochMs,
+	type PiRoamPrincipal,
+	type Reference,
 	type SessionId,
 	type ThingId,
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { type KindServer, kindServer, within } from "@earendil-works/pi-roam/v1/testing";
 import {
 	EMPTY_INSTRUCTIONS,
@@ -22,6 +26,8 @@ import {
 	ProjectKindV1,
 	ProjectKindV2,
 	ProjectKindV3,
+	ProjectKindV4,
+	ProjectSettingsKind,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
 	type Worktree,
@@ -33,6 +39,7 @@ import server, {
 	migrateNotices,
 	migrateRefusals,
 	migrateRoles,
+	migrateStoredRoles,
 	migrateVerified,
 	migrateWorktrees,
 } from "../server.ts";
@@ -1460,23 +1467,28 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep working after reload", async () => {
+it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
-	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6); version 4 evolves version 3, never rewriting
-	// any of them: the worktree members are changed through `accepts`, so old holders map records and arguments back.
+	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
+	// (4f1b7d9f1f4fc7d0, live on main); version 5 evolves version 4 with the hardened worktree members and never rewrites
+	// any earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
+	// `accepts`, so old members keep their exact shapes.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
 	assert.equal(ProjectKindV2.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKindV3.contract.version, 3);
 	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
-	assert.equal(ProjectKind.contract.version, 4);
-	assert.equal(ProjectKind.contract.fingerprint, "2a9e524e6f41f471");
-	assert.equal(ProjectKind.info.versions.length, 4);
+	assert.equal(ProjectKindV4.contract.version, 4);
+	assert.equal(ProjectKindV4.contract.fingerprint, "4f1b7d9f1f4fc7d0");
+	assert.equal(ProjectKind.contract.version, 5);
+	assert.equal(ProjectKind.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKind.info.versions.length, 5);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
-	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
+	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1501,6 +1513,46 @@ it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep wor
 		assert.equal(ref.maxExecuting!.value, 0, "a project with no executing limit reads unlimited");
 		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 		await ref.setProjectSkill!({ name: "review-checklist", delivery: "worker-start" }, ctx);
+	});
+	// Version 4 gives each role skills and adds the roles source and effective roles. A holder built against version 3
+	// keeps reading `roles` without skills and writes roles without them; it has none of the version 4 members.
+	const model = { provider: "prov", model: "deepseek-v4.1-flash", thinking: "high" } as unknown as ModelChoice;
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await ref.setRoles!(
+			{ roles: [{ name: "coding", description: "Write code", model, skills: ["requesting-code-review"] }] },
+			ctx,
+		);
+		await until(
+			ref.roles!,
+			(roles) => roles[0]?.skills?.[0] === "requesting-code-review",
+			within("the role's skills", ctx),
+		);
+		assert.equal(ref.rolesSource!.value, "project");
+		assert.deepEqual(ref.effectiveRoles!.value, ref.roles!.value);
+		assert.equal(ref.piRolesState!.value, "ready");
+	});
+	await k.host.root(
+		async (ctx) => {
+			const v3 = await ctx.get(ProjectKindV3.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const seen = v3.roles!.value;
+				assert.equal(seen.length, 1);
+				assert.equal("skills" in (seen[0] ?? {}), false, "a version 3 holder reads roles without skills");
+				const loose = v3 as unknown as { readonly effectiveRoles?: unknown; readonly usePiRoles?: unknown };
+				assert.equal(loose.effectiveRoles, undefined, "the version 4 members are not given to an older holder");
+				assert.equal(loose.usePiRoles, undefined);
+				await v3.setRoles!({ roles: [{ name: "writing", description: "Docs", model }] }, ctx);
+			} finally {
+				v3.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.roles!, (roles) => roles[0]?.name === "writing", within("the version 3 holder's roles", ctx));
+		assert.equal(ref.roles!.value[0]?.skills, undefined);
+		assert.equal(ref.rolesSource!.value, "project");
 	});
 	// A holder built against version 2 (skills) reads and writes as before; the version 3 members are live for it too.
 	await k.host.root(
@@ -1579,6 +1631,90 @@ it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep wor
 		context,
 		{ principal: agent.principal },
 	);
+	// A holder built against version 4 (general settings, live on main before this branch) keeps its exact shape: it
+	// reads roles with their skills and the roles source, writes roles with skills, has none of version 5's worktree
+	// methods, and maps worktree records and results without the claim and removal hold.
+	await k.host.root(
+		async (ctx) => {
+			const v4 = await ctx.get(ProjectKindV4.contract, { workspace: k.pi, thing: project as never });
+			try {
+				assert.equal(v4.rolesSource!.value, "project");
+				await v4.setRoles!(
+					{
+						roles: [
+							{
+								name: "coding",
+								description: "Write code",
+								model,
+								skills: ["requesting-code-review"],
+							},
+						],
+					},
+					ctx,
+				);
+				const loose = v4 as unknown as {
+					readonly claimWorktree?: unknown;
+					readonly beginWorktreeRemoval?: unknown;
+					readonly renewWorktreeRemoval?: unknown;
+				};
+				assert.equal(loose.claimWorktree, undefined, "the version 5 claim method is not given to a v4 holder");
+				assert.equal(loose.beginWorktreeRemoval, undefined);
+				assert.equal(loose.renewWorktreeRemoval, undefined);
+			} finally {
+				v4.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(
+			ref.roles!,
+			(roles) => roles[0]?.name === "coding" && roles[0]?.skills?.[0] === "requesting-code-review",
+			within("the version 4 holder's role", ctx),
+		);
+	});
+	const v4Record = {
+		id: "wt-v4",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "v4-branch",
+		folder: "/home/p/.pi-projects/films-abc/v4-branch",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved" as const,
+		by: "1",
+		at: 100 as EpochMs,
+	};
+	await k.host.root(
+		async (ctx) => {
+			const v4 = await ctx.get(ProjectKindV4.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				await v4.reserveWorktree!({ worktree: v4Record as never }, ctx);
+				const provisioned = await v4.provisionedWorktree!({ id: "wt-v4", by: "1" as never }, ctx);
+				assert.equal(provisioned.state, "provisioned");
+				assert.equal(
+					(provisioned as { claim?: unknown }).claim,
+					undefined,
+					"a version 4 holder's results carry no claim",
+				);
+				const list = await until(
+					v4.worktrees!,
+					(all) => all.some((one) => one.id === "wt-v3"),
+					within("the v4 worktrees", ctx),
+				);
+				const seen = list.find((one) => one.id === "wt-v3") as
+					| { readonly claim?: unknown; readonly removal?: unknown }
+					| undefined;
+				assert.equal(seen?.claim, undefined, "the version 4 holder's mapped state strips the claim");
+				assert.equal(seen?.removal, undefined, "the version 4 holder's mapped state strips the removal hold");
+			} finally {
+				v4.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -1610,7 +1746,7 @@ it("evolves the project kind to version 4 so version 1, 2 and 3 holders keep wor
 	});
 });
 
-it("upgrades a persisted version 1 worktrees store from the version 2 server to the current one while a version 2 holder stays alive", async () => {
+it("upgrades a persisted version 2 server to version 5 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -1625,20 +1761,29 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 			}
 		}
 	};
-	// The host starts on the version 2 server facet (ProjectKindV2 contract, its worktrees value at version 1 with the
-	// record shape of that time), writes its state and a worktree record through that code, then hot-swaps the current
-	// server in while a version 2 holder stays open: the stored version 1 worktrees value is migrated to version 2 as
-	// a real persisted upgrade, not through a fixture that already declares version 2.
-	const old = await kindServer({ name: projectsPlugin.name, root: ROOT, server: oldV2Server }, ProjectKindV2, context);
+	// A host of its own starts on the version 2 server facet (ProjectKindV2, its own goal, skills, roles and worktrees
+	// values: the worktrees value at version 1 with the record shape of that time), writes its state and a worktree
+	// record through that code, then hot-swaps in the current server while a version 2 holder stays alive: the stored
+	// version 1 worktrees and roles values are migrated for real, not through a fixture that already declares the new
+	// versions. (The role defaults settings kind and its stored values are the current server's, not the version 2
+	// code's.)
+	const oldK = await kindServer(
+		{ name: projectsPlugin.name, root: ROOT, server: oldV2Server },
+		ProjectKindV2,
+		context,
+	);
 	try {
-		const ann = await settled(() => old.person("Ann"));
-		const project = await settled(() => old.thingIn(old.pi));
-		await settled(() => old.role(old.pi, project, { kind: "person", person: ann.person }, "editor"));
+		const ann = await settled(() => oldK.person("Ann"));
+		const project = await settled(() => oldK.thingIn(oldK.pi));
+		const blank = await settled(() => oldK.thingIn(oldK.pi));
+		await settled(() => oldK.role(oldK.pi, project, { kind: "person", person: ann.person }, "editor"));
+		await settled(() => oldK.role(oldK.pi, blank, { kind: "person", person: ann.person }, "editor"));
+		const model = { provider: "prov", model: "deepseek-v4.1-flash", thinking: "high" } as unknown as ModelChoice;
 		// A session workspace's agent writes a worktree through the version 2 code: the store holds it at version 1.
 		const session = "01999999-0000-7000-8000-0000000000aa";
-		const where = await settled(() => old.workspace(session as SessionId));
+		const where = await settled(() => oldK.workspace(session as SessionId));
 		const worker = { kind: "worker", session: session as SessionId } as const;
-		const agentProject = await settled(() => old.thingIn(where));
+		const agentProject = await settled(() => oldK.thingIn(where));
 		const v1Record = {
 			id: "wt-v1",
 			repo: "/repos/films/.git",
@@ -1652,21 +1797,22 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 			at: 100 as EpochMs,
 		};
 		await settled(() =>
-			old.holding(worker, where, agentProject, async (ref, ctx) => {
+			oldK.holding(worker, where, agentProject, async (ref, ctx) => {
 				await ref.reserveWorktree!({ worktree: v1Record as never }, ctx);
 				const provisioned = await ref.provisionedWorktree!({ id: v1Record.id, by: v1Record.by as never }, ctx);
 				assert.equal(provisioned.state, "provisioned");
 				assert.equal((provisioned as { claim?: unknown }).claim, undefined, "version 1 has no claim");
 			}),
 		);
-		// The v2 code writes its own state, and has none of the later versions' members or methods.
+		// The v2 code writes its own state: a goal, a skill, and its roles (a nonempty project list); `blank` keeps none.
 		await settled(() =>
-			old.host.root(
+			oldK.host.root(
 				async (ctx) => {
-					const holder = await ctx.get(ProjectKindV2.contract, { workspace: old.pi, thing: project as never });
+					const holder = await ctx.get(ProjectKindV2.contract, { workspace: oldK.pi, thing: project as never });
 					try {
 						await holder.setGoal!({ goal: "Set by v2 code" }, ctx);
 						await holder.setProjectSkill!({ name: "v2-skill", delivery: "worker-start" }, ctx);
+						await holder.setRoles!({ roles: [{ name: "coding", description: "Write code", model }] }, ctx);
 						const loose = holder as unknown as {
 							readonly setExecutingLimit?: unknown;
 							readonly maxExecuting?: unknown;
@@ -1674,7 +1820,7 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 						};
 						assert.equal(loose.setExecutingLimit, undefined, "the v2 code has no v3 method");
 						assert.equal(loose.maxExecuting, undefined, "the v2 code has no v3 member");
-						assert.equal(loose.claimWorktree, undefined, "the v2 code has no v4 method");
+						assert.equal(loose.claimWorktree, undefined, "the v2 code has no claim method");
 					} finally {
 						holder.release();
 					}
@@ -1683,15 +1829,15 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 				{ principal: ann },
 			),
 		);
-		// A holder built against version 2 stays open across the server swap; after the swap the same holder keeps
+		// A holder built against version 2 stays open across the v2 server swap; after the swap the same holder keeps
 		// writing with its version 2 contract.
 		const reached = Promise.withResolvers<void>();
 		const proceed = Promise.withResolvers<void>();
 		let held: Promise<void> = Promise.resolve();
 		for (;;) {
-			held = old.host.root(
+			held = oldK.host.root(
 				async (ctx) => {
-					const holder = await ctx.get(ProjectKindV2.contract, { workspace: old.pi, thing: project as never });
+					const holder = await ctx.get(ProjectKindV2.contract, { workspace: oldK.pi, thing: project as never });
 					try {
 						reached.resolve();
 						await proceed.promise;
@@ -1715,17 +1861,18 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 			}
 		}
 		try {
-			await settled(() => old.world.reload(projectsPlugin.name, context, server));
+			await settled(() => oldK.world.reload(projectsPlugin.name, context, server));
 			proceed.resolve();
 			await held;
 		} finally {
 			proceed.resolve();
 		}
-		// The current holder reads what the v2 code and the alive v2 holder wrote, and the current members.
+		// The current holder reads what the v2 code and the alive v2 holder wrote, the current members, and the migrated
+		// stored roles: the nonempty v2 project list became the project's own roles; a project with none follows Pi.
 		await settled(() =>
-			old.host.root(
+			oldK.host.root(
 				async (ctx) => {
-					const ref = await ctx.get(ProjectKind.contract, { workspace: old.pi, thing: project as never });
+					const ref = await ctx.get(ProjectKind.contract, { workspace: oldK.pi, thing: project as never });
 					try {
 						await until(
 							ref.goal!,
@@ -1736,6 +1883,10 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 							{ name: "v2-after-upgrade", delivery: "suggested" },
 							{ name: "v2-skill", delivery: "worker-start" },
 						]);
+						assert.deepEqual(ref.roles!.value, [{ name: "coding", description: "Write code", model }]);
+						assert.equal(ref.rolesSource!.value, "project");
+						assert.deepEqual(ref.effectiveRoles!.value, ref.roles!.value);
+						await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults", ctx));
 						assert.equal(ref.maxExecuting!.value, 0);
 						assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 						await ref.setExecutingLimit!({ limit: 2 }, ctx);
@@ -1748,10 +1899,26 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 				{ principal: ann },
 			),
 		);
-		// The persisted version 1 worktrees value was migrated when the current server opened the store: the record
-		// is there at version 2 (no claim, no removal hold), and the new methods work on it.
 		await settled(() =>
-			old.host.root(
+			oldK.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectKind.contract, { workspace: oldK.pi, thing: blank as never });
+					try {
+						assert.deepEqual(ref.roles!.value, []);
+						assert.equal(ref.rolesSource!.value, "pi", "a project with no stored roles follows Pi");
+						assert.deepEqual(ref.effectiveRoles!.value, []);
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		// The persisted version 1 worktrees value was migrated when the current server opened the store: the record
+		// is there at version 2 (no claim, no removal hold), and the new claim method works on it.
+		await settled(() =>
+			oldK.host.root(
 				async (ctx) => {
 					const ref = await ctx.get(ProjectKind.contract, { workspace: where, thing: agentProject as never });
 					try {
@@ -1781,9 +1948,41 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 				{ principal: worker },
 			),
 		);
+		// A version 4 (general settings) holder keeps its contract on the upgraded host: roles with skills are its own
+		// shape, and the migrated worktree record is mapped without the claim version 5 added.
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const v4 = await ctx.get(ProjectKindV4.contract, { workspace: oldK.pi, thing: project as never });
+					try {
+						assert.deepEqual(v4.effectiveRoles!.value, [{ name: "coding", description: "Write code", model }]);
+						assert.equal(v4.rolesSource!.value, "project");
+					} finally {
+						v4.release();
+					}
+					const w4 = await ctx.get(ProjectKindV4.contract, { workspace: where, thing: agentProject as never });
+					try {
+						const list = await until(
+							w4.worktrees!,
+							(all) => all.some((one) => one.id === v1Record.id),
+							within("the v4 holder's worktree", ctx),
+						);
+						const seen = list.find((one) => one.id === v1Record.id) as
+							| { readonly claim?: unknown; readonly removal?: unknown }
+							| undefined;
+						assert.equal(seen?.claim, undefined, "the version 4 holder's mapped record holds no claim");
+						assert.equal(seen?.removal, undefined, "the version 4 holder's mapped record holds no removal hold");
+					} finally {
+						w4.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
 		// A version 2 holder still reads the migrated record with its own contract: the claim is mapped out of it.
 		await settled(() =>
-			old.holding(worker, where, agentProject, async (ref, ctx) => {
+			oldK.holding(worker, where, agentProject, async (ref, ctx) => {
 				const many = await until(
 					ref.worktrees!,
 					(all) => all.some((one) => one.id === v1Record.id),
@@ -1796,11 +1995,11 @@ it("upgrades a persisted version 1 worktrees store from the version 2 server to 
 		// The sessions plugin is not part of this host, so its SessionRemoved registry is reported undeclared; nothing
 		// else failed during the upgrade.
 		assert.deepEqual(
-			old.world.errors.filter((error) => error.kind !== "registry_undeclared"),
+			oldK.world.errors.filter((error) => error.kind !== "registry_undeclared"),
 			[],
 		);
 	} finally {
-		await old.close();
+		oldK.close();
 	}
 });
 
@@ -2360,5 +2559,269 @@ it("keeps the skills role matrix: viewers read, editors curate, agents cannot wr
 	await k.holding(principal, where, agentProject, async (ref) => {
 		assert.equal(ref.setProjectSkill, undefined, "agents cannot change skills");
 		assert.deepEqual(ref.skills!.value, [], "agents read the skills with the rest of the project");
+	});
+});
+
+/** Pi's seeded Project Orchestrator settings thing: its id, waiting until the things layer seeded it. */
+async function piSettingsThing(): Promise<ThingId> {
+	return k.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: ProjectSettingsKind.name });
+		try {
+			return (await until(
+				one.thing,
+				(id) => id !== "",
+				within("the seeded Project Orchestrator settings", ctx),
+			)) as ThingId;
+		} finally {
+			one.release();
+		}
+	}, context);
+}
+
+/** Runs `work` holding Pi's Project Orchestrator settings thing as `principal` (kindServer's own helpers hold the project kind). */
+async function withPiSettings<T>(
+	principal: PiRoamPrincipal,
+	work: (ref: Reference<typeof ProjectSettingsKind.contract>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+): Promise<T> {
+	const thing = await piSettingsThing();
+	return k.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectSettingsKind.contract, { workspace: k.pi, thing });
+			try {
+				return await work(ref, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal },
+	);
+}
+
+const roleModel = (id: string): ModelChoice =>
+	({ provider: "prov", model: id, thinking: "high" }) as unknown as ModelChoice;
+
+it("migrates stored roles of versions 1 and 2 to version 3: a nonempty list stays the project's, an empty one follows Pi", () => {
+	const model = roleModel("deepseek-v4.1-flash");
+	const coding = { name: "coding", description: "Write code", model, default: true };
+	const review = {
+		name: "review",
+		description: "Check work",
+		model,
+		prompt: "Read the change.",
+		tools: ["read"],
+		fallbacks: [model],
+	};
+	assert.deepEqual(migrateStoredRoles([coding, review], 2), { source: "project", roles: [coding, review] });
+	assert.deepEqual(migrateStoredRoles([coding], 1), { source: "project", roles: [coding] });
+	assert.deepEqual(migrateStoredRoles([], 2), { source: "pi", roles: [] });
+	assert.deepEqual(migrateStoredRoles("junk", 1), { source: "pi", roles: [] });
+	assert.deepEqual(migrateStoredRoles([{ name: "", description: "not a role" }, "junk"], 1), {
+		source: "pi",
+		roles: [],
+	});
+	assert.deepEqual(migrateStoredRoles([coding], 3), { source: "pi", roles: [] }, "newer than this code's version");
+	// Skills already present in a stored role survive the role migration.
+	const withSkills = { name: "review", description: "Check work", model, skills: ["requesting-code-review", " "] };
+	assert.deepEqual(migrateRoles([withSkills], 2), [
+		{ name: "review", description: "Check work", model, skills: ["requesting-code-review"] },
+	]);
+});
+
+it("seeds Pi's Project Orchestrator default roles empty, editable by people only and validated like project roles", async () => {
+	const thing = await piSettingsThing();
+	const ann = await k.person("Ann");
+	const vic = await k.person("Vic");
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, thing, { kind: "person", person: vic.person }, "viewer");
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: roleModel("deepseek-v4.1-flash"),
+		default: true,
+		prompt: "  Run the tests first.  ",
+		tools: [" read ", "bash"],
+		skills: [" requesting-code-review ", "systematic-debugging"],
+	};
+	// The seed starts empty, read by people, and an editor writes roles validated and normalised.
+	await withPiSettings(ann, async (ref, ctx) => {
+		assert.equal(ref.roles!.value.length, 0, "Pi's default roles start empty");
+		await ref.setRoles!({ roles: [coding] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 1, within("Pi's default roles", ctx));
+		assert.deepEqual(ref.roles!.value, [
+			{
+				name: "coding",
+				description: "Write, change and fix code",
+				model: roleModel("deepseek-v4.1-flash"),
+				default: true,
+				prompt: "Run the tests first.",
+				tools: ["read", "bash"],
+				skills: ["requesting-code-review", "systematic-debugging"],
+			},
+		]);
+		// Invalid roles are refused with the shared rules, leaving the stored list as it was.
+		for (const bad of [
+			[{ ...coding, skills: ["review", "review"] }],
+			[{ ...coding, skills: ["review/check"] }],
+			[{ ...coding, skills: ["line\nbreak"] }],
+			[{ ...coding, skills: ["  "] }],
+			[{ ...coding, skills: Array.from({ length: 13 }, (_, at) => `skill-${at}`) }],
+			[{ ...coding, description: "  " }],
+		]) {
+			await assert.rejects(ref.setRoles!({ roles: bad as ModelRole[] }, ctx));
+		}
+		assert.equal(ref.roles!.value.length, 1);
+		assert.deepEqual(ref.roles!.value[0]?.skills, ["requesting-code-review", "systematic-debugging"]);
+	});
+	// A viewer reads them and cannot write; an agent has no access to Pi's settings thing at all.
+	await withPiSettings(vic, async (ref) => {
+		assert.equal(ref.roles!.value.length, 1);
+		assert.equal(ref.setRoles, undefined, "viewers cannot change Pi's default roles");
+	});
+	const session = "01999999-0000-7000-8000-000000000131";
+	const { principal } = await agentOf(session);
+	const agent = { ...principal, kind: "worker" } as unknown as PiRoamPrincipal;
+	// Both ticks are people-only: even a worker granted Viewer or Editor on the seed itself is refused read and edit.
+	await assert.rejects(
+		withPiSettings(agent, async () => "read"),
+		/nothing given here|no access/,
+	);
+	await k.role(k.pi, thing, { kind: "agent", session: session as SessionId }, "viewer");
+	await assert.rejects(
+		withPiSettings(agent, async (ref) => {
+			assert.equal(ref.setRoles, undefined, "a viewer agent has no edit member");
+			return ref.roles!.value;
+		}),
+		/nothing given here|no access/,
+	);
+	await k.role(k.pi, thing, { kind: "agent", session: session as SessionId }, "editor");
+	await assert.rejects(
+		withPiSettings(agent, async (ref, ctx) => {
+			await ref.setRoles!({ roles: [] }, ctx);
+		}),
+		/nothing given here|no access/,
+	);
+	// A person with Edit on the seed still reads and edits it.
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	await withPiSettings(ann, async (ref, ctx) => {
+		assert.equal(ref.roles!.value.length, 1);
+		await ref.setRoles!({ roles: [] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 0, within("the reset roles", ctx));
+	});
+});
+
+it("gives a project Pi's default roles live while it follows them, saves its own list (even empty) and resets to Pi", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, await piSettingsThing(), { kind: "person", person: ann.person }, "editor");
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: roleModel("deepseek-v4.1-flash"),
+		default: true,
+		skills: ["requesting-code-review"],
+	};
+	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
+	const writing: ModelRole = { name: "writing", description: "Docs", model: roleModel("hy4-flash") };
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding, review] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 2, within("Pi's default roles", ctx));
+	});
+	// A project with no roles of its own follows Pi's defaults live, without being touched.
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		assert.equal(ref.roles!.value.length, 0, "the project stores no own roles");
+		assert.equal(ref.rolesSource!.value, "pi");
+		await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults ready", ctx));
+		const effective = await until(
+			ref.effectiveRoles!,
+			(roles) => roles.length === 2,
+			within("the effective defaults", ctx),
+		);
+		assert.deepEqual(effective, [coding, review]);
+		// Editing Pi's defaults changes the inherited list at once.
+		await withPiSettings(ann, async (piRef, piCtx) => {
+			await piRef.setRoles!({ roles: [review] }, piCtx);
+			await until(piRef.roles!, (roles) => roles.length === 1, within("Pi's updated roles", piCtx));
+		});
+		await until(
+			ref.effectiveRoles!,
+			(roles) => roles.length === 1 && roles[0]?.name === "review",
+			within("the changed effective roles", ctx),
+		);
+		assert.equal(ref.rolesSource!.value, "pi");
+		// Saving the project's own list selects project mode, even when it is deliberately empty.
+		await ref.setRoles!({ roles: [writing] }, ctx);
+		await until(
+			ref.effectiveRoles!,
+			(roles) => roles.length === 1 && roles[0]?.name === "writing",
+			within("the project's own roles", ctx),
+		);
+		assert.equal(ref.rolesSource!.value, "project");
+		assert.deepEqual(ref.roles!.value, [writing]);
+		await ref.setRoles!({ roles: [] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 0, within("the deliberately empty project list", ctx));
+		assert.equal(ref.rolesSource!.value, "project", "an empty saved list stays project mode");
+		assert.equal(ref.effectiveRoles!.value.length, 0, "an empty project list disables roles, it does not follow Pi");
+		// Reset discards the project's list and follows Pi's defaults again.
+		await ref.usePiRoles!({}, ctx);
+		await until(ref.rolesSource!, (source) => source === "pi", within("the reset source", ctx));
+		await until(
+			ref.effectiveRoles!,
+			(roles) => roles.length === 1 && roles[0]?.name === "review",
+			within("Pi's roles again", ctx),
+		);
+		assert.equal(ref.roles!.value.length, 0);
+	});
+});
+
+it("keeps Pi's defaults live across a server reload and refuses removing the fixed seed", async () => {
+	const thing = await piSettingsThing();
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: roleModel("deepseek-v4.1-flash"),
+		default: true,
+		skills: ["requesting-code-review"],
+	};
+	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 1, within("Pi's default roles", ctx));
+	});
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults", ctx));
+		assert.deepEqual(await until(ref.effectiveRoles!, (roles) => roles.length === 1, within("one default", ctx)), [
+			coding,
+		]);
+	});
+	// The seed is fixed in Pi: a removal is refused, so it cannot be deleted out from under the live projection.
+	await assert.rejects(k.things.remove({ workspace: k.pi, thing } as never, context), /fixed in its workspace/);
+	// The live projection still sees edits after the refused removal.
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setRoles!({ roles: [coding, review] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 2, within("Pi's updated defaults", ctx));
+	});
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.effectiveRoles!, (roles) => roles.length === 2, within("two defaults", ctx));
+	});
+	// A server facet restart reattaches the live read to the same seed: the project reads its saved defaults again.
+	await k.reload();
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults after reload", ctx));
+		const effective = await until(
+			ref.effectiveRoles!,
+			(roles) => roles.length === 2,
+			within("the effective defaults after reload", ctx),
+		);
+		assert.deepEqual(effective, [coding, review]);
+		assert.equal(ref.rolesSource!.value, "pi");
+	});
+	await withPiSettings(ann, async (ref) => {
+		assert.deepEqual(ref.roles!.value, [coding, review], "the seeded roles survived the reload");
 	});
 });

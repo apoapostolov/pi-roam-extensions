@@ -7,7 +7,8 @@ export type TodoCommand = { readonly kind: "build" } | { readonly kind: "clear" 
 /** The message /todo and /todo build send to the session's agent. */
 export const TODO_BUILD_PROMPT =
 	"Review this session's context and the existing todo list, then build the todo list of the planned parts that are not completed yet. " +
-	"Include every remaining planned part in order, keep unfinished items that still apply, drop or cancel parts that are no longer planned, " +
+	"Include every remaining planned part in order, use subtasks (parentId) where a planned part breaks into steps, and keep siblings in order. " +
+	"Keep unfinished items that still apply, drop or cancel parts that are no longer planned, " +
 	"and do not recreate work that is already completed. Use the todo tools to make the list match the plan.";
 
 /** The /todo command in text, or undefined when text is not exactly /todo, /todo build, /todo clear or /todo remove. */
