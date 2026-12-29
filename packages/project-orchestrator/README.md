@@ -18,7 +18,7 @@ npm once published:
 pi-roam plugin install npm:@apoapostolov/pi-roam-project-orchestrator
 ```
 
-Then press **+** next to Project Orchestrator in the sidebar. You need Pi Roam 1.12 or newer, `git`, and [`gh`](https://cli.github.com) if you want pull requests.
+Then press **+** next to Project Orchestrator in the sidebar. You need Pi Roam 1.12 or newer, `git`, and [`gh`](https://cli.github.com) if you want pull requests. Requirements and access: threads run on the machines you allow, with the access those machines give them.
 
 ## Keep typing
 

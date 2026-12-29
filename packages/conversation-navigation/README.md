@@ -6,7 +6,10 @@ Conversation timeline navigation, full conversation search, synced bookmarks and
 
 ## Installation
 
-- **Git source (Recommended)**: In Pi Roam, open **Plugins → Add plugin**, enter `git:github.com/apoapostolov/pi-roam-extensions`, and click **Look up**. Confirm the plugin is **Conversation Navigation** (`apo.conversation-navigation`), review the requested permissions, then install.
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
+- **npm (Recommended)**: `pi-roam plugin install npm:@apoapostolov/pi-roam-conversation-navigation`.
+- **Git source**: In Pi Roam, open **Plugins → Add plugin**, enter `git:github.com/apoapostolov/pi-roam-extensions`, and click **Look up**. Confirm the plugin is **Conversation Navigation** (`apo.conversation-navigation`), review the requested permissions, then install.
 - **Local development**: Add the absolute path of `packages/conversation-navigation` as a local folder source instead.
 
 ## Features
@@ -34,7 +37,7 @@ All persistent data lives on the Pi server; the plugin itself never reads or wri
 
 ## Compatibility
 
-- Pi Roam peer range `^1.10.0`; developed and tested against the npm package (`1.11.0`) and verified against the local Pi Roam `1.10.0` runtime and CLI (`plugin check`).
+- Pi Roam peer range `^1.12.0`; developed and tested against the Pi Roam `1.12.0` runtime and CLI (`plugin check`).
 - UI adapts to the host's stable DOM marks through two adapters (`transcript-surface.ts`, `composer-surface.ts`): navigators are keyed per session, conversation and transcript element, and each locates `[data-transcript="<conversation>"]` before its `[data-transcript-scroller]`, so a subagent pane beside the main conversation never lends its scroller to the wrong navigator. A single document-level shortcut router (`shortcut-router.ts`) routes the search key to the focused subagent pane, focused transcript, session frame or last-interacted surface, and only prevents the browser default when a navigator handles it. Listeners, observers and temporary attributes are cleaned up on unmount, conversation switch and Apply, and the composer adapter stays stable after mount without re-subscribing.
 
 ## Develop and test

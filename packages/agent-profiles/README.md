@@ -6,6 +6,8 @@ English | [简体中文](docs/README-CN.md)
 >
 > The plugin title is always **Agent Profiles** in every locale; descriptions, permission labels, and UI text follow Pi's language setting (`en` and `zh-Hans`, falling back to `en`).
 
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
 Reusable role presets for Pi Roam's **Coding** app and native subagents. Each profile bundles role instructions, model, thinking level, scope, subagent context mode, optional tool allowlist, and switching policy—while maintaining an independent snapshot and switch history per main conversation.
 
 ## Highlights
