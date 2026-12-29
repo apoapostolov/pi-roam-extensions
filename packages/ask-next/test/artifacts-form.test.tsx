@@ -166,6 +166,13 @@ it("opens an image in the 90% darkroom overlay and closes it by button, Escape a
 	const box = panel.getBoundingClientRect();
 	assert.ok(Math.abs(box.width - window.innerWidth * 0.9) < 2, `panel width ${box.width} is 90% of viewport`);
 	assert.ok(Math.abs(box.height - window.innerHeight * 0.9) < 2, `panel height ${box.height} is 90% of viewport`);
+	// Clicking the detail content (image, video or panel) must not close the overlay.
+	await page.user.click(panel);
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-darkroom-dialog]") !== null));
+	const mediaBody = document.querySelector<HTMLElement>("[data-artifact-darkroom-media]");
+	assert.ok(mediaBody !== null);
+	mediaBody.click();
+	await waitFor(() => assert.ok(document.querySelector("[data-artifact-darkroom-dialog]") !== null));
 	await page.user.click(document.querySelector("[data-artifact-darkroom-close]") ?? document.body);
 	await waitFor(() => assert.equal(document.querySelector("[data-artifact-darkroom-dialog]"), null));
 	await page.user.click(media);

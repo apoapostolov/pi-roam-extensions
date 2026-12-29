@@ -483,7 +483,13 @@ function ArtifactDarkroom({
 				if (event.target === event.currentTarget) onClose();
 			}}
 		>
-			<div className={styles.artifactDarkroomPanel} data-artifact-darkroom-panel="">
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: the panel only stops click bubbling so clicks on the media do not reach the backdrop close handler */}
+			{/* biome-ignore lint/a11y/useKeyWithClickEvents: the panel does not itself act on clicks; Escape and the Close button close the dialog */}
+			<div
+				className={styles.artifactDarkroomPanel}
+				data-artifact-darkroom-panel=""
+				onClick={(event) => event.stopPropagation()}
+			>
 				<header className={styles.artifactDarkroomHead}>
 					<span className={styles.artifactDarkroomTitle}>{title}</span>
 					<IconButton
