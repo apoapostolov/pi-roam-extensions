@@ -67,6 +67,8 @@ export type ProjectContext = {
 	readonly knowledge?: readonly KnowledgeLine[];
 	/** Whether the project classifies a spawn without a model into one of its roles. */
 	readonly classifyRoles?: boolean;
+	/** Whether the project refuses a spawn without a model while the default role has no model offered. */
+	readonly refuseDefault?: boolean;
 };
 
 /** The kinds of the project's knowledge, in the order the prompt lists them. */
@@ -116,6 +118,11 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 		lines.push(
 			"",
 			"A classifier also picks a role for a spawn that leaves `model` out. When you already know which role fits, pass its name as `model`.",
+		);
+	if (role === "orchestrator" && roles.length > 0 && context.refuseDefault === true)
+		lines.push(
+			"",
+			"This project refuses a spawn without `model` while its default role has no model offered: pass a role that has one, or `null` to follow your model, and tell the person to fix the default role in Settings.",
 		);
 	if (pins.length > 0)
 		lines.push("", "Pinned in the project. Read what bears on your work before you start:", ...listed(pins));

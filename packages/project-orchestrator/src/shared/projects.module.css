@@ -1130,6 +1130,23 @@
 	font: var(--semantic-typography-ui-primary);
 }
 
+/* The default role's health: quiet when healthy or on a backup, a warning when no model of it is offered. */
+.roleHealth {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.roleHealth[data-projects-default-health="broken"] {
+	color: var(--semantic-color-text-warning);
+}
+
+/* The refusal setting under the roles: its tick on one line and a short hint below. */
+.unavailableDefault {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
 .roleRow {
 	display: flex;
 	flex-direction: column;

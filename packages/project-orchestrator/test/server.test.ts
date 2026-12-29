@@ -192,6 +192,27 @@ it("migrates stored roles of version 1 to the profile shape, keeping their field
 	);
 });
 
+it("keeps the unavailable-default mode on continue until a person sets it, and leaves it to people", async () => {
+	const ann = await k.person("Ann");
+	const session = "01999999-0000-7000-8000-000000000107";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref, ctx) => {
+		await until(ref.unavailableDefault!, (mode) => mode === "continue", within("continue by default", ctx));
+		await ref.setUnavailableDefault!({ unavailableDefault: "refuse" }, ctx);
+		await until(ref.unavailableDefault!, (mode) => mode === "refuse", within("refusing", ctx));
+		await ref.setUnavailableDefault!({ unavailableDefault: "continue" }, ctx);
+		await until(ref.unavailableDefault!, (mode) => mode === "continue", within("continuing", ctx));
+		await assert.rejects(ref.setUnavailableDefault!({ unavailableDefault: "maybe" as never }, ctx));
+		assert.equal(ref.unavailableDefault!.value, "continue", "a refused value leaves the mode as it was");
+	});
+	await k.holding(principal, where, project, async (ref) => {
+		assert.equal(ref.setUnavailableDefault, undefined, "the agents only read it");
+		assert.equal(ref.unavailableDefault?.value, "continue", "agents read it with the rest of the project");
+	});
+});
+
 it("keeps classifier routing off until a person turns it on, and leaves it to people", async () => {
 	const ann = await k.person("Ann");
 	const session = "01999999-0000-7000-8000-000000000106";

@@ -195,6 +195,23 @@ async function setRoles(thing: string, roles: readonly ModelRole[]): Promise<voi
 	);
 }
 
+/** Sets what a spawn without a model does on a broken default role, as its owner, waiting until the worker holds it. */
+async function setUnavailableDefault(thing: string, mode: "continue" | "refuse"): Promise<void> {
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			await withTicks(project, "edit")!.setUnavailableDefault!({ unavailableDefault: mode }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => (ref as { unavailableDefault?: { value: string } }).unavailableDefault?.value === mode,
+		context,
+	);
+}
+
 /** The models the session's agents are offered, as the server lists them. */
 async function offeredRows(): Promise<readonly ProviderRows[]> {
 	const held = await t.host.get(SessionModels, { workspace: h.workspace, agents: "own" }, context);
@@ -797,5 +814,66 @@ it("runs a spawn on a role's first offered backup, blocks when none is offered, 
 	]);
 	assert.equal((await h.ask("Start a strong one.", context)).status, "done");
 	assert.match(h.results().at(-1)?.text ?? "", /gives threads their models by role/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("refuses a spawn without a model on a broken default role when the project asks, and keeps backups and explicit choices", async () => {
+	const thing = await makeProject();
+	const { provider, plain, stale } = faux(await offeredRows());
+	const offered: ModelChoice = {
+		provider,
+		model: plain.model,
+		thinking: nearestThinking(plain.thinkingLevels, "off"),
+	};
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: stale(),
+		default: true,
+		fallbacks: [stale("gone-one"), stale("gone-two")],
+	};
+	const writing: ModelRole = { name: "writing", description: "Docs and summaries", model: offered };
+	await setRoles(thing, [coding, writing]);
+	const open = await h.harness(context);
+
+	// Continue (the default): the broken default role falls through and the thread starts.
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cheap", task: "Start." });'),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start with a broken default.", context)).status, "done");
+	const started = lastOutput<{ readonly conversation: string }>();
+	assert.ok(started.conversation !== "", "a thread started under continue");
+
+	// Refuse: the spawn is blocked before the tool runs, naming the role, its backups and what to do.
+	await setUnavailableDefault(thing, "refuse");
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Refused", task: "Start." }); return "ran"; } catch (error) { return String(error); }',
+		),
+		fauxAssistantMessage([fauxText("Blocked.")]),
+	]);
+	assert.equal((await h.ask("Start another.", context)).status, "done");
+	const blocked = h.results().at(-1)?.text ?? "";
+	assert.match(blocked, /default model role "coding"/);
+	assert.match(blocked, /not offered in this session/);
+	assert.match(blocked, /2 backups/);
+	assert.match(blocked, /Settings/);
+	assert.match(blocked, /coding, writing/);
+	assert.match(blocked, /model: null/);
+
+	// An explicit role name still runs on its own model under refusal.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Writer", task: "Document it.", model: "writing" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a writer.", context)).status, "done");
+	const writerSpawn = lastOutput<{ readonly conversation: string }>();
+	const writer = await open.durable.conversation(conversationId(writerSpawn.conversation as ConversationKey), context);
+	assert.ok(writer !== undefined, "the explicitly named role started its thread");
 	assert.deepEqual(h.errors, []);
 });

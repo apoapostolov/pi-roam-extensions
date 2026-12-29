@@ -38,6 +38,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { type ModelRole, ProjectKind } from "../contract.ts";
+import { cheaperModel } from "../src/agents/cheap-model.ts";
 import { CLASSIFY_OTHER, CLASSIFY_QUESTION } from "../src/shared/roles.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
@@ -382,6 +383,27 @@ async function setClassify(on: boolean): Promise<void> {
 	);
 }
 
+/** Turns refusal of spawns on a broken default role on or off for the project as its owner. */
+async function setUnavailableDefault(mode: "continue" | "refuse"): Promise<void> {
+	await t.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project });
+			try {
+				await withTicks(ref, "edit")!.setUnavailableDefault!({ unavailableDefault: mode }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: by },
+	);
+	await h.held(
+		project,
+		({ ref }) => (ref as { unavailableDefault?: { value: string } }).unavailableDefault?.value === mode,
+		context,
+	);
+}
+
 /** Starts one thread without a model, ending the orchestrator's turn. */
 async function spawnWithoutModel(name: string, task: string): Promise<ModelChoice | null> {
 	h.respond([
@@ -471,6 +493,73 @@ it("classifies a spawn without a model into a role only when a person turns it o
 	assert.equal((await h.ask("Switch it to coding.", context)).status, "done");
 	assert.deepEqual(lastAnswer().model, strong);
 	assert.equal(sent.length, 1, "an update is never classified");
+	assert.deepEqual(h.errors, []);
+});
+
+it("refuses a spawn on a broken default role under refusal unless the classifier picks an offered role", async () => {
+	rows = await offered();
+	const other = pick("faux-1");
+	const row = rows.find((one) => one.models.some((info) => info.model === "faux-1"))!;
+	const stale = (model: string): ModelChoice => ({
+		provider: row.provider,
+		model: model as ModelChoice["model"],
+		thinking: "off",
+	});
+	const broken: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: stale("no-such-model"),
+		default: true,
+		fallbacks: [stale("gone-too")],
+	};
+	const research: ModelRole = { name: "research", description: "Read code and docs, investigate", model: other };
+	const ghost: ModelRole = {
+		name: "ghost",
+		description: "A role whose model this session does not offer",
+		model: stale("no-such-model-2"),
+	};
+	await setRoles([broken, research, ghost]);
+	await setClassify(true);
+	await setUnavailableDefault("refuse");
+
+	// A confident classifier pick whose model is offered still wins before the default role is consulted.
+	answers("research", 0.9, { research: 0.86, coding: 0.08, ghost: 0.03, other: 0.03 });
+	assert.deepEqual(await spawnWithoutModel("Reader", "Read the docs."), other);
+
+	// `other` (no role override) falls to the broken default role and is blocked, naming the role and its backups.
+	answers(CLASSIFY_OTHER, 0.9, { other: 0.86, research: 0.08, coding: 0.03, ghost: 0.03 });
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Chat", task: "Say hello." }); return "started"; } catch (error) { return String(error); }',
+		),
+		said("Blocked."),
+	]);
+	assert.equal((await h.ask("Chat.", context)).status, "done");
+	const missed = h.results().at(-1)?.text ?? "";
+	assert.match(missed, /default model role "coding"/);
+	assert.match(missed, /not offered in this session/);
+	assert.match(missed, /1 backup/);
+	assert.match(missed, /Settings/);
+	assert.match(missed, /model: null/);
+
+	// A classifier pick whose own model is unoffered falls to the default role and is blocked the same way.
+	answers("ghost", 0.9, { ghost: 0.86, research: 0.08, coding: 0.03, other: 0.03 });
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Ghost", task: "Do something odd." }); return "started"; } catch (error) { return String(error); }',
+		),
+		said("Blocked."),
+	]);
+	assert.equal((await h.ask("Try a ghost.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /default model role "coding"/);
+
+	// The same miss under continue (the default) still falls through to the cheapest offered model.
+	await setUnavailableDefault("continue");
+	assert.deepEqual(
+		await spawnWithoutModel("Chat", "Say hello."),
+		cheaperModel(rows, expensive),
+		"a broken default with refusal off still uses the default then cheap path",
+	);
 	assert.deepEqual(h.errors, []);
 });
 

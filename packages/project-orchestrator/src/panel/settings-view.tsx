@@ -12,11 +12,11 @@ import { type ModelRole, ROLE_FALLBACKS_MAX, ROLE_PROMPT_MAX } from "../../contr
 import { messages } from "../../messages.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
-import { roleProblem, suggestedRoles } from "../shared/roles.ts";
+import { defaultHealth, roleProblem, suggestedRoles } from "../shared/roles.ts";
 import { NotProject } from "./not-project.tsx";
 import { Tick } from "./tick.tsx";
 
-const READ = ["reacts", "classifierRouting", "roles", "maxThreads"] as const;
+const READ = ["reacts", "classifierRouting", "unavailableDefault", "roles", "maxThreads"] as const;
 
 /** One backup model as the form edits it: its model may still be unchosen; `id` is the row's key while edited. */
 type DraftBackup = {
@@ -84,9 +84,10 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	const action = useAction(held);
 	const offered = useSessionModels(session, "own");
 	const models = offered.kind === "ready" ? offered.rows : undefined;
-	const { reacts, classifierRouting, roles, maxThreads } = held?.data ?? {
+	const { reacts, classifierRouting, unavailableDefault, roles, maxThreads } = held?.data ?? {
 		reacts: true,
 		classifierRouting: false,
+		unavailableDefault: "continue" as const,
 		roles: [],
 		maxThreads: 0,
 	};
@@ -97,6 +98,18 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-sync the drafts only when the stored roles change.
 	useEffect(() => setDraft((before) => roles.map((role, at) => toDraft(role, before[at]))), [stored]);
 	const suggested = useMemo(() => (models === undefined ? [] : suggestedRoles(models)), [models]);
+	// How the stored default role stands against the models the session offers now (unknown inventory: no warning).
+	const health = defaultHealth(roles, models);
+	const healthLine =
+		health.state === "healthy"
+			? t("roleHealthHealthy", health.role.name)
+			: health.state === "backup"
+				? t("roleHealthBackup", health.role.name, health.backup + 1)
+				: health.state === "broken"
+					? unavailableDefault === "refuse"
+						? t("roleHealthBrokenRefuse", health.role.name, health.backups)
+						: t("roleHealthBrokenContinue", health.role.name, health.backups)
+					: undefined;
 	const problem = useMemo(() => {
 		if (draft.some((role) => role.model === null)) return t("roleModelNeeded");
 		if (draft.some((role) => role.fallbacks.some((one) => one.model === null))) return t("roleBackupNeeded");
@@ -167,6 +180,11 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 			<div className={styles.roles} data-projects-roles="">
 				<Text className={styles.rolesTitle}>{t("modelRoles")}</Text>
 				<Text className={styles.hint}>{t("modelRolesHint")}</Text>
+				{healthLine === undefined ? null : (
+					<Text className={styles.roleHealth} data-projects-default-health={health.state}>
+						{healthLine}
+					</Text>
+				)}
 				{draft.length === 0 ? <Text className={styles.hint}>{t("roleEmpty")}</Text> : null}
 				{draft.map((role, index) => (
 					<div className={styles.roleRow} data-projects-role={role.name} key={role.id}>
@@ -306,6 +324,22 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 					</Button>
 				</Stack>
 				{problem === undefined || draft.length === 0 ? null : <Text className={styles.hint}>{problem}</Text>}
+				<div className={styles.unavailableDefault} data-projects-unavailable-default="">
+					<div className={styles.machineLine}>
+						<Tick
+							checked={unavailableDefault === "refuse"}
+							disabled={edit === undefined}
+							label={t("unavailableDefault")}
+							onChange={(on) => {
+								if (edit !== undefined)
+									void action.overlap((ctx) =>
+										edit.setUnavailableDefault({ unavailableDefault: on ? "refuse" : "continue" }, ctx),
+									);
+							}}
+						/>
+					</div>
+					<Text className={styles.hint}>{t("unavailableDefaultHint")}</Text>
+				</div>
 			</div>
 			<div className={styles.limit} data-projects-limit="">
 				<Text className={styles.sectionTitle}>{t("concurrency")}</Text>

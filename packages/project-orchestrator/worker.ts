@@ -84,6 +84,7 @@ import { reportNotice } from "./src/shared/notices.ts";
 import {
 	classifiedRole,
 	classifierRequest,
+	defaultModel,
 	offeredRole,
 	roleLine,
 	roleProfile,
@@ -179,6 +180,8 @@ export default defineFacet((host) => {
 		let rolesNow: () => readonly ModelRole[] = () => [];
 		/** Whether the project classifies a spawn without a model into a role. */
 		let classifyNow: () => boolean = () => false;
+		/** What a spawn without a model does when the default role has no model offered: cheapest model or refused. */
+		let unavailableDefaultNow: () => "continue" | "refuse" = () => "continue";
 		/** The project's goal, as the classifier reads it beside the task. */
 		let goalNow: () => string = () => "";
 		/**
@@ -309,14 +312,17 @@ export default defineFacet((host) => {
 						}
 					}
 				}
-				// No model: the default role's model, when the session offers it.
+				// No model: the default role's model, when the session offers it (or as configured while inventory is unknown).
 				const fallback = roles.find((one) => one.default === true);
 				if (fallback !== undefined) {
-					const resolved = await roleModel(fallback, context);
-					if ("model" in resolved) {
+					const model = defaultModel(fallback, await offeredRows(context));
+					if (model !== undefined) {
 						pendingRoles.set(call.id, fallback.name);
-						return { arguments: { ...forRole(fallback), model: resolved.model } };
+						return { arguments: { ...forRole(fallback), model } };
 					}
+					// The default role has no offered model and the session's inventory is known: this project may refuse
+					// rather than let the spawn fall through to the cheapest offered model.
+					if (unavailableDefaultNow() === "refuse") return { block: unavailableDefaultBlock(fallback, roles) };
 				}
 				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
@@ -504,6 +510,7 @@ export default defineFacet((host) => {
 			sessionNow = () => here.info.value.workspace as SessionId;
 			rolesNow = () => read?.roles.value ?? [];
 			classifyNow = () => read?.classifierRouting.value === true;
+			unavailableDefaultNow = () => read?.unavailableDefault.value ?? "continue";
 			goalNow = () => read?.goal.value ?? "";
 
 			return {
@@ -553,6 +560,7 @@ export default defineFacet((host) => {
 									places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
 									roles: rolesNow().map(roleLine),
 									classifyRoles: read?.classifierRouting.value === true,
+									refuseDefault: unavailableDefaultNow() === "refuse",
 									pins: (read?.pins.value ?? []).map(pinWords),
 									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
 									maxThreads: maxThreadsNow(),
@@ -581,6 +589,18 @@ export default defineFacet((host) => {
 		});
 	});
 });
+
+/**
+ * The refusal of a spawn without a model while the default role has no offered model (the session's inventory is
+ * known): names the role and its backups, and says what to do — fix the role in Settings, pass another role's name,
+ * or `null` to follow the orchestrator's model.
+ */
+function unavailableDefaultBlock(role: ModelRole, roles: readonly ModelRole[]): string {
+	const backups = role.fallbacks?.length ?? 0;
+	const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
+	const names = roles.map((one) => one.name).join(", ") || "none yet";
+	return `projects: the default model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}, and this project refuses spawns without a model while the default role has no model offered. Ask the person to pick an available model for that role in Settings, pass another role's name as \`model\` (its model roles are: ${names}), or pass \`model: null\` to follow your own model.`;
+}
 
 /** How long a role classification may hold a spawn: past the request's own 2 s timeout, still short. */
 const CLASSIFY_DEADLINE_MS = 3_000;

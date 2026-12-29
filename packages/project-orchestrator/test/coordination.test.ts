@@ -253,6 +253,28 @@ it("lists always-included knowledge first and leaves archived knowledge out of t
 	assert.doesNotMatch(allArchived, /\[fact\] Old/);
 });
 
+it("tells the orchestrator when a broken default role refuses spawns, only when on and there are roles", () => {
+	const roles = ["coding — Write code — default"];
+	assert.doesNotMatch(
+		projectPrompt("orchestrator", { ...nothing, roles }, names),
+		/refuses a spawn without/,
+		"continue is the default and says nothing",
+	);
+	const on = projectPrompt("orchestrator", { ...nothing, roles, refuseDefault: true }, names);
+	assert.match(on, /refuses a spawn without `model` while its default role has no model offered/);
+	assert.match(on, /pass a role that has one, or `null` to follow your model/);
+	assert.doesNotMatch(
+		projectPrompt("thread", { ...nothing, roles, refuseDefault: true }, names),
+		/refuses a spawn without/,
+		"only the orchestrator spawns",
+	);
+	assert.doesNotMatch(
+		projectPrompt("orchestrator", { ...nothing, refuseDefault: true }, names),
+		/refuses a spawn without/,
+		"nothing to refuse without roles",
+	);
+});
+
 it("tells the orchestrator about classifier routing only when it is on and there are roles to pick", () => {
 	const roles = ["coding — Write code — model m (thinking off)"];
 	const on = projectPrompt("orchestrator", { ...nothing, roles, classifyRoles: true }, names);
