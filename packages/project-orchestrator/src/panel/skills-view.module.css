@@ -23,9 +23,17 @@
 	min-inline-size: 0;
 }
 
+/* The Skills section and its list frame fill the panel down to its bottom padding, so the list scrolls inside the
+   remaining screen height instead of stopping at a fixed 58vh/460px cap. */
+.section {
+	flex: 1 1 auto;
+	min-block-size: 0;
+}
+
 .scroll {
 	--skill-row-height: 56px;
-	max-block-size: min(58vh, 460px);
+	flex: 1 1 auto;
+	min-block-size: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	border-radius: var(--semantic-dimension-radius-small);

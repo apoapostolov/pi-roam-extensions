@@ -235,7 +235,7 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 				</div>
 			) : null}
 			{held === undefined ? null : (
-				<section aria-label={t("skills")} className={styles.field}>
+				<section aria-label={t("skills")} className={`${styles.field} ${skillStyles.section}`}>
 					<div className={styles.sectionHead}>
 						<h3 className={styles.fieldTitle}>
 							{t("skills")}
