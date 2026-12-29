@@ -109,27 +109,28 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
    **Every release gets a GitHub Release, always made before `npm publish`, never after.** Backfilling an older
    tag later can move GitHub's "Latest" badge to it: re-run `gh release edit <newest tag> --latest` and check
    `gh release list` shows the newest version as Latest.
-5. **npm publish only after the tag, only when asked.** Always give the person the complete publish command with an explicit
-   `cd` to the repository root, never a bare `npm publish`, because their terminal may be in any folder:
-   ```zsh
-   cd <repo-root>
-   npm publish --workspace packages/<extension> --access public
-   ```
-   In a reply, write the checkout's real absolute path in place of `<repo-root>`. To publish from the package folder instead,
-   `cd <repo-root>/packages/<extension>` and run `npm publish --access public`. On this Mac Pi's runtime `node/bin`
+5. **npm publish only after the tag, only when asked, from `packages/<extension>`.** On this Mac Pi's runtime `node/bin`
    contains only `node` (no `npm` symlink), so a plain `npm publish` fails with *"command not found: npm"* even after adding it
-   to PATH. Use:
+   to PATH. In `tools.bash` use:
    ```zsh
    R="$HOME/Library/Application Support/Pi/runtime/<runtime-id>/node"
    export PATH="$R/bin:$PATH"
    npm() { node "$R/lib/node_modules/npm/bin/npm-cli.js" "$@"; }
    ```
-   `npm pack --dry-run` first and note the file count and shasum to compare after.
-6. **npm auth friction:** an expired token surfaces as **E404 Not Found on PUT** (not "unauthorised"); `npm whoami` shows 401.
-   Fix with `npm login --auth-type=web` in an interactive terminal, approve the link, then `npm publish`. A non-interactive
-   shell only gets EOTP ("This operation requires a one-time password") with the auth URL masked, so the publish has to be run
-   in the person's terminal (or with `--otp=<6 digits>`). Interactive `npm publish` prints "Authenticate your account at
-   https://www.npmjs.com/auth/cli/… Press ENTER" and completes by itself after approval.
+   In a Pi terminal window call node with its full path (above, item 6). `npm pack --dry-run` first and note the file count and
+   shasum to compare after.
+6. **npm auth friction — run it in a Pi terminal window (`pi__terminals__tools`).** An expired token surfaces as **E404 Not
+   Found on PUT** (not "unauthorised"); `npm whoami` shows 401. Fix with `npm login --auth-type=web` in an interactive
+   terminal, approve the link, then `npm publish`. A non-interactive shell (`tools.bash`) only gets EOTP ("This operation
+   requires a one-time password") with the auth URL masked, and the person's own terminal may have no `npm` on PATH either
+   (Pi's runtime `node/bin` holds only `node`), so a hand-off command like `cd … && npm publish` fails for them. Run the
+   interactive command yourself in a terminal window the person watches — `pi__terminals__tools__open` (in
+   `packages/<extension>`, with `"<runtime>/node/bin/node" "<runtime>/node/lib/node_modules/npm/bin/npm-cli.js" publish
+   --access public`, `match`-ing the output for `npmjs\.com/auth|ERR!`), send `Enter` to open the auth URL in their browser (or
+   hand the URL over), and poll `pi__terminals__tools__read` until `+ @apoapostolov/pi-roam-<extension>@<version>` prints
+   (then check `dist-tags.latest` and the shasum on the registry as item 7 says). Interactive `npm publish` prints
+   "Authenticate your account at https://www.npmjs.com/auth/cli/… Press ENTER" and completes by itself after approval. The
+   same window works for any other interactive command (`npm login`, a CLI prompt, a dev server).
 7. **The registry lags.** After "+ package@version" the registry may keep serving the old `latest` for 1–2 minutes
    ("being processed"). Poll `https://registry.npmjs.org/@apoapostolov%2fpi-roam-<ext>` with `Cache-Control: no-cache` until
    the version and `dist-tags.latest` show, then verify `dist.shasum` and `dist.fileCount` match the pack dry run.
