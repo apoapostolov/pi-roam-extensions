@@ -1128,7 +1128,8 @@
 	gap: var(--semantic-dimension-space-gap-medium);
 }
 
-.rolesTitle {
+.rolesTitle,
+.sectionTitle {
 	color: var(--semantic-color-text-primary);
 	font: var(--semantic-typography-ui-primary);
 }
@@ -1230,6 +1231,13 @@
 .noticeText {
 	min-inline-size: 0;
 	overflow-wrap: anywhere;
+}
+
+/* The concurrency section: its heading, then the limit's label and number on one line. */
+.limit {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
 }
 
 /* The thread limit setting: its label and number on one line. */

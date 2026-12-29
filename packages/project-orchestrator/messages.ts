@@ -104,6 +104,7 @@ export const messages = projectsPlugin.messages({
 		placeOffline: "Offline",
 		placeGone: "Removed from Pi",
 		placeFolder: (folder: string) => `Threads start in ${folder}`,
+		concurrency: "Concurrency",
 		threadLimit: "Most threads at once",
 		threadLimitHint:
 			"0 means no limit. A thread past the limit is refused, remembered, and you are told when a room is free.",

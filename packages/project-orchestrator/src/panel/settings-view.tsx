@@ -304,7 +304,8 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 				</Stack>
 				{problem === undefined || draft.length === 0 ? null : <Text className={styles.hint}>{problem}</Text>}
 			</div>
-			<div data-projects-limit="">
+			<div className={styles.limit} data-projects-limit="">
+				<Text className={styles.sectionTitle}>{t("concurrency")}</Text>
 				<div className={styles.limitRow}>
 					<Text>{t("threadLimit")}</Text>
 					<Input
