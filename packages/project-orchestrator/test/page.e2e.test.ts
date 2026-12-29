@@ -436,7 +436,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.click("[data-projects-row] [data-coding-more]");
 	await browser.settled('[role="menu"]');
 	await browser.evaluate(
-		"[...document.querySelectorAll('[role=\"menuitem\"]')].find((e) => e.textContent.includes('Remove from Project Orchestrator')).setAttribute('data-test-remove', '')",
+		"[...document.querySelectorAll('[role=\"menuitem\"]')].find((e) => e.textContent.includes('Remove from Projects')).setAttribute('data-test-remove', '')",
 	);
 	await browser.click("[data-test-remove]");
 	await browser.wait("document.querySelector('[data-projects-row]') === null");

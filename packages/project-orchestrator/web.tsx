@@ -1,9 +1,9 @@
 // The plugin on the page: the Project Orchestrator section of the coding app's sidebar and its rows' "Remove from
-// Project Orchestrator", the project panel of a session's area, what opens that panel the first time a project shows,
-// and the threads' lines in the conversation.
+// Projects", the project panel of a session's area, what opens that panel the first time a project shows, and the
+// threads' lines in the conversation.
 
 import { contribute, defineFacet, MyMarks, Translations } from "@earendil-works/pi-roam/v1";
-import { thingPage, ViewAgendaIcon } from "@earendil-works/pi-roam/v1/web";
+import { KeepOffIcon, thingPage, ViewAgendaIcon } from "@earendil-works/pi-roam/v1/web";
 import { CodingRailActions, CodingRailSections } from "@earendil-works/pi-roam/v1/web/coding";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { Listed, ProjectKind } from "./contract.ts";
@@ -36,6 +36,7 @@ export default defineFacet((host, self) => {
 			{
 				id: projectsPlugin.id("remove"),
 				title: messages.message("removeFromProjects"),
+				icon: KeepOffIcon,
 				order: 75,
 				appliesTo: (row) =>
 					row.kind === "workspace" && row.presence.kind === "present" && row.presence.marks[Listed.name] === true,

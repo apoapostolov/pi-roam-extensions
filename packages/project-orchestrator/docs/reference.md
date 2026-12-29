@@ -22,7 +22,7 @@ Project Orchestrator has a section above your sessions, the newest activity firs
 **+** makes a project with a name and a folder. A new project's empty chat offers a few ways to begin, each a first
 message for you to change.
 
-**Remove from Project Orchestrator**, in a row's ⋯, only takes the project off this list. To turn a session you already have into a
+**Remove from Projects**, in a row's ⋯, only takes the project off this list. To turn a session you already have into a
 project, open **Project** from its **+** menu and choose **Make it a project**.
 
 ## Threads

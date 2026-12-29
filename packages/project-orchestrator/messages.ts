@@ -15,7 +15,7 @@ export const messages = projectsPlugin.messages({
 		create: "Create project",
 		more: "Show more",
 		needsYou: "Needs you",
-		removeFromProjects: "Remove from Project Orchestrator",
+		removeFromProjects: "Remove from Projects",
 		projectPane: "Project",
 		threads: "Threads",
 		context: "Context",

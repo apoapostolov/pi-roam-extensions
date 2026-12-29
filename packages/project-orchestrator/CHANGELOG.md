@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Row menu label and glyph**: the project row's menu item is now **Remove from Projects** (was "Remove from Project Orchestrator") and carries a `KeepOffIcon` glyph like the rail's other unlist actions.
+
 ## [1.0.2]
 
 ### Added
