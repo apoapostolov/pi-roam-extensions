@@ -235,12 +235,15 @@ it("runs a project from its first message to a resolved thread", async () => {
 	// The project shows once: the tree below leaves out what the section lists.
 	await browser.wait("document.querySelector('[data-coding-places] [data-coding-item]') !== null");
 	await browser.wait("!document.querySelector('[data-coding-places] [data-coding-item]').checkVisibility()");
-	// Context: the instructions, there again after a reload; the project's folder, what an agent added and made.
+	// Context: the instructions (modal, then card), there again after a reload; Files: the project's folder and what an
+	// agent added and made.
 	const toContext = async () => {
-		await browser.click('[data-projects-panel] [aria-pressed="false"]');
-		await browser.settled("[data-projects-add-instructions]");
-		await browser.click("[data-projects-add-instructions]");
-		await browser.settled('[data-projects-text="instructions"]');
+		await browser.click('[data-projects-tab="context"]');
+		await browser.settled("[data-projects-instructions]");
+	};
+	const toFiles = async () => {
+		await browser.click('[data-projects-tab="files"]');
+		await browser.settled("[data-projects-files]");
 	};
 	const openLegacy = async () => {
 		await browser.click("[data-projects-legacy-toggle]");
@@ -252,10 +255,16 @@ it("runs a project from its first message to a resolved thread", async () => {
 	const listed = (name: string, list = "files") =>
 		`[...document.querySelectorAll('[data-projects-${list}] [data-projects-item]')].some((e) => e.textContent.includes(${JSON.stringify(name)}))`;
 	await toContext();
-	for (const name of ["films", "notes.md", "cut.txt", "Film studio"]) await browser.wait(listed(name));
-	await browser.type('[data-projects-text="instructions"]', "Ship inline comments");
-	// Saved by itself once the typing stops, the focus still in the field, and the saved state says so.
-	await browser.wait("document.querySelector('[data-projects-save=\"instructions\"]')?.textContent === 'Saved'");
+	// Project instructions open a modal with structured fields and save to a readable card.
+	await browser.click("[data-projects-add-instructions]");
+	await browser.settled("[data-projects-instructions-form]");
+	await browser.type('[data-projects-instruction-input="mainGoal"]', "Ship inline comments");
+	await browser.type('[data-projects-instruction-input="constraints"]', "Keep lines short");
+	await browser.click("[data-projects-instructions-save]");
+	await browser.wait("document.querySelector('[data-projects-instructions-form]') === null");
+	await browser.wait(
+		"document.querySelector('[data-projects-instructions-card]')?.textContent.includes('Ship inline comments')",
+	);
 	// What an agent remembered, and a person's addition to it: the legacy memory is a collapsed disclosure.
 	const memory = "document.querySelector('[data-projects-text=\"memory\"]')";
 	await openLegacy();
@@ -263,6 +272,9 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.wait(`${memory}.value.includes('- A thread moved')`);
 	await browser.type("[data-projects-text='memory']", " and 24 fps");
 	await browser.wait("document.querySelector('[data-projects-save=\"memory\"]')?.textContent === 'Saved'");
+	// The Files tab holds the project's folder, what an agent added and made, uploads and pins.
+	await toFiles();
+	for (const name of ["films", "notes.md", "cut.txt", "Film studio"]) await browser.wait(listed(name));
 	// A picture uploaded through the + menu's input gets a thumbnail.
 	await browser.evaluate(`(async () => {
 		const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
@@ -311,19 +323,23 @@ it("runs a project from its first message to a resolved thread", async () => {
 		"document.querySelector('[data-projects-drop]').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.dragged }))",
 	);
 	await browser.wait(listed("Film studio", "pinned"));
-	await shot("6-context");
+	await shot("6-files");
 	// A long text is cut until asked for whole.
+	await toContext();
+	await openLegacy();
 	await browser.type("[data-projects-text='memory']", "\nA line of memory".repeat(40));
 	await browser.click('[data-projects-whole="memory"]');
 	await browser.wait("document.querySelector('[data-projects-whole=\"memory\"]').textContent === 'Show less'");
 	await browser.evaluate("new Promise((done) => setTimeout(done, 1500))");
 	await browser.reload();
-	await browser.settled('[data-projects-text="instructions"]');
+	await browser.settled("[data-projects-instructions-card]");
 	await browser.wait(
-		"document.querySelector('[data-projects-text=\"instructions\"]').value === 'Ship inline comments'",
+		"document.querySelector('[data-projects-instructions-card]').textContent.includes('Ship inline comments')",
 	);
+	assert.match(await browser.text("[data-projects-instructions-card]"), /Keep lines short/);
 	await openLegacy();
 	await browser.wait(`${memory}.value.includes('24 fps')`);
+	await toFiles();
 	await browser.wait(listed("comparison.png"));
 	await browser.wait(listed("notes.md", "pinned"));
 	// Taken off the project again; what is in the folder has no such button.
@@ -413,7 +429,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.wait(`${tabs} === 'Film studio,Film studio'`);
 	await browser.settled("[data-projects-thread]");
 	await browser.wait("document.querySelector('[data-projects-artifact]')?.textContent.includes('Film studio')");
-	await browser.click('[data-projects-tab="view"]');
+	await browser.evaluate("[...document.querySelectorAll('[data-projects-tab=\"view\"]')][0].click()");
 	await browser.settled('[data-projects-view="shown"]');
 	const session = (await browser.evaluate("location.pathname.split('/')[3]")) as WorkspaceId;
 	await server.host.root(
@@ -500,7 +516,7 @@ it("refuses a thread on a machine the person didn't tick", async () => {
 	);
 	await browser.type('[data-coding-session] [contenteditable="true"]', "Go.");
 	await browser.enter();
-	await browser.click('[data-projects-panel] [aria-pressed="false"]');
+	await browser.click('[data-projects-tab="context"]');
 	await browser.click("[data-projects-legacy-toggle]");
 	await browser.wait("document.querySelector('[data-projects-text=\"memory\"]')?.value.includes('chose where')");
 	await browser.click('[data-projects-tab="machines"]');

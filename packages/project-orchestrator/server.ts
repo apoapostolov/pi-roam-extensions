@@ -39,8 +39,11 @@ import {
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	EMPTY_INSTRUCTIONS,
 	FILES_KEPT,
 	GOAL_MAX,
+	Instructions,
+	instructionsText,
 	KNOWLEDGE_ACTIVE_KEPT,
 	KNOWLEDGE_ARCHIVED_KEPT,
 	KNOWLEDGE_BY_MAX,
@@ -95,6 +98,12 @@ const Goal = projectsPlugin.thingValue(ProjectKind, "goal", {
 	version: 1,
 	schema: str({ max: GOAL_MAX }),
 	empty: "",
+});
+
+const StoredInstructions = projectsPlugin.thingValue(ProjectKind, "instructions", {
+	version: 1,
+	schema: Instructions,
+	empty: EMPTY_INSTRUCTIONS,
 });
 
 const StoredNotes = projectsPlugin.thingValue(ProjectKind, "notes", { version: 1, schema: Notes, empty: {} });
@@ -473,6 +482,7 @@ export default defineFacet((host, facet) => {
 	thingServer(host, ProjectKind, {
 		values: [
 			Goal,
+			StoredInstructions,
 			StoredNotes,
 			StoredPlans,
 			StoredReports,
@@ -499,6 +509,7 @@ export default defineFacet((host, facet) => {
 		],
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
+			const instructions = StoredInstructions.at(self, thing);
 			const notes = StoredNotes.at(self, thing);
 			const plans = StoredPlans.at(self, thing);
 			const reports = StoredReports.at(self, thing);
@@ -554,12 +565,22 @@ export default defineFacet((host, facet) => {
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
 				goal: () => goal.value,
+				instructions: () => instructions.value,
 				notes: () => notes.value,
 				plans: () => plans.value,
 				reports: () => reports.value,
 				files: () => files.value,
 				pins: () => pins.value,
 				setGoal: async ({ goal: text }, ctx) => {
+					await goal.update(() => text, ctx);
+					await instructions.update(() => ({ ...EMPTY_INSTRUCTIONS, mainGoal: text }), ctx);
+					return null;
+				},
+				setInstructions: async ({ instructions: given }, ctx) => {
+					const clean = trimmedInstructions(given);
+					const text = instructionsText(clean);
+					if (text.length > GOAL_MAX) throw invalid("args", messages("instructionsTooLong", GOAL_MAX));
+					await instructions.update(() => clean, ctx);
 					await goal.update(() => text, ctx);
 					return null;
 				},
@@ -1095,6 +1116,16 @@ export default defineFacet((host, facet) => {
 		},
 	});
 });
+
+/** The instructions as stored: every field trimmed of surrounding whitespace. */
+function trimmedInstructions(instructions: Instructions): Instructions {
+	return {
+		mainGoal: instructions.mainGoal.trim(),
+		constraints: instructions.constraints.trim(),
+		reviewGates: instructions.reviewGates.trim(),
+		completionGates: instructions.completionGates.trim(),
+	};
+}
 
 /** The refusal of a knowledge edit that started from another revision. */
 function knowledgeChanged() {

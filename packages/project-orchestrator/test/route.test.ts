@@ -1,0 +1,39 @@
+// The panel's piece of the address, read back as it was written, including the Files tab.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import type { ThreadsSpot } from "../contract.web.ts";
+import { threadsRoute } from "../src/panel/route.ts";
+
+const ROUTES: readonly ThreadsSpot[] = [
+	undefined,
+	{ kind: "context" },
+	{ kind: "files" },
+	{ kind: "machines" },
+	{ kind: "settings" },
+	{ kind: "view", view: "0123abcd" },
+	{ kind: "thread", conversation: "2" as ConversationKey },
+];
+
+describe("the project panel route", () => {
+	it("reads back what it writes", () => {
+		for (const route of ROUTES) {
+			assert.deepEqual(threadsRoute.parse(threadsRoute.format(route)), { value: route, inner: [] });
+		}
+	});
+
+	it("names the Files tab as files, alone", () => {
+		assert.deepEqual(threadsRoute.parse(["files"]), { value: { kind: "files" }, inner: [] });
+		assert.deepEqual(threadsRoute.format({ kind: "files" }), ["files"]);
+		assert.equal(threadsRoute.parse(["files", "extra"]), undefined);
+	});
+
+	it("refuses what it doesn't know of its own, and hands on what a hosted view wrote", () => {
+		assert.equal(threadsRoute.parse(["unknown"]), undefined);
+		assert.deepEqual(threadsRoute.parse(["view", "0123abcd", "inner"]), {
+			value: { kind: "view", view: "0123abcd" },
+			inner: ["inner"],
+		});
+	});
+});

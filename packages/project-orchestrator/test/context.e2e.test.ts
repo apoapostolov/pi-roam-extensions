@@ -98,7 +98,21 @@ async function projectIdOf(session: WorkspaceId): Promise<string> {
 const listed = (name: string, section = "files") =>
 	`[...document.querySelectorAll('[data-projects-${section}] [data-projects-item]')].some((e) => e.textContent.includes(${JSON.stringify(name)}))`;
 
-it("Context tab: empty states, knowledge curation, search, pinned files and file filters", async () => {
+const setSelect = (selector: string, value: string) =>
+	page!.browser.evaluate(`(() => {
+		const el = document.querySelector(${JSON.stringify(selector)});
+		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, ${JSON.stringify(value)});
+		el.dispatchEvent(new Event("change", { bubbles: true }));
+	})()`);
+const setField = (selector: string, value: string) =>
+	page!.browser.evaluate(`(() => {
+		const el = document.querySelector(${JSON.stringify(selector)});
+		const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+		Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ${JSON.stringify(value)});
+		el.dispatchEvent(new Event("input", { bubbles: true }));
+	})()`);
+
+it("Context tab: instructions card and modal, knowledge curation, and Files tab files/pins", async () => {
 	const opened = page!;
 	const { browser, server } = opened;
 	const session = await newProject("Context films");
@@ -111,15 +125,15 @@ it("Context tab: empty states, knowledge curation, search, pinned files and file
 	assert.match(await browser.text("[data-projects-instructions]"), /Leave blank for one-off work/);
 	assert.match(await browser.text("[data-projects-knowledge]"), /Knowledge · 0/);
 	assert.match(await browser.text('[data-projects-knowledge-empty="none"]'), /No knowledge yet/);
-	assert.match(await browser.text("[data-projects-pinned]"), /Pinned Files · 0/);
-	assert.match(await browser.text("[data-projects-pinned-empty]"), /pin button/i);
-	assert.match(await browser.text("[data-projects-files]"), /Files & artifacts/);
-	assert.match(await browser.text('[data-projects-files-empty="empty"]'), /No files or artifacts yet/);
+	// Files and pins moved to their own tab; Context no longer renders them.
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-pinned]') === null"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-files]') === null"), true);
 	assert.equal(
-		await browser.evaluate("document.querySelector('[data-projects-add]')?.textContent.includes('Add files')"),
-		true,
+		await browser.evaluate(
+			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.textContent).join('|')",
+		),
+		"Threads|Context|Files|Machines",
 	);
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-refresh]') !== null"), true);
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-legacy-toggle]').getAttribute('aria-expanded')"),
 		"false",
@@ -127,26 +141,64 @@ it("Context tab: empty states, knowledge curation, search, pinned files and file
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-knowledge-add]') !== null"), true);
 	await shot("context-1-empty");
 
-	// Instructions save by themselves and say so.
+	// Project instructions open a modal with the four structured fields, save to a readable card, and Edit reopens prefilled.
 	await browser.click("[data-projects-add-instructions]");
-	await browser.settled('[data-projects-text="instructions"]');
-	await browser.type('[data-projects-text="instructions"]', "Outcome: regular cuts");
-	await browser.wait("document.querySelector('[data-projects-save=\"instructions\"]')?.textContent === 'Saved'");
+	await browser.settled("[data-projects-instructions-form]");
+	await setField('[data-projects-instruction-input="mainGoal"]', "Ship the regular cut");
+	await setField('[data-projects-instruction-input="constraints"]', "No external assets");
+	await setField('[data-projects-instruction-input="reviewGates"]', "Every cut is reviewed");
+	await setField('[data-projects-instruction-input="completionGates"]', "All cuts exported");
+	await browser.click("[data-projects-instructions-save]");
+	await browser.wait("document.querySelector('[data-projects-instructions-form]') === null");
+	await browser.wait("document.querySelector('[data-projects-instructions-card]') !== null");
+	const card = await browser.text("[data-projects-instructions-card]");
+	assert.match(card, /Main goal/);
+	assert.match(card, /Ship the regular cut/);
+	assert.match(card, /Constraints/);
+	assert.match(card, /No external assets/);
+	assert.match(card, /Review gates/);
+	assert.match(card, /Every cut is reviewed/);
+	assert.match(card, /Completion gates/);
+	assert.match(card, /All cuts exported/);
+	assert.equal(await browser.evaluate("document.querySelectorAll('[data-projects-instruction]').length === 4"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-add-instructions]') === null"), true);
+	// Edit reopens the modal prefilled with the saved fields; a change saves back to the card.
+	await browser.click("[data-projects-edit-instructions]");
+	await browser.settled("[data-projects-instructions-form]");
+	for (const [field, value] of [
+		["mainGoal", "Ship the regular cut"],
+		["constraints", "No external assets"],
+		["reviewGates", "Every cut is reviewed"],
+		["completionGates", "All cuts exported"],
+	] as const) {
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-projects-instruction-input="${field}"]').value`),
+			value,
+			`${field} is prefilled`,
+		);
+	}
+	await setField('[data-projects-instruction-input="mainGoal"]', "Ship the final cut");
+	await browser.click("[data-projects-instructions-save]");
+	await browser.wait("document.querySelector('[data-projects-instructions-form]') === null");
+	await browser.wait(
+		"document.querySelector('[data-projects-instructions-card]')?.textContent.includes('Ship the final cut')",
+	);
+	assert.match(await browser.text("[data-projects-instructions-card]"), /No external assets/);
+
+	// Cancel closes the modal without changing the card.
+	await browser.click("[data-projects-edit-instructions]");
+	await browser.settled("[data-projects-instructions-form]");
+	await setField('[data-projects-instruction-input="mainGoal"]', "Never saved");
+	await browser.click("[data-projects-instructions-cancel]");
+	await browser.wait("document.querySelector('[data-projects-instructions-form]') === null");
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-instructions-card]').textContent.includes('Never saved')",
+		),
+		false,
+	);
 
 	// Add knowledge inline: kind, statement and optional evidence.
-	const setSelect = (selector: string, value: string) =>
-		browser.evaluate(`(() => {
-			const el = document.querySelector(${JSON.stringify(selector)});
-			Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, ${JSON.stringify(value)});
-			el.dispatchEvent(new Event("change", { bubbles: true }));
-		})()`);
-	const setField = (selector: string, value: string) =>
-		browser.evaluate(`(() => {
-			const el = document.querySelector(${JSON.stringify(selector)});
-			const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-			Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ${JSON.stringify(value)});
-			el.dispatchEvent(new Event("input", { bubbles: true }));
-		})()`);
 	const addKnowledge = async (kind: string, text: string, evidence?: string) => {
 		await browser.click("[data-projects-knowledge-add]");
 		await browser.settled('[data-projects-knowledge-form="add"]');
@@ -311,6 +363,27 @@ it("Context tab: empty states, knowledge curation, search, pinned files and file
 	await setSelect("[data-projects-knowledge-kind]", "all");
 	await browser.wait("document.querySelector('[data-projects-knowledge-group=\"fact\"]') !== null");
 
+	// The Files tab holds the pinned files and the files & artifacts list, with the other two tabs untouched.
+	await browser.click('[data-projects-tab="files"]');
+	await browser.settled("[data-projects-files]");
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-tab=\"files\"]').getAttribute('aria-pressed')"),
+		"true",
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-tab=\"files\"]').textContent"), "Files");
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-instructions]') === null"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-knowledge]') === null"), true);
+	assert.match(await browser.text("[data-projects-pinned]"), /Pinned Files · 0/);
+	assert.match(await browser.text("[data-projects-pinned-empty]"), /pin button/i);
+	assert.match(await browser.text("[data-projects-files]"), /Files & artifacts/);
+	assert.match(await browser.text('[data-projects-files-empty="empty"]'), /No files or artifacts yet/);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-add]')?.textContent.includes('Add files')"),
+		true,
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-refresh]') !== null"), true);
+	await shot("context-3-files-empty");
+
 	// A file uploaded through the files input lists; pinning marks it in the lower list and shows it under Pinned Files.
 	await browser.evaluate(`(() => {
 		const data = new DataTransfer();
@@ -369,14 +442,16 @@ it("Context tab: empty states, knowledge curation, search, pinned files and file
 	await browser.wait("document.querySelector('[data-projects-pinned] [data-projects-chip=\"unavailable\"]') !== null");
 	await browser.click('[aria-label="Unpin Gone artifact"]');
 	await browser.wait(`!${listed("Gone artifact", "pinned")}`);
-	await shot("context-3-files-pinned");
+	await shot("context-4-files-pinned");
 
-	// Narrow widths wrap controls without horizontal overflow.
+	// Back to Context: narrow widths wrap controls there without horizontal overflow too.
+	await browser.click('[data-projects-tab="context"]');
+	await browser.settled("[data-projects-instructions]");
 	await browser.size(PHONE);
 	await browser.wait(
 		"document.documentElement.scrollWidth <= innerWidth && document.querySelector('[data-projects-knowledge]').scrollWidth <= document.querySelector('[data-projects-knowledge]').clientWidth + 1",
 	);
-	await shot("context-4-phone");
+	await shot("context-5-phone");
 	await browser.size(DESKTOP);
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
@@ -387,11 +462,14 @@ it("Context tab: a viewer reads knowledge, instructions and pins without edit co
 	page = undefined;
 	let viewerSession = "" as WorkspaceId;
 	let viewerPi = "" as WorkspaceId;
+	let viewerProject = "";
+	let ownerPrincipal: Awaited<ReturnType<typeof owner>>;
 	page = await openPage(
 		{
 			plugins: [copy.dir, TEST_MODEL_PROVIDER],
 			as: async (server, ctx) => {
 				const own = await owner(server, ctx);
+				ownerPrincipal = own;
 				const things = await thingsStore(server.host, ctx);
 				viewerPi = things.pi;
 				const made = await server.host.root(
@@ -420,6 +498,7 @@ it("Context tab: a viewer reads knowledge, instructions and pins without edit co
 					ctx,
 					{ principal: own },
 				);
+				viewerProject = project;
 				await server.host.root(
 					async (c) => {
 						const ref = await c.get(ProjectKind.contract, { workspace: viewerSession, thing: project as never });
@@ -464,6 +543,53 @@ it("Context tab: a viewer reads knowledge, instructions and pins without edit co
 			true,
 			`a viewer has no ${control}`,
 		);
+	// Instructions set by an editor show to a viewer as a read-only card with no Edit action.
+	await server.host.root(
+		async (c) => {
+			const ref = await c.get(ProjectKind.contract, { workspace: viewerSession, thing: viewerProject as never });
+			try {
+				const edit = withTicks(ref, "edit");
+				if (edit === undefined) throw new Error("no edit tick");
+				await edit.setInstructions!(
+					{
+						instructions: {
+							mainGoal: "Ship the viewer cut",
+							constraints: "No external assets",
+							reviewGates: "Review each cut",
+							completionGates: "Export all cuts",
+						},
+					},
+					c,
+				);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: ownerPrincipal! },
+	);
+	await browser.wait("document.querySelector('[data-projects-instructions-card]') !== null");
+	const viewerCard = await browser.text("[data-projects-instructions-card]");
+	assert.match(viewerCard, /Main goal/);
+	assert.match(viewerCard, /Ship the viewer cut/);
+	assert.match(viewerCard, /Constraints/);
+	assert.match(viewerCard, /No external assets/);
+	assert.match(viewerCard, /Review gates/);
+	assert.match(viewerCard, /Completion gates/);
+	assert.equal(
+		await browser.evaluate("document.querySelector('[data-projects-edit-instructions]') === null"),
+		true,
+		"a viewer has no Edit instructions",
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-add-instructions]') === null"), true);
+	// The legacy memory stays reachable for a viewer, read-only.
+	await browser.click("[data-projects-legacy-toggle]");
+	await browser.wait("document.querySelector('[data-projects-text=\"memory\"]') !== null");
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-text=\"memory\"]').readOnly"), true);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-save]') === null"), true);
+	// The Files tab shows pins read-only: no Unpin, Add files or upload, but Refresh stays.
+	await browser.click('[data-projects-tab="files"]');
+	await browser.settled("[data-projects-pinned]");
 	assert.match(await browser.text("[data-projects-pinned]"), /Pinned Files · 1/);
 	await browser.wait(listed("Gone artifact", "pinned"));
 	await browser.wait("document.querySelector('[data-projects-pinned] [data-projects-chip=\"unavailable\"]') !== null");
@@ -474,12 +600,7 @@ it("Context tab: a viewer reads knowledge, instructions and pins without edit co
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-add]') === null"), true);
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-upload]') === null"), true);
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-refresh]') !== null"), true);
-	// The legacy memory stays reachable for a viewer, read-only.
-	await browser.click("[data-projects-legacy-toggle]");
-	await browser.wait("document.querySelector('[data-projects-text=\"memory\"]') !== null");
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-text=\"memory\"]').readOnly"), true);
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-save]') === null"), true);
-	await shot("context-5-viewer");
+	await shot("context-6-viewer");
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });

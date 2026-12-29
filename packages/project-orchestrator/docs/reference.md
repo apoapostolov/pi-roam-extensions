@@ -103,15 +103,19 @@ panel their state is at most a minute old. They are followed only while Pi is ru
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/context-dark.png">
-  <img src="images/context-light.png" alt="The Context tab: instructions, durable knowledge grouped by kind, pinned files and the project's files.">
+  <img src="images/context-light.png" alt="The Context tab: instructions card, durable knowledge grouped by kind and the legacy shared memory.">
 </picture></p>
 
-**Project instructions** are the durable direction a person writes for this project's agents: a goal or rules that
-apply across threads. Leave the field blank for one-off work — nothing is prefilled or inferred from chat or files.
-Editors get a clear **Add instructions** empty state; viewers see **Not set**. The field saves itself a moment after
-typing stops (or on leaving it) and shows a visible **Saving… / Saved** state and its errors. It keeps the existing
-replace-the-whole-value behaviour (no optimistic concurrency; the last write wins). The same text is the classifier's
-project goal when classifier routing is on, so its meaning does not change.
+**Project instructions** are the durable direction a person writes for this project's agents, in four structured
+fields: **Main goal**, **Constraints**, **Review gates** and **Completion gates**. Leave them blank for one-off work —
+nothing is prefilled or inferred from chat or files. Editors get a clear **Add instructions** empty state that opens a
+modal (`SheetFrame`) with one multiline field per kind, Save and Cancel; the saved instructions show as a readable card
+with each set field under its label and an **Edit** button that reopens the modal prefilled. Viewers see the card (or
+**Not set**) without edit controls. The server stores them in the version 1 `instructions` thing value, trims each field
+in `setInstructions` (edit tick, people only), refuses rendered text over `GOAL_MAX`, and keeps the legacy `goal` value
+synced to the labelled text (`Main goal: …`, `Constraints: …`, `Review gates: …`, `Completion gates: …`) so agent prompts
+and the classifier's project goal keep reading it unchanged. `setGoal` still works and fills Main goal; older projects
+with only goal text derive a Main goal card and prefill Edit from it.
 
 **Knowledge · N** is the project's durable ledger, immediately under instructions. Each entry is a decision, requirement,
 pitfall, preference or fact, with who recorded it, when, optional evidence and its revision. The panel groups active
@@ -147,6 +151,11 @@ still read it and the `remember` / `edit_memory` tools still work for existing n
 agents to record durable context with `learn` and not add new notes to Memory. Editors can edit it as before (the
 server keeps a line added while a person edits, else refuses the overwrite); viewers read it read-only. It is never
 rewritten or migrated automatically.
+
+## Files
+
+The panel's **Files** tab, between Context and Machines, holds the project's pinned references and its files &
+artifacts list.
 
 **Pinned Files · N** lists what agents are asked to consult first: files, folders and artifacts (a thing's name is a
 reference, not injected content). The number counts pinned references, including unavailable ones. Press a row's pin

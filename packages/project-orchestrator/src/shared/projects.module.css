@@ -1362,7 +1362,7 @@
 	inline-size: 5rem;
 }
 
-/* Context panel: section heads, filters, knowledge entries, path details and save feedback. */
+/* Context panel: section heads, instruction card, filters, knowledge entries, path details and save feedback. */
 
 /* A heading's count, quiet beside its name (" · 6"): the leading space lives in the text, so the name and count read as
    one line while the count steps down a size and keeps to tabular figures. */
@@ -1371,6 +1371,39 @@
 	font: var(--semantic-typography-ui-secondary);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+}
+
+/* The project's instructions as a readable card: a quiet labelled block per set field, text wrapped as written. */
+.instructionCard {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+}
+
+.instructionRow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	min-inline-size: 0;
+}
+
+.instructionLabel {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.instructionValue {
+	margin: 0;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-secondary);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
 }
 
 .sectionActs {

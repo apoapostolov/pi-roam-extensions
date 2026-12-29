@@ -4,9 +4,10 @@ import { bool } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { plugin } from "@earendil-works/pi-roam/v1/web";
 
-/** What the panel shows: the list (none), the project's context, machines or settings, a custom view, or one thread. */
+/** What the panel shows: the list (none), the project's context, files, machines or settings, a custom view, or one thread. */
 export type ThreadsSpot =
 	| { readonly kind: "context" }
+	| { readonly kind: "files" }
 	| { readonly kind: "machines" }
 	| { readonly kind: "settings" }
 	| { readonly kind: "view"; readonly view: string }
