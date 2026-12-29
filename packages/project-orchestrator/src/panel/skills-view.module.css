@@ -7,22 +7,24 @@
 }
 
 /* The Skills tab itself never scrolls: only the list frame below does, so the title/counters and the filter search
-   field stay frozen at the top while the list scrolls to the bottom padding. */
-.root {
+   field stay frozen at the top while the list scrolls to the bottom padding. `.root.root` outranks the shared
+   `.context` overflow-y: auto regardless of stylesheet order. */
+.root.root {
 	overflow: hidden;
 }
 
 /* The Skills section and its list frame fill the panel down to its bottom padding, so the list scrolls inside the
    remaining screen height instead of stopping at a fixed 58vh/460px cap. */
 .section {
-	flex: 1 1 auto;
+	flex: 1 1 0;
 	min-block-size: 0;
 }
 
 .scroll {
 	--skill-row-height: 56px;
-	flex: 1 1 auto;
+	flex: 1 1 0;
 	min-block-size: 0;
+	max-block-size: none;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	border-radius: var(--semantic-dimension-radius-small);
