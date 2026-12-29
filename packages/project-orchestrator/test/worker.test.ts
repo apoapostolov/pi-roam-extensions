@@ -3,11 +3,14 @@
 // for real: the thread limit and its refusals, concurrent questions, the verification gate before resolving, and a
 // report's notice kept once by its run.
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import {
 	type Context,
 	BACKGROUND_CONTEXT as context,
+	type EpochMs,
 	idOf,
 	ThingsList,
 	until,
@@ -17,6 +20,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	owner,
 	TEST_MODEL_PROVIDER,
@@ -24,10 +28,11 @@ import {
 	type TestServer,
 	testHarness,
 	testServer,
+	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { type KnowledgeEntry, type ModelRole, ProjectKind } from "../contract.ts";
+import { type KnowledgeEntry, type ModelRole, ProjectKind, type Worktree } from "../contract.ts";
 import { nearestThinking } from "../src/shared/roles.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
@@ -158,7 +163,7 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 
 /** The project's read tick, and the fields of it the tests wait for. */
 type ProjectRead = WithTicks<(typeof ProjectKind)["contract"], ["read"]>;
-type ReadKey = "noticed" | "notices" | "refusals" | "asked" | "verified" | "knowledge" | "memory";
+type ReadKey = "noticed" | "notices" | "refusals" | "asked" | "verified" | "knowledge" | "memory" | "worktrees";
 type ReadValue<K extends ReadKey> = ProjectRead[K] extends { readonly value: infer T } ? T : never;
 
 /** Runs `work` on the test server as the machine's owner. */
@@ -928,5 +933,179 @@ it("refuses a spawn without a model on a broken default role when the project as
 	const writerSpawn = lastOutput<{ readonly conversation: string }>();
 	const writer = await open.durable.conversation(conversationId(writerSpawn.conversation as ConversationKey), context);
 	assert.ok(writer !== undefined, "the explicitly named role started its thread");
+	assert.deepEqual(h.errors, []);
+});
+
+/** The session agent thing's settings rows (each conversation's name and own location), as its owner reads them. */
+type AgentSettingsRow = {
+	readonly conversation: string;
+	readonly name?: string;
+	readonly location?: { readonly machine: string; readonly folder: string } | null;
+};
+async function agentSettingsRows(): Promise<readonly AgentSettingsRow[]> {
+	return await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: AgentKind.name, from: "" });
+		const row = (await until(list.list, ({ rows }) => rows.length > 0, within("the agent's row", ctx))).rows[0]!;
+		const agent = await ctx.get(AgentKind.contract, { workspace: h.workspace, thing: idOf(AgentKind, row)! });
+		try {
+			const all = await until(agent.settings, (value) => value !== undefined, within("the agent's settings", ctx));
+			return (all?.rows ?? []).map((one) => ({
+				conversation: one.conversation as string,
+				...(one.name === undefined ? {} : { name: one.name }),
+				...(one.location === undefined ? {} : { location: one.location as AgentSettingsRow["location"] }),
+			}));
+		} finally {
+			agent.release();
+		}
+	});
+}
+
+/** Seeds a provisioned project worktree record as the session's own agent (no git side effect). */
+async function seedWorktree(thing: string, record: Worktree, owner?: ConversationKey): Promise<void> {
+	await t.host.root(
+		async (ctx) => {
+			const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+			try {
+				const write = withTicks(project, "write");
+				assert.ok(write !== undefined, "the session's agent writes its project");
+				await write.reserveWorktree!({ worktree: record }, ctx);
+				await write.provisionedWorktree!({ id: record.id, by: record.by }, ctx);
+				if (owner !== undefined) await write.bindWorktree!({ id: record.id, owner, by: record.by }, ctx);
+			} finally {
+				project.release();
+			}
+		},
+		context,
+		{ principal: { kind: "worker", session: h.session } as never },
+	);
+}
+
+it("binds a provisioned worktree to a named thread, moving only that thread; refuses self and unknown targets", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Wait." });'),
+		fauxAssistantMessage([fauxText("Waiting.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = spawned.conversation as ConversationKey;
+	const place = await mkdtemp(join(tmpdir(), "pi-projects-bind-"));
+	const folder = join(await realpath(place), "films-abc", "cut");
+	await mkdir(folder, { recursive: true });
+	try {
+		const store = await thingsStore(t.host, context);
+		const device = (await store.placesIn(store.pi, context)).find(
+			(row) => row.kind === "pi.environments.this-device",
+		);
+		assert.ok(device?.thing !== undefined, "this device is a place");
+		const machine = device.thing as never;
+		const record: Worktree = {
+			id: "wt-cut",
+			machine,
+			repo: "/tmp/films/.git",
+			root: "/tmp/films",
+			branch: "cut",
+			folder,
+			base: "main",
+			baseSha: "a".repeat(40),
+			state: "reserved",
+			by: "1" as never,
+			at: Date.now() as EpochMs,
+		};
+		await seedWorktree(thing, record);
+		await eventually(
+			async () => (await agentSettingsRows()).find((one) => one.conversation === thread)?.name,
+			(name) => name === "Cut it",
+		);
+		h.respond([
+			script(`const bind = tools.apo__project_orchestrator__project__bind_worktree;
+const folder = ${JSON.stringify(folder)};
+const out = {};
+try { await bind({ folder }); out.self = "bound"; } catch (error) { out.self = String(error); }
+try { await bind({ folder, thread: "Nobody" }); out.unknown = "bound"; } catch (error) { out.unknown = String(error); }
+try { await bind({ folder, thread: "1" }); out.main = "bound"; } catch (error) { out.main = String(error); }
+try { await bind({ folder, thread: "Cut it" }); out.bound = "ok"; } catch (error) { out.bound = String(error); }
+try { await bind({ folder, thread: ${JSON.stringify(thread)} }); out.again = "ok"; } catch (error) { out.again = String(error); }
+return out;`),
+			fauxAssistantMessage([fauxText("Bound.")]),
+		]);
+		assert.equal((await h.ask("Bind it.", context)).status, "done");
+		const out = lastOutput<Record<string, string>>();
+		assert.match(out.self ?? "", /orchestrator never moves into a worktree/);
+		assert.match(out.unknown ?? "", /no thread "Nobody"/);
+		assert.match(out.main ?? "", /orchestrator is not a thread/);
+		assert.equal(out.bound, "ok");
+		assert.equal(out.again, "ok");
+		const works = await projectValue(
+			thing,
+			"worktrees",
+			(all) => all.length === 1 && all[0]?.owner === thread && all[0]?.state === "bound",
+		);
+		assert.equal(works[0]?.state, "bound");
+		assert.equal(works[0]?.owner, thread);
+		const settled = await eventually(
+			async () => (await agentSettingsRows()).find((one) => one.conversation === thread),
+			(row) => row?.location?.folder === folder,
+		);
+		assert.equal(settled?.location?.folder, folder);
+		assert.equal(settled?.location?.machine, machine);
+		assert.deepEqual(h.errors, []);
+	} finally {
+		await rm(place, { recursive: true, force: true });
+	}
+});
+
+it("keeps a thread from binding or removing another thread's worktree", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Wait." });'),
+		fauxAssistantMessage([fauxText("Waiting.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = spawned.conversation as ConversationKey;
+	const folder = "/tmp/pi-projects-test/films-abc/other";
+	const record: Worktree = {
+		id: "wt-other",
+		repo: "/tmp/films/.git",
+		root: "/tmp/films",
+		branch: "other",
+		folder,
+		base: "main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "1" as never,
+		at: Date.now() as EpochMs,
+	};
+	await seedWorktree(thing, record, "999" as never);
+	await eventually(
+		async () => (await agentSettingsRows()).find((one) => one.conversation === thread)?.name,
+		(name) => name === "Cut it",
+	);
+	h.respond([
+		script('return await tools.pi__subagents__tools__send({ to: "Cut it", message: "Try it." });'),
+		script(`const bind = tools.apo__project_orchestrator__project__bind_worktree;
+const remove = tools.apo__project_orchestrator__project__remove_worktree;
+const folder = ${JSON.stringify(folder)};
+const out = {};
+try { await bind({ folder }); out.bind = "bound"; } catch (error) { out.bind = String(error); }
+try { await remove({ folder }); out.remove = "removed"; } catch (error) { out.remove = String(error); }
+await tools.apo__project_orchestrator__project__remember({ line: JSON.stringify({ bind: out.bind, remove: out.remove }) });
+return out;`),
+		fauxAssistantMessage([fauxText("Sent.")]),
+		fauxAssistantMessage([fauxText("Tried.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Ask it.", context)).status, "done");
+	const memory = await projectValue(thing, "memory", (value) => value.includes('"bind"'));
+	const line = memory.trim().split("\n").at(-1)!.replace(/^- /, "");
+	const out = JSON.parse(line) as { bind: string; remove: string };
+	assert.match(out.bind, /provisioned by another conversation|belongs to another thread/);
+	assert.match(out.remove, /belongs to another thread/);
+	const works = await projectValue(thing, "worktrees", (all) => all[0]?.owner === "999");
+	assert.equal(works[0]?.owner, "999");
+	assert.equal(works[0]?.state, "bound");
 	assert.deepEqual(h.errors, []);
 });

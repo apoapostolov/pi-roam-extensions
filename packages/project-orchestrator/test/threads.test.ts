@@ -50,6 +50,7 @@ const tools = {
 	remember: "remember",
 	editMemory: "edit",
 	makeWorktree: "make",
+	bindWorktree: "bind",
 	removeWorktree: "remove",
 	verify: "verify",
 	learn: "learn",

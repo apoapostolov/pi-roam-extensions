@@ -2,7 +2,7 @@
 // rests; a thread in the session's own folder, and one that waits, show none. The orchestrator makes the worktrees with
 // `make_worktree` and hands each to its thread as its `location`.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
@@ -47,7 +47,10 @@ afterEach(async () => {
 	} finally {
 		await copy?.remove();
 		await rm(base, { recursive: true, force: true });
-		await rm(join(homedir(), ".pi-projects", REPO), { recursive: true, force: true });
+		const projects = join(homedir(), ".pi-projects");
+		for (const name of await readdir(projects).catch(() => [] as string[]))
+			if (name === REPO || name.startsWith(`${REPO}-`))
+				await rm(join(projects, name), { recursive: true, force: true });
 	}
 });
 
@@ -106,7 +109,13 @@ const scripts = (): Record<string, readonly string[]> => ({
 	main: [
 		code(`const bash = async (command) => (await tools.bash({ command })).output.trim();
 const repo = await bash("mkdir -p ${REPO} && cd ${REPO} && git init -q -b main && echo one > a.txt && git add . && git -c user.name=T -c user.email=t@t commit -qm one && pwd");
+const before = await bash("pwd");
 const cut = await tools.apo__project_orchestrator__project__make_worktree({ repo, branch: "cut-trailers" });
+const after = await bash("pwd");
+if (after !== before) throw new Error("make_worktree moved the orchestrator");
+// An idempotent retry after provisioning adopts the exact existing worktree.
+const cutAgain = await tools.apo__project_orchestrator__project__make_worktree({ repo, branch: "cut-trailers" });
+if (cutAgain.folder !== cut.folder || cutAgain.adopted !== true) throw new Error("retry did not adopt the worktree");
 const hold = await tools.apo__project_orchestrator__project__make_worktree({ repo, branch: "wait-for-review" });
 await tools.pi__subagents__tools__spawn({ name: "Cut trailers", task: "clips: Make the trailer.", location: { folder: cut.folder } });
 await tools.pi__subagents__tools__spawn({ name: "Export comments", task: "export: Export the review comments." });
@@ -176,7 +185,12 @@ it("names a working or idle thread's worktree dimly at its row's end, and no oth
 	);
 	await browser.wait("document.querySelector('[data-projects-group=\"waiting\"] [data-projects-thread]') !== null");
 	assert.equal(await browser.evaluate("document.querySelectorAll('[data-projects-worktree]').length"), 1);
-	const worktree = join(homedir(), ".pi-projects", REPO, "cut-trailers");
+	const worktree = await browser.evaluate<string>("document.querySelector('[data-projects-worktree]').title");
+	assert.ok(
+		worktree.startsWith(join(homedir(), ".pi-projects", `${REPO}-`)),
+		`the worktree is keyed by its canonical repository, not its basename: ${worktree}`,
+	);
+	assert.ok(worktree.endsWith("/cut-trailers"));
 	const look = await browser.evaluate<{
 		group: string;
 		named: string;

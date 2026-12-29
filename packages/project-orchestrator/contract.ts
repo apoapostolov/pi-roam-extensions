@@ -341,6 +341,40 @@ export const Pin = union([
 /** What is pinned (see `Pin`). */
 export type Pin = Static<typeof Pin>;
 
+/** How many worktrees a project records, the newest active ones and some released for recovery. */
+export const WORKTREES_KEPT = 200;
+
+/** A worktree's recorded lifecycle: reserved before provisioning, provisioned once git made it, bound to a thread, released when removed. */
+export const WorktreeState = oneOf("reserved", "provisioned", "bound", "released");
+export type WorktreeState = Static<typeof WorktreeState>;
+
+/**
+ * One worktree a project provisioned: its stable id (one per canonical repository and branch), the canonical repository
+ * identity and root folder, its branch, folder, base ref and expected base commit, and its ownership lifecycle. The
+ * owner is the thread bound to it; `by` is the conversation that provisioned it.
+ */
+export const Worktree = obj({
+	id: str({ min: 1, max: 32 }),
+	machine: opt(MachineId),
+	repo: str({ max: 1000 }),
+	root: FilePath,
+	branch: str({ min: 1, max: 200 }),
+	folder: FilePath,
+	base: str({ max: 200 }),
+	baseSha: str({ min: 4, max: 64 }),
+	state: WorktreeState,
+	owner: opt(ConversationKey),
+	by: ConversationKey,
+	at: int<EpochMs>({ min: 0 }),
+	boundAt: opt(int<EpochMs>({ min: 0 })),
+	releasedAt: opt(int<EpochMs>({ min: 0 })),
+});
+export type Worktree = Static<typeof Worktree>;
+
+/** The worktrees a project records (see `Worktree`). */
+export const Worktrees = arr(Worktree, { max: WORKTREES_KEPT });
+export type Worktrees = Static<typeof Worktrees>;
+
 /** A project: its instructions, its threads' notes, its added files and its pins. */
 export const ProjectKind = projectsPlugin.thing("project", {
 	version: 1,
@@ -377,6 +411,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		),
 		knowledge: arr(KnowledgeEntry, { max: KNOWLEDGE_ACTIVE_KEPT + KNOWLEDGE_ARCHIVED_KEPT }),
 		notices: arr(Notice, { max: 50 }),
+		worktrees: Worktrees,
 	},
 	methods: {
 		setGoal: method(obj({ goal: str({ max: GOAL_MAX }) })),
@@ -515,6 +550,17 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		),
 		/** Sends the orchestrator a nudge to review a thread that is ready for review, and remembers the notice. */
 		reviewThread: method(obj({ conversation: ConversationKey, name: str({ min: 1, max: 200 }) }), nul()),
+		/** Records a worktree reserved before git acts; the same intent by the same conversation is idempotent and answers its record. */
+		reserveWorktree: method(obj({ worktree: Worktree }), obj({ worktree: Worktree, existing: bool() })),
+		/** Marks a reserved worktree provisioned (or keeps it bound); only its provisioner may. */
+		provisionedWorktree: method(obj({ id: str({ min: 1, max: 32 }), by: ConversationKey }), Worktree),
+		/** Binds a provisioned worktree to its thread, refused while another thread owns it. */
+		bindWorktree: method(
+			obj({ id: str({ min: 1, max: 32 }), owner: ConversationKey, by: ConversationKey }),
+			Worktree,
+		),
+		/** Releases a worktree record after its folder was removed; the branch stays. */
+		releasedWorktree: method(obj({ id: str({ min: 1, max: 32 }) }), nul()),
 	},
 	ticks: {
 		read: {
@@ -545,6 +591,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"verified",
 				"knowledge",
 				"notices",
+				"worktrees",
 			],
 			atLeast: viewer,
 		},
@@ -573,6 +620,10 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"learn",
 				"unlearn",
 				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
 			],
 			atLeast: participant,
 		},

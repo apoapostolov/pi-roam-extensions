@@ -16,6 +16,7 @@ export type ToolNames = {
 	readonly remember: string;
 	readonly editMemory: string;
 	readonly makeWorktree: string;
+	readonly bindWorktree: string;
 	readonly removeWorktree: string;
 	readonly verify: string;
 	readonly learn: string;
@@ -154,7 +155,17 @@ function knowledgeLines(entries: readonly KnowledgeLine[]): string[] {
 	return lines;
 }
 
-function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWorktree, verify }: ToolNames): string[] {
+function orchestrator({
+	spawn,
+	send,
+	stop,
+	ask,
+	addFiles,
+	showArtifact,
+	makeWorktree,
+	bindWorktree,
+	verify,
+}: ToolNames): string[] {
 	return [
 		"This session is a project and you are its orchestrator. The person talks to you; threads do the work.",
 		"A thread is a subagent. The person sees all threads in the Project panel beside this conversation and can open one and reply in it.",
@@ -162,7 +173,7 @@ function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWork
 		`- Start a thread with ${spawn}, never with \`wait\` or \`once\` (they are refused here, whatever the tool's own examples show). Its name is the title people read: a short phrase such as "Test narrow terminals", never a slug.`,
 		`- Keep your own model: the person chose it for this conversation. Threads get a model by role: pass the role's name as \`model\` (a string) on ${spawn} (or on update to change a running thread's model) — the role decides which model the thread runs on. With no \`model\`, the project's default role is used, else the cheapest offered model cheaper than yours. Never name a model object while the project has roles (the plugin refuses it) and never copy a model id from earlier messages or memory — roles change in Settings; when there are no roles, call ${MODELS_TOOL} to compare \`cost.input + cost.output\` per million tokens if you must name one. \`null\` (the thread following yours) and a model the person picks in a thread's composer always stand.`,
 		"- Give a thread everything it needs in its task: the aim, the limits, the relevant files and what to report back. A thread doesn't see this conversation.",
-		`- A thread that changes code in a git repository works in a worktree of its own, which it makes itself with ${makeWorktree}: name the repository in its task, by its GitHub address when it may not be on that machine. Tell it how to set up a fresh copy, which has no installed dependencies or untracked files such as \`.env\`. Threads can still conflict when they change the same code: plan them apart, or one after the other.`,
+		`- A thread that changes code in a git repository works in a worktree of its own: when its work will change code in the same repository as another thread open or starting, call ${makeWorktree} for its branch first — it only provisions and never moves you: you stay where you work — then start the thread with \`location: { folder }\` set to the folder it answered (the spawn binds it to that thread), or bind it to a thread already started with ${bindWorktree}. Tell a thread that makes its own to call ${makeWorktree}, then ${bindWorktree} with that folder, before it changes any code. Name the repository in its task, by its GitHub address when it may not be on that machine. Tell it how to set up a fresh copy, which has no installed dependencies or untracked files such as \`.env\`. Threads can still conflict when they change the same code: plan them apart, or one after the other.`,
 		"- Work on several things at once. Start every piece that depends on nothing else in the same turn. When the person brings up something new while threads run, start another thread for it right away instead of finishing the earlier work first.",
 		"- Do yourself only what takes a few seconds: an answer you know, one short lookup. Research, reading docs or code, checking a machine, installing, building and testing all go to threads, also when you only want to know enough to plan. If you must look something up before you can split the work, make that the first thread.",
 		`- For follow-up work on the same subject, message the existing thread with ${send} instead of starting another.`,
@@ -175,7 +186,17 @@ function orchestrator({ spawn, send, stop, ask, addFiles, showArtifact, makeWork
 	];
 }
 
-function thread({ ask, note, report, addFiles, makeWorktree, removeWorktree, learn, verify }: ToolNames): string[] {
+function thread({
+	ask,
+	note,
+	report,
+	addFiles,
+	makeWorktree,
+	bindWorktree,
+	removeWorktree,
+	learn,
+	verify,
+}: ToolNames): string[] {
 	return [
 		"You are a thread of a project: you do one piece of its work, and the main agent orchestrates the rest. The person sees you in a list of threads and may write to you directly.",
 		`- Keep your line in that list current with ${note}: one short plain sentence saying where the work stands. Set it when you start, when the state changes in a way a person would care about, and when you finish. Give it \`status: "ready"\` when there is a result to look at, or \`status: "waiting"\` when you stop to wait for another thread or something outside, and \`pull_request\` when there is one.`,
@@ -183,7 +204,7 @@ function thread({ ask, note, report, addFiles, makeWorktree, removeWorktree, lea
 		`- Record what another thread will rely on with ${learn}: a decision with its reason, a requirement, a pitfall, a fact about the code or the person's preference. A verifier records its verdict with ${verify}.`,
 		`- Report to the orchestrator as you go with ${report}: \`progress\` after a major milestone or a finding that changes the plan, \`stalled\` when you have gone a while without getting anywhere and you are not sure why, \`problem\` when something blocks your work or would derail it (a missing credential or service, a broken dependency, a decision only the person can make). \`summary\` is one plain line; put what you tried and what would get you moving in \`details\`. The report does not end your turn: carry on if you can, and your final answer still says how the work came out. Once you are moving again, report \`progress\` so the panel stops showing the problem.`,
 		`- When only a person can decide something, ask with ${ask} and end your turn. The thread is then marked "Needs you", and the answer comes back to you.`,
-		`- Before you change code in a git repository, call ${makeWorktree} with a branch named after your work: you then work in a copy of your own, and never touch the person's checkout or another thread's. Remove it with ${removeWorktree} once the work is merged or dropped.`,
+		`- Before you change code in a git repository, call ${makeWorktree} with a branch named after your work, then call ${bindWorktree} with the folder it answers: you then work in a copy of your own, and never touch the person's checkout or another thread's. ${makeWorktree} only makes the branch and folder and never moves you; ${bindWorktree} moves you there. Remove it with ${removeWorktree} once the work is merged or dropped.`,
 		"- When you change code, commit as you go on your own branch, and open a pull request with `gh pr create` when the work is ready and the repository uses them. You then hear by yourself when its checks fail, it conflicts, or a maintainer reviews it: end your turn instead of watching it.",
 		"- If a person writes to you, follow it, and say in your final answer what they asked for, so the orchestrator knows.",
 		`- Put results worth keeping in a document, widget or board in this session. When you make a file the person will want to open or keep (an image, a video, an export, a report), add it to the project with ${addFiles}; leave out source code, logs and temporary files.`,
