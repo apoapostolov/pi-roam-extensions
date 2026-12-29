@@ -2,7 +2,9 @@
 // is swapped, the person's key preference has Send on alt+enter and Queue on enter; with Pi Roam's own roles, the
 // entries Caretaker added go again. Every other command's and key's change the person made stays as it is. A write is
 // asked for only while the stored changes differ from what the option asks, and once per ask, so a refusal (the keys
-// editor's plugin off, a keybindings file that holds another version) is not retried in a loop.
+// editor's plugin off, a keybindings file that holds another version) is not retried in a loop. The Send menu over the
+// send button (right click or long press) writes Pi Roam's own key hints, Steer on Enter and Queue on Option/Alt+Enter,
+// as fixed words: while swapped its two items' hints are swapped too, so the menu says what the keys do now.
 
 import { PI_WORKSPACE, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { StoredChanges } from "@earendil-works/pi-roam/v1/commands";
@@ -50,6 +52,60 @@ function SendKeysSync({ swapped }: { readonly swapped: boolean }) {
 		asked.current = write;
 		void action.run((ctx) => setter({ version: current.version, value: next }, ctx));
 	}, [current, setter, swapped, action]);
+	return <SendMenuHints swapped={swapped} />;
+}
+
+/** Pi Roam's Send menu (the popup over the send button) and its two items whose key hints Caretaker reverses. */
+const SEND_MENU = "[data-composer-send-menu]";
+const STEER_ITEM = '[data-composer-send-as="steer"]';
+const QUEUE_ITEM = '[data-composer-send-as="followUp"]';
+/** Marks a menu whose hints Caretaker swapped, so watching the page never swaps the same menu twice. */
+const SWAPPED_MARK = "data-caretaker-send-hints-swapped";
+
+/** An item's keyboard shortcut (the `kbd` holding its key caps), or null when the menu draws none. */
+function shortcutOf(item: Element | null): HTMLElement | null {
+	const key = item?.querySelector<HTMLElement>("kbd kbd");
+	return key === undefined || key === null ? null : key.parentElement;
+}
+
+/**
+ * `menu`'s two key hints the other way (`on`: Steer on Option/Alt+Enter, Queue on Enter) or Pi Roam's own again: the
+ * two shortcuts' key caps are swapped, each menu once (marked). The other item (Send to Pi / Send to people) stays.
+ */
+function swapHintCaps(menu: HTMLElement, on: boolean): void {
+	if (menu.hasAttribute(SWAPPED_MARK) === on) return;
+	const steer = shortcutOf(menu.querySelector(STEER_ITEM));
+	const queue = shortcutOf(menu.querySelector(QUEUE_ITEM));
+	if (steer === null || queue === null) return;
+	const steerCaps = steer.innerHTML;
+	steer.innerHTML = queue.innerHTML;
+	queue.innerHTML = steerCaps;
+	if (on) menu.setAttribute(SWAPPED_MARK, "");
+	else menu.removeAttribute(SWAPPED_MARK);
+}
+
+/**
+ * Puts the Send menu's key hints the other way while the option is swapped. The menu is Pi Roam's own DOM, mounted as
+ * it opens, so while swapped the page is watched for it (nothing is watched with Pi Roam's own roles) and each menu
+ * found is patched at once, before it paints; a menu still open when the option goes back is put back as Pi's own.
+ */
+function SendMenuHints({ swapped }: { readonly swapped: boolean }) {
+	useEffect(() => {
+		const shown = document.querySelector<HTMLElement>(SEND_MENU);
+		if (shown !== null) swapHintCaps(shown, swapped);
+		if (!swapped) return;
+		const patch = () => {
+			for (const menu of document.querySelectorAll<HTMLElement>(SEND_MENU)) swapHintCaps(menu, true);
+		};
+		const observer = new MutationObserver(patch);
+		observer.observe(document.body, { childList: true, subtree: true });
+		return () => {
+			observer.disconnect();
+			for (const menu of document.querySelectorAll<HTMLElement>(`${SEND_MENU}[${SWAPPED_MARK}]`)) {
+				swapHintCaps(menu, false);
+			}
+		};
+	}, [swapped]);
 	return null;
 }
 
