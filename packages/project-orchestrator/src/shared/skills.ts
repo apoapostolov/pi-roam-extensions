@@ -125,7 +125,7 @@ export function patchProjectSkills(
 }
 
 /** The refusal when the project already keeps `PROJECT_SKILLS_MAX` skills. */
-export const SKILLS_FULL = `projects: a project keeps at most ${PROJECT_SKILLS_MAX} skills: remove one first`;
+export const SKILLS_FULL = `projects: a project includes at most ${PROJECT_SKILLS_MAX} skills: remove one first`;
 
 /** The refusal when the project already tells workers to read `PROJECT_SKILLS_READ_FIRST_MAX` skills first. */
-export const READ_FIRST_FULL = `projects: a project tells workers to read at most ${PROJECT_SKILLS_READ_FIRST_MAX} skills first: change one back to Suggest first`;
+export const READ_FIRST_FULL = `projects: a project tells workers to read at most ${PROJECT_SKILLS_READ_FIRST_MAX} skills first: unpin one first`;
