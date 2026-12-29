@@ -174,10 +174,10 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.settled("[data-projects-row]");
 	assert.equal(
 		await browser.evaluate(
-			"[...document.querySelectorAll('[data-projects-row]')].every((row) => row.querySelector('[data-projects-project-glyph] svg') !== null)",
+			"[...document.querySelectorAll('[data-projects-row]')].every((row) => row.querySelector('[data-projects-project-glyph]') === null && row.querySelector('[data-coding-row-name]') !== null)",
 		),
 		true,
-		"every project under the header shows its glyph",
+		"no project row shows a default glyph; Session Highlight draws glyphs",
 	);
 	await shot("3-empty-project");
 	assert.match(

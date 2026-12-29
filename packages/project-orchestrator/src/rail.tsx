@@ -10,7 +10,6 @@ import {
 	AddIcon,
 	ErrorLine,
 	SheetFrame,
-	SmartToyIcon,
 	useAction,
 	useLinks,
 	useMessages,
@@ -155,10 +154,6 @@ const ProjectRow = memo(function ProjectRow({
 			{/* The dot's column is always there, so a question arriving moves no name. */}
 			<span className={styles.dotSlot}>
 				{waits ? <span aria-label={t("needsYou")} className={styles.needsDot} role="img" /> : null}
-			</span>
-			{/* An orchestrator's glyph in the lead column, where other projects have a folder. */}
-			<span aria-hidden="true" className={styles.projectGlyph} data-projects-project-glyph="">
-				<SmartToyIcon />
 			</span>
 			<div className={styles.projectRow}>
 				<RailRowView model={model} row={railRow} />

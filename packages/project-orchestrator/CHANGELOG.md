@@ -8,6 +8,7 @@
 
 ### Removed
 
+- **Default project row glyph removed**: project rows in the sidebar no longer render the orchestrator's `SmartToyIcon` in their lead column, leaving that column for the Session Highlight plugin's per-session glyphs; the Projects header keeps its glyph, and rows keep their existing alignment and waiting-dot column.
 - **Custom-view artifact tabs removed from the Project panel**: the panel's tabs are now Threads, Context, Skills, Files and Machines plus the Settings gear. The **+** / Add tab menu, custom view tabs, the view options menu (Rename / Change artifact / Remove view), the Pin artifact / Ask Pi empty state (and the composer's Ask Pi handoff part), the artifact picker and rename sheets, `src/panel/custom-view.tsx` and their messages and CSS are gone.
 - **Agents' `show_artifact` tool removed**: the worker no longer registers `apo__project_orchestrator__project__show_artifact`, and the orchestrator's prompt no longer says the person can give an artifact a custom-view tab. `docs/reference.md` drops the Custom views section and the tool's row, and the README dashboard section no longer promises a panel tab. The stored `views` project value and the dormant `addView` / `setView` / `removeView` / `showArtifact` contract and server methods stay for stored-data and ProjectKind v2 compatibility (same v2 fingerprint); neither the UI nor agent tools use them.
 

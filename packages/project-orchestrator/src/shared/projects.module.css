@@ -28,8 +28,9 @@
 	gap: 0;
 }
 
-/* The dot stands in the row's own start padding, and the glyph in the lead column beside it: the row's content starts
- * one lead in, as a place's does past its folder glyph. */
+/* The dot stands in the row's own start padding, ahead of the lead column: the row's content starts one step in, as a
+ * place's does past its folder glyph, so project rows line up with the rail's other rows. The lead column stays empty
+ * for the Session Highlight plugin's glyph; the orchestrator shows no default glyph of its own. */
 .project {
 	position: relative;
 }
@@ -37,26 +38,6 @@
 .projectRow {
 	--rail-depth: 1;
 	min-inline-size: 0;
-}
-
-.projectGlyph {
-	position: absolute;
-	inset-block: 0;
-	inset-inline-start: var(--rail-row-start, var(--semantic-dimension-space-padding-small));
-	z-index: 1;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
-	margin-block: auto;
-	color: var(--semantic-color-icon-secondary);
-	pointer-events: none;
-}
-
-.projectGlyph > svg {
-	inline-size: 100%;
-	block-size: 100%;
 }
 
 .dotSlot {
