@@ -1,10 +1,11 @@
-// The project's model roles: each names a kind of delegated work and the model a thread given that role runs on.
-// Pure: the server validates with it, the worker's model hook resolves through it, the prompt and panel share it, and
-// the classifier routing turns a classifier's answer back into a role name without any I/O of its own.
+// The project's model roles: each names a kind of delegated work, the model a thread given that role runs on, and
+// optionally its delegation profile — a playbook, the tools it reaches for and backup models. Pure: the server validates
+// with it, the worker's model hook and `resolve_role` resolve through it, the prompt and panel share it, and the
+// classifier routing turns a classifier's answer back into a role name without any I/O of its own.
 
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
-import type { ModelRole } from "../../contract.ts";
+import { type ModelRole, ROLE_FALLBACKS_MAX, ROLE_PROMPT_MAX, ROLE_TOOL_MAX, ROLE_TOOLS_MAX } from "../../contract.ts";
 import type { ClassifyInput } from "./decision-contract.ts";
 
 /** Thinking levels, cheapest first: what a model's offered levels and a role's asked one are compared in. */
@@ -15,7 +16,9 @@ const ROLE_NAME = /^[a-z][a-z0-9_-]*$/;
 
 /**
  * What is wrong with `roles` as a project's model roles, or none: each name a role name and unique, each description
- * given, at most one default, at most twelve. Said in words the person reading the settings can act on.
+ * given, at most one default, at most twelve; and each profile within its bounds — a playbook of at most
+ * `ROLE_PROMPT_MAX` characters, at most `ROLE_TOOLS_MAX` named tools each at most `ROLE_TOOL_MAX` characters and not
+ * blank, and at most `ROLE_FALLBACKS_MAX` backups. Said in words the person reading the settings can act on.
  */
 export function roleProblem(roles: readonly ModelRole[]): string | undefined {
 	if (roles.length > 12) return "projects: a project keeps at most 12 model roles";
@@ -27,6 +30,19 @@ export function roleProblem(roles: readonly ModelRole[]): string | undefined {
 		if (seen.has(key)) return `projects: two model roles are called "${name}"`;
 		seen.add(key);
 		if (role.description.trim() === "") return `projects: the model role "${name}" needs a description`;
+		if ((role.prompt ?? "").length > ROLE_PROMPT_MAX)
+			return `projects: the playbook of the model role "${name}" is longer than ${ROLE_PROMPT_MAX} characters`;
+		const tools = role.tools ?? [];
+		if (tools.length > ROLE_TOOLS_MAX)
+			return `projects: the model role "${name}" names more than ${ROLE_TOOLS_MAX} tools`;
+		for (const tool of tools) {
+			const trimmed = tool.trim();
+			if (trimmed === "") return `projects: the model role "${name}" names a tool with no name`;
+			if (trimmed.length > ROLE_TOOL_MAX)
+				return `projects: the model role "${name}" names a tool longer than ${ROLE_TOOL_MAX} characters`;
+		}
+		if ((role.fallbacks ?? []).length > ROLE_FALLBACKS_MAX)
+			return `projects: the model role "${name}" has more than ${ROLE_FALLBACKS_MAX} backup models`;
 	}
 	if (roles.filter((role) => role.default === true).length > 1)
 		return "projects: only one model role can be the default";
@@ -42,18 +58,91 @@ export function nearestThinking(offered: readonly ThinkingLevel[], wanted: Think
 }
 
 /**
- * `role`'s model as `rows` offer it: its choice with the thinking clamped to a level the model has, and the model's
- * own record; none when no offered provider offers that model.
+ * One model choice as `rows` offer it: its thinking clamped to a level the model has, and the model's own record; none
+ * when no offered provider offers that model.
+ */
+export function offeredChoice(
+	rows: readonly ProviderRows[],
+	choice: ModelChoice,
+): { readonly model: ModelChoice; readonly info: ModelInfo } | undefined {
+	const info = rows
+		.find(({ provider }) => provider === choice.provider)
+		?.models.find(({ model }) => model === choice.model);
+	if (info === undefined) return undefined;
+	return { model: { ...choice, thinking: nearestThinking(info.thinkingLevels, choice.thinking) }, info };
+}
+
+/** The choices a role may run on, in the order a spawn tries them: its own model, then each backup. */
+export function roleCandidates(role: ModelRole): readonly ModelChoice[] {
+	return [role.model, ...(role.fallbacks ?? [])];
+}
+
+/**
+ * Role `role`'s model as `rows` offer it: its own model when the session offers it, else the first backup the session
+ * offers, in order; the choice with the thinking clamped to a level the model has, and the model's own record.
+ * `backup` is the backup's place among the role's fallbacks when one is used (absent: the role's own model); none when
+ * the session offers none of the role's models.
  */
 export function offeredRole(
 	rows: readonly ProviderRows[],
 	role: ModelRole,
-): { readonly model: ModelChoice; readonly info: ModelInfo } | undefined {
-	const info = rows
-		.find(({ provider }) => provider === role.model.provider)
-		?.models.find(({ model }) => model === role.model.model);
-	if (info === undefined) return undefined;
-	return { model: { ...role.model, thinking: nearestThinking(info.thinkingLevels, role.model.thinking) }, info };
+): { readonly model: ModelChoice; readonly info: ModelInfo; readonly backup?: number } | undefined {
+	const primary = offeredChoice(rows, role.model);
+	if (primary !== undefined) return primary;
+	const fallbacks = role.fallbacks ?? [];
+	for (let at = 0; at < fallbacks.length; at++) {
+		const offered = offeredChoice(rows, fallbacks[at]!);
+		if (offered !== undefined) return { ...offered, backup: at };
+	}
+	return undefined;
+}
+
+/** A role's delegation profile, resolved against the models a session offers: what `resolve_role` answers. */
+export type RoleProfile = {
+	/** The role's name. */
+	readonly role: string;
+	/** What the role is for. */
+	readonly description: string;
+	/** Whether it is the project's default role. */
+	readonly default: boolean;
+	/**
+	 * The model a thread given this role would run on now: its own model when offered, else its first offered backup,
+	 * with the thinking clamped to a level the model has. Null when the session offers none of the role's models.
+	 */
+	readonly model: ModelChoice | null;
+	/** Whether the session offers at least one of the role's models (`model` is then not null). */
+	readonly offered: boolean;
+	/** The role's backups, in order, each with its thinking clamped where the session offers that model. */
+	readonly fallbacks: readonly ModelChoice[];
+	/** The tools the role reaches for (an allowlist), or null to inherit all of the orchestrator's. */
+	readonly tools: readonly string[] | null;
+	/** The role's playbook: how a thread of this role should work, or null when it has none. */
+	readonly prompt: string | null;
+};
+
+/**
+ * `role`'s delegation profile as `rows` offer it; `undefined` while the session's models are not known: then every
+ * choice is as configured and `offered` is true, as the worker resolves the role.
+ */
+export function roleProfile(role: ModelRole, rows: readonly ProviderRows[] | undefined): RoleProfile {
+	const prompt = role.prompt?.trim() ?? "";
+	const tools = role.tools !== undefined && role.tools.length > 0 ? [...role.tools] : null;
+	const fallbacks = role.fallbacks ?? [];
+	const base = {
+		role: role.name,
+		description: role.description,
+		default: role.default === true,
+		tools,
+		prompt: prompt === "" ? null : prompt,
+	};
+	if (rows === undefined) return { ...base, model: role.model, offered: true, fallbacks: [...fallbacks] };
+	const offered = offeredRole(rows, role);
+	return {
+		...base,
+		model: offered?.model ?? null,
+		offered: offered !== undefined,
+		fallbacks: fallbacks.map((fallback) => offeredChoice(rows, fallback)?.model ?? fallback),
+	};
 }
 
 /** The classifier question's id: the one question a role classification asks. */
@@ -164,9 +253,33 @@ export function classifiedRole(
 	return role.name;
 }
 
-/** A role as the prompt lists it: its name, what it is for, its model and thinking, and whether it is the default. */
+/** A role as the prompt lists it: its name, what it is for, its model and thinking, its backups, and whether it is the default. */
 export function roleLine(role: ModelRole): string {
-	return `${role.name} — ${role.description} — model ${role.model.model} (thinking ${role.model.thinking})${role.default === true ? " — default" : ""}`;
+	const backups = role.fallbacks?.length ?? 0;
+	const more = backups === 0 ? "" : ` (+${backups} backup${backups === 1 ? "" : "s"})`;
+	const fallback = role.default === true ? " — default" : "";
+	return `${role.name} — ${role.description} — model ${role.model.model} (thinking ${role.model.thinking})${more}${fallback}`;
+}
+
+/**
+ * The section a spawn's task gains for `role` when its profile carries a playbook: a `---` line, the role's name and
+ * what it is for, the playbook itself and, when the role names tools, the tools it reaches for (`---` after). None when
+ * the role has no playbook.
+ */
+export function roleTask(role: ModelRole): string | undefined {
+	const prompt = role.prompt?.trim() ?? "";
+	if (prompt === "") return undefined;
+	const tools =
+		role.tools === undefined || role.tools.length === 0
+			? ""
+			: `\nTools this role reaches for: ${role.tools.join(", ")}`;
+	return `\n\n---\nYour role: ${role.name} — ${role.description}\n${prompt}${tools}\n---`;
+}
+
+/** `task` with `role`'s playbook section appended when it has one; the task itself is kept as given. */
+export function withRoleTask(task: string, role: ModelRole): string {
+	const section = roleTask(role);
+	return section === undefined ? task : `${task}${section}`;
 }
 
 /** One suggested role: its name and description, the model id and thinking, and whether it is the default. */

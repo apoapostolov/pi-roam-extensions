@@ -1,14 +1,14 @@
 // The project's settings: whether threads follow up on their pull requests, whether a classifier picks a thread's
 // role on spawn, and the model roles a thread is given on spawn (a role names a kind of work and the model its
-// threads run on).
+// threads run on; its delegation profile adds a playbook, the tools it reaches for and backup models).
 
-import { Button, IconButton, Input, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, Stack, Text, TextArea } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { DeleteIcon, ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
 import { useEffect, useMemo, useState } from "react";
-import type { ModelRole } from "../../contract.ts";
+import { type ModelRole, ROLE_FALLBACKS_MAX, ROLE_PROMPT_MAX } from "../../contract.ts";
 import { messages } from "../../messages.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
@@ -18,6 +18,12 @@ import { Tick } from "./tick.tsx";
 
 const READ = ["reacts", "classifierRouting", "roles", "maxThreads"] as const;
 
+/** One backup model as the form edits it: its model may still be unchosen; `id` is the row's key while edited. */
+type DraftBackup = {
+	readonly id: number;
+	readonly model: ModelChoice | null;
+};
+
 /** One role as the form edits it: its model may still be unchosen; `id` is the row's key while it is edited. */
 type DraftRole = {
 	readonly id: number;
@@ -25,6 +31,12 @@ type DraftRole = {
 	readonly description: string;
 	readonly model: ModelChoice | null;
 	readonly isDefault: boolean;
+	/** Its playbook, as typed. */
+	readonly prompt: string;
+	/** Its tools, comma-separated, as typed: blank is inherit all. */
+	readonly tools: string;
+	/** Its backup models, in the order they are tried. */
+	readonly fallbacks: readonly DraftBackup[];
 };
 
 /** The next draft row's key. */
@@ -36,7 +48,33 @@ const toDraft = (role: ModelRole): DraftRole => ({
 	description: role.description,
 	model: role.model,
 	isDefault: role.default === true,
+	prompt: role.prompt ?? "",
+	tools: (role.tools ?? []).join(", "),
+	fallbacks: (role.fallbacks ?? []).map((model) => ({ id: ++drafts, model })),
 });
+
+/** The tools a role draft names: comma-separated, trimmed, blank ones left out. */
+const draftTools = (tools: string): string[] =>
+	tools
+		.split(",")
+		.map((tool) => tool.trim())
+		.filter((tool) => tool !== "");
+
+/** The role a draft stands for as saved (its model given, its blank profile parts left out). */
+const fromDraft = (role: DraftRole, model: ModelChoice): ModelRole => {
+	const prompt = role.prompt.trim();
+	const tools = draftTools(role.tools);
+	const fallbacks = role.fallbacks.flatMap((one) => (one.model === null ? [] : [one.model]));
+	return {
+		name: role.name.trim(),
+		description: role.description.trim(),
+		model,
+		...(role.isDefault ? { default: true } : {}),
+		...(prompt === "" ? {} : { prompt }),
+		...(tools.length === 0 ? {} : { tools }),
+		...(fallbacks.length === 0 ? {} : { fallbacks }),
+	};
+};
 
 export function SettingsView({ session }: { readonly session: SessionId }) {
 	const { t } = useMessages(messages);
@@ -59,14 +97,8 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 	const suggested = useMemo(() => (models === undefined ? [] : suggestedRoles(models)), [models]);
 	const problem = useMemo(() => {
 		if (draft.some((role) => role.model === null)) return t("roleModelNeeded");
-		return roleProblem(
-			draft.map((role) => ({
-				name: role.name,
-				description: role.description,
-				model: role.model!,
-				...(role.isDefault ? { default: true } : {}),
-			})),
-		);
+		if (draft.some((role) => role.fallbacks.some((one) => one.model === null))) return t("roleBackupNeeded");
+		return roleProblem(draft.map((role) => fromDraft(role, role.model!)));
 	}, [draft, t]);
 	if (project.kind === "none")
 		return (
@@ -83,14 +115,22 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 		setDraft((before) =>
 			before.map((role, at) => (at === index ? { ...role, isDefault: on } : { ...role, isDefault: false })),
 		);
+	const addBackup = (index: number) =>
+		change(index, {
+			fallbacks: [
+				...draft[index]!.fallbacks,
+				{ id: ++drafts, model: models === undefined ? null : firstOffered(models) },
+			].slice(0, ROLE_FALLBACKS_MAX),
+		});
+	const setBackup = (index: number, at: number, model: ModelChoice) =>
+		change(index, {
+			fallbacks: draft[index]!.fallbacks.map((one, which) => (which === at ? { ...one, model } : one)),
+		});
+	const dropBackup = (index: number, at: number) =>
+		change(index, { fallbacks: draft[index]!.fallbacks.filter((_, which) => which !== at) });
 	const save = () => {
 		if (edit === undefined || problem !== undefined) return;
-		const clean: ModelRole[] = draft.map((role) => ({
-			name: role.name.trim(),
-			description: role.description.trim(),
-			model: role.model!,
-			...(role.isDefault ? { default: true } : {}),
-		}));
+		const clean: ModelRole[] = draft.map((role) => fromDraft(role, role.model!));
 		void action.overlap((ctx) => edit.setRoles({ roles: clean }, ctx));
 	};
 	return (
@@ -170,6 +210,55 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								onChange={(on) => chooseDefault(index, on)}
 							/>
 						</div>
+						<TextArea
+							aria-label={t("rolePlaybook")}
+							className={styles.rolePlaybook}
+							maxLength={ROLE_PROMPT_MAX}
+							onChange={(event) => change(index, { prompt: event.currentTarget.value })}
+							placeholder={t("rolePlaybookPlaceholder")}
+							readOnly={edit === undefined}
+							rows={2}
+							value={role.prompt}
+						/>
+						<Input
+							aria-label={t("roleTools")}
+							disabled={edit === undefined}
+							onChange={(event) => change(index, { tools: event.currentTarget.value })}
+							placeholder={t("roleToolsPlaceholder")}
+							value={role.tools}
+						/>
+						{role.fallbacks.length === 0 ? null : (
+							<div className={styles.roleFallbacks} data-projects-role-backups="">
+								{role.fallbacks.map((backup, at) => (
+									<div className={styles.roleFallback} key={backup.id}>
+										<ModelPicker
+											models={models}
+											onChange={edit === undefined ? undefined : (model) => setBackup(index, at, model)}
+											value={backup.model}
+											variant="field"
+										/>
+										<IconButton
+											aria-label={t("roleBackupRemove")}
+											density="compact"
+											disabled={edit === undefined}
+											hierarchy="tertiary"
+											onClick={() => dropBackup(index, at)}
+										>
+											<DeleteIcon />
+										</IconButton>
+									</div>
+								))}
+							</div>
+						)}
+						<Button
+							className={styles.roleBackupAdd}
+							density="compact"
+							disabled={edit === undefined || role.fallbacks.length >= ROLE_FALLBACKS_MAX}
+							hierarchy="tertiary"
+							onClick={() => addBackup(index)}
+						>
+							{t("roleBackupAdd")}
+						</Button>
 					</div>
 				))}
 				<Stack align="center" className={styles.roleActions} direction="row" gap="small">
@@ -185,6 +274,9 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 									description: "",
 									model: models === undefined ? null : firstOffered(models),
 									isDefault: false,
+									prompt: "",
+									tools: "",
+									fallbacks: [],
 								},
 							])
 						}

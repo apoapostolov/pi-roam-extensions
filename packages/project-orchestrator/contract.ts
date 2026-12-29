@@ -129,13 +129,36 @@ export const VIEWS_KEPT = 12;
 /** How many model roles a project keeps. */
 export const MODEL_ROLES_KEPT = 12;
 
+/** The longest role playbook: what a thread given the role is told to do, appended to its task. */
+export const ROLE_PROMPT_MAX = 2_000;
+
+/** The most tools a role names in its profile, and how long each tool name may be. */
+export const ROLE_TOOLS_MAX = 40;
+export const ROLE_TOOL_MAX = 100;
+
+/** The most backup models a role names, tried in order while the session does not offer the one before. */
+export const ROLE_FALLBACKS_MAX = 5;
+
 export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
 
+/** One tool name a role's profile names (as subagents' `tools` takes them: a tool, `codemode`, or a namespace). */
+export const RoleTool = str({ min: 1, max: ROLE_TOOL_MAX });
+
+/**
+ * A model role: a kind of delegated work and how a thread given that role runs. Its `description` says what it is for;
+ * its `model` is the model it runs on (today one of them is the default role, whose model a spawn without one uses).
+ * Optional are its playbook (`prompt`: how a thread of this role should work, appended to the spawn's task), the tools
+ * it reaches for (`tools`: an allowlist the orchestrator may give a thread, absent: inherit all) and its backups
+ * (`fallbacks`: models tried in order when the session does not offer the primary one).
+ */
 export const ModelRole = obj({
 	name: RoleName,
 	description: str({ min: 1, max: 200 }),
 	model: ModelChoice,
 	default: opt(bool()),
+	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
+	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
+	fallbacks: opt(arr(ModelChoice, { min: 1, max: ROLE_FALLBACKS_MAX })),
 });
 export type ModelRole = Static<typeof ModelRole>;
 
@@ -304,7 +327,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		removeView: method(obj({ view: ViewId })),
 		/** Shows an artifact in the first empty custom view, else in a new one; one shown already stays where it is. */
 		showArtifact: method(obj({ artifact: ViewArtifact })),
-		/** Replaces the project's model roles. */
+		/** Replaces the project's model roles: each its name, description, model, and optionally its playbook, tools and backups. */
 		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),
 		claimNotice: method(obj({ id: str({ min: 1, max: 160 }) }), obj({ fresh: bool() })),
 		nudgeTold: method(obj({ conversation: ConversationKey, at: int<EpochMs>({ min: 0 }) })),

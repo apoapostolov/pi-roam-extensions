@@ -20,6 +20,8 @@ export type ToolNames = {
 	readonly verify: string;
 	readonly learn: string;
 	readonly unlearn: string;
+	/** The tool that reads a model role's delegation profile: its model now, backups, tools and playbook. */
+	readonly resolveRole: string;
 };
 
 /** The tool listing the session's offered models with their prices, for choosing a cheap one deliberately. */
@@ -102,7 +104,7 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 		lines.push(
 			"",
 			roles.length > 0
-				? "The project has model roles, each a kind of work and the model a thread on it runs with. Give every thread the role that fits its work by passing `model` as the role's name (a string, e.g. `model: \"coding\"`) to spawn — or to update — and the role's model is used. Never pass a raw model id or copy your own model for a role. With no `model` on spawn, the default role's model is used, else a cheap model is."
+				? `The project has model roles, each a kind of work and the model a thread on it runs with. Give every thread the role that fits its work by passing \`model\` as the role's name (a string, e.g. \`model: "coding"\`) to spawn — or to update — and the role's model is used; when the session does not offer a role's model, its backup models are tried in order. A role can also carry a playbook, which is appended to the thread's task, and a tool allowlist. Never pass a raw model id or copy your own model for a role. With no \`model\` on spawn, the default role's model is used, else a cheap model is. The plugin does not give a thread its role's tools itself: when you need a role's exact profile — the model it runs on now, its backups, its tools and its playbook — call \`${names.resolveRole}\` with the role's name before spawning, and pass its tools to \`spawn\` yourself when it names any.`
 				: "No model roles are set in this project yet: leave `model` out of spawn and a cheaper offered model is used, or name a model yourself from the offered ones.",
 		);
 	if (role === "orchestrator" && roles.length > 0) lines.push("", "Its model roles:", ...listed(roles));
