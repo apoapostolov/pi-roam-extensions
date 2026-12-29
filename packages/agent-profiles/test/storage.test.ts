@@ -1,15 +1,42 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	BACKGROUND_CONTEXT,
+	bool,
+	createHost,
+	defineFacet,
+	type Facet,
+	type Host,
+	int,
+	method,
+	nul,
+	obj,
+	oneOf,
+	openStore,
+	opt,
+	type PiRoamPrincipal,
+	Server,
+	SessionId,
+	sqliteBackend,
+	str,
+	union,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { ConversationKey, ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
+import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { ids, kindServer, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import { HISTORY_LIMIT, ProfilesKind } from "../contract.ts";
 import { profilesPlugin } from "../plugin.ts";
 import { defaultProfiles } from "../profile.ts";
 import server from "../server.ts";
-import { migrateCatalog, nextBinding } from "../storage.ts";
+import { BindingStore, migrateCatalog, nextBinding, serveStorage } from "../storage.ts";
 
 // kindServer includes Things, not Sessions. Only its cleanup registry is needed to serve a catalog.
 const sessions = {
@@ -104,6 +131,104 @@ test("catalog migration accepts version 1 seeds and version 2 lists and keeps pr
 	assert.deepEqual(migrateCatalog({ profiles: [], defaultId: "" }, 2), { profiles: [], defaultId: "" });
 	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 0), /Unsupported profile catalog version 0/);
 	assert.throws(() => migrateCatalog({ profiles: [], defaultId: "" }, 3), /Unsupported profile catalog version 3/);
+});
+
+/** The snapshots document of version 1: its bindings' profiles had no `fallbackModel`. */
+const OldProfile = obj({
+	id: str({ max: 64, pattern: "^[a-z][a-z0-9_-]{0,63}$" }),
+	name: str({ min: 1, max: 80 }),
+	description: str({ max: 500 }),
+	rolePrompt: str({ min: 1, max: 24000 }),
+	model: opt(obj({ provider: str({ min: 1, max: 200 }), model: str({ min: 1, max: 200 }) })),
+	thinking: opt(ThinkingLevel),
+	main: bool(),
+	subagent: bool(),
+	context: oneOf("fresh", "fork"),
+	tools: opt(arr(str({ min: 1, max: 128 }), { max: 128 })),
+	policy: oneOf("allow-switch", "prefer-fresh", "fresh-only"),
+	enabled: bool(),
+});
+const OldBinding = obj({
+	conversation: ConversationKey,
+	profile: union([OldProfile, nul()]),
+	baseline: union([ModelChoice, nul()]),
+	revision: int({ min: 0 }),
+	history: arr(obj({ at: int({ min: 0 }), name: str({ max: 80 }) }), { max: HISTORY_LIMIT }),
+});
+const OldSnapshots = profilesPlugin.document("snapshots", {
+	version: 1,
+	schema: obj({ bindings: arr(OldBinding) }),
+	keyed: true,
+	persist: true,
+	initial: () => ({ bindings: [] }),
+	checkpointWhen: () => true,
+});
+const OldStore = profilesPlugin.local("binding-store", {
+	version: 1,
+	params: {},
+	members: { write: method(obj({ session: SessionId, binding: OldBinding })) },
+});
+const oldFacet = defineFacet((host) => {
+	host.serve(OldStore, (_params, self) => {
+		const snapshots = self.document(OldSnapshots);
+		return {
+			write: ({ session, binding }, ctx) =>
+				self.tx(async (tx) => {
+					const { bindings } = await tx.draft(snapshots, session);
+					bindings.push(binding);
+					return null;
+				}, ctx),
+		};
+	});
+});
+
+/** A host on the store file at `path` with `facet` loaded, for `work`; closed after it. */
+async function on(path: string, facet: Facet<PiRoamPrincipal>, work: (host: Host<PiRoamPrincipal>) => Promise<void>) {
+	const store = await openStore(sqliteBackend(await openNodeSqliteDatabase(path)), BACKGROUND_CONTEXT);
+	const host = createHost<PiRoamPrincipal>({
+		address: Server(),
+		principal: { kind: "server" },
+		principalKey: callerKey,
+		store,
+		onError: (error) => assert.fail(error.kind),
+	});
+	try {
+		await host.load([{ name: "agent-profiles", facet }], BACKGROUND_CONTEXT);
+		await work(host);
+	} finally {
+		await host.close(BACKGROUND_CONTEXT);
+		await store.close(BACKGROUND_CONTEXT);
+	}
+}
+
+test("reads the version 1 snapshots document and carries its bindings into version 2", async () => {
+	const folder = await mkdtemp(join(tmpdir(), "profiles-store-"));
+	try {
+		const path = join(folder, "store.db");
+		const session = ids.session("snapshot-test") as SessionId;
+		const { fallbackModel: _fallback, ...oldProfile } = defaultProfiles[0]!;
+		const binding = {
+			conversation: ROOT_CONVERSATION,
+			profile: oldProfile,
+			baseline: null,
+			revision: 1,
+			history: [],
+		};
+		await on(path, oldFacet, async (host) => {
+			await (await host.get(OldStore, {}, BACKGROUND_CONTEXT)).write({ session, binding }, BACKGROUND_CONTEXT);
+		});
+		await on(
+			path,
+			defineFacet((host) => serveStorage(host)),
+			async (host) => {
+				const store = await host.get(BindingStore, {}, BACKGROUND_CONTEXT);
+				assert.deepEqual(await store.snapshots.get(session, BACKGROUND_CONTEXT), { bindings: [binding] });
+				store.release();
+			},
+		);
+	} finally {
+		await rm(folder, { recursive: true, force: true });
+	}
 });
 
 test("binding preserves even a null baseline until reset and keeps only the newest changes in order", () => {

@@ -8,6 +8,7 @@ import {
 	obj,
 	type PiRoamPrincipal,
 	SessionId,
+	type Static,
 } from "@earendil-works/pi-roam/v1";
 import type { CatalogData } from "./catalog-io.ts";
 import { upgradeSeed } from "./catalog-v1.ts";
@@ -39,13 +40,19 @@ export const Catalog = profilesPlugin.thingValue(ProfilesKind, "catalog", {
 });
 
 const Snapshot = obj({ bindings: arr(Binding) });
+type SnapshotData = Static<typeof Snapshot>;
+/**
+ * Version 2 adds each binding profile's optional `fallbackModel`; version 1 snapshots carry over unchanged (the
+ * field is optional).
+ */
 const Snapshots = profilesPlugin.document("snapshots", {
-	version: 1,
+	version: 2,
 	schema: Snapshot,
 	keyed: true,
 	persist: true,
 	initial: () => ({ bindings: [] }),
 	checkpointWhen: () => true,
+	migrate: (old) => old as SnapshotData,
 });
 
 /** Server-private. A session owns its snapshots even if the source preset is edited, moved or removed. */
