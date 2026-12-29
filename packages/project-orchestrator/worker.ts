@@ -81,6 +81,7 @@ import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
 import { roleModelWrap } from "./src/agents/role-model-args.ts";
 import { resolveThread, sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
+import { projectSkillsPrompt } from "./src/agents/skills-prompt.ts";
 import {
 	byOf,
 	needsVerification,
@@ -795,6 +796,17 @@ export default defineFacet((host) => {
 								makeWorktree: NAMES.makeWorktree,
 								bindWorktree: NAMES.bindWorktree,
 							});
+						},
+					},
+					{
+						// The skills a person curated for the project: suggested, and which workers are told to read first.
+						// Empty means no section at all, so Pi's prompt stays exactly as it was.
+						key: "project-skills",
+						render: ({ conversationId: asking }) => {
+							const main = orchestrates(asking);
+							if (main === undefined) return undefined;
+							const curated = read?.skills.value ?? [];
+							return projectSkillsPrompt(main ? "orchestrator" : "thread", curated);
 						},
 					},
 				],

@@ -1,4 +1,4 @@
-// The panel's piece of the address: none, `context`, `files`, `machines`, `settings`, `view/<id>` or
+// The panel's piece of the address: none, `context`, `skills`, `files`, `machines`, `settings`, `view/<id>` or
 // `thread/<conversation>`, checked.
 
 import { checkValue } from "@earendil-works/pi-roam/v1";
@@ -11,7 +11,11 @@ export const threadsRoute: RouteShape<ThreadsSpot> = {
 	parse: ([first, key, ...inner]) => {
 		if (first === undefined) return { value: undefined, inner: [] };
 		if (
-			(first === "context" || first === "files" || first === "machines" || first === "settings") &&
+			(first === "context" ||
+				first === "skills" ||
+				first === "files" ||
+				first === "machines" ||
+				first === "settings") &&
 			key === undefined
 		)
 			return { value: { kind: first }, inner: [] };

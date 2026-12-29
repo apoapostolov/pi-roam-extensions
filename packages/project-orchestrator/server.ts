@@ -68,6 +68,7 @@ import {
 	ProjectFile,
 	ProjectKind,
 	ProjectSessions,
+	ProjectSkills,
 	Projects,
 	PULLS_KEPT,
 	Pulls,
@@ -75,6 +76,7 @@ import {
 	Reports,
 	RoleName,
 	SessionItems,
+	type SkillDelivery,
 	ThreadRoles,
 	ThreadRolesMap,
 	UnavailableDefault,
@@ -105,6 +107,7 @@ import {
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
 import { roleProblem } from "./src/shared/roles.ts";
+import { patchProjectSkills } from "./src/shared/skills.ts";
 import { serveSweep } from "./src/sweep.ts";
 
 /** How many threads' notes a project keeps, the newest: a long project's old ones go. */
@@ -512,6 +515,12 @@ const StoredWorktrees = projectsPlugin.thingValue(ProjectKind, "worktrees", {
 	schema: Worktrees,
 	empty: [],
 });
+/** The curated skills a project recommends to its agents, by exact Pi skill name: version 1 entries `{ name, delivery }`. Absent means none (follow Pi). */
+const StoredSkills = projectsPlugin.thingValue(ProjectKind, "skills", {
+	version: 1,
+	schema: ProjectSkills,
+	empty: [],
+});
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -630,6 +639,9 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
+		// Version 1 holders (before the skills member existed) bind: version 2 only added members and gave them
+		// to the existing ticks, so nothing changed in version 1's members needs mapping.
+		accepts: { 1: {} },
 		values: [
 			Goal,
 			StoredInstructions,
@@ -648,6 +660,7 @@ export default defineFacet((host, facet) => {
 			Places,
 			Views,
 			StoredRoles,
+			StoredSkills,
 			Noticed,
 			Nudged,
 			MaxThreads,
@@ -676,6 +689,7 @@ export default defineFacet((host, facet) => {
 			const places = Places.at(self, thing);
 			const views = Views.at(self, thing);
 			const roles = StoredRoles.at(self, thing);
+			const skills = StoredSkills.at(self, thing);
 			const watch = StoredWatch.at(self, thing);
 			const noticed = Noticed.at(self, thing);
 			const nudged = Nudged.at(self, thing);
@@ -710,6 +724,7 @@ export default defineFacet((host, facet) => {
 				places: () => places.value,
 				views: () => views.value,
 				roles: () => roles.value,
+				skills: () => skills.value,
 				noticed: () => noticed.value,
 				nudged: () => nudged.value,
 				maxThreads: () => maxThreads.value,
@@ -938,6 +953,14 @@ export default defineFacet((host, facet) => {
 				},
 				removeView: async ({ view: id }, ctx) => {
 					await views.update((before) => before.filter((one) => one.id !== id), ctx);
+					return null;
+				},
+				setProjectSkill: async ({ name, delivery }, ctx) => {
+					await skills.update((before) => {
+						const patched = patchProjectSkills(before, name, delivery as SkillDelivery | null);
+						if (!patched.ok) throw invalid("args", patched.problem);
+						return patched.changed ? [...patched.skills] : before;
+					}, ctx);
 					return null;
 				},
 				setRoles: async ({ roles: given }, ctx) => {

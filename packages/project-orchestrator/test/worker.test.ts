@@ -32,7 +32,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { type KnowledgeEntry, type ModelRole, ProjectKind, type Worktree } from "../contract.ts";
+import { type KnowledgeEntry, type ModelRole, ProjectKind, type ProjectSkill, type Worktree } from "../contract.ts";
 import { outboxWireRequestId } from "../src/shared/outbox.ts";
 import { nearestThinking } from "../src/shared/roles.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
@@ -284,6 +284,22 @@ async function setRoles(thing: string, roles: readonly ModelRole[]): Promise<voi
 				held.length === roles.length &&
 				held.every((one, at) => one.name === roles[at]?.name && one.prompt === roles[at]?.prompt)
 			);
+		},
+		context,
+	);
+}
+
+/** Patches one skill of the project as its owner, waiting until the worker holds the change. */
+async function patchSkill(thing: string, name: string, delivery: ProjectSkill["delivery"] | null): Promise<void> {
+	await editProject(thing, (edit, ctx) => edit.setProjectSkill({ name, delivery }, ctx));
+	const exact = name.trim();
+	await h.held(
+		thing as never,
+		({ ref }) => {
+			const held = (ref as { skills?: { value: readonly ProjectSkill[] } }).skills?.value ?? [];
+			return delivery === null
+				? !held.some((skill) => skill.name === exact)
+				: held.some((skill) => skill.name === exact && skill.delivery === delivery);
 		},
 		context,
 	);
@@ -1477,5 +1493,96 @@ return out;`),
 	const works = await projectValue(thing, "worktrees", (all) => all[0]?.owner === "999");
 	assert.equal(works[0]?.owner, "999");
 	assert.equal(works[0]?.state, "bound");
+	assert.deepEqual(h.errors, []);
+});
+
+it("tells the orchestrator and every thread the project's curated skills, escaped and live, with no section when empty", async () => {
+	const thing = await makeProject();
+	const open = await h.harness(context);
+	// No curated skills: no project-skills section at all, so Pi's prompt stays as it was.
+	h.respond([fauxAssistantMessage([fauxText("Ready.")])]);
+	assert.equal((await h.ask("Hello.", context)).status, "done");
+	assert.equal(h.sections().get("project-skills"), undefined);
+
+	// Curate two names and one with markup: the orchestrator sees them escaped, read-first marked as sent automatically.
+	await patchSkill(thing, "architecture-diagram", "suggested");
+	await patchSkill(thing, "requesting-code-review", "worker-start");
+	await patchSkill(thing, 'plain <tag> & "q"', "suggested");
+	h.respond([fauxAssistantMessage([fauxText("Seen.")])]);
+	assert.equal((await h.ask("What skills?", context)).status, "done");
+	const main = h.sections().get("project-skills") ?? "";
+	assert.match(main, /project's curated skills/i);
+	assert.match(main, /Told to read first when workers start \(sent automatically\):\n- "requesting-code-review"/);
+	assert.match(
+		main,
+		/Suggested for the project \(recommended, optional\):\n- "architecture-diagram"\n- "plain &lt;tag&gt; &amp; &quot;q&quot;"/,
+	);
+	assert.doesNotMatch(main, /<tag>/, "names are escaped in the prompt");
+	assert.doesNotMatch(main, /\/Users\/|\.md/, "no paths or bodies");
+	assert.match(main, /does not hide other skills Pi offers/);
+
+	// An update shows on the next request; removing a skill is Remove from project, not disabling Pi's skill.
+	await patchSkill(thing, "architecture-diagram", "worker-start");
+	h.respond([fauxAssistantMessage([fauxText("Updated.")])]);
+	assert.equal((await h.ask("Again.", context)).status, "done");
+	const updated = h.sections().get("project-skills") ?? "";
+	assert.match(
+		updated,
+		/Told to read first when workers start \(sent automatically\):\n- "architecture-diagram"\n- "requesting-code-review"/,
+	);
+	assert.match(
+		updated,
+		/Suggested for the project \(recommended, optional\):\n- "plain &lt;tag&gt; &amp; &quot;q&quot;"/,
+	);
+	await patchSkill(thing, "architecture-diagram", null);
+	h.respond([fauxAssistantMessage([fauxText("Removed.")])]);
+	assert.equal((await h.ask("Again.", context)).status, "done");
+	const after = h.sections().get("project-skills") ?? "";
+	assert.match(after, /- "requesting-code-review"/);
+	assert.doesNotMatch(after, /architecture-diagram/);
+
+	// A real native subagent thread gets the section on its first request, in the thread wording, with nothing added
+	// to its task or any native skills argument.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Reader", task: "Review the code.", model: null });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a reader.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	const transcript = await eventually(
+		() => thread!.context(context),
+		(now) => JSON.stringify(now.messages).includes("project-skills"),
+	);
+	const serialized = JSON.stringify(transcript.messages);
+	assert.match(serialized, /Read first if offered here/);
+	assert.match(serialized, /Suggested, use when relevant/);
+	assert.match(serialized, /requesting-code-review/);
+	assert.match(serialized, /plain &lt;tag&gt;/);
+	assert.match(serialized, /re-check after a move/);
+	const task = JSON.stringify(transcript.messages.filter((message) => message.role === "user"));
+	assert.match(task, /Review the code\./);
+	assert.doesNotMatch(task, /requesting-code-review|architecture-diagram|project-skills/);
+
+	// A forked thread gets its own live section too.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Forked", task: "Carry on.", context: "fork", model: null });',
+		),
+		fauxAssistantMessage([fauxText("Forking.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Fork it.", context)).status, "done");
+	const forked = lastOutput<{ readonly conversation: string }>();
+	const fork = await open.durable.conversation(conversationId(forked.conversation as ConversationKey), context);
+	const forkTranscript = await eventually(
+		() => fork!.context(context),
+		(now) => JSON.stringify(now.messages).includes("Carry on."),
+	);
+	assert.match(JSON.stringify(forkTranscript.messages), /Read first if offered here/);
+	assert.match(JSON.stringify(forkTranscript.messages), /requesting-code-review/);
 	assert.deepEqual(h.errors, []);
 });

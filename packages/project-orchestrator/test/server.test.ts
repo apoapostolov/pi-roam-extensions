@@ -18,6 +18,7 @@ import {
 	type KnowledgeEntry,
 	type ModelRole,
 	ProjectKind,
+	ProjectKindV1,
 	VIEWS_KEPT,
 	type Worktree,
 } from "../contract.ts";
@@ -1007,5 +1008,157 @@ it("keeps the project's notices once by id, newest last up to 50", async () => {
 		for (let n = 0; n < 55; n++) await ref.notice!({ id: `nudge:1:${n}`, kind: "nudge", text: `Run ${n}` }, ctx);
 		await until(ref.notices!, (all) => all.length === 50 && all.at(-1)?.id === "nudge:1:54", within("the cap", ctx));
 		assert.equal(ref.notices!.value[0]?.id, "nudge:1:5");
+	});
+});
+
+it("curates the project's skills by exact name, sorted, idempotent, with atomic caps and validation", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		assert.deepEqual(ref.skills!.value, [], "an existing project starts with no curated skills");
+		await ref.setProjectSkill!({ name: "  requesting-code-review  ", delivery: "worker-start" }, ctx);
+		await ref.setProjectSkill!({ name: "architecture-diagram", delivery: "suggested" }, ctx);
+		await until(ref.skills!, (all) => all.length === 2, within("the skills", ctx));
+		assert.deepEqual(
+			ref.skills!.value,
+			[
+				{ name: "architecture-diagram", delivery: "suggested" },
+				{ name: "requesting-code-review", delivery: "worker-start" },
+			],
+			"trimmed and in deterministic name order",
+		);
+		// Identical add and mode change are idempotent; changing mode keeps the same entry.
+		await ref.setProjectSkill!({ name: "architecture-diagram", delivery: "suggested" }, ctx);
+		await ref.setProjectSkill!({ name: "architecture-diagram", delivery: "worker-start" }, ctx);
+		await ref.setProjectSkill!({ name: "architecture-diagram", delivery: "suggested" }, ctx);
+		await until(
+			ref.skills!,
+			(all) => all.find((skill) => skill.name === "architecture-diagram")?.delivery === "suggested",
+			within("the mode", ctx),
+		);
+		// Removal matches the exact name only (another case neither removes nor adds) and is idempotent.
+		await ref.setProjectSkill!({ name: "Architecture-Diagram", delivery: null }, ctx);
+		assert.deepEqual(
+			(ref.skills!.value as readonly { readonly name: string }[]).map((skill) => skill.name),
+			["architecture-diagram", "requesting-code-review"],
+			"a removal with another case changes nothing",
+		);
+		await ref.setProjectSkill!({ name: "requesting-code-review", delivery: null }, ctx);
+		await ref.setProjectSkill!({ name: "requesting-code-review", delivery: null }, ctx);
+		await until(
+			ref.skills!,
+			(all) => all.length === 1 && all[0]?.name === "architecture-diagram",
+			within("removed", ctx),
+		);
+		// Validation refusals leave the list as it was.
+		for (const bad of ["   ", "a/b", "a\\b", ".", "..", "C:skill", "line\nbreak", "bidi\u202e", "x".repeat(101)]) {
+			await assert.rejects(ref.setProjectSkill!({ name: bad, delivery: "suggested" }, ctx));
+		}
+		assert.deepEqual(
+			(ref.skills!.value as readonly { readonly name: string }[]).map((skill) => skill.name),
+			["architecture-diagram"],
+			"nothing invalid was stored",
+		);
+		// At most 6 read-first names; a 7th is refused atomically.
+		for (let at = 0; at < 6; at++) await ref.setProjectSkill!({ name: `first-${at}`, delivery: "worker-start" }, ctx);
+		await until(
+			ref.skills!,
+			(all) => all.filter((skill) => skill.delivery === "worker-start").length === 6,
+			within("six read-first", ctx),
+		);
+		const before = [...ref.skills!.value];
+		await assert.rejects(ref.setProjectSkill!({ name: "seventh", delivery: "worker-start" }, ctx), /at most 6/);
+		assert.deepEqual(ref.skills!.value, before, "the refused 7th left the list untouched");
+		// A 7th suggested is fine; at most 32 names, a 33rd refused atomically.
+		await ref.setProjectSkill!({ name: "seventh", delivery: "suggested" }, ctx);
+		await until(ref.skills!, (all) => all.some((skill) => skill.name === "seventh"), within("seventh", ctx));
+		const already = ref.skills!.value.length;
+		for (let at = already; at < 32; at++)
+			await ref.setProjectSkill!({ name: `extra-${at}`, delivery: "suggested" }, ctx);
+		await until(ref.skills!, (all) => all.length === 32, within("32 names", ctx));
+		const full = [...ref.skills!.value];
+		await assert.rejects(ref.setProjectSkill!({ name: "one-more", delivery: "suggested" }, ctx), /at most 32/);
+		assert.deepEqual(ref.skills!.value, full);
+	});
+	// A fresh hold reads the persisted skills back.
+	await k.holding(ann, k.pi, project, async (ref) => {
+		assert.equal(ref.skills!.value.length, 32);
+		assert.ok(ref.skills!.value.some((skill) => skill.name === "seventh"));
+	});
+});
+
+it("evolves the project kind to version 2 so version 1 holders keep working after reload", async () => {
+	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint); version 2 evolves it, never rewrites it.
+	assert.equal(ProjectKindV1.contract.version, 1);
+	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
+	assert.equal(ProjectKind.contract.version, 2);
+	assert.notEqual(ProjectKind.contract.fingerprint, "d5185cb727958890");
+	assert.equal(ProjectKind.info.versions.length, 2);
+	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
+	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	// A holder built against version 1 writes as before (no contract_mismatch) and a current holder sees the old goal
+	// with empty skills.
+	await k.host.root(
+		async (ctx) => {
+			const old = await ctx.get(ProjectKindV1.contract, { workspace: k.pi, thing: project as never });
+			try {
+				await old.setGoal!({ goal: "Old holder goal" }, ctx);
+			} finally {
+				old.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.goal!, (goal) => goal === "Old holder goal", within("the old holder's goal", ctx));
+		assert.deepEqual(ref.skills!.value, [], "a project with no skills value reads empty");
+		await ref.setProjectSkill!({ name: "review-checklist", delivery: "worker-start" }, ctx);
+	});
+	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
+	// holder keeps the evolved state.
+	await k.reload();
+	await k.host.root(
+		async (ctx) => {
+			const old = await ctx.get(ProjectKindV1.contract, { workspace: k.pi, thing: project as never });
+			try {
+				await old.setGoal!({ goal: "Old holder after reload" }, ctx);
+			} finally {
+				old.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.goal!, (goal) => goal === "Old holder after reload", within("the reloaded goal", ctx));
+		assert.deepEqual(ref.skills!.value, [{ name: "review-checklist", delivery: "worker-start" }]);
+		assert.equal(ref.setProjectSkill === undefined, false, "the current holder still has the new edit");
+	});
+});
+
+it("keeps the skills role matrix: viewers read, editors curate, agents cannot write", async () => {
+	const ann = await k.person("Ann");
+	const vic = await k.person("Vic");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, project, { kind: "person", person: vic.person }, "viewer");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await ref.setProjectSkill!({ name: "requesting-code-review", delivery: "worker-start" }, ctx);
+	});
+	await k.holding(vic, k.pi, project, async (ref) => {
+		assert.equal(ref.setProjectSkill, undefined, "viewers cannot change skills");
+		assert.deepEqual(ref.skills!.value, [{ name: "requesting-code-review", delivery: "worker-start" }]);
+	});
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000106");
+	const agentProject = await k.thingIn(where);
+	await k.holding(principal, where, agentProject, async (ref) => {
+		assert.equal(ref.setProjectSkill, undefined, "agents cannot change skills");
+		assert.deepEqual(ref.skills!.value, [], "agents read the skills with the rest of the project");
 	});
 });

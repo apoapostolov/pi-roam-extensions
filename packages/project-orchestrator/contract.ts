@@ -199,6 +199,23 @@ export const ROLE_TOOL_MAX = 100;
 /** The most backup models a role names, tried in order while the session does not offer the one before. */
 export const ROLE_FALLBACKS_MAX = 5;
 
+/** How many skills a project curates, how many of them workers are told to read first, and how long a name may be. */
+export const PROJECT_SKILLS_MAX = 32;
+export const PROJECT_SKILLS_READ_FIRST_MAX = 6;
+export const SKILL_NAME_MAX = 100;
+
+/** How the project uses a curated skill: suggested (optional, use when relevant) or read first for workers (an instruction, not a preload). */
+export const SkillDelivery = oneOf("suggested", "worker-start");
+export type SkillDelivery = Static<typeof SkillDelivery>;
+
+/** One skill a project curates, by exact Pi skill name (no description, path or body is stored). */
+export const ProjectSkill = obj({ name: str({ min: 1, max: SKILL_NAME_MAX }), delivery: SkillDelivery });
+export type ProjectSkill = Static<typeof ProjectSkill>;
+
+/** The project's curated skills, in deterministic name order (see `src/shared/skills.ts`). */
+export const ProjectSkills = arr(ProjectSkill, { max: PROJECT_SKILLS_MAX });
+export type ProjectSkills = Static<typeof ProjectSkills>;
+
 export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
 
 /** One tool name a role's profile names (as subagents' `tools` takes them: a tool, `codemode`, or a namespace). */
@@ -418,7 +435,7 @@ export const AskedEntry = obj({
 export type AskedEntry = Static<typeof AskedEntry>;
 
 /** A project: its instructions, its threads' notes, its added files and its pins. */
-export const ProjectKind = projectsPlugin.thing("project", {
+export const ProjectKindV1 = projectsPlugin.thing("project", {
 	version: 1,
 	make: { atLeast: editor },
 	state: {
@@ -723,6 +740,82 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		},
 	},
 });
+
+/**
+ * Version 2 adds the project's curated skills: the `skills` state member, the people-only `setProjectSkill` method, and
+ * both given by their existing ticks (`read` and `edit`). Version 1's members and ticks are unchanged: its contract
+ * stays `ProjectKindV1` at the same fingerprint, and `thingServer` accepts version 1 holders (`accepts: { 1: {} }`), so
+ * adding the member maps nothing and older holders keep working.
+ */
+
+export const ProjectKind = ProjectKindV1.evolve((e) =>
+	e
+		.addState("skills", ProjectSkills)
+		.addMethod(
+			"setProjectSkill",
+			obj({ name: str({ min: 1, max: SKILL_NAME_MAX }), delivery: union([SkillDelivery, nul()]) }),
+			nul(),
+		)
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+			],
+		})
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"setGoal",
+				"setInstructions",
+				"addFiles",
+				"removeFile",
+				"setPin",
+				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
+				"setReacts",
+				"setClassifierRouting",
+				"setUnavailableDefault",
+				"setPlace",
+				"addView",
+				"setView",
+				"removeView",
+				"setRoles",
+				"setProjectSkill",
+				"setThreadLimit",
+				"reviewThread",
+			],
+		}),
+);
 
 /** A project's id. */
 export type ProjectId = IdOf<typeof ProjectKind>;
