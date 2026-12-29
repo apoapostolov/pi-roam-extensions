@@ -671,3 +671,89 @@ it("archives release an attached slot after the gone grace; a reopened thread co
 		else process.env.PROJECT_ORCHESTRATOR_ADMISSION_GONE_MS = previousGone;
 	}
 });
+
+it("starts a queued intent once under concurrent and repeated start_intent calls, never double-dispatching or releasing the winner", async () => {
+	const thing = await makeProject();
+	await setLimit(thing, 1);
+	h.respond([
+		script(
+			'const spawn = tools.pi__subagents__tools__spawn; const out = {}; await spawn({ name: "First", task: "Start." }); try { await spawn({ name: "Second", task: "Trim it." }); out.second = "started"; } catch (error) { out.second = String(error); } return out;',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("First started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const before = await admissionsOf(thing, (all) =>
+		all.queue.some((one) => one.name === "Second" && one.state === "waiting"),
+	);
+	const secondId = before.queue.find((one) => one.name === "Second")!.id;
+	await setLimit(thing, 2);
+	h.respond([fauxAssistantMessage([fauxText("Noted.")])]);
+	await sweepAsServer();
+	await admissionsOf(thing, (all) => all.queue.find((one) => one.id === secondId)?.state === "reserved");
+	// Two concurrent start_intent calls for the same admitted intent: the atomic claim lets only one dispatch; the
+	// other either loses the claim ("already being started") or sees the attached intent and answers its conversation.
+	h.respond([
+		script(
+			`const start = tools.apo__project_orchestrator__project__start_intent; const run = async () => { try { return { ok: true, value: await start({ id: ${JSON.stringify(secondId)} }) }; } catch (error) { return { ok: false, error: String(error) }; } }; return await Promise.all([run(), run()]);`,
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started once.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start the queued one twice.", context)).status, "done");
+	const results =
+		lastOutput<
+			readonly {
+				ok: boolean;
+				value?: { started: boolean; id: string; name: string; conversation: string };
+				error?: string;
+			}[]
+		>();
+	assert.equal(results.length, 2);
+	const started = results.filter((one) => one.ok);
+	assert.ok(started.length >= 1, "one call started the thread");
+	for (const one of started) {
+		assert.equal(one.value?.started, true);
+		assert.equal(one.value?.id, secondId);
+		assert.equal(
+			one.value?.conversation,
+			started[0]!.value?.conversation,
+			"both answers name the one started thread",
+		);
+	}
+	for (const one of results.filter((entry) => !entry.ok)) {
+		assert.match(one.error ?? "", /already being started|already started|not waiting for a start/);
+	}
+	// Exactly one thread of that name exists and one attached reservation belongs to the intent.
+	const open = await eventually(
+		() => agentRows(),
+		(rows) => rows.open.some((row) => row.name === "Second"),
+	);
+	assert.equal(open.open.filter((row) => row.name === "Second").length, 1, "no double dispatch");
+	const after = await admissionsOf(thing, (all) => all.queue.find((one) => one.id === secondId)?.state === "attached");
+	const active = after.reservations.filter(
+		(one) => (one.state === "attached" || one.state === "reserved") && one.id === secondId,
+	);
+	assert.equal(active.length, 1);
+	assert.equal(active[0]!.state, "attached");
+	assert.equal(active[0]!.dispatchId, `start:${secondId}`);
+	// A repeated start_intent after it is attached is idempotent: it answers the same conversation and spawns nothing.
+	h.respond([
+		script(
+			`return await tools.apo__project_orchestrator__project__start_intent({ id: ${JSON.stringify(secondId)} });`,
+		),
+		fauxAssistantMessage([fauxText("Already started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Start it again.", context)).status, "done");
+	const again = lastOutput<{ started: boolean; id: string; name: string; conversation: string }>();
+	assert.equal(again.started, true);
+	assert.equal(again.conversation, started[0]!.value?.conversation);
+	const rows = await agentRows();
+	assert.equal(rows.open.filter((row) => row.name === "Second").length, 1, "still one thread");
+	assert.deepEqual(h.errors, []);
+});

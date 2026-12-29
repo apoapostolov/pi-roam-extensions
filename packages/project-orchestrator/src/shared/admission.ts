@@ -38,6 +38,8 @@ export const ADMISSION_TOOLS_MAX = 60;
 export const ADMISSION_ROLE_MAX = 60;
 /** The longest reason text kept on a reservation, intent or event. */
 export const ADMISSION_REASON_MAX = 300;
+/** The longest stable dispatch operation id derived from an intent (`start:<intent id>`). */
+export const ADMISSION_DISPATCH_ID_MAX = 200;
 /** The bounds of a spawn's priority (higher starts first). */
 export const ADMISSION_PRIORITY_MIN = -10;
 export const ADMISSION_PRIORITY_MAX = 10;
@@ -99,6 +101,22 @@ export function admissionTiming(
 	};
 }
 
+/** `text` clamped to what a reason field keeps (at most `ADMISSION_REASON_MAX` characters). */
+export function clampReason(text: string): string {
+	return text.length <= ADMISSION_REASON_MAX ? text : `${text.slice(0, ADMISSION_REASON_MAX - 1)}…`;
+}
+
+/** The stable dispatch operation id of starting intent `intentId`: `start:<intent id>`, bounded. */
+export function startDispatchId(intentId: string): string {
+	return `start:${intentId}`.slice(0, ADMISSION_DISPATCH_ID_MAX);
+}
+
+/** The nested-call key of a dispatch: without "/" and bounded, so concurrent or replayed starts never collide on a key. */
+export function dispatchKeyOf(dispatchId: string): string {
+	const key = dispatchId.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 160);
+	return key === "" ? "start" : key;
+}
+
 /** A reservation's lifecycle: `reserved` (a slot held for a spawn, not yet attached), `attached` (the thread exists),
  * `released` (an attached thread rested, was archived or is gone), `cancelled` (a reserved slot freed without a thread). */
 export const ReservationState = oneOf("reserved", "attached", "released", "cancelled");
@@ -125,6 +143,10 @@ export const Reservation = obj({
 	attachedAt: opt(int<EpochMs>({ min: 0 })),
 	releasedAt: opt(int<EpochMs>({ min: 0 })),
 	reason: opt(str({ max: ADMISSION_REASON_MAX })),
+	/** The stable dispatch operation id of this reservation's start (`start:<intent id>`), set atomically by claimStart. */
+	dispatchId: opt(str({ max: ADMISSION_DISPATCH_ID_MAX })),
+	/** When the start was claimed for dispatch. */
+	claimedAt: opt(int<EpochMs>({ min: 0 })),
 });
 export type Reservation = Static<typeof Reservation>;
 
@@ -228,6 +250,22 @@ export type ReleaseResult = Static<typeof ReleaseResult>;
 export const CancelResult = obj({ cancelled: bool(), state: opt(AdmissionStateName) });
 export type CancelResult = Static<typeof CancelResult>;
 
+/**
+ * The answer of `claimStart`: whether this call holds the atomic claim to dispatch the intent (true: spawn it), or
+ * not, with its state and reason; an already attached intent names its conversation so a replay can answer it without
+ * spawning again. `dispatchId` is the stable operation id of the start, scoped to the intent.
+ */
+export const ClaimStartResult = obj({
+	claimed: bool(),
+	id: str({ min: 1, max: ADMISSION_ID_MAX }),
+	name: str({ max: ADMISSION_NAME_MAX }),
+	state: opt(AdmissionStateName),
+	dispatchId: str({ max: ADMISSION_DISPATCH_ID_MAX }),
+	reason: str({ max: ADMISSION_REASON_MAX }),
+	conversation: opt(ConversationKey),
+});
+export type ClaimStartResult = Static<typeof ClaimStartResult>;
+
 /** One admission transition the sweep may announce: a release, cancellation, recovery attach, requeue, promotion or failure. */
 export const AdmissionEvent = obj({
 	kind: oneOf("reserved", "released", "cancelled", "attached", "requeued", "failed"),
@@ -266,14 +304,21 @@ export const AdmitSpawnArgs = obj({
 	observedOpen: int({ min: 0, max: 10_000 }),
 	observedNames: arr(str({ min: 1, max: ADMISSION_NAME_MAX }), { max: 200 }),
 	observedBusy: arr(str({ min: 1, max: ADMISSION_ID_MAX }), { max: 200 }),
+	/** Conversation keys of the observed open threads, when the worker knows them (settings or agent rows). */
+	observedConversations: opt(arr(str({ min: 1, max: ADMISSION_ID_MAX }), { max: 200 })),
 });
 export type AdmitSpawnArgs = Static<typeof AdmitSpawnArgs>;
 
-/** The inventory a decision reads: open thread count, the names of open threads (for prerequisites), and busy conversations. */
+/**
+ * The inventory a decision reads: open thread count, the names of open threads (for prerequisites), busy
+ * conversations, and (when known) the open threads' conversation keys. Attached reservations are authoritative:
+ * their conversations count as open whether or not a possibly stale observation still lists them.
+ */
 export type AdmissionInventory = {
 	readonly open: number;
 	readonly openNames: readonly string[];
 	readonly busy: readonly string[];
+	readonly openConversations?: readonly string[];
 };
 
 /** The two quotas: open threads (inventory) and executing slots (reservations + unmanaged busy); 0 is unlimited. */
@@ -297,9 +342,14 @@ export type AdmitRequest = {
 	readonly priority: number;
 };
 
-/** The inventory of `snapshot`: open subagent rows, their names, and busy conversations. */
+/** The inventory of `snapshot`: open subagent rows, their names and conversation keys, and busy conversations. */
 export function inventoryOf(snapshot: AdmissionSnapshot): AdmissionInventory {
-	return { open: snapshot.open.length, openNames: snapshot.open.map((row) => row.name), busy: snapshot.busy };
+	return {
+		open: snapshot.open.length,
+		openNames: snapshot.open.map((row) => row.name),
+		busy: snapshot.busy,
+		openConversations: snapshot.open.map((row) => row.conversation),
+	};
 }
 
 /** Counts of the stored state: reservations, executing slots (reserved + attached), waiting and failed intents. */
@@ -319,9 +369,24 @@ export function counts(state: Admissions): AdmissionCounts {
 	return { reserved, attached, executing: reserved + attached, waiting, failed };
 }
 
-/** Open threads against the inventory quota: open conversations plus reserved (not yet attached) reservations. */
+/**
+ * Open threads against the inventory quota. Attached reservations are authoritative evidence that their thread is open:
+ * their conversations count even when a stale observation no longer lists them (and are never counted twice when it
+ * does). Without the observation's conversation keys, the count is never less than the attached reservations; reserved
+ * (not yet attached) reservations count on top.
+ */
 export function openNow(state: Admissions, inventory: AdmissionInventory): number {
-	return inventory.open + state.reservations.filter((one) => one.state === "reserved").length;
+	const attached = new Set<string>();
+	let reserved = 0;
+	for (const one of state.reservations) {
+		if (one.state === "reserved") reserved++;
+		else if (one.state === "attached" && one.conversation !== undefined) attached.add(one.conversation);
+	}
+	if (inventory.openConversations === undefined) return Math.max(inventory.open, attached.size) + reserved;
+	const observed = inventory.openConversations;
+	const outside = observed.filter((key) => !attached.has(key)).length;
+	const extra = Math.max(0, inventory.open - observed.length);
+	return attached.size + outside + extra + reserved;
 }
 
 /**
@@ -399,7 +464,9 @@ export function checkDependencies(
 			if (latest.state === "failed" || latest.state === "cancelled")
 				return {
 					ok: false,
-					failed: `its prerequisite "${name}" ${latest.state}${latest.reason === undefined ? "" : `: ${latest.reason}`}`,
+					failed: clampReason(
+						`its prerequisite "${name}" ${latest.state}${latest.reason === undefined ? "" : `: ${latest.reason}`}`,
+					),
 				};
 			if (latest.state === "waiting" || latest.state === "reserved") {
 				pending ??= name;
@@ -408,7 +475,7 @@ export function checkDependencies(
 			continue;
 		}
 		if (openNames.includes(name)) continue;
-		return { ok: false, failed: `no thread or queued work is named "${name}" (after)` };
+		return { ok: false, failed: clampReason(`no thread or queued work is named "${name}" (after)`) };
 	}
 	return pending === undefined ? { ok: true } : { ok: false, pending };
 }
@@ -541,7 +608,10 @@ export function admit(
 	let queue = [...state.queue];
 	const finish = (args: Omit<AdmitResult, "counts">): AdmitOutcome => {
 		const trimmed = trimAdmissions({ reservations, queue });
-		return { admissions: trimmed, result: { ...args, counts: counts(trimmed) } };
+		return {
+			admissions: trimmed,
+			result: { ...args, reason: clampReason(args.reason), counts: counts(trimmed) },
+		};
 	};
 	const upsert = (intent: DispatchIntent): void => {
 		const at = queue.findIndex((one) => one.id === intent.id);
@@ -653,7 +723,7 @@ export function admit(
 		});
 	if (!dep.ok) {
 		if (isNewWaiting && waitingCount >= ADMISSION_WAITING_MAX) return queueFull();
-		const reason = `waiting for "${dep.pending}" to start`;
+		const reason = clampReason(`waiting for "${dep.pending}" to start`);
 		upsert({ ...candidate, state: "waiting", updatedAt: now as EpochMs, reason });
 		return finish({ admitted: false, queued: true, id: candidate.id, state: "waiting", reason, replay: false });
 	}
@@ -746,6 +816,7 @@ export function failReservation(
 	now: number,
 ): { readonly admissions: Admissions; readonly result: FailResult } {
 	const at = now as EpochMs;
+	const why = clampReason(reason);
 	let failed = false;
 	const reservations = state.reservations.map((one) => {
 		if (one.id !== id || (one.state !== "reserved" && one.state !== "attached")) return one;
@@ -754,13 +825,13 @@ export function failReservation(
 			...one,
 			state: one.state === "reserved" ? ("cancelled" as const) : ("released" as const),
 			releasedAt: at,
-			reason,
+			reason: why,
 		};
 	});
 	const queue = state.queue.map((one) => {
 		if (one.id !== id || (one.state !== "waiting" && one.state !== "reserved")) return one;
 		failed = true;
-		return { ...one, state: "failed" as const, updatedAt: at, reason };
+		return { ...one, state: "failed" as const, updatedAt: at, reason: why };
 	});
 	return { admissions: trimAdmissions({ reservations, queue }), result: { failed } };
 }
@@ -773,6 +844,7 @@ export function releaseReservation(
 	now: number,
 ): { readonly admissions: Admissions; readonly result: ReleaseResult } {
 	const at = now as EpochMs;
+	const why = clampReason(reason);
 	let released = false;
 	const reservations = state.reservations.map((one) => {
 		if (one.id !== id || (one.state !== "reserved" && one.state !== "attached")) return one;
@@ -781,12 +853,12 @@ export function releaseReservation(
 			...one,
 			state: one.state === "attached" ? ("released" as const) : ("cancelled" as const),
 			releasedAt: at,
-			reason,
+			reason: why,
 		};
 	});
 	const queue = state.queue.map((one) => {
 		if (one.id !== id || one.state !== "reserved") return one;
-		return { ...one, state: "failed" as const, updatedAt: at, reason };
+		return { ...one, state: "failed" as const, updatedAt: at, reason: why };
 	});
 	return { admissions: trimAdmissions({ reservations, queue }), result: { released } };
 }
@@ -806,7 +878,7 @@ export function cancelIntent(
 	if (found === undefined) return { admissions: state, result: { cancelled: false } };
 	if (found.state === "attached" || found.state === "failed" || found.state === "cancelled")
 		return { admissions: state, result: { cancelled: false, state: found.state } };
-	const why = reason?.trim() || "cancelled";
+	const why = clampReason(reason?.trim() || "cancelled");
 	const queue = state.queue.map((one) =>
 		one.id === id ? { ...one, state: "cancelled" as const, updatedAt: at, reason: why } : one,
 	);
@@ -823,6 +895,80 @@ export function cancelIntent(
 	return {
 		admissions: trimAdmissions({ reservations, queue }),
 		result: { cancelled: true, state: "cancelled" },
+	};
+}
+
+/**
+ * Atomically claims intent `id` for exactly one start dispatch: an intent `reserved` with a reserved, unexpired
+ * reservation and no claim yet gets the stable dispatch operation id `start:<id>` recorded on its reservation
+ * (`dispatchId`, `claimedAt`) and answers `claimed: true`. A concurrent or repeated call finds the claim and answers
+ * `claimed: false` ("already being started") without touching the winner's reservation; an already attached intent
+ * answers `claimed: false`, state `attached` and its conversation, so a replay can answer it without spawning again.
+ * Any other state, an expired lease or an unknown id answers `claimed: false` with a reason. A losing call never
+ * releases the winner's slot: only the claimed spawn's own result (attach or failReservation) changes it.
+ */
+export function claimStart(
+	state: Admissions,
+	id: string,
+	now: number,
+): { readonly admissions: Admissions; readonly result: ClaimStartResult } {
+	const dispatchId = startDispatchId(id);
+	const intent = state.queue.find((one) => one.id === id);
+	if (intent === undefined)
+		return {
+			admissions: state,
+			result: { claimed: false, id, name: "", dispatchId, reason: "no queued intent with that id" },
+		};
+	const base = { claimed: false, id, name: intent.name, dispatchId };
+	if (intent.state === "attached") {
+		const attached = state.reservations.find((one) => one.id === id && one.state === "attached");
+		return {
+			admissions: state,
+			result: {
+				...base,
+				state: "attached",
+				dispatchId: attached?.dispatchId ?? dispatchId,
+				reason: "the intent was already started",
+				...(attached?.conversation === undefined ? {} : { conversation: attached.conversation }),
+			},
+		};
+	}
+	if (intent.state !== "reserved")
+		return {
+			admissions: state,
+			result: { ...base, state: intent.state, reason: `the intent is ${intent.state}, not reserved for a start` },
+		};
+	const reservation = state.reservations.find((one) => one.id === id && one.state === "reserved");
+	if (reservation === undefined)
+		return {
+			admissions: state,
+			result: { ...base, state: "reserved", reason: "the intent has no reserved slot" },
+		};
+	if (reservation.leaseUntil <= now)
+		return {
+			admissions: state,
+			result: {
+				...base,
+				state: "reserved",
+				reason: "the reserved slot expired; wait for the sweep to requeue it",
+			},
+		};
+	if (reservation.dispatchId !== undefined)
+		return {
+			admissions: state,
+			result: {
+				...base,
+				state: "reserved",
+				dispatchId: reservation.dispatchId,
+				reason: `the intent is already being started (dispatch ${reservation.dispatchId})`,
+			},
+		};
+	const reservations = state.reservations.map((one) =>
+		one.id === id && one.state === "reserved" ? { ...one, dispatchId, claimedAt: now as EpochMs } : one,
+	);
+	return {
+		admissions: trimAdmissions({ reservations, queue: [...state.queue] }),
+		result: { ...base, claimed: true, state: "reserved", reason: "" },
 	};
 }
 
@@ -923,7 +1069,7 @@ export function reconcile(
 				kind: "attached",
 				id: one.id,
 				name: one.name,
-				reason: `recovered the started thread "${candidate.name}"`,
+				reason: clampReason(`recovered the started thread "${candidate.name}"`),
 				at,
 			});
 			continue;
@@ -935,11 +1081,11 @@ export function reconcile(
 			if (intent !== undefined && intent.state === "reserved") {
 				const attempts = intent.attempts + 1;
 				if (attempts < timing.maxAttempts) {
-					const reason = `retrying: ${expiry}`;
+					const reason = clampReason(`retrying: ${expiry}`);
 					moveIntent(one.id, { state: "waiting", attempts, reason });
 					events.push({ kind: "requeued", id: one.id, name: one.name, reason, at });
 				} else {
-					const reason = `gave up after ${attempts} attempts: ${expiry}`;
+					const reason = clampReason(`gave up after ${attempts} attempts: ${expiry}`);
 					moveIntent(one.id, { state: "failed", attempts, reason });
 					events.push({ kind: "failed", id: one.id, name: one.name, reason, at });
 				}
@@ -991,7 +1137,7 @@ export function promote(
 			continue;
 		}
 		if (!dep.ok) {
-			const reason = `waiting for "${dep.pending}" to start`;
+			const reason = clampReason(`waiting for "${dep.pending}" to start`);
 			if (one.reason !== reason) setQueue(one.id, { ...one, updatedAt: at, reason });
 			continue;
 		}

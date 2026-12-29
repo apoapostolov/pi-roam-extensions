@@ -1150,9 +1150,35 @@ it("evolves the project kind to version 3 so version 1 and 2 holders keep workin
 			within("the v2 holder's skill", context),
 		);
 	});
-	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
-	// holder keeps the evolved state.
-	await k.reload();
+	// A version 2 holder stays alive across the reload (the v2→v3 upgrade): reload restarts the server object while
+	// that holder is still open, and the same holder keeps writing with its version 2 contract afterwards.
+	const reached = Promise.withResolvers<void>();
+	const proceed = Promise.withResolvers<void>();
+	const heldV2 = k.host.root(
+		async (ctx) => {
+			const v2 = await ctx.get(ProjectKindV2.contract, { workspace: k.pi, thing: project as never });
+			try {
+				await v2.setProjectSkill!({ name: "v2-alive-before", delivery: "suggested" }, ctx);
+				reached.resolve();
+				await proceed.promise;
+				await v2.setProjectSkill!({ name: "v2-alive-after", delivery: "worker-start" }, ctx);
+			} finally {
+				v2.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	try {
+		await Promise.race([reached.promise, heldV2]);
+		// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
+		// holder keeps the evolved state.
+		await k.reload();
+		proceed.resolve();
+		await heldV2;
+	} finally {
+		proceed.resolve();
+	}
 	await k.host.root(
 		async (ctx) => {
 			const old = await ctx.get(ProjectKindV1.contract, { workspace: k.pi, thing: project as never });
@@ -1169,6 +1195,8 @@ it("evolves the project kind to version 3 so version 1 and 2 holders keep workin
 		await until(ref.goal!, (goal) => goal === "Old holder after reload", within("the reloaded goal", ctx));
 		assert.deepEqual(ref.skills!.value, [
 			{ name: "review-checklist", delivery: "worker-start" },
+			{ name: "v2-alive-after", delivery: "worker-start" },
+			{ name: "v2-alive-before", delivery: "suggested" },
 			{ name: "v2-check", delivery: "suggested" },
 		]);
 		assert.equal(ref.setProjectSkill === undefined, false, "the current holder still has the new edit");
@@ -1324,6 +1352,156 @@ it("admits, attaches, reconciles, promotes and cancels through the server's admi
 		if (previousRest === undefined) delete process.env.PROJECT_ORCHESTRATOR_ADMISSION_REST_MS;
 		else process.env.PROJECT_ORCHESTRATOR_ADMISSION_REST_MS = previousRest;
 	}
+});
+
+it("re-checks open-thread capacity against attached reservations when the observation is stale", async () => {
+	const ann = await k.person("Ann");
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000108");
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref, ctx) => {
+		await ref.setThreadLimit!({ limit: 1 }, ctx);
+	});
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const base = {
+			caller: "1" as ConversationKey,
+			task: "Cut it.",
+			context: "fresh" as const,
+			dependsOn: [] as string[],
+			priority: 0,
+			observedOpen: 0,
+			observedNames: [] as string[],
+			observedBusy: [] as string[],
+		};
+		const first = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
+		assert.equal(first.admitted, true);
+		assert.deepEqual(await ref.attachAdmission!({ id: "op-1", conversation: "10" as ConversationKey }, ctx), {
+			attached: true,
+		});
+		// A stale observation that dropped the attached thread (empty conversation list and count): the attached
+		// reservation is authoritative, so the next spawn queues instead of overshooting the open-thread limit of 1.
+		const stale = await ref.admitSpawn!({ ...base, id: "op-2", name: "Trim it", observedConversations: [] }, ctx);
+		assert.equal(stale.admitted, false);
+		assert.equal(stale.queued, true);
+		assert.match(stale.reason, /all 1 open thread slot is in use \(1 open\)/);
+		// A count-only stale observation (no conversation keys) is just as safe.
+		const countOnly = await ref.admitSpawn!({ ...base, id: "op-3", name: "Colour" }, ctx);
+		assert.equal(countOnly.queued, true);
+		assert.match(countOnly.reason, /all 1 open thread slot is in use \(1 open\)/);
+		// Promotion against a stale snapshot that dropped the attached thread cannot overshoot either.
+		const stalePromote = await ref.promoteQueued!(
+			{ snapshot: { known: true, open: [], archived: [], busy: [] } },
+			ctx,
+		);
+		assert.deepEqual(stalePromote.promoted, []);
+		await until(
+			ref.admissions!,
+			(state) =>
+				state.queue.find((one) => one.id === "op-2")?.state === "waiting" &&
+				state.reservations.some((one) => one.id === "op-2") === false,
+			within("still waiting", ctx),
+		);
+		// Once the attached reservation is released, a promotion can take the slot again.
+		assert.deepEqual(await ref.releaseAdmission!({ id: "op-1", reason: "test release" }, ctx), { released: true });
+		const promoted = await ref.promoteQueued!({ snapshot: { known: true, open: [], archived: [], busy: [] } }, ctx);
+		assert.deepEqual(
+			promoted.promoted.map((one) => one.id),
+			["op-2"],
+		);
+	});
+});
+
+it("claims start_intent atomically: one concurrent claim wins, repeats are idempotent and never release the winner", async () => {
+	const ann = await k.person("Ann");
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000109");
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, where, project, async (ref) => {
+		assert.equal(ref.claimStart, undefined, "people do not claim starts");
+	});
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const base = {
+			caller: "1" as ConversationKey,
+			task: "Start.",
+			context: "fresh" as const,
+			dependsOn: [] as string[],
+			priority: 0,
+			observedOpen: 0,
+			observedNames: [] as string[],
+			observedBusy: [] as string[],
+			observedConversations: [] as string[],
+		};
+		const admitted = await ref.admitSpawn!({ ...base, id: "op-1", name: "Cut it" }, ctx);
+		assert.equal(admitted.admitted, true);
+		assert.equal(admitted.state, "reserved");
+		// Two concurrent claims for the same intent: exactly one wins; the loser never touches the winner's reservation.
+		const [first, second] = await Promise.all([
+			ref.claimStart!({ id: "op-1" }, ctx),
+			ref.claimStart!({ id: "op-1" }, ctx),
+		]);
+		assert.equal([first, second].filter((one) => one.claimed).length, 1, "exactly one claim wins");
+		const winner = first.claimed ? first : second;
+		const loser = first.claimed ? second : first;
+		assert.equal(winner.dispatchId, "start:op-1");
+		assert.equal(loser.claimed, false);
+		assert.equal(loser.dispatchId, "start:op-1");
+		assert.match(loser.reason, /already being started/);
+		await until(
+			ref.admissions!,
+			(state) => state.reservations.find((one) => one.id === "op-1")?.dispatchId === "start:op-1",
+			within("the claimed reservation", ctx),
+		);
+		// The winner's spawn attaches; a repeated start then reports the existing conversation (idempotent).
+		assert.deepEqual(await ref.attachAdmission!({ id: "op-1", conversation: "10" as ConversationKey }, ctx), {
+			attached: true,
+		});
+		const repeat = await ref.claimStart!({ id: "op-1" }, ctx);
+		assert.equal(repeat.claimed, false);
+		assert.equal(repeat.state, "attached");
+		assert.equal(repeat.conversation, "10");
+		assert.match(repeat.reason, /already started/);
+		// The reservation is still attached: the loser and the repeat changed nothing.
+		await until(
+			ref.admissions!,
+			(state) => state.reservations.find((one) => one.id === "op-1")?.state === "attached",
+			within("the attached reservation", ctx),
+		);
+	});
+});
+
+it("clamps long prerequisite failure reasons within the stored and RPC 300-character bound", async () => {
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000110");
+	const project = await k.thingIn(where);
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const longName = "P".repeat(200);
+		const longReason = "Q".repeat(300);
+		const base = {
+			caller: "1" as ConversationKey,
+			task: "T.",
+			context: "fresh" as const,
+			dependsOn: [] as string[],
+			priority: 0,
+			observedOpen: 0,
+			observedNames: [] as string[],
+			observedBusy: [] as string[],
+			observedConversations: [] as string[],
+		};
+		const prerequisite = await ref.admitSpawn!({ ...base, id: "prereq", name: longName }, ctx);
+		assert.equal(prerequisite.admitted, true);
+		assert.deepEqual(await ref.failAdmission!({ id: "prereq", reason: longReason }, ctx), { failed: true });
+		const dependent = await ref.admitSpawn!({ ...base, id: "dep", name: "Test", dependsOn: [longName] }, ctx);
+		assert.equal(dependent.state, "failed");
+		assert.ok(dependent.reason.length <= 300, `the result reason is ${dependent.reason.length} characters`);
+		assert.match(dependent.reason, /^its prerequisite "PPP/);
+		await until(
+			ref.admissions!,
+			(state) => {
+				const reason = state.queue.find((one) => one.id === "dep")?.reason ?? "";
+				return reason.length > 0 && reason.length <= 300;
+			},
+			within("the clamped stored reason", ctx),
+		);
+	});
 });
 
 it("keeps the skills role matrix: viewers read, editors curate, agents cannot write", async () => {

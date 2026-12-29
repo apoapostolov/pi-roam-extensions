@@ -44,6 +44,7 @@ import {
 	AdmitSpawnArgs,
 	AttachResult,
 	CancelResult,
+	ClaimStartResult,
 	FailResult,
 	PromoteResult,
 	ReconcileResult,
@@ -873,6 +874,7 @@ export const ProjectKind = ProjectKindV2.evolve((e) =>
 			PromoteResult,
 		)
 		.addMethod("reconcileAdmission", obj({ snapshot: AdmissionSnapshot }), ReconcileResult)
+		.addMethod("claimStart", obj({ id: str({ min: 1, max: ADMISSION_ID_MAX }) }), ClaimStartResult)
 		.changeTick("read", {
 			gives: [
 				"goal",
@@ -932,6 +934,7 @@ export const ProjectKind = ProjectKindV2.evolve((e) =>
 				"cancelIntent",
 				"promoteQueued",
 				"reconcileAdmission",
+				"claimStart",
 				"refuseThread",
 				"clearRefusal",
 				"asked",

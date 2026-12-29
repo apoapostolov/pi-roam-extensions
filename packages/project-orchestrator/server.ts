@@ -105,7 +105,9 @@ import {
 	type AttachResult,
 	admissionTiming,
 	attachReservation,
+	type ClaimStartResult,
 	cancelIntent as cancelIntentState,
+	claimStart as claimStartState,
 	admit as decideAdmission,
 	EMPTY_ADMISSIONS,
 	failReservation,
@@ -1143,6 +1145,9 @@ export default defineFacet((host, facet) => {
 						open: args.observedOpen,
 						openNames: args.observedNames,
 						busy: args.observedBusy,
+						...(args.observedConversations === undefined
+							? {}
+							: { openConversations: args.observedConversations }),
 					};
 					const limits = {
 						maxThreads: maxThreads.value.value,
@@ -1250,6 +1255,17 @@ export default defineFacet((host, facet) => {
 						result = { events: [...done.events], at: now as EpochMs };
 						return done.admissions;
 					}, ctx);
+					return result;
+				},
+				claimStart: async ({ id }, ctx) => {
+					const now = Date.now();
+					let result: ClaimStartResult | undefined;
+					await admissions.update((before) => {
+						const done = claimStartState(before, id, now);
+						result = done.result;
+						return done.admissions;
+					}, ctx);
+					if (result === undefined) throw invalid("args", "projects: the start claim did not run");
 					return result;
 				},
 				refuseThread: async ({ name, by }, ctx) => {
@@ -1694,10 +1710,11 @@ async function liveInventory(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Pro
 							until(agent.conversations, (value) => value !== undefined, ctx),
 						]);
 						const open = subagents.rows.map((one) => one.name);
+						const openConversations = subagents.rows.map((one) => one.conversation as string);
 						const busy = conversations.rows
 							.filter((one) => one.conversation !== main && one.run.kind === "busy")
 							.map((one) => one.conversation as string);
-						return { open: open.length, openNames: open, busy };
+						return { open: open.length, openNames: open, busy, openConversations };
 					} finally {
 						agent.release();
 					}

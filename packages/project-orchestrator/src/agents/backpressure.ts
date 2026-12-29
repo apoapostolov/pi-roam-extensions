@@ -31,6 +31,20 @@ export function openThreadNames(
 	return names;
 }
 
+/** The conversation keys of the open threads: named, not archived conversations other than the main one. */
+export function openThreadKeys(
+	conversations: ReadonlyMap<ConversationKey, ThreadEntry>,
+	main: ConversationKey,
+): string[] {
+	const keys: string[] = [];
+	for (const [key, entry] of conversations) {
+		if (key === main) continue;
+		if (entry.name === undefined || entry.archived === true) continue;
+		keys.push(key as string);
+	}
+	return keys;
+}
+
 /** Why a spawn named `name` was queued instead of started: `reason` says which limit is full; its intent is durable. */
 export function queuedBlock(reason: string, name: string, id: string): string {
 	return `projects: "${name}" was not started yet: ${reason}. It is queued durably as intent ${id} with its task and options; you are told when a slot is free — then start it with start_intent({ id: "${id}" }) (do not spawn it again).`;

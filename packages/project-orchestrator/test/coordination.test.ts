@@ -6,6 +6,7 @@ import { it } from "node:test";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	noRoom,
+	openThreadKeys,
 	openThreadNames,
 	openThreads,
 	queuedBlock,
@@ -144,6 +145,7 @@ it("counts the open thread rooms: named, not archived, never the main conversati
 	]);
 	assert.equal(openThreads(conversations, key("main")), 2);
 	assert.deepEqual(openThreadNames(conversations, key("main")), ["Cut it", "Research"]);
+	assert.deepEqual(openThreadKeys(conversations, key("main")), ["a", "d"]);
 	assert.equal(refused(2, 2), true);
 	assert.equal(refused(2, 1), false);
 	assert.equal(refused(0, 99), false, "0 is no limit");

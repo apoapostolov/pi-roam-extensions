@@ -6,6 +6,8 @@ import { it } from "node:test";
 import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
+	ADMISSION_DISPATCH_ID_MAX,
+	ADMISSION_REASON_MAX,
 	ADMISSION_TIMING,
 	ADMISSION_WAITING_MAX,
 	type AdmissionInventory,
@@ -18,7 +20,10 @@ import {
 	attachReservation,
 	cancelIntent,
 	checkDependencies,
+	claimStart,
+	clampReason,
 	counts,
+	dispatchKeyOf,
 	EMPTY_ADMISSIONS,
 	effectivePriority,
 	eligibleIntents,
@@ -28,6 +33,7 @@ import {
 	promote,
 	reconcile,
 	releaseReservation,
+	startDispatchId,
 } from "../src/shared/admission.ts";
 
 const caller = "1" as ConversationKey;
@@ -633,6 +639,185 @@ it("reads timings from the environment only with positive numbers", () => {
 	});
 	assert.equal(junk.leaseMs, ADMISSION_TIMING.leaseMs);
 	assert.equal(junk.restMs, ADMISSION_TIMING.restMs);
+});
+
+it("counts attached reservations authoritatively when an open-thread observation is stale", () => {
+	const admitted = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "op1", name: "Cut it" }),
+		inventory(),
+		limits(1, 0),
+		100,
+		timing,
+	).admissions;
+	const attached = attachReservation(admitted, "op1", conv("t1"), 110).admissions;
+	// Fresh observation: the attached thread is listed once; it is not counted twice.
+	const fresh = inventory({ open: 1, openNames: ["Cut it"], openConversations: ["t1"] });
+	assert.equal(openNow(attached, fresh), 1);
+	const freshDecision = admit(attached, request({ id: "op2", name: "Trim it" }), fresh, limits(1, 0), 120, timing);
+	assert.equal(freshDecision.result.admitted, false);
+	assert.equal(freshDecision.result.queued, true);
+	assert.match(freshDecision.result.reason, /all 1 open thread slot is in use \(1 open\)/);
+	// A stale observation without conversation keys: the count is never less than the attached reservations.
+	const staleCount = inventory({ open: 0, openNames: [] });
+	assert.equal(openNow(attached, staleCount), 1);
+	const staleCountDecision = admit(
+		attached,
+		request({ id: "op2", name: "Trim it" }),
+		staleCount,
+		limits(1, 0),
+		120,
+		timing,
+	);
+	assert.equal(staleCountDecision.result.queued, true);
+	assert.match(staleCountDecision.result.reason, /all 1 open thread slot is in use \(1 open\)/);
+	// A stale observation that dropped the attached thread (empty conversation list): the attached reservation counts,
+	// so the spawn queues instead of overshooting the open-thread limit.
+	const stale = inventory({ open: 0, openNames: [], openConversations: [] });
+	assert.equal(openNow(attached, stale), 1);
+	const staleDecision = admit(attached, request({ id: "op2", name: "Trim it" }), stale, limits(1, 0), 120, timing);
+	assert.equal(staleDecision.result.admitted, false);
+	assert.equal(staleDecision.result.queued, true);
+	assert.match(staleDecision.result.reason, /all 1 open thread slot is in use \(1 open\)/);
+	assert.equal(
+		staleDecision.admissions.reservations.some((one) => one.id === "op2"),
+		false,
+		"no overshoot reservation",
+	);
+	// A stale list holding another open thread counts both it and the attached reservation.
+	assert.equal(openNow(attached, inventory({ open: 1, openNames: ["Other"], openConversations: ["t9"] })), 2);
+	// Promotion against a stale snapshot that dropped the attached thread cannot overshoot either.
+	const queued = staleDecision.admissions;
+	const promoted = promote(queued, snapshot({ open: [] }), limits(1, 0), timing, 130);
+	assert.deepEqual(promoted.promoted, []);
+	assert.equal(
+		promoted.admissions.reservations.some((one) => one.id === "op2" && one.state === "reserved"),
+		false,
+	);
+	assert.equal(promoted.admissions.queue.find((one) => one.id === "op2")?.state, "waiting");
+	// With the attached thread rested and its slot released, a promotion can proceed again.
+	const released = reconcile(
+		attached,
+		snapshot({ open: [{ conversation: "t1", name: "Cut it", busy: false, lastActivityAt: 0 as EpochMs }] }),
+		timing,
+		500,
+	).admissions;
+	const freed = promote(
+		{ ...queued, reservations: released.reservations },
+		snapshot({ open: [] }),
+		limits(1, 0),
+		timing,
+		510,
+	);
+	assert.deepEqual(
+		freed.promoted.map((one) => one.id),
+		["op2"],
+	);
+});
+
+it("clamps composed reasons to the stored 300-character bound", () => {
+	const longName = "N".repeat(200);
+	const longReason = "R".repeat(300);
+	const base = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "long", name: longName }),
+		inventory(),
+		limits(0, 1),
+		100,
+		timing,
+	).admissions;
+	const failed = failReservation(base, "long", longReason, 110).admissions;
+	assert.equal(failed.queue[0]?.reason?.length, 300);
+	assert.equal(failed.reservations[0]?.reason?.length, 300);
+	// A dependent after that failed prerequisite: the composed text would exceed 500 characters and is clamped.
+	const dependent = admit(
+		failed,
+		request({ id: "dep", name: "Test", dependsOn: [longName] }),
+		inventory(),
+		limits(0, 0),
+		120,
+		timing,
+	);
+	assert.equal(dependent.result.state, "failed");
+	assert.ok(dependent.result.reason.length <= ADMISSION_REASON_MAX);
+	const stored = dependent.admissions.queue.find((one) => one.id === "dep");
+	assert.ok((stored?.reason ?? "").length <= ADMISSION_REASON_MAX);
+	assert.match(dependent.result.reason, /^its prerequisite "NNN/);
+	assert.ok(dependent.result.reason.endsWith("…"));
+	// A reserved same-name clash with a long name and id is clamped in the result too.
+	const reserved = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: longName, name: longName }),
+		inventory(),
+		limits(0, 0),
+		100,
+		timing,
+	).admissions;
+	const clash = admit(reserved, request({ id: "other", name: longName }), inventory(), limits(0, 0), 110, timing);
+	assert.equal(clash.result.state, "reserved");
+	assert.equal(clash.result.admitted, false);
+	assert.ok(clash.result.reason.length <= ADMISSION_REASON_MAX);
+	assert.equal(clash.result.reason, clampReason(clash.result.reason));
+	// clampReason leaves short text alone and cuts long text to the bound.
+	assert.equal(clampReason("short"), "short");
+	assert.equal(clampReason("x".repeat(400)).length, ADMISSION_REASON_MAX);
+	assert.ok(clampReason("x".repeat(400)).endsWith("…"));
+});
+
+it("claims a reserved start atomically once, and reports an attached start's conversation idempotently", () => {
+	const reserved = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "op1", name: "Cut it" }),
+		inventory(),
+		limits(0, 1),
+		100,
+		timing,
+	).admissions;
+	const first = claimStart(reserved, "op1", 200);
+	assert.equal(first.result.claimed, true);
+	assert.equal(first.result.id, "op1");
+	assert.equal(first.result.name, "Cut it");
+	assert.equal(first.result.state, "reserved");
+	assert.equal(first.result.dispatchId, startDispatchId("op1"));
+	assert.equal(first.result.dispatchId, "start:op1");
+	assert.equal(first.admissions.reservations[0]?.dispatchId, "start:op1");
+	assert.equal(first.admissions.reservations[0]?.claimedAt, 200);
+	// A second concurrent claim loses: it never changes the reservation and names the existing dispatch.
+	const second = claimStart(first.admissions, "op1", 210);
+	assert.equal(second.result.claimed, false);
+	assert.equal(second.result.state, "reserved");
+	assert.equal(second.result.dispatchId, "start:op1");
+	assert.match(second.result.reason, /already being started \(dispatch start:op1\)/);
+	assert.deepEqual(second.admissions, first.admissions);
+	// Once attached, a repeated start reports its conversation (idempotent) and never claims again.
+	const attached = attachReservation(first.admissions, "op1", conv("t1"), 220).admissions;
+	const repeat = claimStart(attached, "op1", 230);
+	assert.equal(repeat.result.claimed, false);
+	assert.equal(repeat.result.state, "attached");
+	assert.equal(repeat.result.conversation, "t1");
+	assert.match(repeat.result.reason, /already started/);
+	// An expired lease, a waiting intent and an unknown id cannot be claimed.
+	const expired = claimStart(reserved, "op1", 1_200);
+	assert.equal(expired.result.claimed, false);
+	assert.match(expired.result.reason, /expired/);
+	const waiting = admit(
+		EMPTY_ADMISSIONS,
+		request({ id: "w", name: "Wait" }),
+		inventory({ busy: ["t9"] }),
+		limits(0, 1),
+		100,
+		timing,
+	).admissions;
+	const notReserved = claimStart(waiting, "w", 110);
+	assert.equal(notReserved.result.claimed, false);
+	assert.equal(notReserved.result.state, "waiting");
+	const unknown = claimStart(EMPTY_ADMISSIONS, "nope", 110);
+	assert.equal(unknown.result.claimed, false);
+	assert.equal(unknown.result.name, "");
+	// The dispatch key never contains "/" and is stable for the intent; ids are bounded.
+	assert.equal(dispatchKeyOf(startDispatchId("tool:1:abc/c2")), "start:tool:1:abc_c2");
+	assert.equal(dispatchKeyOf(startDispatchId("tool:1:abc/c2")).includes("/"), false);
+	assert.equal(startDispatchId("x".repeat(400)).length, ADMISSION_DISPATCH_ID_MAX);
 });
 
 it("checks prerequisites against the newest intent of each name", () => {

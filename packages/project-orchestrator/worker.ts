@@ -74,7 +74,7 @@ import {
 	type Worktree,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
-import { openThreadNames, openThreads, queuedBlock, refusedBlock } from "./src/agents/backpressure.ts";
+import { openThreadKeys, openThreadNames, openThreads, queuedBlock, refusedBlock } from "./src/agents/backpressure.ts";
 import { spawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
@@ -115,8 +115,10 @@ import {
 	ADMISSION_TOOLS_MAX,
 	type AdmissionLimits,
 	type Admissions,
+	dispatchKeyOf,
 	EMPTY_ADMISSIONS,
 	type IntentPlace,
+	startDispatchId,
 } from "./src/shared/admission.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { sameFolder } from "./src/shared/folders.ts";
@@ -551,7 +553,7 @@ export default defineFacet((host) => {
 				const parent = call.parent;
 				if (parent !== undefined) {
 					const dispatched = pendingDispatch.get(parent.callId);
-					const marker = call.id === `${parent.callId}/start`;
+					const marker = call.id.startsWith(`${parent.callId}/start:`);
 					if (dispatched !== undefined || marker) {
 						if (dispatched !== undefined) pendingAdmission.set(call.id, { project, id: dispatched.intentId });
 						return answerArgs();
@@ -605,6 +607,7 @@ export default defineFacet((host) => {
 							observedOpen: observed.open,
 							observedNames: [...observed.names],
 							observedBusy: [...observed.busy],
+							observedConversations: [...observed.conversations],
 						},
 						ctx,
 					);
@@ -727,7 +730,12 @@ export default defineFacet((host) => {
 		 */
 		const observedInventory = async (
 			context: Context,
-		): Promise<{ readonly open: number; readonly names: readonly string[]; readonly busy: readonly string[] }> => {
+		): Promise<{
+			readonly open: number;
+			readonly names: readonly string[];
+			readonly busy: readonly string[];
+			readonly conversations: readonly string[];
+		}> => {
 			const now = settings.value;
 			const rows = readAgentRows === undefined ? undefined : await readAgentRows(context);
 			const known = now?.known === true;
@@ -735,6 +743,9 @@ export default defineFacet((host) => {
 			const names = known
 				? openThreadNames(now.conversations, now.main)
 				: (rows?.subagents.map((row) => row.name) ?? []);
+			const conversations = known
+				? openThreadKeys(now.conversations, now.main)
+				: (rows?.subagents.map((row) => row.conversation as string) ?? []);
 			const main = known ? now.main : rows?.main;
 			const busy = [
 				...new Set(
@@ -743,7 +754,7 @@ export default defineFacet((host) => {
 						.map((row) => row.conversation as string),
 				),
 			];
-			return { open, names, busy };
+			return { open, names, busy, conversations };
 		};
 		/** Archives a thread through the session's agent archive tick. */
 		let archiveThreadNow: ((conversation: ConversationKey, context: Context) => Promise<void>) | undefined;
@@ -1722,6 +1733,7 @@ type StartIntentDeps = {
 		readonly open: number;
 		readonly names: readonly string[];
 		readonly busy: readonly string[];
+		readonly conversations: readonly string[];
 	}>;
 	readonly dispatch: Map<string, { readonly project: ProjectId; readonly intentId: string }>;
 };
@@ -1767,6 +1779,7 @@ function startIntentTool(deps: StartIntentDeps) {
 							observedOpen: observed.open,
 							observedNames: [...observed.names],
 							observedBusy: [...observed.busy],
+							observedConversations: [...observed.conversations],
 						},
 						ctx,
 					);
@@ -1774,17 +1787,22 @@ function startIntentTool(deps: StartIntentDeps) {
 				if (!admitted.admitted)
 					throw invalid("args", `projects: intent ${id} cannot start yet: ${admitted.reason}`);
 			}
+			// Claim the start atomically before any spawn: one dispatch per reservation, under a stable dispatch
+			// operation id scoped to the intent (`start:<intent id>`). A concurrent call finds the claim and stops
+			// here, never spawning twice and never releasing the winner's slot; a replay of an already attached intent
+			// answers its existing conversation without spawning again.
+			const claim = await chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+				return await write.claimStart({ id }, ctx);
+			}, context);
+			if (!claim.claimed) {
+				if (claim.state === "attached" && claim.conversation !== undefined)
+					return answered({ started: true, id, name: claim.name, conversation: claim.conversation });
+				throw invalid("args", `projects: intent ${id} cannot start: ${claim.reason}`);
+			}
 			const fresh = await deps.read(context);
 			const intent = fresh.admissions.queue.find((one) => one.id === id);
 			if (intent === undefined) throw invalid("args", `projects: no queued intent ${id} in this project`);
-			const reservation = fresh.admissions.reservations.find((one) => one.id === id);
-			if (intent.state !== "reserved" || reservation === undefined || reservation.state !== "reserved")
-				throw invalid("args", `projects: intent ${id} is not waiting for a start (it is ${intent.state})`);
-			if (reservation.leaseUntil <= Date.now())
-				throw invalid(
-					"args",
-					`projects: the reserved slot for intent ${id} expired; wait for the sweep to requeue it, or spawn the work again`,
-				);
 			const spawnArgs: Record<string, unknown> = {
 				name: intent.name,
 				task: intent.task,
@@ -1797,6 +1815,7 @@ function startIntentTool(deps: StartIntentDeps) {
 				...(intent.location === undefined ? {} : { location: intent.location }),
 				...(intent.tools === undefined ? {} : { tools: intent.tools }),
 			};
+			const dispatchId = claim.dispatchId || startDispatchId(intent.id);
 			deps.dispatch.set(api.callId, { project: deps.project, intentId: intent.id });
 			let outcome: {
 				readonly isError?: boolean;
@@ -1806,8 +1825,15 @@ function startIntentTool(deps: StartIntentDeps) {
 			};
 			try {
 				outcome = (await api.executeTool(NAMES.spawn, spawnArgs as never, context, {
-					key: "start",
+					key: dispatchKeyOf(dispatchId),
 				})) as typeof outcome;
+			} catch (error) {
+				const why = (error instanceof Error ? error.message : String(error)).slice(0, ADMISSION_REASON_MAX);
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, deps.project, "write", ctx);
+					await write.failAdmission({ id: intent.id, reason: why }, ctx);
+				}, context);
+				throw error;
 			} finally {
 				deps.dispatch.delete(api.callId);
 			}

@@ -290,7 +290,10 @@ replays), using the session's live agent inventory when it can read it and the w
   answer.
 - Optional on `spawn`: `priority` (-10..10, default 0; higher starts first) and `after` (up to 8 thread or queued-work
   names the spawn waits to start after). Waiting intents are ordered by priority plus aging (one point per minute
-  waited, up to 3), then queue time, then id.
+  waited, up to 3), then queue time, then id. Open-thread capacity counts attached reservations authoritatively: the
+  attached thread's conversation is counted even when a stale observation no longer lists it (and never twice when it
+  does), so neither admission nor promotion can overshoot the open-thread limit from a stale snapshot. Composed
+  reasons are clamped to the 300-character bound the stored values and RPC results allow.
 - A prerequisite is satisfied once that name's newest intent is attached (its thread started) or an open thread has
   that name; a waiting or reserved prerequisite keeps the dependent waiting; a failed or cancelled one fails it; a name
   that is neither a thread nor queued work fails it at once with a reason.
@@ -308,7 +311,12 @@ notices). Timing can be tuned for tests with `PROJECT_ORCHESTRATOR_ADMISSION_LEA
 `PROJECT_ORCHESTRATOR_ADMISSION_AGE_MS`.
 
 `start_intent({ id })` (orchestrator only) starts an admitted intent as a nested subagents spawn with its saved task and
-options; a still-waiting intent first tries admission again; an expired lease is refused (the sweep requeues it). The
+options; a still-waiting intent first tries admission again; an expired lease is refused (the sweep requeues it).
+Before spawning, `start_intent` claims the intent atomically (`claimStart`) under the stable dispatch operation id
+`start:<intentId>` recorded on its reservation: a concurrent or repeated call finds the claim ("already being started")
+and neither spawns a second thread nor releases the winner's slot, and a call on an already attached intent answers
+its existing conversation without spawning again. The nested spawn's call key is derived from that dispatch id, so
+concurrent or replayed starts never collide. The
 orchestrator's prompt explains both quotas, the queue, `priority` and `after`, and tells it to start admitted work only
 with `start_intent` — never to spawn it again.
 
