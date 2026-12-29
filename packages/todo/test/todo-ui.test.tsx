@@ -785,6 +785,27 @@ it("renders nested tasks in tree pre-order with indentation and per-parent subta
 	);
 	assert.ok(rootProgress.getBoundingClientRect().top >= rootSubject.getBoundingClientRect().bottom - 1);
 	assert.ok(rootProgress.getBoundingClientRect().top >= rootSubline.getBoundingClientRect().bottom - 1);
+	// Every other column aligns vertically with the name line, not the full height including the bar.
+	const rootRow = document.querySelector<HTMLElement>('[data-todo-item="1"]');
+	assert.ok(rootRow !== null);
+	const centerY = (selector: string) => {
+		const el = rootRow.querySelector<HTMLElement>(selector);
+		assert.ok(el !== null, selector);
+		const box = el.getBoundingClientRect();
+		return (box.top + box.bottom) / 2;
+	};
+	const lineCenter = centerY("[data-todo-line]");
+	for (const selector of [
+		'[data-status][aria-hidden="true"]',
+		"[data-todo-important]",
+		"[data-todo-status-action]",
+		"[data-todo-status]",
+	]) {
+		assert.ok(
+			Math.abs(centerY(selector) - lineCenter) <= 1,
+			`${selector} is vertically aligned with the parent name line`,
+		);
+	}
 
 	// Same-depth parent bars share one length even when one row has one action icon and another has three.
 	const barBox = (id: number) => progress(id)!.getBoundingClientRect();

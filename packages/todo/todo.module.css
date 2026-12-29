@@ -192,9 +192,10 @@
  * and the right edge of the actions aligned down the list. */
 .task {
 	position: relative;
-	display: flex;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto auto auto;
 	align-items: center;
-	gap: 0;
+	row-gap: 2px;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-small);
 	padding-inline-start: calc(var(--todo-indent-step) * var(--todo-depth, 0));
@@ -221,11 +222,7 @@
 }
 
 .taskMain {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	min-inline-size: 0;
-	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
+	display: contents;
 }
 
 .task[data-todo-stack] {
@@ -234,7 +231,8 @@
 
 .steerCell {
 	display: grid;
-	flex: none;
+	grid-column: 3;
+	grid-row: 1;
 	place-items: center;
 	inline-size: var(--semantic-dimension-size-small);
 	block-size: var(--semantic-dimension-size-small);
@@ -242,7 +240,8 @@
 
 .actionsCell {
 	display: flex;
-	flex: none;
+	grid-column: 4;
+	grid-row: 1;
 	align-items: center;
 	gap: 0;
 	block-size: var(--semantic-dimension-size-small);
@@ -250,7 +249,8 @@
 
 .glyph {
 	display: grid;
-	flex: none;
+	grid-column: 1;
+	grid-row: 1;
 	margin-inline-end: var(--semantic-dimension-space-gap-small);
 	place-items: center;
 	box-sizing: border-box;
@@ -293,11 +293,12 @@
 .taskLine {
 	position: relative;
 	display: flex;
-	flex: none;
+	grid-column: 2;
+	grid-row: 1;
 	align-items: baseline;
 	gap: var(--semantic-dimension-space-gap-x-small);
-	inline-size: 100%;
 	min-inline-size: 0;
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
 	white-space: nowrap;
 }
 
@@ -308,15 +309,16 @@
 /* A parent's hairline subtask progress: one equal lane per depth, with a fixed trailing count slot. */
 .parentProgress {
 	display: flex;
-	flex: none;
-	align-self: flex-start;
+	grid-column: 2;
+	grid-row: 2;
+	justify-self: start;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-x-small);
 	box-sizing: border-box;
 	inline-size: 100%;
 	min-inline-size: 0;
 	min-block-size: var(--semantic-dimension-size-x-small);
-	margin-block-start: 2px;
+	margin-inline-end: var(--semantic-dimension-space-gap-x-small);
 }
 
 .parentProgressTrack {
@@ -451,7 +453,8 @@
 }
 
 .status {
-	flex: none;
+	grid-column: 5;
+	grid-row: 1;
 	margin-inline-start: var(--semantic-dimension-space-gap-small);
 	inline-size: calc(var(--semantic-dimension-size-large) * 2 + var(--semantic-dimension-size-x-small));
 	font: var(--semantic-typography-ui-tertiary);
