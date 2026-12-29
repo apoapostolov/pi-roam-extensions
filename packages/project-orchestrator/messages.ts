@@ -164,16 +164,10 @@ export const messages = projectsPlugin.messages({
 		readOnlyContext: "You can view this project’s context but can’t change it.",
 		settings: "Settings",
 		skills: "Skills",
-		skillsHelp:
-			"Skills Pi finds where this session works. Include one to recommend it to this project’s agents. Pi still decides what each thread can see.",
-		skillsSettingsHint: "Pi skill settings: Settings → Skills",
-		skillsPinHint:
-			"Always include tells workers to read the skill first when Pi lists it. The skill file is not sent automatically.",
 		skillsCounts: (total: number, included: number, pinned: number) =>
 			`${total} skills · ${included} included · ${pinned} pinned`,
 		skillsCountsFiltered: (shown: number, total: number, included: number, pinned: number) =>
 			`${shown} of ${total} skills · ${included} included · ${pinned} pinned`,
-		skillsSlots: (used: number, max: number) => `${used} of ${max} always-include slots used`,
 		skillsSearch: "Search skills by name or description",
 		skillsEmpty: "No skills found where this session works yet. Workers still get their usual Pi skills.",
 		skillsFoundNone: "No skills found where this session works now.",

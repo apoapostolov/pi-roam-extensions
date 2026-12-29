@@ -2,23 +2,6 @@
  * include checkbox, a two-line body (exact name with quiet source/markers, description ellipsized to one line) and the
  * always-include pin at the end. The row height matches SKILL_ROW_HEIGHT in skills-window.ts. */
 
-.meta {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
-	min-inline-size: 0;
-}
-
-.stats {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: var(--semantic-dimension-space-gap-x-small) var(--semantic-dimension-space-gap-small);
-	min-inline-size: 0;
-}
-
 .stateNote {
 	min-inline-size: 0;
 }

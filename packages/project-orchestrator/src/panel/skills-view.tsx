@@ -20,7 +20,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { PROJECT_SKILLS_READ_FIRST_MAX, type ProjectSkill, type SkillDelivery } from "../../contract.ts";
+import type { ProjectSkill, SkillDelivery } from "../../contract.ts";
 import { messages } from "../../messages.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
@@ -237,24 +237,11 @@ export function SkillsView({ session }: { readonly session: SessionId }) {
 			{held === undefined ? null : (
 				<section aria-label={t("skills")} className={`${styles.field} ${skillStyles.section}`}>
 					<div className={styles.sectionHead}>
-						<h3 className={styles.fieldTitle}>
-							{t("skills")}
-							<span className={styles.count}> · {counts.total}</span>
-						</h3>
+						<h3 className={styles.fieldTitle}>{t("skills")}</h3>
+						<Text className={styles.hint} {...{ "data-projects-skills-counts": "" }}>
+							{countsText}
+						</Text>
 					</div>
-					<Text className={styles.hint}>{t("skillsHelp")}</Text>
-					<div className={skillStyles.meta}>
-						<Text className={styles.hint}>{t("skillsSettingsHint")}</Text>
-						<span className={skillStyles.stats}>
-							<Text className={styles.hint} {...{ "data-projects-skills-counts": "" }}>
-								{countsText}
-							</Text>
-							<Text className={styles.hint} {...{ "data-projects-skills-slots": "" }}>
-								{t("skillsSlots", counts.pinned, PROJECT_SKILLS_READ_FIRST_MAX)}
-							</Text>
-						</span>
-					</div>
-					<Text className={styles.hint}>{t("skillsPinHint")}</Text>
 					{write === undefined ? (
 						<div data-projects-readonly="">
 							<Text className={styles.hint}>{t("readOnlySkills")}</Text>

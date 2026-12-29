@@ -195,7 +195,6 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 	await browser.wait(`${rowCount} === 3`);
 	assert.match(await browser.text("[data-projects-skills]"), /Skills · 3/);
 	assert.match(await browser.text("[data-projects-skills-counts]"), /3 skills · 0 included · 0 pinned/);
-	assert.match(await browser.text("[data-projects-skills-slots]"), /0 of 6 always-include slots used/);
 	// Two lines per row: line one the name with its source, line two the description; sorted by name.
 	assert.equal(
 		await browser.evaluate(
@@ -231,7 +230,6 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 	await browser.wait(`${deliveryOf("requesting-code-review")} === "worker-start"`);
 	assert.match(await browser.text(rowOf("requesting-code-review")), /Always include/);
 	await browser.wait(`document.querySelector("[data-projects-skills-counts]").textContent.includes("2 included")`);
-	assert.match(await browser.text("[data-projects-skills-slots]"), /1 of 6 always-include slots used/);
 	assert.equal(
 		await browser.evaluate(
 			`${rowExpr("requesting-code-review")}.querySelector("[data-projects-skill-pin]").getAttribute("aria-pressed")`,
@@ -484,7 +482,6 @@ it("Skills tab: a viewer reads the list, counts and disabled controls, with no a
 	assert.equal(await browser.evaluate(deliveryOf("requesting-code-review")), "worker-start");
 	assert.equal(await browser.evaluate(deliveryOf("architecture-diagram")), "suggested");
 	assert.match(await browser.text("[data-projects-skills-counts]"), /2 included · 1 pinned/);
-	assert.match(await browser.text("[data-projects-skills-slots]"), /1 of 6 always-include slots used/);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-skills-add]") === null'), true);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-skill-form]") === null'), true);
 	const includeDisabled = await browser.evaluate(`(() => {
