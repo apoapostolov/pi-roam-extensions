@@ -274,6 +274,21 @@ The setting is per project: the read tick gives it (`classifierRouting`) and peo
 (`setClassifierRouting`). The orchestrator's prompt says that a spawn without `model` is classified and to pass a
 role's name itself whenever it knows which role fits.
 
+## Thread roles in the composer
+
+The `apo.project-orchestrator.thread-roles` remote (`ThreadRoles`, version 1, declared in `contract.ts` and served on
+the server) keeps each thread's assigned model role by conversation for one session. The worker writes it when a
+`spawn` or `update` runs on a role — by explicit role name, by classifier, or by the default role — and clears it when
+an `update` replaces the role's model with an explicit choice. Only the session's own worker has the `write` tick;
+people who can read the session get `read`. Roles that are renamed or removed are pruned from the snapshot by
+`setRoles`, and a session's snapshot is retired when the session is removed.
+
+Agent Profiles reads this remote (keeping a local copy of its declaration in
+`packages/agent-profiles/thread-roles-contract.ts`, as this plugin does for the Decision API) to show the role's name
+in the composer footer when opening a subagent with a project role. An explicit agent-profile binding for that
+conversation wins; when neither applies, only the main conversation shows the profile picker. The two plugins are
+independent: either works alone, and turning either off leaves the other's behavior unchanged.
+
 ## Tools for agents
 
 They exist only in a project's session, in the namespace `apo__project_orchestrator__project`.

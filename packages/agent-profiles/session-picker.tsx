@@ -3,20 +3,27 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation, ConversationChoice } from "@earendil-works/pi-roam/v1/sessions";
 import { useAction, useHeld, useHost, useLinks, useMessages, useWorkspace } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
-import { useMainConversation, useNearestDefaults, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import { useNearestDefaults, useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
+import { composerBinding } from "./composer-binding.ts";
 import { SessionBindings } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { ProfilePicker, useProfiles } from "./picker.tsx";
 import { activity, sameProfile, switchPlan } from "./policy.ts";
 import { applyModel, type Profile } from "./profile.ts";
+import { RoleLabel } from "./role-label.tsx";
 import { newSession } from "./start.tsx";
+import { ThreadRoles } from "./thread-roles-contract.ts";
 
-export function SessionPicker({ session }: { session: SessionId }) {
-	const current = useMainConversation(session);
-	return current.kind === "ready" ? (
-		<BoundPicker key={`${session}/${current.main}`} session={session} conversation={current.main} />
-	) : null;
+export function SessionPicker({ session, conversation }: { session: SessionId; conversation: ConversationKey }) {
+	return <BoundPicker key={`${session}/${conversation}`} conversation={conversation} session={session} />;
 }
+
+/** The project model role assigned to `conversation`, while Project Orchestrator is serving its thread roles. */
+function useThreadRole(session: SessionId, conversation: ConversationKey): string | undefined {
+	const hold = useHeld(ThreadRoles, { session }, ["roles"]);
+	return hold.kind === "ready" ? hold.held.data.roles[conversation] : undefined;
+}
+
 function BoundPicker({ session, conversation }: { session: SessionId; conversation: ConversationKey }) {
 	const { t } = useMessages(messages);
 	const host = useHost();
@@ -28,7 +35,8 @@ function BoundPicker({ session, conversation }: { session: SessionId; conversati
 	const parentProfiles = useProfiles(nextPlace);
 	const nextOffered = useSessionModels(nextPlace, "new");
 	const offered = useSessionModels(session, "own");
-	const agent = useSessionAgent(session, ["conversations", "subagents"]);
+	const agent = useSessionAgent(session, ["main", "conversations", "subagents"]);
+	const role = useThreadRole(session, conversation);
 	const feed = useHeld(AgentConversation, { session, conversation }, ["view"]);
 	const choice = useHeld(ConversationChoice, { session, conversation }, ["model"]);
 	const sessions = useHeld(SessionBindings, { session }, ["bindings"]);
@@ -36,7 +44,10 @@ function BoundPicker({ session, conversation }: { session: SessionId; conversati
 	const action = useAction(held?.can.edit);
 	if (!held || agent.kind !== "ready" || choice.kind !== "ready") return null;
 	const saved = held.data.bindings.find((item) => item.conversation === conversation);
-	const value = saved?.profile ?? null;
+	const display = composerBinding(saved?.profile, role, agent.held.data.main === conversation);
+	if (display.kind === "role") return <RoleLabel name={display.name} />;
+	if (display.kind === "none") return null;
+	const value = display.value;
 	const current = choice.held.data.model;
 	const own = agent.held.data.conversations.rows.find((c) => c.conversation === conversation);
 	const view = feed.kind === "ready" ? feed.held.data.view : null;

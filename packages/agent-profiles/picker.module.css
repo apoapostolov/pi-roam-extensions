@@ -164,6 +164,15 @@
 	}
 }
 
+/* A project model role shown instead of a profile binding: same typography, but read-only. */
+.role {
+	cursor: default;
+}
+.role:hover {
+	background: transparent;
+	color: var(--semantic-color-text-secondary);
+}
+
 /* Stay within the native footer line box rather than moving the model and thinking controls. */
 [data-composer-footer] .trigger {
 	padding-block: 0;

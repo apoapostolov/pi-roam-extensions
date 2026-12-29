@@ -3,22 +3,33 @@
 // roam-test: keeps no state
 
 import {
+	type Admission,
+	type Admit,
+	allow,
 	arr,
 	bool,
+	constant,
 	defineFacet,
+	deny,
 	type EpochMs,
+	type FacetHost,
 	forbidden,
 	int,
 	invalid,
 	type JsonValue,
+	keyed,
 	map,
+	method,
 	obj,
 	oneOf,
 	opt,
+	type PiRoamPrincipal,
+	SessionId,
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { serveMarks, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { callerKey, SessionAccess, serveMarks, serveSelections, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import {
 	FILES_KEPT,
 	GOAL_MAX,
@@ -40,7 +51,10 @@ import {
 	PULLS_KEPT,
 	Pulls,
 	Reports,
+	RoleName,
 	SessionItems,
+	ThreadRoles,
+	ThreadRolesMap,
 	VIEWS_KEPT,
 	View,
 	Watch,
@@ -209,11 +223,101 @@ const VIEWS_FULL = `projects: a project has at most ${VIEWS_KEPT} custom views: 
 /** How long a pull request's state holds before it is asked for again. */
 const PULL_LASTS_MS = 60_000;
 
-export default defineFacet((host) => {
+const ROLES_KEPT = 200;
+
+/** The stored thread-role snapshot of one session. */
+const ThreadRolesDoc = obj({ roles: ThreadRolesMap });
+
+const ThreadRolesStore = projectsPlugin.document("thread-roles", {
+	version: 1,
+	schema: ThreadRolesDoc,
+	keyed: true,
+	persist: true,
+	initial: () => ({ roles: {} }),
+	checkpointWhen: () => true,
+});
+
+/** Server-private: a session owns its thread roles, keyed by its id. */
+const ThreadRolesService = projectsPlugin.local("thread-roles-store", {
+	version: 1,
+	params: {},
+	members: {
+		snapshots: keyed(ThreadRolesDoc),
+		write: method(obj({ session: SessionId, conversation: ConversationKey, role: opt(RoleName) })),
+		prune: method(obj({ session: SessionId, names: arr(RoleName) })),
+		clear: method(obj({ session: SessionId })),
+	},
+});
+
+const threadRolesDenied: Admission<never> = deny("projects: no access to these thread roles");
+const admitThreadRoles: Admit<typeof ThreadRoles, PiRoamPrincipal> = ({ session }, principal, self) => {
+	if (principal.kind === "worker" && principal.session === session)
+		return constant(allow({ granted: ["read", "write"] }));
+	if (principal.kind !== "person") return constant(threadRolesDenied);
+	const { answer } = self.get(SessionAccess, { session, callerKey: callerKey(principal) });
+	return self.derive([answer], ([access]) =>
+		access?.ticks.includes("read") ? allow({ granted: ["read"] }) : threadRolesDenied,
+	);
+};
+
+function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
+	host.serve(ThreadRolesService, (_params, self) => {
+		const snapshots = self.document(ThreadRolesStore);
+		return {
+			snapshots,
+			write: ({ session, conversation, role }, ctx) =>
+				self.tx(async (tx) => {
+					const value = await tx.draft(snapshots, session);
+					const next = { ...value.roles };
+					if (role === undefined) delete next[conversation];
+					else next[conversation] = role;
+					const entries = Object.entries(next);
+					value.roles = Object.fromEntries(entries.length <= ROLES_KEPT ? entries : entries.slice(-ROLES_KEPT));
+					return null;
+				}, ctx),
+			prune: async ({ session, names }, ctx) => {
+				const keep = new Set(names);
+				await self.tx(async (tx) => {
+					const value = await tx.draft(snapshots, session);
+					value.roles = Object.fromEntries(Object.entries(value.roles).filter(([, role]) => keep.has(role)));
+					return null;
+				}, ctx);
+				return null;
+			},
+			clear: async ({ session }, ctx) => {
+				await snapshots.retire(session, ctx);
+				return null;
+			},
+		};
+	});
+}
+
+export default defineFacet((host, facet) => {
 	serveMarks(host, [Listed]);
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);
 	serveSweep(host);
+	serveThreadRoles(host);
+	host.serve(
+		ThreadRoles,
+		({ session }, principal, _admitted, self) => {
+			const store = self.get(ThreadRolesService, {});
+			const snapshot = store.snapshots.at(session);
+			return {
+				roles: () => self.derive([snapshot], ([value]) => value?.roles ?? {}),
+				setRole: async ({ conversation, role }, ctx) => {
+					if (principal.kind !== "worker" || principal.session !== session)
+						throw forbidden("projects: only this session's agents can set thread roles");
+					await store.write({ session, conversation, role }, ctx);
+					return null;
+				},
+			};
+		},
+		{ admit: admitThreadRoles },
+	);
+	facet.contribute(SessionRemoved, async (session, ctx) => {
+		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
+	});
 	thingServer(host, ProjectKind, {
 		values: [
 			Goal,
@@ -240,7 +344,7 @@ export default defineFacet((host) => {
 			Knowledge,
 			Notices,
 		],
-		implement: ({ thing, self }) => {
+		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
 			const notes = StoredNotes.at(self, thing);
 			const plans = StoredPlans.at(self, thing);
@@ -518,6 +622,11 @@ export default defineFacet((host) => {
 					const problem = roleProblem(normalised);
 					if (problem !== undefined) throw invalid("args", problem);
 					await roles.update(() => normalised, ctx);
+					// A role that was renamed or removed no longer names an active thread role.
+					await (await ctx.get(ThreadRolesService, {})).prune(
+						{ session: workspace as SessionId, names: normalised.map(({ name }) => name) },
+						ctx,
+					);
 					return null;
 				},
 				showArtifact: async ({ artifact }, ctx) => {

@@ -19,6 +19,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	type SessionId,
 	str,
 	ThingId,
 	union,
@@ -29,6 +30,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { FilePath } from "@earendil-works/pi-roam/v1/files";
 import {
+	type ConversationKey,
 	conversationId,
 	conversationKey,
 	type InputAuthor,
@@ -61,6 +63,7 @@ import {
 	ReportKind,
 	STEPS_MAX,
 	Steps,
+	ThreadRoles,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { noRoom, openThreads, refused } from "./src/agents/backpressure.ts";
@@ -167,6 +170,10 @@ export default defineFacet((host) => {
 		});
 		/** Where the session's agents work, for reading their offered models. */
 		let workspaceNow: () => WorkspaceId | undefined = () => undefined;
+		/** The session's id, as the worker holds it (the project thing lives in a session workspace). */
+		let sessionNow: () => SessionId | undefined = () => undefined;
+		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
+		const pendingRoles = new Map<string, string | undefined>();
 		/** The project's model roles as held last: what a role name given to `spawn`/`update` resolves through. */
 		let rolesNow: () => readonly ModelRole[] = () => [];
 		/** Whether the project classifies a spawn without a model into a role. */
@@ -243,6 +250,7 @@ export default defineFacet((host) => {
 				const isSpawn = call.name === NAMES.spawn;
 				const isUpdate = call.name === UPDATE_TOOL;
 				if ((!isSpawn && !isUpdate) || orchestrates(api.conversationId) !== true) return undefined;
+				pendingRoles.delete(call.id);
 				const args = (call.arguments ?? {}) as { readonly model?: unknown; readonly task?: unknown };
 				const roles = rolesNow();
 				// A spawn given a role gets its playbook appended to the task; the task itself stays as given.
@@ -262,12 +270,16 @@ export default defineFacet((host) => {
 						};
 					}
 					const resolved = await roleModel(role, context);
-					return "block" in resolved
-						? { block: resolved.block }
-						: { arguments: { ...forRole(role), model: resolved.model } };
+					if ("block" in resolved) return { block: resolved.block };
+					pendingRoles.set(call.id, role.name);
+					return { arguments: { ...forRole(role), model: resolved.model } };
 				}
 				// A model object, or `null` (inherit the orchestrator's): an explicit choice, left as given.
-				if (Object.hasOwn(call.arguments ?? {}, "model")) return undefined;
+				// On `update` an explicit model replaces the thread's role model, so its assigned role ends.
+				if (Object.hasOwn(call.arguments ?? {}, "model")) {
+					if (isUpdate) pendingRoles.set(call.id, undefined);
+					return undefined;
+				}
 				// An update without a model changes none.
 				if (!isSpawn) return undefined;
 				// No model: classified into a role when the project asks for it and one fits with confidence.
@@ -276,14 +288,20 @@ export default defineFacet((host) => {
 					const role = chosen === undefined ? undefined : roles.find((one) => one.name === chosen);
 					if (role !== undefined) {
 						const resolved = await roleModel(role, context);
-						if ("model" in resolved) return { arguments: { ...forRole(role), model: resolved.model } };
+						if ("model" in resolved) {
+							pendingRoles.set(call.id, role.name);
+							return { arguments: { ...forRole(role), model: resolved.model } };
+						}
 					}
 				}
 				// No model: the default role's model, when the session offers it.
 				const fallback = roles.find((one) => one.default === true);
 				if (fallback !== undefined) {
 					const resolved = await roleModel(fallback, context);
-					if ("model" in resolved) return { arguments: { ...forRole(fallback), model: resolved.model } };
+					if ("model" in resolved) {
+						pendingRoles.set(call.id, fallback.name);
+						return { arguments: { ...forRole(fallback), model: resolved.model } };
+					}
 				}
 				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
@@ -295,6 +313,35 @@ export default defineFacet((host) => {
 				const needed = spawnTokens(typeof args.task === "string" ? args.task : "");
 				const model = cheaperModel(rows, current, needed);
 				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
+			},
+		});
+		/**
+		 * Records the role `threadModel` chose on the session's thread-role snapshot, once the spawn or update succeeded.
+		 * The `conversation` comes from the tool's result: a spawn's own conversation, or the one `update` acted on.
+		 */
+		const roleRecorded = hook(ToolTask, {
+			afterTool: async (call, result, _api, context) => {
+				if (!pendingRoles.has(call.id)) return undefined;
+				const role = pendingRoles.get(call.id);
+				pendingRoles.delete(call.id);
+				if (result.isError === true) return undefined;
+				const session = sessionNow();
+				const details = result.details;
+				const conversation =
+					typeof details === "object" && details !== null && !Array.isArray(details)
+						? (details as { readonly conversation?: unknown }).conversation
+						: undefined;
+				if (session === undefined || typeof conversation !== "string" || conversation === "") return undefined;
+				await chord(async (ctx) => {
+					const held = await ctx.get(ThreadRoles, { session });
+					const write = withTicks(held, "write");
+					if (write !== undefined)
+						await write.setRole!(
+							{ conversation: conversation as ConversationKey, ...(role === undefined ? {} : { role }) },
+							ctx,
+						);
+				}, context);
+				return undefined;
 			},
 		});
 		// One hook for the plugin's life: it applies only while the session holds a project.
@@ -439,6 +486,7 @@ export default defineFacet((host) => {
 			verifiedNow = () => read?.verified.value ?? {};
 			projectNow = () => project?.thing;
 			workspaceNow = () => here.info.value.workspace;
+			sessionNow = () => here.info.value.workspace as SessionId;
 			rolesNow = () => read?.roles.value ?? [];
 			classifyNow = () => read?.classifierRouting.value === true;
 			goalNow = () => read?.goal.value ?? "";
@@ -453,6 +501,7 @@ export default defineFacet((host) => {
 					sharedFolder,
 					pullsOpened,
 					threadModel,
+					roleRecorded,
 					askedRecord,
 					verifiedFirst,
 				],

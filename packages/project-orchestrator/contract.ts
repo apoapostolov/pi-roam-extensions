@@ -15,10 +15,13 @@ import {
 	map,
 	marked,
 	method,
+	nul,
 	obj,
 	oneOf,
 	opt,
 	participant,
+	Server,
+	SessionId,
 	type Static,
 	str,
 	ThingId,
@@ -450,6 +453,31 @@ export const ProjectKind = projectsPlugin.thing("project", {
 
 /** A project's id. */
 export type ProjectId = IdOf<typeof ProjectKind>;
+
+/** A thread's assigned model role by its conversation. */
+export const ThreadRolesMap = map(RoleName);
+export type ThreadRolesMap = Static<typeof ThreadRolesMap>;
+
+/**
+ * The project's assigned model roles per thread, keyed by session: what the worker records when it spawns or updates a
+ * thread with a role, and what the composer's profile field reads for that conversation. Version 1, served on the
+ * server. The canonical declaration; agent-profiles keeps a local copy of this contract to read it.
+ */
+export const ThreadRoles = projectsPlugin.remote("thread-roles", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { roles: ThreadRolesMap },
+	methods: {
+		/** Assigns the model role `role` to `conversation`, or clears it when `role` is left out. */
+		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName) }), nul()),
+	},
+	ticks: {
+		read: { label: messages.message("tickRead"), gives: ["roles"] },
+		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
+	},
+});
 
 /** Whether a person lists a session under Project Orchestrator in their sidebar. */
 export const Listed = projectsPlugin.mark("listed", bool(), false);
