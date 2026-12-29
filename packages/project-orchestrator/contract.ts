@@ -45,6 +45,58 @@ export const NOTE_MAX = 160;
 /** The longest goal. It is in every request of the orchestrator and its threads. */
 export const GOAL_MAX = 4_000;
 
+/**
+ * A project's instructions, as a person writes them: its main goal, constraints that apply across threads, what must be
+ * reviewed before work is accepted (review gates) and what must be true to call the project done (completion gates).
+ * Every field is plain text; empty is unset.
+ */
+export const Instructions = obj({
+	mainGoal: str({ max: GOAL_MAX, default: "" }),
+	constraints: str({ max: GOAL_MAX, default: "" }),
+	reviewGates: str({ max: GOAL_MAX, default: "" }),
+	completionGates: str({ max: GOAL_MAX, default: "" }),
+});
+export type Instructions = Static<typeof Instructions>;
+
+/** An unset project's instructions: every field empty. */
+export const EMPTY_INSTRUCTIONS: Instructions = {
+	mainGoal: "",
+	constraints: "",
+	reviewGates: "",
+	completionGates: "",
+};
+
+/** The instruction fields in the order the prompt and the panel show them. */
+export const INSTRUCTION_FIELDS = ["mainGoal", "constraints", "reviewGates", "completionGates"] as const;
+export type InstructionField = (typeof INSTRUCTION_FIELDS)[number];
+
+/** The message key naming each instruction field. */
+export const INSTRUCTION_LABELS = {
+	mainGoal: "instructionMainGoal",
+	constraints: "instructionConstraints",
+	reviewGates: "instructionReviewGates",
+	completionGates: "instructionCompletionGates",
+} as const satisfies Record<InstructionField, string>;
+
+/** Whether every instruction field is empty once surrounding whitespace is trimmed. */
+export function instructionsEmpty(instructions: Instructions): boolean {
+	return INSTRUCTION_FIELDS.every((field) => instructions[field].trim() === "");
+}
+
+/**
+ * The instructions as text: only the non-empty fields, each under its label, in a stable order. This is what the project's
+ * agents read and what the legacy `goal` value holds.
+ */
+export function instructionsText(instructions: Instructions): string {
+	const lines: string[] = [];
+	for (const field of INSTRUCTION_FIELDS) {
+		const text = instructions[field].trim();
+		if (text === "") continue;
+		lines.push(`${messages(INSTRUCTION_LABELS[field])}: ${text}`);
+	}
+	return lines.join("\n");
+}
+
 /** Each thread's note by its conversation, and when it was written. */
 export const Notes = map(obj({ line: str({ max: NOTE_MAX }), at: int<EpochMs>({ min: 0 }) }));
 
@@ -295,6 +347,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 	make: { atLeast: editor },
 	state: {
 		goal: str({ max: GOAL_MAX }),
+		instructions: Instructions,
 		notes: Notes,
 		plans: Plans,
 		reports: Reports,
@@ -327,6 +380,8 @@ export const ProjectKind = projectsPlugin.thing("project", {
 	},
 	methods: {
 		setGoal: method(obj({ goal: str({ max: GOAL_MAX }) })),
+		/** Replaces the project's instructions with its four structured fields, and syncs the legacy goal text. */
+		setInstructions: method(obj({ instructions: Instructions }), nul()),
 		/** Sets one thread's note and status (none given: none); the others stay. */
 		setNote: method(
 			obj({ conversation: ConversationKey, line: str({ min: 1, max: NOTE_MAX }), status: opt(ThreadStatus) }),
@@ -466,6 +521,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 			label: messages.message("tickRead"),
 			gives: [
 				"goal",
+				"instructions",
 				"notes",
 				"plans",
 				"reports",
@@ -526,6 +582,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 			gives: [
 				"read",
 				"setGoal",
+				"setInstructions",
 				"addFiles",
 				"removeFile",
 				"setPin",

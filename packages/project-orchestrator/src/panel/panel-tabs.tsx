@@ -50,6 +50,9 @@ export function PanelTabs({
 				<Tab name="context" on={shown === "context"} onGo={() => onGo({ kind: "context" })}>
 					{t("context")}
 				</Tab>
+				<Tab name="files" on={shown === "files"} onGo={() => onGo({ kind: "files" })}>
+					{t("filesTab")}
+				</Tab>
 				<Tab name="machines" on={shown === "machines"} onGo={() => onGo({ kind: "machines" })}>
 					{t("machines")}
 				</Tab>
