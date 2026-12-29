@@ -23,6 +23,7 @@ import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/pro
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, type HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ProfileSchema, ProfilesKind } from "./contract.ts";
+import { sameProfile } from "./policy.ts";
 import { applyModel, type Profile, validateProfiles } from "./profile.ts";
 
 export const resolveName = agentTool(ProfilesKind.name, "resolve");
@@ -419,9 +420,9 @@ export function profileTools(read: () => readonly Profile[], workspace: Workspac
 							thinking: caller.thinkingLevel,
 						} as ModelChoice)
 					: null;
-				if (lookup(read(), args.id) !== profile)
-					throw invalid("args", "The profile has changed. Call resolve again.");
-				return answered(resolveSpawn(profile, args, current, rows));
+				const latest = lookup(read(), args.id);
+				if (!sameProfile(profile, latest)) throw invalid("args", "The profile has changed. Call resolve again.");
+				return answered(resolveSpawn(latest, args, current, rows));
 			},
 		}),
 		...(editor ? writeTools(editor) : []),
