@@ -1,5 +1,51 @@
 # Changelog
 
+## [1.0.1]
+
+### Added
+
+- **Fallback model on a profile**: a profile may now name an optional `fallbackModel` (`{ provider, model }`, requires a
+  primary `model`), edited in the profile editor's **Fallback model** picker under **Model and thinking** (None by
+  default; clearing the primary model clears the fallback). `resolve` uses the fallback when the profile's primary model
+  is not offered in the session, clamping `thinking` to the nearest level the fallback model supports (the higher level
+  on a tie, `off` on a non-reasoning model) and adding a "Model fallback: …" note to the prepared task naming the
+  primary model, the model used and its thinking level. When neither model is offered, `resolve` refuses naming both.
+- **Catalog export and import tools**: `apo__agent_profiles__profiles__export` (`use` + `read` + `edit`, replay-safe)
+  returns `{ json }`, a validated, pretty-printed `apo.agent-profiles.catalog` version 1 document holding every profile
+  (including disabled ones) and the normalized `defaultId`; `apo__agent_profiles__profiles__import` (`use` + `read` +
+  `edit`) validates such a document (format and version, closed shape, 100-profile limit, profile validation with
+  localized messages, 16,000,000-character limit) and replaces the current list and default through `setProfiles` with
+  the live `expected`/`expectedDefaultId` CAS snapshots, failing without overwriting on concurrent changes. Both are
+  exposed only with live edit permission and use the same generation, liveness and nearest-list checks as the CRUD
+  tools.
+- **Tool allowlist validation on `resolve`**: a profile's `tools` allowlist is now checked against the tools and Code
+  Mode namespaces actually available to the calling agent. Direct tool names, `codemode`, whole Code Mode namespace
+  names and always-kept tools (`reply`, subagent `send`/`answer`/`list`) are accepted; an unknown or main-only name
+  refuses `resolve` with an actionable message naming `api()` and `update`. `update` accepts `fallbackModel` as an
+  object or `null` (remove).
+
+### Changed
+
+- **Stored shapes bumped for `fallbackModel`**: the `profiles` kind is version 2 (profiles gain the optional field),
+  the stored `catalog` value is version 3 (`migrateCatalog` carries version 2 values over unchanged and still upgrades
+  version 1 seeds field by field), and the `snapshots` document is version 2 (`migrate` carries version 1 snapshots
+  over unchanged). Version 1 and 2 data read unchanged.
+- Validation messages for a list that is full, a duplicate or reserved profile ID, and an invalid catalog are localized
+  in English and Simplified Chinese, and the allowed-tools setting note says names are checked on `resolve`.
+- **Archive all** in the subagent summary bar is now a small (10px) dim uppercase text action at the heading's end, like
+  the todo list's heading actions, instead of a filled button, and a subagent row's archive/restore glyph uses
+  `icon-secondary` so it stays quiet beside the row's words.
+
+### Tests
+
+- Added `test/catalog-io.test.ts` (export/import round-trip, default normalization, format/version/shape/profile
+  validation limits, en and zh-Hans messages) and `test/tool-allowlist.test.ts` (direct tools, model-only tools, Code
+  Mode namespaces, kept tools, main-only refusal and the refusal message).
+- Extended `test/policy.test.ts` (fallback model resolution and thinking clamping, `fallbackModel` validation),
+  `test/storage.test.ts` (catalog v1/v2 → v3 and snapshots v1 → v2 migrations), `test/worker.test.ts` (fallback
+  usage and clamping, allowlist refusal), `test/write-tools.test.ts` and `test/write-harness.test.ts`
+  (`fallbackModel` patches, export/import round-trip and validation failures).
+
 ## [1.0.0]
 
 Agent Profiles is adopted into `apoapostolov/pi-roam-extensions` as `apo.agent-profiles`

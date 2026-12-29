@@ -2,7 +2,7 @@
 
 English | [简体中文](docs/README-CN.md)
 
-> Plugin ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.0` · Target Pi Roam: `1.12.0` · Node.js: `>=26.15.1`
+> Plugin ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.1` · Target Pi Roam: `1.12.0` · Node.js: `>=26.15.1`
 >
 > The plugin title is always **Agent Profiles** in every locale; descriptions, permission labels, and UI text follow Pi's language setting (`en` and `zh-Hans`, falling back to `en`).
 
@@ -25,7 +25,7 @@ Reusable role presets for Pi Roam's **Coding** app and native subagents. Each pr
 | --- | --- |
 | **Pi Roam** | Peer range `^1.12.0` (target runtime `1.12.0`) |
 | **Node.js** | `>=26.15.1` (checks, plugin validation, and tests) |
-| **Manifest** | ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.0` · Icon: `smart_toy` |
+| **Manifest** | ID: `apo.agent-profiles` · Package: `@apoapostolov/pi-roam-agent-profiles` · Version: `1.0.1` · Icon: `smart_toy` |
 | **Contract export** | `package.json` exposes `./contract.ts` via `exports["./contract"]` |
 | **Localization** | Title is always **Agent Profiles**; UI labels and plugin description support `en` and `zh-Hans` (fallback `en`); built-in profile names, descriptions, role prompts, and agent tool texts are in English |
 | **Required built-in plugins** | `pi.harness`, `pi.providers`, `pi.sessions`, `pi.transcript`, `pi.subagents`, `pi.coding`, `pi.mentions`, `pi.commands` |
@@ -453,7 +453,7 @@ Test helper scripts:
 ```text
 packages/agent-profiles/
 ├── docs/README-CN.md          # Simplified Chinese README
-├── plugin.json                # Plugin manifest (ID, version 1.0.0, title, icon, required plugins)
+├── plugin.json                # Plugin manifest (ID, version 1.0.1, title, icon, required plugins)
 ├── plugin.ts                  # Plugin instance and fixed profileTitle constant
 ├── contract.ts                # ProfilesKind, SessionBindings, schemas, HISTORY_LIMIT, ticks
 ├── profile.ts                 # Types, validateProfile/validateProfiles, applyModel, 4 presets

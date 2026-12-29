@@ -2,7 +2,7 @@
 
 简体中文 | [English](../README.md)
 
-> 插件 ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.0` · 适用 Pi Roam：`1.12.0` · Node.js：`>=26.15.1`
+> 插件 ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.1` · 适用 Pi Roam：`1.12.0` · Node.js：`>=26.15.1`
 >
 > 插件标题在所有语言下固定为 **Agent Profiles**；描述、权限标签与界面文案跟随 Pi 的语言设置（支持 `en` 与 `zh-Hans`，英文为回退）。
 
@@ -25,7 +25,7 @@
 | --- | --- |
 | **Pi Roam** | peer 范围 `^1.12.0`（目标运行时 `1.12.0`） |
 | **Node.js** | `>=26.15.1`（运行校验、插件检查与测试） |
-| **插件清单** | ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.0` · 图标：`smart_toy` |
+| **插件清单** | ID：`apo.agent-profiles` · 包名：`@apoapostolov/pi-roam-agent-profiles` · 版本：`1.0.1` · 图标：`smart_toy` |
 | **契约导出** | `package.json` 通过 `exports["./contract"]` 暴露 `./contract.ts` |
 | **多语言** | 标题固定 **Agent Profiles**；界面文案与插件描述支持 `en`、`zh-Hans`（回退 `en`）；内置角色名称、描述、角色指令及 Agent 工具文本均为英文 |
 | **必需内置插件** | `pi.harness`、`pi.providers`、`pi.sessions`、`pi.transcript`、`pi.subagents`、`pi.coding`、`pi.mentions`、`pi.commands` |
@@ -453,7 +453,7 @@ npm run test:browser
 ```text
 packages/agent-profiles/
 ├── docs/README-CN.md          # 简体中文版 README
-├── plugin.json                # 插件清单（ID、版本 1.0.0、标题、图标、必需内置插件）
+├── plugin.json                # 插件清单（ID、版本 1.0.1、标题、图标、必需内置插件）
 ├── plugin.ts                  # 插件实例与固定标题常量 profileTitle
 ├── contract.ts                # ProfilesKind、SessionBindings、Schema、HISTORY_LIMIT 与权限项
 ├── profile.ts                 # 类型、validateProfile/validateProfiles、applyModel、四个内置预设
