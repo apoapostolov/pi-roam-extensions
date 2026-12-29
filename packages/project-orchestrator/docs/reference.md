@@ -10,7 +10,6 @@ session's subagents. This is separate from Pi's own projects, which are folders 
 - [Skills](#skills)
 - [Machines](#machines)
 - [Coordination](#coordination)
-- [Custom views](#custom-views)
 - [Classifier routing](#classifier-routing)
 - [What agents are told](#what-agents-are-told)
 - [Tools for agents](#tools-for-agents)
@@ -274,13 +273,19 @@ file or thing can no longer be found stays visible with an **Unavailable** chip 
 **Files & artifacts** is one list under it. **All / Files / Artifacts** filters it, the local search matches a file's
 basename, its full path and an artifact's title, and the Name / Changed sort stays. Rows show chips where useful
 (folder, added, artifact, unavailable, pinned) at the right end of the row before the relative time, a **Copy path**
-button (its glyph turns to a checkmark for a moment after copying), and open the native file or artifact pane. Pinned
-rows appear in both places, clearly marked **Pinned** in the lower list. The borderless, all-caps **+ Add files**
+button (its glyph turns to a checkmark for a moment after copying), and open the native file or artifact pane as a
+normal Pi document tab (as do the artifact cards above the thread list). Pinned rows appear in both places, clearly
+marked **Pinned** in the lower list. The borderless, all-caps **+ Add files**
 button sits centered in the list's header and opens Upload files, Add a file from this machine, and Add a folder;
 **Refresh** sits beside it independently (and is available to viewers). Drag is never required; the empty state explains pinning with a row's
 pin button. Removing an added file from the project unlinks it (the file stays on disk).
 
 Adding a file doesn't copy it, and removing it from the project leaves the file where it is.
+
+Artifacts are not pinned as custom-view tabs in the Project panel: the panel's tabs are Threads, Context, Skills, Files
+and Machines plus the Settings gear, with no **+** tab menu or view options. Custom-view tabs, their sheets and the
+agents' `show_artifact` tool were removed. The stored `views` data and its dormant contract methods (`addView`,
+`setView`, `removeView`, `showArtifact`) remain for stored-data and ProjectKind v2 compatibility.
 
 ## Machines
 
@@ -351,12 +356,6 @@ newest within 24 hours).
 context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `margin` a tenth of the window (rounded up)
 unless given, `reserved` the task's estimate (a quarter of a character's count is a token, plus 2,000 for the prompt
 and reply). A candidate whose budget can't hold the task is skipped. The helper is in `src/agents/budget.ts`.
-
-## Custom views
-
-**+** after the panel's tabs adds one. It shows a single artifact, whole and live. **Pin artifact** picks one of the
-project's, **Ask Pi** starts a request for a new one in the composer. The view's ⋯ renames it, changes its artifact or
-removes the view, which never deletes the artifact. Everyone in the project sees the same views, twelve at most.
 
 ## What agents are told
 
@@ -529,7 +528,6 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `note({ line?, status?, pull_request?, steps?, done? })` | Sets the calling thread's line, its steps and how many are done. `{ done: 2 }` alone ticks one off |
 | `report({ kind, summary, details? })` | Reports to the orchestrator as a message it reads at its next step: `progress`, `stalled` or `problem`. A stall or a problem flags the thread's row until a `progress` report or a result |
 | `add_files({ paths })` | Puts files into Context |
-| `show_artifact({ artifact })` | Shows an artifact in a custom view |
 | `remember({ line })` | Adds a line to the legacy shared memory (still works; new durable context belongs in `learn`) |
 | `edit_memory({ old, new })` | Corrects the legacy shared memory |
 | `make_worktree({ repo, branch })` | Provisions a branch and folder of its own (canonical repository key, encoded branch path, pinned expected base commit); adopts an exact existing worktree or refuses a conflict; never moves the caller |

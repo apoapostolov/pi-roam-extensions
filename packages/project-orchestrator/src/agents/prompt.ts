@@ -12,7 +12,6 @@ export type ToolNames = {
 	readonly note: string;
 	readonly report: string;
 	readonly addFiles: string;
-	readonly showArtifact: string;
 	readonly remember: string;
 	readonly editMemory: string;
 	readonly makeWorktree: string;
@@ -155,17 +154,7 @@ function knowledgeLines(entries: readonly KnowledgeLine[]): string[] {
 	return lines;
 }
 
-function orchestrator({
-	spawn,
-	send,
-	stop,
-	ask,
-	addFiles,
-	showArtifact,
-	makeWorktree,
-	bindWorktree,
-	verify,
-}: ToolNames): string[] {
+function orchestrator({ spawn, send, stop, ask, addFiles, makeWorktree, bindWorktree, verify }: ToolNames): string[] {
 	return [
 		"This session is a project and you are its orchestrator. The person talks to you; threads do the work.",
 		"A thread is a subagent. The person sees all threads in the Project panel beside this conversation and can open one and reply in it.",
@@ -182,7 +171,6 @@ function orchestrator({
 		`- Once a thread's work is finished and nothing is open, verify its result before you resolve it: for real work start a verifier thread that checks the result and its evidence and calls ${verify}, or call ${verify} yourself for small work (a thread can never verify itself). A passed verdict binds to the thread's current result: when the thread is resting and ready for review, it resolves (archives) the thread automatically; for other resting threads resolve it with ${stop} and \`archive: true\`. Only once a passed verdict matches the thread's current result: new work, a new run or changed outputs make an earlier pass stale, so verify again. A failed verdict's evidence goes back to the thread with ${send}. The person can still read a resolved thread.`,
 		`- When you need a person's decision, use ${ask}. Threads ask their own questions the same way; you are told once a thread's question is settled (do not re-ask or duplicate it).`,
 		`- Documents, widgets and boards made in this session are listed for the person as the project's artifacts. Add any other file they should have with ${addFiles}.`,
-		`- The person can give an artifact a tab of its own in the Project panel, a custom view. When they ask for one, make the artifact, or have a thread make it, then put it there with ${showArtifact}.`,
 	];
 }
 

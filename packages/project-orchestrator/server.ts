@@ -162,6 +162,7 @@ const StoredUnavailableDefault = projectsPlugin.thingValue(ProjectKind, "unavail
 
 const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, schema: arr(Place), empty: [] });
 
+/** Legacy dormant custom views: kept for existing stored data and ProjectKind v2 compatibility; the panel and agents no longer use them. */
 const Views = projectsPlugin.thingValue(ProjectKind, "views", { version: 1, schema: arr(View), empty: [] });
 
 /**

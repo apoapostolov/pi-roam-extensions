@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Artifacts open as normal Pi document tabs**: pressing an artifact in the Project panel's Files tab (Files & artifacts or Pinned Files) or in the artifact cards above the thread list opens it through Pi's normal document pane; no artifact click opens an internal panel tab anymore. `ThreadsSpot` no longer has a `{ kind: "view" }` variant and the panel route no longer parses or formats `view/<id>`; an old view address parses as malformed and lands on the panel's start, the threads.
+
+### Removed
+
+- **Custom-view artifact tabs removed from the Project panel**: the panel's tabs are now Threads, Context, Skills, Files and Machines plus the Settings gear. The **+** / Add tab menu, custom view tabs, the view options menu (Rename / Change artifact / Remove view), the Pin artifact / Ask Pi empty state (and the composer's Ask Pi handoff part), the artifact picker and rename sheets, `src/panel/custom-view.tsx` and their messages and CSS are gone.
+- **Agents' `show_artifact` tool removed**: the worker no longer registers `apo__project_orchestrator__project__show_artifact`, and the orchestrator's prompt no longer says the person can give an artifact a custom-view tab. `docs/reference.md` drops the Custom views section and the tool's row, and the README dashboard section no longer promises a panel tab. The stored `views` project value and the dormant `addView` / `setView` / `removeView` / `showArtifact` contract and server methods stay for stored-data and ProjectKind v2 compatibility (same v2 fingerprint); neither the UI nor agent tools use them.
+
 ## [1.0.5]
 
 ### Fixed

@@ -1,6 +1,7 @@
 // The project panel of a project's session: what it published and its threads by what they need, one thread's
-// conversation with its composer in the same place, the project's context, skills, files, the machines threads run on, or a custom view. The threads are the session's subagents,
-// read from its agent thing on the server: showing the list never wakes the session's worker.
+// conversation with its composer in the same place, the project's context, skills, files, or the machines threads run
+// on. The threads are the session's subagents, read from its agent thing on the server: showing the list never wakes the
+// session's worker.
 
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
@@ -14,7 +15,6 @@ import {
 	useAction,
 	useHeld,
 	useMessages,
-	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { useMachines } from "@earendil-works/pi-roam/v1/web/environments";
 import { FilePane } from "@earendil-works/pi-roam/v1/web/files";
@@ -30,7 +30,6 @@ import {
 	useSessionSide,
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { View } from "../../contract.ts";
 import type { ThreadsSpot } from "../../contract.web.ts";
 import { messages } from "../../messages.ts";
 import type { NoticeKind } from "../../src/shared/notices.ts";
@@ -41,7 +40,6 @@ import { GROUPS, type Group, readyForReview, threadGroups } from "../shared/thre
 import { useWaiting, type Waiting } from "../shared/waiting.ts";
 import { Artifacts } from "./artifacts.tsx";
 import { ContextView } from "./context-view.tsx";
-import { CustomView, PickArtifact, RenameView } from "./custom-view.tsx";
 import { FilesView } from "./files-view.tsx";
 import { Heading } from "./heading.tsx";
 import { pictureUrl, useMachineFiles } from "./machine-files.tsx";
@@ -120,11 +118,6 @@ function Panel({ session, route }: Omit<SidePartProps<ThreadsSpot>, "conversatio
 	);
 }
 
-const VIEWS = ["views"] as const;
-const NO_VIEWS: readonly View[] = [];
-const PICK_SHEET = "pick-artifact";
-const RENAME_SHEET = "rename-view";
-
 /** The panel while no thread is open: its tabs and what the chosen one shows. */
 function Tabbed({
 	session,
@@ -134,49 +127,16 @@ function Tabbed({
 	const { waiting, failed } = useWaiting();
 	const open = agent.data.subagents.rows;
 	const needs = open.filter(({ conversation }) => waiting.get(session)?.has(conversation) === true).length;
-	const project = useProject(session, VIEWS);
-	const held = project.kind === "ready" ? project.held : undefined;
-	const edit = held?.can.edit;
-	const views = held?.data.views ?? NO_VIEWS;
-	const action = useAction(held);
-	const sheet = useSheet();
 	const asked = route.value;
-	const view = asked?.kind === "view" ? views.find(({ id }) => id === asked.view) : undefined;
-	// A view that was removed (an old address, another person) shows the threads.
+	// A thread is drawn by ThreadsPaneView; an old custom-view address parses to the panel's start, as does anything
+	// this panel does not know, and shows the threads.
 	const spot: PanelSpot =
-		asked?.kind === "thread" || (asked?.kind === "view" && held !== undefined && view === undefined)
+		asked === undefined || asked.kind === "thread" || (asked.kind as string) === "view"
 			? undefined
-			: asked;
-	const add = async () => {
-		if (edit === undefined) return;
-		const result = await action.run((ctx) => edit.addView({}, ctx));
-		if (result.kind === "done") route.replace({ kind: "view", view: result.value.view });
-	};
-	const change = edit !== undefined && view !== undefined ? { edit, view } : undefined;
-	const pick = change === undefined ? undefined : () => sheet.open(PICK_SHEET);
+			: (asked as PanelSpot);
 	return (
 		<div className={styles.panel} data-projects-panel="">
-			<PanelTabs
-				acts={
-					change === undefined || pick === undefined
-						? undefined
-						: {
-								rename: () => sheet.open(RENAME_SHEET),
-								pick,
-								remove: () => {
-									route.replace(undefined);
-									void action.overlap((ctx) => change.edit.removeView({ view: change.view.id }, ctx));
-								},
-							}
-				}
-				needs={needs}
-				onAdd={edit === undefined ? undefined : () => void add()}
-				onGo={(to) => route.replace(to)}
-				session={session}
-				spot={spot}
-				views={views}
-			/>
-			<ErrorLine text={action.error} />
+			<PanelTabs needs={needs} onGo={(to) => route.replace(to)} spot={spot} />
 			{spot === undefined ? (
 				<WithThreads session={session}>
 					{(threads) => (
@@ -199,27 +159,6 @@ function Tabbed({
 				<MachinesView session={session} />
 			) : spot.kind === "settings" ? (
 				<SettingsView session={session} />
-			) : view === undefined ? null : (
-				<CustomView key={view.id} onPick={pick} session={session} view={view} />
-			)}
-			{change !== undefined && sheet.isOpen(PICK_SHEET) ? (
-				<PickArtifact
-					chosen={change.view.artifact?.thing}
-					onClose={sheet.close}
-					onPick={(artifact) => {
-						void action.overlap((ctx) => change.edit.setView({ view: change.view.id, artifact }, ctx));
-						sheet.close();
-					}}
-					session={session}
-				/>
-			) : null}
-			{change !== undefined && sheet.isOpen(RENAME_SHEET) ? (
-				<RenameView
-					onClose={sheet.close}
-					onRename={(name, ctx) => change.edit.setView({ view: change.view.id, name }, ctx)}
-					session={session}
-					view={change.view}
-				/>
 			) : null}
 		</div>
 	);

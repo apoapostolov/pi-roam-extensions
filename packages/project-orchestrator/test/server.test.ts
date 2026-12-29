@@ -122,7 +122,7 @@ it("keeps lines added while a person edits the memory, and refuses to overwrite 
 	});
 });
 
-it("keeps a view's name and artifact apart", async () => {
+it("keeps the dormant stored view's name and artifact apart for compatibility", async () => {
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
 	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");

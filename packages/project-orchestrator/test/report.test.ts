@@ -19,7 +19,6 @@ const tools: ToolNames = {
 	note: "note",
 	report: "report",
 	addFiles: "add",
-	showArtifact: "show",
 	remember: "remember",
 	editMemory: "edit",
 	makeWorktree: "make",
