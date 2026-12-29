@@ -51,12 +51,8 @@ Tick the machines threads may run on. Any machine you've added to Pi will do. Th
 
 ## Ask for a dashboard
 
-<p><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
-  <img src="docs/images/dashboard-light.png" alt="The Project panel showing a release dashboard in a tab of its own: nine days left, the steps done for each piece of work, and a battery chart.">
-</picture></p>
-
-Or a checklist, or a map. Pi makes it in the project and gives it a tab beside the threads.
+Or a checklist, or a map. Pi makes it in the project: it shows among the project's artifacts in the Project panel and
+opens as a normal Pi document tab.
 
 ## The rest
 

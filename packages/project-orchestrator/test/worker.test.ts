@@ -108,6 +108,7 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 	assert.match(section, /No model roles are set in this project yet/);
 	assert.match(section, /pi__providers__model_provider__models/);
 	assert.match(section, /cost\.input \+ cost\.output/);
+	assert.doesNotMatch(section, /custom view|show_artifact|tab of its own/i, "no custom-view tab instruction");
 	assert.match(h.sections().get("shared-work") ?? "", /give each a worktree of its own/);
 
 	// The test worker has no subagents plugin, so the note is the main conversation's own.
@@ -159,6 +160,18 @@ it("tells the orchestrator its role and goal, and takes a note", async () => {
 		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: idOf(ProjectKind, row)! });
 		assert.deepEqual(project.reports!.value, {});
 	});
+
+	// The removed custom-view tool is not registered in codemode.
+	h.respond([
+		script(
+			'try { await tools.apo__project_orchestrator__project__show_artifact({ artifact: "x" }); return { offered: true }; } catch (error) { return { offered: false, absent: String(error).includes("does not exist"), error: String(error) }; }',
+		),
+		fauxAssistantMessage([fauxText("Absent.")]),
+	]);
+	assert.equal((await h.ask("Show an artifact.", context)).status, "done");
+	const absent = lastOutput<{ offered: boolean; absent?: boolean }>();
+	assert.equal(absent.offered, false);
+	assert.equal(absent.absent, true);
 	assert.deepEqual(h.errors, []);
 });
 

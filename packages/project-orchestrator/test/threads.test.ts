@@ -46,7 +46,6 @@ const tools = {
 	note: "note",
 	report: "report",
 	addFiles: "add",
-	showArtifact: "show",
 	remember: "remember",
 	editMemory: "edit",
 	makeWorktree: "make",
@@ -79,8 +78,14 @@ it("shows the question over the note, and searches both names and lines", () => 
 
 it("tells the two roles apart, and adds what a person gave the project only when there is some", () => {
 	const nothing = { instructions: " ", memory: "", places: [], roles: [], pins: [], files: [] };
-	assert.match(projectPrompt("orchestrator", nothing, tools), /you are its orchestrator/);
-	assert.doesNotMatch(projectPrompt("orchestrator", nothing, tools), /as a person wrote them|Pinned in|Also added/);
+	const prompt = projectPrompt("orchestrator", nothing, tools);
+	assert.match(prompt, /you are its orchestrator/);
+	assert.doesNotMatch(prompt, /as a person wrote them|Pinned in|Also added/);
+	assert.doesNotMatch(
+		prompt,
+		/custom view|show_artifact|tab of its own/i,
+		"the removed custom-view tool is not offered",
+	);
 	const context = {
 		instructions: "Ship it",
 		memory: "- Use bun",

@@ -183,7 +183,7 @@ export type Pulls = Static<typeof Pulls>;
 export const Place = obj({ machine: MachineId, name: str({ max: 200 }), folder: FilePath });
 export type Place = Static<typeof Place>;
 
-/** How many custom views a project keeps: each is a tab of the panel. */
+/** Legacy custom views: how many a project could keep (each was a tab of the panel). Kept for stored data and the ProjectKind v2 contract fingerprint; the panel and agent tools no longer use views. */
 export const VIEWS_KEPT = 12;
 
 /** How many model roles a project keeps. */
@@ -248,14 +248,14 @@ export const ModelRole = obj({
 });
 export type ModelRole = Static<typeof ModelRole>;
 
-/** A custom view's id: also its piece of the panel's address. */
+/** Legacy custom view's id (formerly its piece of the panel's address). Kept dormant for stored data and contract compatibility. */
 export const ViewId = str({ max: 8, pattern: "^[0-9a-f]{8}$" });
 
-/** The artifact a custom view shows, with its name when it was chosen: shown while the artifact can't be read. */
+/** Legacy: the artifact a custom view showed, with its name when it was chosen. Kept dormant for stored data and contract compatibility. */
 export const ViewArtifact = obj({ thing: ThingId, name: str({ max: 200 }) });
 export type ViewArtifact = Static<typeof ViewArtifact>;
 
-/** A custom view: a tab of the panel showing one artifact (none: still empty), under a person's name for it or its own. */
+/** Legacy custom view (formerly a tab of the panel showing one artifact). Kept dormant for stored data and contract compatibility. */
 export const View = obj({ id: ViewId, name: opt(str({ max: 200 })), artifact: opt(ViewArtifact) });
 export type View = Static<typeof View>;
 
@@ -453,6 +453,7 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		classifierRouting: bool(),
 		unavailableDefault: UnavailableDefault,
 		places: arr(Place),
+		// Legacy dormant custom views; kept so existing stored data and the v2 contract fingerprint stay unchanged.
 		views: arr(View),
 		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
 		noticed: arr(str({ max: 160 }), { max: 200 }),
@@ -519,13 +520,13 @@ export const ProjectKindV1 = projectsPlugin.thing("project", {
 		removeFile: method(obj({ file: ProjectFile })),
 		/** Pins something, or takes its pin off. */
 		setPin: method(obj({ pin: Pin, pinned: bool() })),
-		/** Adds an empty custom view, the last tab. */
+		/** Legacy (dormant): adds an empty custom view. Kept for stored data and contract compatibility; no UI calls it. */
 		addView: method(obj({}), obj({ view: ViewId })),
-		/** Changes what is given of a custom view: its name (empty: its artifact's again), the artifact it shows. */
+		/** Legacy (dormant): changes a custom view's name or artifact. Kept for stored data and contract compatibility; no UI calls it. */
 		setView: method(obj({ view: ViewId, name: opt(str({ max: 200 })), artifact: opt(ViewArtifact) })),
-		/** Removes a custom view; its artifact stays. */
+		/** Legacy (dormant): removes a custom view; its artifact stays. Kept for stored data and contract compatibility; no UI calls it. */
 		removeView: method(obj({ view: ViewId })),
-		/** Shows an artifact in the first empty custom view, else in a new one; one shown already stays where it is. */
+		/** Legacy (dormant): shows an artifact in a custom view. Kept for stored data and contract compatibility; the agents' show_artifact tool was removed. */
 		showArtifact: method(obj({ artifact: ViewArtifact })),
 		/** Replaces the project's model roles: each its name, description, model, and optionally its playbook, tools and backups. */
 		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),

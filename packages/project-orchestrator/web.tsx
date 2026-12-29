@@ -10,7 +10,6 @@ import { Listed, ProjectKind } from "./contract.ts";
 import { ThreadsPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
-import { TakeAsked } from "./src/chat/ask-pi.tsx";
 import { Starters } from "./src/chat/starters.tsx";
 import { threadLines } from "./src/chat/thread-lines.tsx";
 import { OpenThreads } from "./src/panel/open-threads.tsx";
@@ -59,7 +58,6 @@ export default defineFacet((host, self) => {
 	]);
 	composerPart(self, { slot: "below", part: projectsPlugin.id("open-threads"), component: OpenThreads });
 	composerPart(self, { slot: "below", part: projectsPlugin.id("starters"), component: Starters });
-	composerPart(self, { slot: "below", part: projectsPlugin.id("take-asked"), component: TakeAsked });
 	threadLines(host, self);
 	self.contribute(Translations, messages.translations);
 });

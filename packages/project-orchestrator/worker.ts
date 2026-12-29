@@ -14,15 +14,12 @@ import {
 	int,
 	invalid,
 	isFullPath,
-	Locate,
-	NOT_ASKED,
 	nul,
 	obj,
 	oneOf,
 	opt,
 	type SessionId,
 	str,
-	ThingId,
 	union,
 	until,
 	Workspace,
@@ -122,7 +119,6 @@ import {
 const NOTE = agentTool(ProjectKind.name, "note");
 const REPORT = agentTool(ProjectKind.name, "report");
 const ADD_FILES = agentTool(ProjectKind.name, "add-files");
-const SHOW_ARTIFACT = agentTool(ProjectKind.name, "show-artifact");
 const REMEMBER = agentTool(ProjectKind.name, "remember");
 const EDIT_MEMORY = agentTool(ProjectKind.name, "edit-memory");
 const MAKE_WORKTREE = agentTool(ProjectKind.name, "make-worktree");
@@ -142,7 +138,6 @@ const NAMES: ToolNames = {
 	note: NOTE,
 	report: REPORT,
 	addFiles: ADD_FILES,
-	showArtifact: SHOW_ARTIFACT,
 	remember: REMEMBER,
 	editMemory: EDIT_MEMORY,
 	makeWorktree: MAKE_WORKTREE,
@@ -738,7 +733,6 @@ export default defineFacet((host) => {
 					noteTool(project.thing),
 					reportTool(project.thing, () => settings.value),
 					addFilesTool(project.thing, locationOf),
-					showArtifactTool(project.thing, () => here.info.value.workspace),
 					...memoryTools(project.thing),
 					verifyTool(project.thing, () => settings.value, {
 						readThreadState,
@@ -1006,30 +1000,6 @@ function addFilesTool(
 					(await getThingWith(ProjectKind, project, "write", ctx)).addFiles({ files, conversation }, ctx),
 				context,
 			);
-			return answered({});
-		},
-	});
-}
-
-/** Shows an artifact of the session in a custom view of the panel. */
-function showArtifactTool(project: ProjectId, session: () => WorkspaceId) {
-	return defineTool({
-		name: SHOW_ARTIFACT,
-		description:
-			"Shows an artifact of this session (a document, a widget or a board, by its id) in a tab of its own in the " +
-			"Project panel, a custom view: in the first one still empty, else in a new one. An artifact that has a tab " +
-			"already keeps it. For what the person asked to have there, never for everything you make.",
-		parameters: obj({ artifact: ThingId }),
-		structuredOutputSchema: obj({}),
-		execute: async ({ artifact: thing }, _api, context) => {
-			await chord(async (ctx) => {
-				const { located } = await ctx.get(Locate, { ...NOT_ASKED, workspace: session(), thing });
-				const at = located.value;
-				if (at.kind !== "ready" || (at.placement !== "here" && at.placement !== "above"))
-					throw forbidden(`projects: there is no artifact ${thing} in this session`);
-				const artifact = { thing, name: at.row.name.slice(0, 200) };
-				await (await getThingWith(ProjectKind, project, "write", ctx)).showArtifact({ artifact }, ctx);
-			}, context);
 			return answered({});
 		},
 	});

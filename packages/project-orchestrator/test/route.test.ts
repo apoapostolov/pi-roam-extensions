@@ -1,4 +1,5 @@
-// The panel's piece of the address, read back as it was written, including the Skills and Files tabs.
+// The panel's piece of the address, read back as it was written, including the Skills and Files tabs; a removed
+// custom-view piece is refused as malformed so an old address lands on the panel's start, the threads.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -13,7 +14,6 @@ const ROUTES: readonly ThreadsSpot[] = [
 	{ kind: "files" },
 	{ kind: "machines" },
 	{ kind: "settings" },
-	{ kind: "view", view: "0123abcd" },
 	{ kind: "thread", conversation: "2" as ConversationKey },
 ];
 
@@ -36,11 +36,9 @@ describe("the project panel route", () => {
 		assert.equal(threadsRoute.parse(["files", "extra"]), undefined);
 	});
 
-	it("refuses what it doesn't know of its own, and hands on what a hosted view wrote", () => {
+	it("refuses what it doesn't know of its own, including removed custom-view addresses", () => {
 		assert.equal(threadsRoute.parse(["unknown"]), undefined);
-		assert.deepEqual(threadsRoute.parse(["view", "0123abcd", "inner"]), {
-			value: { kind: "view", view: "0123abcd" },
-			inner: ["inner"],
-		});
+		assert.equal(threadsRoute.parse(["view", "0123abcd"]), undefined);
+		assert.equal(threadsRoute.parse(["view", "0123abcd", "inner"]), undefined);
 	});
 });
