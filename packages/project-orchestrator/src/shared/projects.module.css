@@ -1161,21 +1161,23 @@
 	flex-direction: column;
 }
 
-.placeMore {
-	display: flex;
-	flex-direction: column;
-	align-items: start;
-	gap: var(--semantic-dimension-space-gap-x-small);
-	min-inline-size: 0;
-	padding-block-end: var(--semantic-dimension-space-padding-small);
-	padding-inline-start: var(--semantic-dimension-space-padding-large);
-}
-
 .machineLine {
 	display: flex;
 	align-items: center;
 	gap: var(--semantic-dimension-space-gap-small);
 	min-block-size: var(--semantic-dimension-size-large);
+	min-inline-size: 0;
+}
+
+.machineFolder {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	text-align: start;
+}
+
+.machineFolder .itemName {
+	flex: 1 1 auto;
+	min-inline-size: 0;
 }
 
 .tick {
@@ -1185,6 +1187,13 @@
 	gap: var(--semantic-dimension-space-gap-small);
 	min-inline-size: 0;
 	font: var(--semantic-typography-ui-secondary);
+}
+
+/* The device's name takes what it needs; the "Threads start in …" subline sits right after it and ellipsizes to the
+   end of the row. */
+.machineLine > .tick {
+	flex: 0 0 auto;
+	max-inline-size: none;
 }
 
 .folder,

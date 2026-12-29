@@ -166,12 +166,9 @@ function MachineLine({
 							onChange?.({ machine: row.machine, name: row.name.slice(0, 200), folder: home });
 					}}
 				/>
-				{offline ? <Text className={styles.hint}>{t("placeOffline")}</Text> : null}
-			</div>
-			{place === undefined ? null : (
-				<div className={styles.placeMore}>
+				{place === undefined ? null : (
 					<button
-						className={styles.folder}
+						className={`${styles.folder} ${styles.machineFolder}`}
 						disabled={onChange === undefined || home === undefined}
 						onClick={() => sheet.open(SHEET)}
 						title={place.folder}
@@ -187,8 +184,9 @@ function MachineLine({
 							)}
 						</span>
 					</button>
-				</div>
-			)}
+				)}
+				{offline ? <Text className={styles.hint}>{t("placeOffline")}</Text> : null}
+			</div>
 			{sheet.isOpen(SHEET) && place !== undefined ? (
 				<FolderPicker
 					machine={row.machine}
