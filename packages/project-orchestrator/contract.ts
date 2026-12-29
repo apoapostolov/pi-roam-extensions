@@ -27,7 +27,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { FilePath } from "@earendil-works/pi-roam/v1/files";
-import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
@@ -125,6 +125,19 @@ export type Place = Static<typeof Place>;
 /** How many custom views a project keeps: each is a tab of the panel. */
 export const VIEWS_KEPT = 12;
 
+/** How many model roles a project keeps. */
+export const MODEL_ROLES_KEPT = 12;
+
+export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
+
+export const ModelRole = obj({
+	name: RoleName,
+	description: str({ min: 1, max: 200 }),
+	model: ModelChoice,
+	default: opt(bool()),
+});
+export type ModelRole = Static<typeof ModelRole>;
+
 /** A custom view's id: also its piece of the panel's address. */
 export const ViewId = str({ max: 8, pattern: "^[0-9a-f]{8}$" });
 
@@ -204,6 +217,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		reacts: bool(),
 		places: arr(Place),
 		views: arr(View),
+		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
 	},
 	methods: {
 		setGoal: method(obj({ goal: str({ max: GOAL_MAX }) })),
@@ -260,6 +274,8 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		removeView: method(obj({ view: ViewId })),
 		/** Shows an artifact in the first empty custom view, else in a new one; one shown already stays where it is. */
 		showArtifact: method(obj({ artifact: ViewArtifact })),
+		/** Replaces the project's model roles. */
+		setRoles: method(obj({ roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }) })),
 	},
 	ticks: {
 		read: {
@@ -278,6 +294,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"reacts",
 				"places",
 				"views",
+				"roles",
 			],
 			atLeast: viewer,
 		},
@@ -314,6 +331,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"addView",
 				"setView",
 				"removeView",
+				"setRoles",
 			],
 			atLeast: editor,
 		},

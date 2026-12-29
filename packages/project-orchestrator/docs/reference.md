@@ -136,6 +136,25 @@ start another thread for the part that can go on, or ask you when the decision i
 The exact words are in [`src/agents/prompt.ts`](../src/agents/prompt.ts) and, for shared work, in
 [`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
 
+## Model roles
+
+Each project can give its threads a role: a name, what the role is for, and the model a thread given that role runs on.
+The roles are set in the Project panel's gear (**Settings**) under **Model roles**: a role's name (lowercase letters,
+digits, `-` and `_`), a one-line description, its model and thinking level (clamped to the nearest level the model
+offers at spawn) and one role marked **Default**. **Use suggested roles** starts from coding → DeepSeek V4.1 Flash 1214
+(OpenCode Go, thinking high, the default), research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and
+testing → Qwen3.8 Flash, built only from the models the session is offered; edit them before saving.
+
+The orchestrator's prompt lists the roles and tells it to pass the role's name as `model` on `spawn` (a string, e.g.
+`model: "coding"`); the plugin's worker hook swaps the name for the role's model before the subagents tool checks the
+call. `update` takes a role's name too, to move a running thread to another role's model. With no `model` on `spawn`
+the default role's model is used; with no default role, or a default role whose model is no longer offered, the
+cheapest offered model cheaper than the orchestrator's own is used. An explicit model choice, `null` (the thread
+follows the orchestrator's model), or a model the person picks in a thread's composer is never rewritten. A role name
+the project has not is refused with the project's role names listed; a role whose model is no longer offered is
+refused, naming the role, so the person can pick another model in Settings. Agents read the roles; only people change
+them.
+
 ## Tools for agents
 
 They exist only in a project's session, in the namespace `apo__project_orchestrator__project`.

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Model roles**: each project gives its threads a role by name — `coding` (DeepSeek V4.1 Flash 1214 on OpenCode Go by default when suggested), `research`, `review`, `writing`, `testing` — and a role decides the model a thread runs on. The orchestrator passes `model: "<role name>"` as a string on `spawn` (or `update`); a `beforeTool` hook swaps it for the role's model, clamping the thinking level to one the model offers, and refuses an unknown role or one whose model is no longer offered. With no `model` on spawn the default role's model is used, else the cheapest offered model cheaper than the orchestrator's. People edit the roles in the Project panel's Settings: name, description, model picker, default tick, add/remove/save, and **Use suggested roles** built from the session's offered models. Agents read the roles; only people change them.
+
 ## [1.0.1]
 
 ### Fixed

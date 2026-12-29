@@ -39,6 +39,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
 	FILES_AT_ONCE,
+	type ModelRole,
 	NOTE_MAX,
 	type Pin,
 	type Place,
@@ -61,6 +62,7 @@ import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./sr
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { samePin } from "./src/shared/items.ts";
 import { reportText } from "./src/shared/report.ts";
+import { offeredRole, roleLine } from "./src/shared/roles.ts";
 
 const NOTE = agentTool(ProjectKind.name, "note");
 const REPORT = agentTool(ProjectKind.name, "report");
@@ -71,6 +73,7 @@ const EDIT_MEMORY = agentTool(ProjectKind.name, "edit-memory");
 const MAKE_WORKTREE = agentTool(ProjectKind.name, "make-worktree");
 const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
 
+const UPDATE_TOOL = agentTool(SubagentToolsKind.name, "update");
 const NAMES: ToolNames = {
 	spawn: agentTool(SubagentToolsKind.name, "spawn"),
 	send: agentTool(SubagentToolsKind.name, "send"),
@@ -125,26 +128,81 @@ export default defineFacet((host) => {
 		});
 		/** Where the session's agents work, for reading their offered models. */
 		let workspaceNow: () => WorkspaceId | undefined = () => undefined;
-		/** Threads the orchestrator spawns without a model start on a cheaper offered model. */
-		const cheapThreadModel = hook(ToolTask, {
+		/** The project's model roles as held last: what a role name given to `spawn`/`update` resolves through. */
+		let rolesNow: () => readonly ModelRole[] = () => [];
+		/** The models the session's agents are offered, or none while they can't be read. */
+		const offeredRows = async (context: Context): Promise<readonly ProviderRows[] | undefined> => {
+			const workspace = workspaceNow();
+			if (workspace === undefined) return undefined;
+			try {
+				return await chord(async (ctx) => {
+					const models = await ctx.get(SessionModels, { workspace, agents: "own" });
+					return models.list === undefined ? undefined : await models.list({}, ctx);
+				}, context);
+			} catch {
+				return undefined;
+			}
+		};
+		/**
+		 * Role `role`'s model as the session offers it: its choice with the thinking clamped, or a refusal when no
+		 * offered provider offers that model. No offered rows to check against: the role's own choice, as given.
+		 */
+		const roleModel = async (
+			role: ModelRole,
+			context: Context,
+		): Promise<{ readonly model: ModelRole["model"] } | { readonly block: string }> => {
+			const rows = await offeredRows(context);
+			if (rows === undefined) return { model: role.model };
+			const offered = offeredRole(rows, role);
+			return offered === undefined
+				? {
+						block: `projects: the model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session; ask the person to pick another model for that role in Settings.`,
+					}
+				: { model: offered.model };
+		};
+		/**
+		 * Threads get their model by role or by default: `model: "<role name>"` on the orchestrator's `spawn` or `update`
+		 * becomes that role's model; no `model` on `spawn` is the default role's model, else the cheapest offered model
+		 * cheaper than the orchestrator's; an explicit model (or `null`) is left as given.
+		 */
+		const threadModel = hook(ToolTask, {
 			beforeTool: async (call, api, context) => {
-				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
-				// A `model` given (or `null`, meaning "yours") is an explicit override.
-				if (call.arguments.model !== undefined) return undefined;
+				const isSpawn = call.name === NAMES.spawn;
+				const isUpdate = call.name === UPDATE_TOOL;
+				if ((!isSpawn && !isUpdate) || orchestrates(api.conversationId) !== true) return undefined;
+				const args = (call.arguments ?? {}) as { readonly model?: unknown };
+				const roles = rolesNow();
+				// A string in `model` is a role's name: the role's model replaces it before the call is validated.
+				if (typeof args.model === "string") {
+					const given = args.model.trim();
+					const role = roles.find((one) => one.name.toLowerCase() === given.toLowerCase());
+					if (role === undefined) {
+						const names = roles.map((one) => one.name).join(", ");
+						return {
+							block: `projects: no model role "${args.model}" in this project. Its model roles are: ${names || "none yet"}. Leave \`model\` out to use the default role or a cheaper model.`,
+						};
+					}
+					const resolved = await roleModel(role, context);
+					return "block" in resolved
+						? { block: resolved.block }
+						: { arguments: { ...call.arguments, model: resolved.model } };
+				}
+				// A model object, or `null` (inherit the orchestrator's): an explicit choice, left as given.
+				if (Object.hasOwn(call.arguments ?? {}, "model")) return undefined;
+				// An update without a model changes none.
+				if (!isSpawn) return undefined;
+				// No model: the default role's model, when the session offers it.
+				const fallback = roles.find((one) => one.default === true);
+				if (fallback !== undefined) {
+					const resolved = await roleModel(fallback, context);
+					if ("model" in resolved) return { arguments: { ...call.arguments, model: resolved.model } };
+				}
+				// Else the cheapest offered model cheaper than the orchestrator's own.
 				const now = settings.value;
-				const workspace = workspaceNow();
-				if (now?.known !== true || workspace === undefined) return undefined;
+				if (now?.known !== true) return undefined;
 				const current = now.conversations.get(now.main)?.model ?? now.model;
 				if (current === undefined || current === null) return undefined;
-				let rows: readonly ProviderRows[] | undefined;
-				try {
-					rows = await chord(async (ctx) => {
-						const models = await ctx.get(SessionModels, { workspace, agents: "own" });
-						return models.list === undefined ? undefined : await models.list({}, ctx);
-					}, context);
-				} catch {
-					return undefined;
-				}
+				const rows = await offeredRows(context);
 				if (rows === undefined) return undefined;
 				const model = cheaperModel(rows, current);
 				return model === undefined ? undefined : { arguments: { ...call.arguments, model } };
@@ -215,10 +273,12 @@ export default defineFacet((host) => {
 			const read = withTicks(project.ref, "read");
 			placesNow = () => read?.places.value ?? [];
 			workspaceNow = () => here.info.value.workspace;
+			rolesNow = () => read?.roles.value ?? [];
+
 			return {
 				description:
 					"This session's project: the line each thread shows in the person's list, the project's files and shared memory, and worktrees for threads.",
-				hooks: [neverWait, onlyPlaces, sharedFolder, pullsOpened, cheapThreadModel],
+				hooks: [neverWait, onlyPlaces, sharedFolder, pullsOpened, threadModel],
 				tools: [
 					noteTool(project.thing),
 					reportTool(project.thing, () => settings.value),
@@ -247,6 +307,7 @@ export default defineFacet((host) => {
 									instructions: read?.goal.value ?? "",
 									memory: read?.memory.value ?? "",
 									places: placesNow().map((place) => placeLine(place, threadsOn(place.machine))),
+									roles: rolesNow().map(roleLine),
 									pins: (read?.pins.value ?? []).map(pinWords),
 									files: unpinned(read?.files.value ?? [], read?.pins.value ?? []).map(({ path }) => path),
 								},

@@ -9,6 +9,8 @@ import {
 	GOAL_MAX,
 	Listed,
 	MEMORY_MAX,
+	MODEL_ROLES_KEPT,
+	ModelRole,
 	Notes,
 	OUTPUTS_KEPT,
 	Outputs,
@@ -35,6 +37,7 @@ import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { planned } from "./src/shared/plan.ts";
+import { roleProblem } from "./src/shared/roles.ts";
 
 /** How many threads' notes a project keeps, the newest: a long project's old ones go. */
 const NOTES_KEPT = 200;
@@ -71,6 +74,12 @@ const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, sc
 
 const Views = projectsPlugin.thingValue(ProjectKind, "views", { version: 1, schema: arr(View), empty: [] });
 
+const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
+	version: 1,
+	schema: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
+	empty: [],
+});
+
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
 /** How many opened pull requests a project watches, the newest. */
@@ -102,6 +111,7 @@ export default defineFacet((host) => {
 			StoredWatch,
 			Places,
 			Views,
+			StoredRoles,
 		],
 		implement: ({ thing, self }) => {
 			const goal = Goal.at(self, thing);
@@ -116,6 +126,7 @@ export default defineFacet((host) => {
 			const reacts = Reacts.at(self, thing);
 			const places = Places.at(self, thing);
 			const views = Views.at(self, thing);
+			const roles = StoredRoles.at(self, thing);
 			const watch = StoredWatch.at(self, thing);
 			/** Changes one thread's outputs. */
 			const change = (
@@ -136,6 +147,7 @@ export default defineFacet((host) => {
 				reacts: () => reacts.value,
 				places: () => places.value,
 				views: () => views.value,
+				roles: () => roles.value,
 				goal: () => goal.value,
 				notes: () => notes.value,
 				plans: () => plans.value,
@@ -336,6 +348,18 @@ export default defineFacet((host) => {
 				},
 				removeView: async ({ view: id }, ctx) => {
 					await views.update((before) => before.filter((one) => one.id !== id), ctx);
+					return null;
+				},
+				setRoles: async ({ roles: given }, ctx) => {
+					const normalised = given.map((role) => ({
+						name: role.name.trim(),
+						description: role.description.trim(),
+						model: role.model,
+						...(role.default === true ? { default: true } : {}),
+					}));
+					const problem = roleProblem(normalised);
+					if (problem !== undefined) throw invalid("args", problem);
+					await roles.update(() => normalised, ctx);
 					return null;
 				},
 				showArtifact: async ({ artifact }, ctx) => {

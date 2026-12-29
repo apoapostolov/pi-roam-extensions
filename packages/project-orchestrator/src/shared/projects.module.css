@@ -1120,3 +1120,42 @@
 	inline-size: 1rem;
 	block-size: 1rem;
 }
+
+/* The model roles editor in the settings: one row per role, its name, what it is for, its model and the default tick. */
+.roles {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.rolesTitle {
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+
+.roleRow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding-block-start: var(--semantic-dimension-space-padding-x-small);
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.roleTop {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.roleName {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.roleModel,
+.roleActions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--semantic-dimension-space-gap-small);
+}
