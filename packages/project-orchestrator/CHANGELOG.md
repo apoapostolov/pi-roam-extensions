@@ -14,6 +14,7 @@
 
 ### Changed
 
+- **Save roles keeps the editor in place**: after saving, the role drafts re-sync from the stored roles but keep their existing row keys (roles and their backups), so React updates the inputs in place instead of remounting every row — no panel redraw, no lost focus, no jump to the top of the panel.
 - **Context files search flush with the panel**: the files search field in the Context tab no longer carries the shared search field's focus-ring padding, so it isn't indented on the left and lines up with the rows beneath it.
 - **Concurrency heading**: the Settings panel gives the **Most threads at once** option its own section heading, **Concurrency** (same title style as **Model roles**, with padding above and below it and the row spaced beneath).
 - **Roles editor layout**: the model roles in Settings are separated by a visible rule (border-primary, room above and below) between roles, never above the first; a role's backup models sit directly under its main model, in order, and the add-backup control is a borderless `+` glyph button on the main model row; each role's model picker (and its backups) stretches to the width left on the form row beside the model-row controls — the add-backup `+` glyph and the Default checkbox always keep their space on that same row (no wrapping); the Default checkbox is a bare checkbox on the role's name row (beside the name and the remove-role glyph), with a native hover hint saying what it means: "Default role: threads spawned without a role use this role's model and playbook."

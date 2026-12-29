@@ -42,15 +42,16 @@ type DraftRole = {
 /** The next draft row's key. */
 let drafts = 0;
 
-const toDraft = (role: ModelRole): DraftRole => ({
-	id: ++drafts,
+const toDraft = (role: ModelRole, previous?: DraftRole): DraftRole => ({
+	id: previous?.id ?? ++drafts,
 	name: role.name,
 	description: role.description,
 	model: role.model,
 	isDefault: role.default === true,
 	prompt: role.prompt ?? "",
 	tools: (role.tools ?? []).join(", "),
-	fallbacks: (role.fallbacks ?? []).map((model) => ({ id: ++drafts, model })),
+	// A re-sync after a save keeps each backup row's key too, so the inputs aren't remounted.
+	fallbacks: (role.fallbacks ?? []).map((model, at) => ({ id: previous?.fallbacks[at]?.id ?? ++drafts, model })),
 });
 
 /** The tools a role draft names: comma-separated, trimmed, blank ones left out. */
@@ -89,11 +90,12 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 		roles: [],
 		maxThreads: 0,
 	};
-	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map(toDraft));
-	// The stored roles as one key: the drafts follow them when they change (a save, another reader).
+	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map((role) => toDraft(role)));
+	// The stored roles as one key: the drafts follow them when they change (a save, another reader). Each row keeps the
+	// key it had, so a save re-renders the same inputs in place instead of remounting them (no redraw, no scroll jump).
 	const stored = JSON.stringify(roles);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-sync the drafts only when the stored roles change.
-	useEffect(() => setDraft(roles.map(toDraft)), [stored]);
+	useEffect(() => setDraft((before) => roles.map((role, at) => toDraft(role, before[at]))), [stored]);
 	const suggested = useMemo(() => (models === undefined ? [] : suggestedRoles(models)), [models]);
 	const problem = useMemo(() => {
 		if (draft.some((role) => role.model === null)) return t("roleModelNeeded");
@@ -290,7 +292,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 					<Button
 						disabled={edit === undefined || suggested.length === 0}
 						hierarchy="tertiary"
-						onClick={() => setDraft(suggested.map(toDraft))}
+						onClick={() => setDraft(suggested.map((role) => toDraft(role)))}
 					>
 						{t("roleSuggest")}
 					</Button>
