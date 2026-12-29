@@ -10,6 +10,7 @@ session's subagents. This is separate from Pi's own projects, which are folders 
 - [Machines](#machines)
 - [Coordination](#coordination)
 - [Custom views](#custom-views)
+- [Classifier routing](#classifier-routing)
 - [What agents are told](#what-agents-are-told)
 - [Tools for agents](#tools-for-agents)
 - [Known limits](#known-limits)
@@ -202,6 +203,24 @@ the project has not is refused with the project's role names listed; a role whos
 refused, naming the role, so the person can pick another model in Settings. Agents read the roles; only people change
 them.
 
+## Classifier routing
+
+With **Classify tasks into a model role** ticked in Settings (off by default), the orchestrator's `spawn` calls that
+leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`@apoapostolov/pi-roam-decision`,
+installed beside this plugin) is asked one `choice` question over the project's configured roles plus `other`, with
+the thread's task, its name, the project goal and each role's description as the state, and a 2 second timeout (the
+whole step is bounded at 3 seconds). When the result stops cleanly, names a configured role (in any case), has a
+confidence of at least 0.55 and its probability leads the next option by at least 0.10, the spawn runs on that role's
+model, as if the orchestrator had passed the role's name as `model`. Anything else — `other`, an unknown label, low
+confidence, a small lead, a role whose model the session does not offer, a provider error or timeout, no selected
+model, or no Decision plugin installed — silently falls back to the default role or the cheapest offered model. A
+spawn is never blocked or failed by classification, and an explicit `model` (a role name, a model object, `null`) or
+an `update` is never classified.
+
+The setting is per project: the read tick gives it (`classifierRouting`) and people edit it
+(`setClassifierRouting`). The orchestrator's prompt says that a spawn without `model` is classified and to pass a
+role's name itself whenever it knows which role fits.
+
 ## Tools for agents
 
 They exist only in a project's session, in the namespace `apo__project_orchestrator__project`.
@@ -245,6 +264,13 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   orchestrator's `spawn` calls only, not for a thread's own tools or a person's.
 - A notice's kept text is cut at 400 characters; a report's message to the orchestrator keeps its full details (4,000
   at most), while the panel strip shows the shorter kept text.
+- Classifier routing sends a spawn task's text, the thread's name, the project goal and the role descriptions to the
+  classifier provider selected in Decision API, and that call may be billed by the provider: turn it on only for
+  projects whose text may leave the machine (never the person's raw message or the transcript, which are not sent).
+  It needs the Decision API plugin installed with a selected classifier model and its key; without them, and on any
+  error, timeout, `other` or uncertain answer, the spawn silently uses the default role or the cheapest offered model.
+  A classified role whose model is no longer offered falls back the same way. Classification happens at delegation
+  time, on the `spawn` call's task.
 
 ## Develop
 

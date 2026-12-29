@@ -216,6 +216,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		pulls: Pulls,
 		memory: str({ max: MEMORY_MAX }),
 		reacts: bool(),
+		classifierRouting: bool(),
 		places: arr(Place),
 		views: arr(View),
 		roles: arr(ModelRole, { max: MODEL_ROLES_KEPT }),
@@ -284,6 +285,8 @@ export const ProjectKind = projectsPlugin.thing("project", {
 		setPlace: method(obj({ machine: MachineId, place: opt(Place) })),
 		/** Whether threads hear of their pull requests. */
 		setReacts: method(obj({ reacts: bool() })),
+		/** Whether a spawn without a model is classified into a model role (off: the default role or a cheaper model is used). */
+		setClassifierRouting: method(obj({ classifierRouting: bool() })),
 		/** What is new on GitHub for the threads that opened pull requests, and that a thread was told of it. */
 		pullNews: method(obj({}), arr(News)),
 		newsTold: method(obj({ news: News })),
@@ -355,6 +358,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"refreshPulls",
 				"memory",
 				"reacts",
+				"classifierRouting",
 				"places",
 				"views",
 				"roles",
@@ -408,6 +412,7 @@ export const ProjectKind = projectsPlugin.thing("project", {
 				"setPin",
 				"setMemory",
 				"setReacts",
+				"setClassifierRouting",
 				"setPlace",
 				"addView",
 				"setView",

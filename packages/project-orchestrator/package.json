@@ -27,6 +27,7 @@
 		"node": ">=26.15.1"
 	},
 	"dependencies": {
+		"@apoapostolov/pi-roam-decision": "^1.0.0",
 		"@apoapostolov/pi-roam-todo": "^1.1.0"
 	},
 	"peerDependencies": {

@@ -59,6 +59,8 @@ export type ProjectContext = {
 	readonly maxThreads?: number;
 	/** Durable facts, decisions, requirements, pitfalls and preferences, each with who said it. */
 	readonly knowledge?: readonly KnowledgeLine[];
+	/** Whether the project classifies a spawn without a model into one of its roles. */
+	readonly classifyRoles?: boolean;
 };
 
 /** The kinds of the project's knowledge, in the order the prompt lists them. */
@@ -104,6 +106,11 @@ export function projectPrompt(role: "orchestrator" | "thread", context: ProjectC
 				: "No model roles are set in this project yet: leave `model` out of spawn and a cheaper offered model is used, or name a model yourself from the offered ones.",
 		);
 	if (role === "orchestrator" && roles.length > 0) lines.push("", "Its model roles:", ...listed(roles));
+	if (role === "orchestrator" && roles.length > 0 && context.classifyRoles === true)
+		lines.push(
+			"",
+			"A classifier also picks a role for a spawn that leaves `model` out. When you already know which role fits, pass its name as `model`.",
+		);
 	if (pins.length > 0)
 		lines.push("", "Pinned in the project. Read what bears on your work before you start:", ...listed(pins));
 	if (files.length > 0)

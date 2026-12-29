@@ -356,6 +356,34 @@ it("records typed knowledge with who said it, and removes it by its id", async (
 	assert.deepEqual(h.errors, []);
 });
 
+it("never blocks a spawn with classifier routing on when the Decision plugin is not installed", async () => {
+	const thing = await makeProject();
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			await withTicks(project, "edit")!.setClassifierRouting!({ classifierRouting: true }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => (ref as { classifierRouting?: { value: boolean } }).classifierRouting?.value === true,
+		context,
+	);
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." }); return "started"; } catch (error) { return String(error); }',
+		),
+		fauxAssistantMessage([fauxText("Cut it is at work.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	assert.doesNotMatch(h.results().at(-1)?.text ?? "", /Classifiers|Decision|failed/i);
+	assert.deepEqual(h.errors, []);
+});
+
 it("the server's sweep tells the orchestrator once a refused thread's room is free, and forgets the refusal", async () => {
 	const thing = await makeProject();
 	await setLimit(thing, 1);
