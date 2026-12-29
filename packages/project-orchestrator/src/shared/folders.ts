@@ -14,6 +14,11 @@ export function folderName(folder: string): string {
 	return partsOf(folder).at(-1) ?? "";
 }
 
+/** A worktree folder's branch name: its last part, with the encoded branch separators (`~`) read as `/` again. */
+export function worktreeBranchName(folder: string): string {
+	return folderName(folder).replaceAll("~", "/");
+}
+
 /** `folder` without the separators at its end. */
 export function trimFolder(folder: string): string {
 	return folder.replace(/[\\/]+$/, "");
@@ -25,8 +30,8 @@ export function sameFolder(a: string, b: string): boolean {
 }
 
 /**
- * Whether `folder` is a worktree a thread made: one under the worktrees' own root, as `$HOME/.pi-projects/<repo>/<branch>`
- * (a clone kept there beside them, in `.clones`, is no worktree).
+ * Whether `folder` is a worktree a thread made: one under the worktrees' own root, as
+ * `$HOME/.pi-projects/<repo-key>/<encoded-branch>` (a clone kept there beside them, in `.clones`, is no worktree).
  */
 export function isWorktreeFolder(folder: string): boolean {
 	const parts = partsOf(folder);

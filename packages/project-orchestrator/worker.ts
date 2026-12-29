@@ -9,6 +9,7 @@ import {
 	type Context,
 	contribute,
 	defineFacet,
+	type EpochMs,
 	forbidden,
 	int,
 	invalid,
@@ -35,6 +36,7 @@ import {
 	conversationKey,
 	type InputAuthor,
 	inputDraft,
+	type Location,
 	ModelChoice,
 } from "@earendil-works/pi-roam/v1/harness";
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
@@ -64,6 +66,7 @@ import {
 	STEPS_MAX,
 	Steps,
 	ThreadRoles,
+	type Worktree,
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { noRoom, openThreads, refused } from "./src/agents/backpressure.ts";
@@ -72,12 +75,21 @@ import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
 import { roleModelWrap } from "./src/agents/role-model-args.ts";
-import { sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
+import { resolveThread, sharedWorkPrompt, sharingWith, spawnedPlace, spawnTask } from "./src/agents/shared-work.ts";
 import { type OutgoingNotice, sendNotice } from "./src/agents/tell.ts";
 import { byOf, needsVerification, threadNamed } from "./src/agents/verify.ts";
-import { BRANCH_PATTERN, makeWorktree, REPO_PATTERN, removeWorktree } from "./src/agents/worktrees.ts";
+import {
+	applyWorktree,
+	BRANCH_PATTERN,
+	inspectWorktree,
+	REPO_PATTERN,
+	removeWorktree,
+	worktreePlanProblem,
+	worktreeStructureProblem,
+} from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
+import { sameFolder } from "./src/shared/folders.ts";
 import { samePin } from "./src/shared/items.ts";
 import { activeKnowledge } from "./src/shared/knowledge.ts";
 import { reportNotice } from "./src/shared/notices.ts";
@@ -98,6 +110,7 @@ const SHOW_ARTIFACT = agentTool(ProjectKind.name, "show-artifact");
 const REMEMBER = agentTool(ProjectKind.name, "remember");
 const EDIT_MEMORY = agentTool(ProjectKind.name, "edit-memory");
 const MAKE_WORKTREE = agentTool(ProjectKind.name, "make-worktree");
+const BIND_WORKTREE = agentTool(ProjectKind.name, "bind-worktree");
 const REMOVE_WORKTREE = agentTool(ProjectKind.name, "remove-worktree");
 const VERIFY = agentTool(ProjectKind.name, "verify");
 const LEARN = agentTool(ProjectKind.name, "learn");
@@ -117,6 +130,7 @@ const NAMES: ToolNames = {
 	remember: REMEMBER,
 	editMemory: EDIT_MEMORY,
 	makeWorktree: MAKE_WORKTREE,
+	bindWorktree: BIND_WORKTREE,
 	removeWorktree: REMOVE_WORKTREE,
 	verify: VERIFY,
 	learn: LEARN,
@@ -176,6 +190,11 @@ export default defineFacet((host) => {
 		let sessionNow: () => SessionId | undefined = () => undefined;
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
 		const pendingRoles = new Map<string, string | undefined>();
+		/** The worktree a spawn's location claims once the spawn succeeds. */
+		const pendingWorktreeClaims = new Map<
+			string,
+			{ readonly project: ProjectId; readonly id: string; readonly by: ConversationKey }
+		>();
 		/** The project's model roles as held last: what a role name given to `spawn`/`update` resolves through. */
 		let rolesNow: () => readonly ModelRole[] = () => [];
 		/** Whether the project classifies a spawn without a model into a role. */
@@ -390,8 +409,66 @@ export default defineFacet((host) => {
 				const others = sharingWith(now, place, { name: typeof args.name === "string" ? args.name : undefined });
 				if (place === undefined || others.length === 0) return undefined;
 				return {
-					arguments: { ...call.arguments, task: spawnTask(args.task, others, place, NAMES.makeWorktree) },
+					arguments: {
+						...call.arguments,
+						task: spawnTask(args.task, others, place, NAMES.makeWorktree, NAMES.bindWorktree),
+					},
 				};
+			},
+		});
+		// A spawn into a provisioned, unowned worktree of this project claims it for the new thread; one into another
+		// thread's bound worktree (or an unfinished one) is refused before the thread starts.
+		const worktreePlacement = hook(ToolTask, {
+			beforeTool: async (call, api, context) => {
+				if (call.name !== NAMES.spawn) return undefined;
+				const now = settings.value;
+				const project = projectNow();
+				if (now?.known !== true || project === undefined) return undefined;
+				const args = call.arguments as { readonly location?: unknown };
+				const caller = conversationKey(api.conversationId);
+				const place = spawnedPlace(now, caller, args.location, namedMachine);
+				if (place === undefined) return undefined;
+				const list = await worktreesOf(project, context);
+				const record = list.find((one) => one.state !== "released" && sameFolder(one.folder, place.folder));
+				if (record === undefined) return undefined;
+				if (record.machine !== undefined && record.machine !== place.machine)
+					return {
+						block: `projects: the worktree at ${record.folder} is on another machine (${record.machine}), not ${place.machine}`,
+					};
+				if (record.state === "reserved")
+					return {
+						block: `projects: the worktree at ${record.folder} is still being provisioned; call ${NAMES.makeWorktree} again`,
+					};
+				if (record.state === "bound" || record.owner !== undefined)
+					return {
+						block: `projects: the worktree at ${record.folder} is already bound to another thread; make a new worktree for this thread`,
+					};
+				if (orchestrates(api.conversationId) !== true && record.by !== caller)
+					return {
+						block: `projects: the worktree at ${record.folder} was provisioned by another conversation; ask the orchestrator for one`,
+					};
+				pendingWorktreeClaims.set(call.id, { project, id: record.id, by: caller });
+				return undefined;
+			},
+		});
+		// Once the spawn succeeded, its new conversation owns the worktree it was started in.
+		const worktreeClaimed = hook(ToolTask, {
+			afterTool: async (call, result, _api, context) => {
+				const claim = pendingWorktreeClaims.get(call.id);
+				if (claim === undefined) return undefined;
+				pendingWorktreeClaims.delete(call.id);
+				if (result.isError === true) return undefined;
+				const details = result.details;
+				const conversation =
+					typeof details === "object" && details !== null && !Array.isArray(details)
+						? (details as { readonly conversation?: unknown }).conversation
+						: undefined;
+				if (typeof conversation !== "string" || conversation === "") return undefined;
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, claim.project, "write", ctx);
+					await write.bindWorktree({ id: claim.id, owner: conversation as ConversationKey, by: claim.by }, ctx);
+				}, context);
+				return undefined;
 			},
 		});
 		// The project held last: the hook below is made once, as `neverWait`.
@@ -512,6 +589,31 @@ export default defineFacet((host) => {
 			classifyNow = () => read?.classifierRouting.value === true;
 			unavailableDefaultNow = () => read?.unavailableDefault.value ?? "continue";
 			goalNow = () => read?.goal.value ?? "";
+			/** Where a conversation key works: its own choice, else the main one's, else the session's; null while unknown. */
+			const locationOfKey = (key: ConversationKey): Location | null | undefined => {
+				const now = settings.value;
+				if (now?.known !== true) return null;
+				const own = now.conversations.get(key)?.location;
+				if (own !== undefined) return own;
+				const main = now.conversations.get(now.main)?.location;
+				return main === undefined ? now.location : main;
+			};
+			/** Moves a thread to a worktree, never the orchestrator. */
+			const moveTo = async (conversation: ConversationKey, location: Location, context: Context) => {
+				const now = settings.value;
+				if (now?.known !== true)
+					throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
+				if (conversation === now.main) throw forbidden("projects: the orchestrator never moves into a worktree");
+				const configure = withTicks(agent, "configure");
+				if (configure === undefined)
+					throw forbidden(
+						"projects: this session cannot move a thread right now: ask the person to check the session's access",
+					);
+				await configure.moveLocation(
+					{ conversation, location: { machine: location.machine, folder: location.folder } },
+					context,
+				);
+			};
 
 			return {
 				description:
@@ -521,9 +623,11 @@ export default defineFacet((host) => {
 					onlyPlaces,
 					roomLimit,
 					sharedFolder,
+					worktreePlacement,
 					pullsOpened,
 					threadModel,
 					roleRecorded,
+					worktreeClaimed,
 					askedRecord,
 					verifiedFirst,
 				],
@@ -536,14 +640,11 @@ export default defineFacet((host) => {
 					verifyTool(project.thing, () => settings.value),
 					...knowledgeTools(project.thing, () => settings.value),
 					resolveRoleTool(rolesNow, offeredRows),
-					...worktreeTools(async (conversation, folder, context) => {
-						const at = locationOf(conversation);
-						if (at === null || orchestrates(conversation) !== false) return;
-						const configure = withTicks(agent, "configure");
-						await configure?.moveLocation(
-							{ conversation: conversationKey(conversation), location: { machine: at.machine, folder } },
-							context,
-						);
+					...worktreeTools({
+						project: project.thing,
+						settings: () => settings.value,
+						locationOf: locationOfKey,
+						moveTo,
 					}),
 				],
 				prompt: [
@@ -581,6 +682,7 @@ export default defineFacet((host) => {
 							return sharedWorkPrompt(main ? "orchestrator" : "thread", now, {
 								conversation: conversationKey(asking),
 								makeWorktree: NAMES.makeWorktree,
+								bindWorktree: NAMES.bindWorktree,
 							});
 						},
 					},
@@ -810,39 +912,226 @@ function memoryTools(project: ProjectId) {
 	];
 }
 
-/** Worktrees on the machine the calling conversation works on; `move` makes a thread work in another folder there. */
-const worktreeTools = (
-	move: (conversation: Parameters<typeof conversationKey>[0], folder: string, context: Context) => Promise<void>,
-) => [
+/** The project's worktree records, read fresh from the server (not a held snapshot that may lag behind our own write). */
+async function worktreesOf(project: ProjectId, context: Context): Promise<readonly Worktree[]> {
+	return await chord(async (ctx) => {
+		const ref = await getThingWith(ProjectKind, project, "read", ctx);
+		const list = await until(ref.worktrees, (value) => value !== undefined, ctx);
+		return list ?? [];
+	}, context);
+}
+
+/** Where the worktree tools run and what they act on. */
+type WorktreeHost = {
+	readonly project: ProjectId;
+	readonly settings: () => SessionSettings | undefined | null;
+	readonly locationOf: (conversation: ConversationKey) => Location | null | undefined;
+	readonly moveTo: (conversation: ConversationKey, location: Location, context: Context) => Promise<void>;
+};
+
+/** Worktree provisioning, binding and removal on the machine the calling conversation works on. */
+const worktreeTools = (host: WorktreeHost) => [
 	defineTool({
 		name: MAKE_WORKTREE,
 		description:
-			"Makes a git worktree on the machine you work on: a new branch from the remote's default branch, in a folder of its " +
-			"own. A thread works in that folder from its next tool call on. `repo` is a folder in the repository, or its " +
-			"GitHub address, which is cloned there once. `fresh: false`: the remote couldn't be reached, so it starts from " +
-			"what was last fetched.",
+			"Provisions a git worktree on the machine you work on: a new branch from the remote's default branch, in a folder " +
+			"of its own. It never moves you: it answers the folder and base; bind the worktree to a thread with " +
+			"`bind_worktree` (a thread starting at that folder with a spawn location is bound to it too). Retrying the same " +
+			"repository and branch adopts an exact existing worktree; a conflicting branch, folder or base is refused. `repo` " +
+			"is a folder in the repository, or its GitHub address, which is cloned there once. `fresh: false`: the remote " +
+			"couldn't be reached, so it starts from what was last fetched.",
 		parameters: obj({
 			repo: union([str({ pattern: REPO_PATTERN }), FilePath]),
 			branch: str({ min: 1, max: 120, pattern: BRANCH_PATTERN }),
 		}),
-		structuredOutputSchema: obj({ folder: str(), base: str(), fresh: bool() }),
-		execute: async ({ repo, branch }, { env, conversationId: caller }, context) => {
+		structuredOutputSchema: obj({
+			folder: str(),
+			base: str(),
+			fresh: bool(),
+			baseSha: str(),
+			branch: str(),
+			id: str(),
+			adopted: bool(),
+		}),
+		execute: async ({ repo, branch }, { env, conversationId: callerId }, context) => {
 			if (env === undefined) throw forbidden("projects: you work on no machine");
-			const made = await makeWorktree(env, repo, branch, context);
-			await move(caller, made.folder, context);
-			return answered(made);
+			const caller = conversationKey(callerId);
+			const now = host.settings();
+			const machine = now?.known === true ? host.locationOf(caller)?.machine : undefined;
+			const first = await inspectWorktree(env, repo, branch, context, machine === undefined ? {} : { machine });
+			const structural = worktreeStructureProblem(first);
+			if (structural !== undefined) throw invalid("args", `projects: ${structural}`);
+			const candidate: Worktree = {
+				id: first.id,
+				...(machine === undefined ? {} : { machine }),
+				repo: first.repo,
+				root: first.root,
+				branch: first.branch,
+				folder: first.folder,
+				base: first.base,
+				baseSha: first.baseSha,
+				state: "reserved",
+				by: caller,
+				at: Date.now() as EpochMs,
+			};
+			const reserved = await chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+				return await write.reserveWorktree({ worktree: candidate }, ctx);
+			}, context);
+			let plan = first;
+			if (reserved.worktree.baseSha !== plan.baseSha)
+				plan = await inspectWorktree(env, repo, branch, context, {
+					...(machine === undefined ? {} : { machine }),
+					expectedBaseSha: reserved.worktree.baseSha,
+				});
+			const allowAhead = reserved.existing;
+			const problem = worktreePlanProblem(plan, allowAhead);
+			if (problem !== undefined) throw invalid("args", `projects: ${problem}`);
+			const applied = await applyWorktree(env, plan, context, { allowAhead });
+			await chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+				await write.provisionedWorktree({ id: reserved.worktree.id, by: caller }, ctx);
+			}, context);
+			return answered({
+				folder: plan.folder,
+				base: plan.base,
+				fresh: plan.fresh,
+				baseSha: plan.baseSha,
+				branch: plan.branch,
+				id: reserved.worktree.id,
+				adopted: applied.adopted,
+			});
+		},
+	}),
+	defineTool({
+		name: BIND_WORKTREE,
+		description:
+			"Binds a provisioned worktree of this project to a thread of this session and moves that thread to its folder " +
+			"before it writes code. `thread` is the thread's conversation key (as spawn answers in `conversation`) or its " +
+			"name; left out, the calling thread binds itself. The orchestrator never binds itself or moves into a worktree, " +
+			"and a thread cannot take another thread's worktree.",
+		parameters: obj({
+			folder: str({ min: 1 }),
+			thread: opt(str({ min: 1, max: 200 })),
+		}),
+		structuredOutputSchema: obj({ folder: str(), thread: str(), name: str(), id: str() }),
+		execute: async ({ folder, thread }, { conversationId: callerId }, context) => {
+			const now = host.settings();
+			if (now?.known !== true)
+				throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
+			const caller = conversationKey(callerId);
+			const list = await worktreesOf(host.project, context);
+			const record = [...list].reverse().find((one) => sameFolder(one.folder, folder) && one.state !== "released");
+			if (record === undefined) {
+				const gone = [...list].reverse().find((one) => sameFolder(one.folder, folder));
+				if (gone !== undefined) throw invalid("args", `projects: the worktree at ${folder} was already removed`);
+				throw invalid("args", `projects: no worktree made by this project at ${folder}`);
+			}
+			if (record.state === "reserved")
+				throw invalid(
+					"args",
+					`projects: the worktree at ${record.folder} is not provisioned yet; call ${NAMES.makeWorktree} again`,
+				);
+			const asked = thread?.trim();
+			let targetKey: ConversationKey;
+			let targetName: string;
+			if (asked === undefined || asked === "") {
+				if (caller === now.main)
+					throw forbidden(
+						"projects: the orchestrator never moves into a worktree; pass `thread` with a thread's conversation key or name",
+					);
+				const own = now.conversations.get(caller);
+				if (own?.name === undefined)
+					throw invalid(
+						"args",
+						"projects: only a thread of this session can bind a worktree to itself; pass `thread` naming one",
+					);
+				targetKey = caller;
+				targetName = own.name;
+			} else {
+				const resolved = resolveThread(now, asked);
+				if ("problem" in resolved) {
+					if (resolved.problem === "main")
+						throw forbidden("projects: the orchestrator is not a thread and never moves into a worktree");
+					if (resolved.problem === "ambiguous")
+						throw invalid(
+							"args",
+							`projects: more than one thread is named "${asked}": pass its conversation key`,
+						);
+					throw invalid("args", `projects: no thread "${asked}" in this session`);
+				}
+				targetKey = resolved.key as ConversationKey;
+				targetName = resolved.name;
+			}
+			if (targetKey === now.main)
+				throw forbidden("projects: the orchestrator is not a thread and never moves into a worktree");
+			const entry = now.conversations.get(targetKey);
+			if (entry === undefined || entry.name === undefined)
+				throw invalid("args", `projects: "${targetName}" is not a thread of this session`);
+			if (caller !== now.main && targetKey !== caller)
+				throw forbidden("projects: only the orchestrator can bind a worktree to another thread");
+			if (caller !== now.main && record.by !== caller && record.owner !== caller)
+				throw forbidden(`projects: the worktree at ${record.folder} was provisioned by another conversation`);
+			if (record.owner !== undefined && record.owner !== targetKey)
+				throw forbidden(`projects: the worktree at ${record.folder} belongs to another thread`);
+			const machine = record.machine ?? host.locationOf(targetKey)?.machine ?? host.locationOf(caller)?.machine;
+			if (machine === undefined) throw forbidden("projects: there is no machine to place the worktree on");
+			await chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+				await write.bindWorktree({ id: record.id, owner: targetKey, by: caller }, ctx);
+			}, context);
+			const at = host.locationOf(targetKey);
+			if (at == null || at.machine !== machine || !sameFolder(at.folder, record.folder))
+				await host.moveTo(targetKey, { machine, folder: record.folder } as Location, context);
+			return answered({ folder: record.folder, thread: targetKey, name: targetName, id: record.id });
 		},
 	}),
 	defineTool({
 		name: REMOVE_WORKTREE,
 		description:
-			"Removes a worktree made for a thread, once its work is merged or dropped. Refused while it holds uncommitted " +
-			"changes; its branch stays. You then work in the repository's own folder.",
+			"Removes a worktree this project made for a thread, once its work is merged or dropped. Refused while it holds " +
+			"uncommitted changes, and for a thread removing another thread's worktree; its branch stays. Safe to retry after " +
+			"an interrupted removal, and it moves the owning thread back to the repository's folder. Never touches the " +
+			"person's own checkout.",
 		parameters: obj({ folder: str({ min: 1 }) }),
 		structuredOutputSchema: obj({}),
-		execute: async ({ folder }, { env, conversationId: caller }, context) => {
+		execute: async ({ folder }, { env, conversationId: callerId }, context) => {
+			const now = host.settings();
+			if (now?.known !== true)
+				throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
+			const caller = conversationKey(callerId);
+			const list = await worktreesOf(host.project, context);
+			const record = [...list].reverse().find((one) => sameFolder(one.folder, folder));
+			if (record === undefined)
+				throw invalid(
+					"args",
+					`projects: no worktree made by this project at ${folder}; the person's own checkout is never touched`,
+				);
+			if (record.owner !== undefined) {
+				if (caller !== now.main && record.owner !== caller)
+					throw forbidden(
+						`projects: the worktree at ${record.folder} belongs to another thread; only the orchestrator or its thread can remove it`,
+					);
+			} else if (caller !== now.main && record.by !== caller) {
+				throw forbidden(`projects: the worktree at ${record.folder} was provisioned by another conversation`);
+			}
 			if (env === undefined) throw forbidden("projects: you work on no machine");
-			await move(caller, await removeWorktree(env, folder, context), context);
+			const root = await removeWorktree(env, record.folder, context, record.root);
+			const owner = record.owner;
+			if (owner !== undefined && owner !== now.main) {
+				const at = host.locationOf(owner);
+				if (
+					at != null &&
+					sameFolder(at.folder, record.folder) &&
+					(record.machine === undefined || at.machine === record.machine)
+				)
+					await host.moveTo(owner, { machine: record.machine ?? at.machine, folder: root } as Location, context);
+			}
+			if (record.state !== "released")
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, host.project, "write", ctx);
+					await write.releasedWorktree({ id: record.id }, ctx);
+				}, context);
 			return answered({});
 		},
 	}),

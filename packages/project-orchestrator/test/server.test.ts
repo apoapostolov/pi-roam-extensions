@@ -19,6 +19,7 @@ import {
 	type ModelRole,
 	ProjectKind,
 	VIEWS_KEPT,
+	type Worktree,
 } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
 import server, { migrateKnowledge, migrateNotices, migrateRoles } from "../server.ts";
@@ -806,6 +807,67 @@ it("separately caps active and archived knowledge with capacity refusals and no 
 		assert.ok(
 			ref.knowledge!.value.some((one: KnowledgeEntry) => one.id === overflow.id && one.archivedAt === undefined),
 		);
+	});
+});
+
+it("records worktrees idempotently, refuses conflicts, and keeps binding ownership", async () => {
+	const session = "01999999-0000-7000-8000-000000000106";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const base: Worktree = {
+		id: "wt-1",
+		repo: "/repos/films/.git",
+		root: "/repos/films",
+		branch: "team/foo-bar",
+		folder: "/home/p/.pi-projects/films-abc/team~foo-bar",
+		base: "origin/main",
+		baseSha: "a".repeat(40),
+		state: "reserved",
+		by: "1" as never,
+		at: 100 as EpochMs,
+	};
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const first = await ref.reserveWorktree!({ worktree: base }, ctx);
+		assert.equal(first.existing, false);
+		assert.equal(first.worktree.state, "reserved");
+		const again = await ref.reserveWorktree!({ worktree: { ...base, baseSha: "b".repeat(40) } }, ctx);
+		assert.equal(again.existing, true, "the same intent adopts the existing record");
+		assert.equal(again.worktree.baseSha, base.baseSha, "the recorded expected base stays");
+		await assert.rejects(
+			ref.reserveWorktree!({ worktree: { ...base, branch: "other", id: "wt-2" } }, ctx),
+			/conflicts with worktree/,
+		);
+		await assert.rejects(
+			ref.reserveWorktree!({ worktree: { ...base, by: "2" as never } }, ctx),
+			/provisioned by another conversation/,
+		);
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by }, ctx),
+			/not provisioned/,
+		);
+		await assert.rejects(
+			ref.provisionedWorktree!({ id: base.id, by: "2" as never }, ctx),
+			/provisioned by another conversation/,
+		);
+		const provisioned = await ref.provisionedWorktree!({ id: base.id, by: base.by }, ctx);
+		assert.equal(provisioned.state, "provisioned");
+		const bound = await ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by }, ctx);
+		assert.equal(bound.state, "bound");
+		assert.equal(bound.owner, "30");
+		const same = await ref.bindWorktree!({ id: base.id, owner: "30" as never, by: base.by }, ctx);
+		assert.equal(same.owner, "30", "binding the same thread again is idempotent");
+		await assert.rejects(
+			ref.bindWorktree!({ id: base.id, owner: "31" as never, by: base.by }, ctx),
+			/another thread/,
+		);
+		await until(ref.worktrees!, (all) => all.length === 1, within("the worktree", ctx));
+		assert.equal(ref.worktrees!.value[0]?.owner, "30");
+		await ref.releasedWorktree!({ id: base.id }, ctx);
+		await until(ref.worktrees!, (all) => all[0]?.state === "released", within("released", ctx));
+		const fresh = await ref.reserveWorktree!({ worktree: base }, ctx);
+		assert.equal(fresh.existing, false, "a released record is replaced by a fresh reservation");
+		assert.equal(fresh.worktree.state, "reserved");
+		assert.equal(fresh.worktree.owner, undefined);
 	});
 });
 

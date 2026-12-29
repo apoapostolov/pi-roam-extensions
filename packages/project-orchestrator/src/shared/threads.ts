@@ -4,7 +4,7 @@ import { type EpochMs, matchesWords } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import type { Notes, Outputs, Plan, Plans, ProjectFile, PullState, Pulls, Report, Reports } from "../../contract.ts";
-import { folderName, isWorktreeFolder, sameFolder } from "./folders.ts";
+import { folderName, isWorktreeFolder, sameFolder, worktreeBranchName } from "./folders.ts";
 
 export type Group = "needs" | "ready" | "failed" | "working" | "waiting" | "idle" | "resolved";
 
@@ -88,7 +88,7 @@ export function threadIn(source: ThreadSource, conversation: ConversationKey): T
  */
 export function worktreeOf(location: Location | null, main: Location | null | undefined): ThreadWorktree | undefined {
 	if (location === null) return undefined;
-	const name = folderName(location.folder);
+	const name = isWorktreeFolder(location.folder) ? worktreeBranchName(location.folder) : folderName(location.folder);
 	if (name === "") return undefined;
 	if (main != null && main.machine === location.machine)
 		return sameFolder(main.folder, location.folder) ? undefined : { name, folder: location.folder };

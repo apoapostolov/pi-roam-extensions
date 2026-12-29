@@ -78,12 +78,16 @@ import {
 	VIEWS_KEPT,
 	View,
 	Watch,
+	WORKTREES_KEPT,
+	type Worktree,
+	Worktrees,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
+import { sameFolder } from "./src/shared/folders.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
 import { Notice, noticeText, reviewNotice } from "./src/shared/notices.ts";
@@ -362,6 +366,12 @@ const Notices = projectsPlugin.thingValue(ProjectKind, "notices", {
 	empty: [],
 	migrate: migrateNotices,
 });
+/** The worktrees a project provisioned, with their ownership and base for resumable recovery. */
+const StoredWorktrees = projectsPlugin.thingValue(ProjectKind, "worktrees", {
+	version: 1,
+	schema: Worktrees,
+	empty: [],
+});
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -506,6 +516,7 @@ export default defineFacet((host, facet) => {
 			Verified,
 			Knowledge,
 			Notices,
+			StoredWorktrees,
 		],
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
@@ -533,6 +544,7 @@ export default defineFacet((host, facet) => {
 			const verified = Verified.at(self, thing);
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
+			const worktrees = StoredWorktrees.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
 			/** Changes one thread's outputs. */
 			const change = (
@@ -564,6 +576,7 @@ export default defineFacet((host, facet) => {
 				verified: () => verified.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
+				worktrees: () => worktrees.value,
 				goal: () => goal.value,
 				instructions: () => instructions.value,
 				notes: () => notes.value,
@@ -1088,6 +1101,120 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
+				reserveWorktree: async ({ worktree: wanted }, ctx) => {
+					const now = Date.now() as EpochMs;
+					let result!: { worktree: Worktree; existing: boolean };
+					await worktrees.update((before) => {
+						const active = before.filter((one) => one.state !== "released");
+						const existing = active.find(
+							(one) =>
+								one.id === wanted.id ||
+								sameFolder(one.folder, wanted.folder) ||
+								(one.repo === wanted.repo && one.branch === wanted.branch),
+						);
+						if (existing !== undefined) {
+							const exact =
+								existing.id === wanted.id &&
+								existing.repo === wanted.repo &&
+								existing.branch === wanted.branch &&
+								sameFolder(existing.folder, wanted.folder);
+							if (!exact)
+								throw invalid(
+									"args",
+									`projects: the branch ${wanted.branch} or folder ${wanted.folder} conflicts with worktree ${existing.id} (${existing.folder}, branch ${existing.branch})`,
+								);
+							if (existing.by !== wanted.by)
+								throw forbidden(
+									`projects: the worktree at ${existing.folder} was provisioned by another conversation`,
+								);
+							result = { worktree: cloneWorktree(existing), existing: true };
+							return before;
+						}
+						const record: Worktree = {
+							...wanted,
+							state: "reserved",
+							by: wanted.by,
+							at: now,
+						};
+						const clean: Worktree = {
+							id: record.id,
+							...(record.machine === undefined ? {} : { machine: record.machine }),
+							repo: record.repo,
+							root: record.root,
+							branch: record.branch,
+							folder: record.folder,
+							base: record.base,
+							baseSha: record.baseSha,
+							state: "reserved",
+							by: record.by,
+							at: record.at,
+						};
+						result = { worktree: cloneWorktree(clean), existing: false };
+						const kept = before.filter(
+							(one) =>
+								!(one.id === wanted.id || (one.state === "released" && sameFolder(one.folder, wanted.folder))),
+						);
+						return keptWorktrees([...kept, clean]);
+					}, ctx);
+					return result;
+				},
+				provisionedWorktree: async ({ id, by }, ctx) => {
+					let result!: Worktree;
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) throw invalid("args", `projects: no worktree ${id} to mark provisioned`);
+						const record = before[at]!;
+						if (record.by !== by)
+							throw forbidden(
+								`projects: the worktree at ${record.folder} was provisioned by another conversation`,
+							);
+						if (record.state === "bound") {
+							result = cloneWorktree(record);
+							return before;
+						}
+						const next: Worktree = cloneWorktree({ ...record, state: "provisioned" });
+						result = next;
+						return before.with(at, next);
+					}, ctx);
+					return result;
+				},
+				bindWorktree: async ({ id, owner }, ctx) => {
+					let result!: Worktree;
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) throw invalid("args", `projects: no worktree ${id} to bind`);
+						const record = before[at]!;
+						if (record.state === "reserved")
+							throw invalid(
+								"args",
+								`projects: the worktree at ${record.folder} is not provisioned yet; call make_worktree again`,
+							);
+						if (record.owner !== undefined && record.owner !== owner)
+							throw forbidden(`projects: the worktree at ${record.folder} is bound to another thread`);
+						if (record.owner === owner && record.state === "bound") {
+							result = cloneWorktree(record);
+							return before;
+						}
+						const next: Worktree = cloneWorktree({
+							...record,
+							state: "bound",
+							owner,
+							boundAt: Date.now() as EpochMs,
+						});
+						result = next;
+						return before.with(at, next);
+					}, ctx);
+					return result;
+				},
+				releasedWorktree: async ({ id }, ctx) => {
+					const now = Date.now() as EpochMs;
+					await worktrees.update((before) => {
+						const at = before.findIndex((one) => one.id === id && one.state !== "released");
+						if (at === -1) return before;
+						return before.with(at, { ...before[at]!, state: "released", releasedAt: now });
+					}, ctx);
+					return null;
+				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;
 					const id = `review:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
@@ -1143,6 +1270,36 @@ function newViewId(): string {
 function added(views: readonly View[], view: View): View[] {
 	if (views.length >= VIEWS_KEPT) throw invalid("args", VIEWS_FULL);
 	return [...views, view];
+}
+
+/** A plain copy of a worktree record, safe to return after a value transaction settled. */
+function cloneWorktree(record: Worktree): Worktree {
+	return {
+		id: record.id,
+		...(record.machine === undefined ? {} : { machine: record.machine }),
+		repo: record.repo,
+		root: record.root,
+		branch: record.branch,
+		folder: record.folder,
+		base: record.base,
+		baseSha: record.baseSha,
+		state: record.state,
+		...(record.owner === undefined ? {} : { owner: record.owner }),
+		by: record.by,
+		at: record.at,
+		...(record.boundAt === undefined ? {} : { boundAt: record.boundAt }),
+		...(record.releasedAt === undefined ? {} : { releasedAt: record.releasedAt }),
+	};
+}
+
+/** Worktree records kept: every active one, and released ones for recovery up to `WORKTREES_KEPT`. */
+function keptWorktrees(all: readonly Worktree[]): Worktree[] {
+	if (all.length <= WORKTREES_KEPT) return [...all];
+	const active = all.filter((one) => one.state !== "released");
+	const released = all.filter((one) => one.state === "released").sort((a, b) => b.at - a.at);
+	const keptActive = active.slice(-WORKTREES_KEPT);
+	const room = Math.max(0, WORKTREES_KEPT - keptActive.length);
+	return [...keptActive, ...released.slice(0, room)];
 }
 
 /** `notes`, only the newest `NOTES_KEPT`. */

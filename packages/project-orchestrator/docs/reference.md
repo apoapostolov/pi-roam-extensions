@@ -66,15 +66,32 @@ Point at a line, or reach it with the keyboard, for its card. One thread's card 
 state. The card of several lists them all with how each stands now, and a press on one opens it. On a touch screen a tap
 shows the card. A line above the composer names the threads that work now.
 
-A thread that changes code makes a branch and a worktree under `~/.pi-projects` on its machine. If the repository isn't
-there yet, it is cloned first. The worktree is removed when the work is merged or dropped, and never while it holds
-uncommitted changes.
+A thread that changes code makes a branch and a worktree under `~/.pi-projects/<repo-key>/<branch>` on its machine.
+The repository key is its canonical identity — the real path of its git common directory, and the machine id — with a
+hash suffix; a GitHub address clones once per machine under `.clones`, keyed by a hash of its canonical remote. The
+folder is the branch name with `/` encoded as `~`, so same-named repositories in different roots and branches such as
+`team/foo-bar` and `team-foo/bar` never collide. If the repository isn't there yet, it is cloned first.
 
-Threads that change code in one repository share its folder, so each gets a worktree of its own. The orchestrator hands
-one to each thread whose work changes code at the same time: it makes the worktree with `make_worktree` and starts the
-thread at that folder. A thread started where another open thread already works is told so in its task, and in its
-instructions, and makes a worktree of its own before it changes any code. A thread that only reads code needs none. A
-location a person chose for a thread stays as they set it.
+Provisioning is resumable rather than blindly replayable. Before acting, `make_worktree` inspects the branch, folder and
+registered worktrees: an exact existing worktree with the same repository, branch, folder and expected base commits is
+adopted idempotently; a branch left at the expected base without its folder is checked out again; any other existing
+branch, folder or worktree is refused with the conflict named, never overwritten. The project keeps a version 1
+`worktrees` value with each record's owner conversation, branch, folder, base ref and base commit, and lifecycle
+(`reserved`, `provisioned`, `bound`, `released`), so a failure between steps is recoverable. The worktree is removed
+when the work is merged or dropped, never while it holds uncommitted changes; removal is safe to retry after an
+interrupted cleanup, and moves the owning thread back to the repository's folder.
+
+Threads that change code in one repository share its folder, so each gets a worktree of its own. Provisioning and
+binding are separate: `make_worktree` makes the branch and folder and never moves its caller (least of all the
+orchestrator). The orchestrator hands a worktree to a thread by starting the thread with `location: { folder }` set to
+the folder `make_worktree` answered — the spawn claims that provisioned worktree for the new thread — or by binding it
+to a thread already started with `bind_worktree` (the thread's conversation key or unique name), which records the
+ownership and moves only that thread. `bind_worktree` refuses the orchestrator as a target, refuses a thread binding
+another thread's worktree, and refuses a spawn into a worktree bound to another thread. `remove_worktree` refuses a
+thread removing another thread's worktree and never touches the person's checkout. A thread started where another open
+thread already works is told so in its task, and in its instructions, and makes a worktree of its own with
+`make_worktree`, then `bind_worktree`, before it changes any code. A thread that only reads code needs none. A location
+a person chose for a thread stays as they set it.
 
 ## Pull requests
 
@@ -403,8 +420,9 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `show_artifact({ artifact })` | Shows an artifact in a custom view |
 | `remember({ line })` | Adds a line to the legacy shared memory (still works; new durable context belongs in `learn`) |
 | `edit_memory({ old, new })` | Corrects the legacy shared memory |
-| `make_worktree({ repo, branch })` | Gives a thread a branch and folder of its own |
-| `remove_worktree({ folder })` | Removes that folder; the branch stays |
+| `make_worktree({ repo, branch })` | Provisions a branch and folder of its own (canonical repository key, encoded branch path, pinned expected base commit); adopts an exact existing worktree or refuses a conflict; never moves the caller |
+| `bind_worktree({ folder, thread? })` | Binds a provisioned worktree to a thread of the session (conversation key or unique name; default the calling thread) and moves only that thread there; the orchestrator never moves into a worktree, and a thread cannot take another thread's |
+| `remove_worktree({ folder })` | Removes a project worktree for its owning thread or the orchestrator; safe to retry, refused for uncommitted work or another thread's worktree; the branch stays |
 | `verify({ name, verdict, evidence })` | Records an independent verdict (`passed` or `failed`) of a thread's work, by its name; who is recorded as the orchestrator or the thread's name |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
@@ -413,6 +431,9 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 ## Known limits
 
 - Threads share their session's worker and budget.
+- Worktree placement is cooperative, not a sandbox: Pi does not confine tools to a folder, so a thread that ignores
+  `make_worktree`/`bind_worktree` can still work in the shared checkout. The project refuses conflicting provisioning,
+  binding and removal, and never moves the orchestrator into a worktree.
 - An artifact shows when it was created: Pi doesn't say when one was last edited.
 - A thread's card shows only what the thread said: its steps once it gave some, else its line.
 - The threads' lines take the place of Pi's own cards of the subagent tools and of scripts, in projects only. Pi has no

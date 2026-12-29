@@ -6,6 +6,7 @@ import {
 	type OpenThread,
 	openThreads,
 	placeOf,
+	resolveThread,
 	sharedWorkPrompt,
 	sharingWith,
 	spawnedPlace,
@@ -25,7 +26,7 @@ const settingsOf = (
 		conversations: new Map(conversations.map(([key, one]) => [key, one])),
 	}) as unknown as WorkSettings;
 
-const ask = { conversation: "2", makeWorktree: "make_worktree" };
+const ask = { conversation: "2", makeWorktree: "make_worktree", bindWorktree: "bind_worktree" };
 const names = (threads: readonly OpenThread[]) => threads.map(({ name }) => name);
 
 it("takes a conversation's own place, else the main one's, else the session's", () => {
@@ -64,6 +65,9 @@ it("tells the orchestrator to hand each thread a worktree, and where the open th
 	assert.match(alone, /give each a worktree of its own/);
 	assert.match(alone, /call make_worktree for its branch/);
 	assert.match(alone, /`location: \{ folder \}`/);
+	assert.match(alone, /bind_worktree/);
+	assert.match(alone, /you stay where you work/);
+	assert.match(alone, /Never move yourself into a worktree/);
 	assert.doesNotMatch(alone, /Threads open now/);
 	const busy =
 		sharedWorkPrompt(
@@ -90,6 +94,7 @@ it("tells a thread sharing its folder to make a worktree before it changes code 
 	const told = sharedWorkPrompt("thread", shared, ask) ?? "";
 	assert.match(told, /You work in \/w\/films, where other open threads work too: "Export comments"\./);
 	assert.match(told, /Before you change code there, call make_worktree/);
+	assert.match(told, /then call bind_worktree with the folder it answers/);
 	assert.doesNotMatch(told, /Fix login/, "not itself");
 	const own = sharedWorkPrompt(
 		"thread",
@@ -109,11 +114,40 @@ it("tells a thread sharing its folder to make a worktree before it changes code 
 
 it("adds a note to the task of a thread that would start where another open thread works", () => {
 	const others: OpenThread[] = [{ key: "3", name: "Export comments", place: place("m", "/w/films") }];
-	const noted = spawnTask("Send comments to the agent.", others, place("m", "/w/films"), "make_worktree");
+	const noted = spawnTask(
+		"Send comments to the agent.",
+		others,
+		place("m", "/w/films"),
+		"make_worktree",
+		"bind_worktree",
+	);
 	assert.ok(noted.startsWith("Send comments to the agent.\n\n"));
 	assert.match(noted, /"Export comments" also works in \/w\/films right now/);
 	assert.match(noted, /first call make_worktree with the repository and a branch named after your work/);
-	assert.equal(spawnTask("Send comments.", [], place("m", "/w/films"), "make_worktree"), "Send comments.");
+	assert.match(noted, /then call bind_worktree with the folder it answers/);
+	assert.equal(
+		spawnTask("Send comments.", [], place("m", "/w/films"), "make_worktree", "bind_worktree"),
+		"Send comments.",
+	);
+});
+
+it("resolves a thread by its conversation key or unique name, never the orchestrator", () => {
+	const settings = settingsOf([
+		["1", { name: "Orchestrator" }],
+		["2", { name: "Cut trailers" }],
+		["3", { name: "Export comments" }],
+		["4", { name: "Cut trailers", archived: true }],
+	]);
+	assert.deepEqual(resolveThread(settings, "2"), { key: "2", name: "Cut trailers" });
+	assert.deepEqual(resolveThread(settings, "Export comments"), { key: "3", name: "Export comments" });
+	assert.deepEqual(resolveThread(settings, "1"), { problem: "main" });
+	assert.deepEqual(resolveThread(settings, ""), { problem: "main" });
+	assert.deepEqual(resolveThread(settings, "Nobody"), { problem: "unknown" });
+	const duplicated = settingsOf([
+		["2", { name: "Dup" }],
+		["3", { name: "Dup" }],
+	]);
+	assert.deepEqual(resolveThread(duplicated, "Dup"), { problem: "ambiguous" });
 });
 
 it("reads where a spawned thread would work, from its location", () => {
