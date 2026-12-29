@@ -1,8 +1,11 @@
 import { formatTime } from "@earendil-works/pi-roam/v1";
+import { BOOKMARK_LIMIT } from "./contract.ts";
 import { conversationNavPlugin } from "./plugin.ts";
+import { SETTINGS_MAX, SETTINGS_MIN } from "./preferences.ts";
 
-const DATE: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-const time = (at: number) => (at ? formatTime(at, DATE) : "");
+// Declared once so Chord keeps one Intl.DateTimeFormat per language (ERNDL-1320).
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+const time = (at: number) => (at ? formatTime(at, TIME_OPTIONS) : "");
 
 export const messages = conversationNavPlugin.messages({
 	en: {
@@ -41,7 +44,7 @@ export const messages = conversationNavPlugin.messages({
 			"The draft was inserted, but the server could not confirm the stash was cleared. Check the stash and discard it if it remains.",
 		stashDiscarded: "Stashed prompt discarded",
 		discardStash: "Discard",
-		bookmarkLimit: "Bookmark limit reached (500). Remove one before adding another.",
+		bookmarkLimit: `Bookmark limit reached (${BOOKMARK_LIMIT}). Remove one before adding another.`,
 		searchClearFailed: "Could not clear search history. Try again.",
 		searchSaveFailed: "Could not save this search term. Try again.",
 		uploadsPending: "Wait for attachments to finish uploading before stashing or deleting them.",
@@ -62,7 +65,7 @@ export const messages = conversationNavPlugin.messages({
 			"The node count adapts to the available height within these limits. Extra turns are kept above and below; at either end, the other side fills the window. Short conversations show only the turns they have.",
 		settingsHint:
 			"Settings follow your Pi account. Bookmarks, search history and stashes sync across devices for your account.",
-		invalidLimits: "Enter whole numbers from 3 to 120. Maximum must not be less than minimum.",
+		invalidLimits: `Enter whole numbers from ${SETTINGS_MIN} to ${SETTINGS_MAX}. Maximum must not be less than minimum.`,
 		reset: "Reset defaults",
 		saved: "Saved",
 		saving: "Saving…",
@@ -149,7 +152,7 @@ export const messages = conversationNavPlugin.messages({
 		stashUnconfirmed: "草稿已插入，但未能确认服务端已清除暂存；请检查暂存并在仍存在时丢弃。",
 		stashDiscarded: "已丢弃暂存提示词",
 		discardStash: "丢弃",
-		bookmarkLimit: "书签已达上限（500 条），请先取消一条再添加。",
+		bookmarkLimit: `书签已达上限（${BOOKMARK_LIMIT} 条），请先取消一条再添加。`,
 		searchClearFailed: "清空搜索历史失败，请重试。",
 		searchSaveFailed: "保存搜索词失败，请重试。",
 		uploadsPending: "附件仍在上传，请完成后再暂存或删除，避免丢失附件。",
@@ -167,7 +170,7 @@ export const messages = conversationNavPlugin.messages({
 		windowHint:
 			"实际数量在上下限之间按可用高度调整；上、下各保留一部分，到达两端时由另一侧补齐。消息不足时仅显示已有轮次。",
 		settingsHint: "设置跟随你的 Pi 账号。书签、搜索历史与暂存草稿随你的账号在不同设备间同步。",
-		invalidLimits: "请输入 3–120 的整数，最多节点不能少于最少节点",
+		invalidLimits: `请输入 ${SETTINGS_MIN}–${SETTINGS_MAX} 的整数，最多节点不能少于最少节点`,
 		reset: "恢复默认值",
 		saved: "已保存",
 		saving: "保存中…",
@@ -259,7 +262,7 @@ export const messages = conversationNavPlugin.messages({
 			"Der Entwurf wurde eingefügt, aber der Server konnte das Entfernen der Zwischenlagerung nicht bestätigen. Prüfe sie und verwirf sie, falls sie bleibt.",
 		stashDiscarded: "Zwischengelagerte Eingabe verworfen",
 		discardStash: "Verwerfen",
-		bookmarkLimit: "Lesezeichenlimit erreicht (500). Entferne zuerst eines.",
+		bookmarkLimit: `Lesezeichenlimit erreicht (${BOOKMARK_LIMIT}). Entferne zuerst eines.`,
 		searchClearFailed: "Der Suchverlauf konnte nicht geleert werden. Bitte erneut versuchen.",
 		searchSaveFailed: "Dieser Suchbegriff konnte nicht gespeichert werden. Bitte erneut versuchen.",
 		uploadsPending: "Warte, bis die Anhänge hochgeladen sind, bevor du sie löschst oder zwischenlagerst.",
@@ -280,7 +283,7 @@ export const messages = conversationNavPlugin.messages({
 			"Die Knotenzahl passt sich innerhalb dieser Grenzen an die verfügbare Höhe an. Ober- und unterhalb bleiben weitere Beiträge sichtbar; am Anfang und Ende wird das Fenster von der anderen Seite aufgefüllt.",
 		settingsHint:
 			"Einstellungen gelten für dein Pi-Konto. Lesezeichen, Suchverlauf und Zwischenlagerung synchronisieren sich über deine Geräte.",
-		invalidLimits: "Ganze Zahlen von 3 bis 120 eingeben. Das Maximum darf nicht unter dem Minimum liegen.",
+		invalidLimits: `Ganze Zahlen von ${SETTINGS_MIN} bis ${SETTINGS_MAX} eingeben. Das Maximum darf nicht unter dem Minimum liegen.`,
 		reset: "Standardwerte",
 		saved: "Gespeichert",
 		saving: "Speichern…",

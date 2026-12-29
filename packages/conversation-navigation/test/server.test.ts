@@ -14,7 +14,14 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { ROOT_MAIN, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { owner, person, type TestServer, testServer, thingsStore, within } from "@earendil-works/pi-roam/v1/testing";
-import { BOOKMARK_LIMIT, ConversationLibrary, MAX_ENTRY_ID, PromptStash, type StashSegments } from "../contract.ts";
+import {
+	BOOKMARK_LIMIT,
+	ConversationLibrary,
+	MAX_CONVERSATIONS_PER_SESSION,
+	MAX_ENTRY_ID,
+	PromptStash,
+	type StashSegments,
+} from "../contract.ts";
 import { LibraryStore } from "../store.ts";
 
 const C1: ConversationKey = ROOT_MAIN;
@@ -499,6 +506,165 @@ test(
 			} finally {
 				lib.release();
 			}
+			assert.deepEqual(server.errors, []);
+		} finally {
+			await server.close(ctx);
+		}
+	},
+);
+
+test(
+	"distinct conversation keys: the 201st key is refused for bookmarks, search history and stashes, leaving existing rows intact",
+	{ timeout: 120_000 },
+	async () => {
+		const server = await testServer({ plugins: ["."], leaveOut: ["ssh"] }, ctx);
+		try {
+			const a = await owner(server, ctx);
+			const s1 = await makeSession(server, "KeyCap", a.person);
+			const s2 = await makeSession(server, "KeyCapOther", a.person);
+			const key = (n: number) => String(n) as ConversationKey;
+			// Seed MAX_CONVERSATIONS_PER_SESSION distinct keys across all three tables: bookmarks, a stash and a
+			// search history row. Every store row uses the real store methods so the cap sees live rows.
+			await server.host.root(async (c) => {
+				const store = await c.get(LibraryStore, {});
+				for (let n = 1; n <= MAX_CONVERSATIONS_PER_SESSION - 2; n++) {
+					await store.setBookmark(
+						{ session: s1.session, person: a.person, conversation: key(n), entry: 1, saved: true },
+						c,
+					);
+				}
+				await store.saveStash(
+					{
+						session: s1.session,
+						person: a.person,
+						conversation: key(MAX_CONVERSATIONS_PER_SESSION - 1),
+						baseline: 0,
+						segments: ["seeded stash"],
+					},
+					c,
+				);
+				await store.rememberSearch(
+					{
+						session: s1.session,
+						person: a.person,
+						conversation: key(MAX_CONVERSATIONS_PER_SESSION),
+						query: "seeded term",
+					},
+					c,
+				);
+			}, ctx);
+			const client = await server.client(a, ctx);
+			const lib1 = await client.get(ConversationLibrary, scopeOf(s1.session, key(1)), ctx);
+			const libLast = await client.get(
+				ConversationLibrary,
+				scopeOf(s1.session, key(MAX_CONVERSATIONS_PER_SESSION)),
+				ctx,
+			);
+			const libNext = await client.get(
+				ConversationLibrary,
+				scopeOf(s1.session, key(MAX_CONVERSATIONS_PER_SESSION + 1)),
+				ctx,
+			);
+			const stash1 = await client.get(PromptStash, scopeOf(s1.session, key(1)), ctx);
+			const stashSeeded = await client.get(
+				PromptStash,
+				scopeOf(s1.session, key(MAX_CONVERSATIONS_PER_SESSION - 1)),
+				ctx,
+			);
+			const stashNext = await client.get(
+				PromptStash,
+				scopeOf(s1.session, key(MAX_CONVERSATIONS_PER_SESSION + 1)),
+				ctx,
+			);
+			const otherSession = await client.get(ConversationLibrary, scopeOf(s2.session, key(500)), ctx);
+			try {
+				await until(lib1.bookmarks, (list) => list.length === 1 && list[0] === 1, within("seeded bookmark", ctx));
+				await until(
+					libLast.searchHistory,
+					(list) => list.length === 1 && list[0]?.query === "seeded term",
+					within("seeded search term", ctx),
+				);
+				await until(stashSeeded.current, (cur) => cur !== null, within("seeded stash", ctx));
+
+				// Every write that would introduce a new conversation key is refused at the cap.
+				assert.equal(await libNext.setBookmark({ entry: 1, saved: true }, ctx), "limit");
+				await assert.rejects(libNext.rememberSearch({ query: "refused term" }, ctx), /too many conversation keys/);
+				await assert.rejects(
+					stashNext.save({ baseline: 0, segments: ["refused draft"] }, ctx),
+					/too many conversation keys/,
+				);
+				// Existing rows and all three tables are untouched by the refusals.
+				assert.deepEqual(lib1.bookmarks.value, [1]);
+				assert.deepEqual(
+					libLast.searchHistory.value.map((t) => t.query),
+					["seeded term"],
+				);
+				assert.notEqual(stashSeeded.current.value, null);
+				const nextCounts = await rowCounts(
+					server,
+					a.person,
+					scopeOf(s1.session, key(MAX_CONVERSATIONS_PER_SESSION + 1)),
+				);
+				assert.deepEqual(nextCounts, { bookmarks: 0, stashes: 0, search: 0 });
+
+				// Keys already present stay writable, including new rows of another kind on those keys.
+				assert.equal(await lib1.setBookmark({ entry: 2, saved: true }, ctx), "ok");
+				await libLast.rememberSearch({ query: "second term" }, ctx);
+				await until(libLast.searchHistory, (list) => list.length === 2, within("existing key search updated", ctx));
+				assert.equal((await stash1.save({ baseline: 0, segments: ["draft on existing key"] }, ctx)).kind, "saved");
+				await until(stash1.current, (cur) => cur !== null, within("stash on existing key", ctx));
+
+				// Freeing the last key's only row makes room for one new conversation key; another session is unaffected.
+				await libLast.clearSearchHistory(ctx);
+				await until(libLast.searchHistory, (list) => list.length === 0, within("search cleared on last key", ctx));
+				assert.equal(await libNext.setBookmark({ entry: 1, saved: true }, ctx), "ok");
+				await until(
+					libNext.bookmarks,
+					(list) => list.length === 1,
+					within("new key admitted after a removal", ctx),
+				);
+				assert.equal(await otherSession.setBookmark({ entry: 1, saved: true }, ctx), "ok");
+			} finally {
+				for (const ref of [lib1, libLast, libNext, stash1, stashSeeded, stashNext, otherSession]) ref.release();
+			}
+			assert.deepEqual(server.errors, []);
+		} finally {
+			await server.close(ctx);
+		}
+	},
+);
+
+test(
+	"distinct conversation keys: concurrent writes at the cap admit exactly one new key",
+	{ timeout: 120_000 },
+	async () => {
+		const server = await testServer({ plugins: ["."], leaveOut: ["ssh"] }, ctx);
+		try {
+			const a = await owner(server, ctx);
+			const s1 = await makeSession(server, "KeyCapRace", a.person);
+			const key = (n: number) => String(n) as ConversationKey;
+			await server.host.root(async (c) => {
+				const store = await c.get(LibraryStore, {});
+				for (let n = 1; n < MAX_CONVERSATIONS_PER_SESSION; n++) {
+					await store.setBookmark(
+						{ session: s1.session, person: a.person, conversation: key(n), entry: 1, saved: true },
+						c,
+					);
+				}
+			}, ctx);
+			const client = await server.client(a, ctx);
+			const results = await Promise.all(
+				Array.from({ length: 20 }, async (_, i) => {
+					const ref = await client.get(ConversationLibrary, scopeOf(s1.session, key(1000 + i)), ctx);
+					try {
+						return await ref.setBookmark({ entry: 1, saved: true }, ctx);
+					} finally {
+						ref.release();
+					}
+				}),
+			);
+			assert.equal(results.filter((r) => r === "ok").length, 1, "only one new key fits");
+			assert.equal(results.filter((r) => r === "limit").length, 19, "the rest are refused");
 			assert.deepEqual(server.errors, []);
 		} finally {
 			await server.close(ctx);

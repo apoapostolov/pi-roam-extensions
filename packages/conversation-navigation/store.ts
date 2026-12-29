@@ -34,6 +34,7 @@ import {
 	ClaimResult,
 	type ClaimResult as ClaimResultType,
 	DiscardResult,
+	MAX_CONVERSATIONS_PER_SESSION,
 	MAX_ENTRY_ID,
 	MarkReadyResult,
 	RestoreResult,
@@ -169,6 +170,50 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			query(Bookmarks)
 				.where((row) => and(eq(row.session, session), eq(row.person, person), eq(row.conversation, conversation)))
 				.orderBy((row) => row.entry, "asc");
+		/**
+		 * Whether a new row for `conversation` fits the per-session, per-person distinct-conversation-key cap across all
+		 * three tables. A conversation that already has any row stays writable. Reads committed rows inside the write
+		 * transaction; Chord serialises transactions on this local object, so concurrent writes cannot both pass the cap.
+		 */
+		const withinConversationCap = async (
+			tx: Tx,
+			session: SessionId,
+			person: PersonId,
+			conversation: ConversationKey,
+		): Promise<boolean> => {
+			const seen = new Set<ConversationKey>();
+			let enough = false;
+			const note = (key: ConversationKey) => {
+				seen.add(key);
+				if (seen.size >= MAX_CONVERSATIONS_PER_SESSION) enough = true;
+			};
+			for await (const row of tx.rows(
+				bookmarks,
+				query(Bookmarks).where((r) => and(eq(r.session, session), eq(r.person, person))),
+			)) {
+				note(row.conversation);
+				if (enough) break;
+			}
+			if (!enough) {
+				for await (const row of tx.rows(
+					stashes,
+					query(Stashes).where((r) => and(eq(r.session, session), eq(r.person, person))),
+				)) {
+					note(row.conversation);
+					if (enough) break;
+				}
+			}
+			if (!enough) {
+				for await (const row of tx.rows(
+					search,
+					query(SearchHistories).where((r) => and(eq(r.session, session), eq(r.person, person))),
+				)) {
+					note(row.conversation);
+					if (enough) break;
+				}
+			}
+			return !enough || seen.has(conversation);
+		};
 		return {
 			bookmarks: self.queries(
 				bookmarks,
@@ -210,6 +255,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (saved) {
 						const existing = await tx.get(bookmarks, key);
 						if (existing !== undefined) return "ok";
+						if (!(await withinConversationCap(tx, session, person, conversation))) return "limit";
 						// Enforce the per-person, per-conversation limit inside the transaction before writing.
 						let count = 0;
 						for await (const _row of tx.rows(bookmarks, bookmarkQuery({ session, person, conversation }))) {
@@ -231,7 +277,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					const row = await tx.get(search, key);
 					const before = row?.terms;
 					const terms = rememberSearch(before ?? [], text, true, epochNow());
-					if (terms !== before) tx.put(search, { ...key, terms: [...terms] });
+					if (terms !== before) {
+						if (row === undefined && !(await withinConversationCap(tx, session, person, conversation))) {
+							badArgs(`too many conversation keys in this session (${MAX_CONVERSATIONS_PER_SESSION})`);
+						}
+						tx.put(search, { ...key, terms: [...terms] });
+					}
 					return null;
 				}, ctx),
 			clearSearchHistory: ({ session, person, conversation }, ctx) =>
@@ -247,6 +298,9 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					const existing = await tx.get(stashes, key);
 					// A second stash never silently replaces the first, claimed or not.
 					if (existing !== undefined) return { kind: "occupied" as const, current: metaOf(existing) };
+					if (!(await withinConversationCap(tx, session, person, conversation))) {
+						badArgs(`too many conversation keys in this session (${MAX_CONVERSATIONS_PER_SESSION})`);
+					}
 					const row = {
 						...key,
 						stashId: uuidv7(),

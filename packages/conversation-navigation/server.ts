@@ -36,6 +36,9 @@ export default defineFacet((host, self) => {
 		await (await ctx.get(LibraryStore, {})).clearSession({ session }, ctx);
 	});
 
+	// `session` and `conversation` come from the caller and are access-checked by `admitLibrary` / `admitStash`;
+	// `LibraryStore` transactionally caps distinct conversation keys per person and session at
+	// MAX_CONVERSATIONS_PER_SESSION so arbitrary keys cannot grow stored rows without bound.
 	host.serve(
 		ConversationLibrary,
 		({ session, conversation }, _principal, { person }, own) => {

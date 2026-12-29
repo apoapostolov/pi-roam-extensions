@@ -8,6 +8,20 @@ import { messagesOf, turnsOf, vocabulary } from "./model.ts";
 
 const VIEW = ["view"] as const;
 
+/** Merges incoming entries by id, replacing an existing entry whenever its record changed in place. */
+export function mergeEntries(old: readonly EntryRecord[], incoming: readonly EntryRecord[]): readonly EntryRecord[] {
+	const all = new Map(old.map((e) => [e.id, e]));
+	let changed = false;
+	for (const e of incoming) {
+		if (!e || !Number.isSafeInteger(e.id)) continue;
+		if (all.get(e.id) !== e) {
+			all.set(e.id, e);
+			changed = true;
+		}
+	}
+	return changed ? [...all.values()].sort((a, b) => a.id - b.id) : old;
+}
+
 export function useHistory(session: SessionId, conversation: ConversationKey, person: string | undefined) {
 	const hold = useHeld(AgentConversation, { session, conversation }, VIEW);
 	const held = hold.kind === "ready" ? hold.held : undefined;
@@ -20,11 +34,7 @@ export function useHistory(session: SessionId, conversation: ConversationKey, pe
 	const [attempt, setAttempt] = useState(0);
 	const [baselineReady, setBaselineReady] = useState(false);
 	const merge = useEffectEvent((incoming: readonly EntryRecord[]) => {
-		setEntries((old) => {
-			const all = new Map(old.map((e) => [e.id, e]));
-			for (const e of incoming) if (e && Number.isSafeInteger(e.id)) all.set(e.id, e);
-			return all.size === old.length ? old : [...all.values()].sort((a, b) => a.id - b.id);
-		});
+		setEntries((old) => mergeEntries(old, incoming));
 	});
 	const view = held?.data.view as ConversationView | undefined;
 	const windowEntries = view?.entries;
