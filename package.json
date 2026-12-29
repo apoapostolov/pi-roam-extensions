@@ -12,11 +12,7 @@
 		"shared/*"
 	],
 	"chord": {
-		"plugins": [
-			"packages/*",
-			"!packages/conductor",
-			"!packages/markdown-editor"
-		]
+		"plugins": ["packages/*"]
 	},
 	"scripts": {
 		"format": "npm run format --workspaces --if-present",
