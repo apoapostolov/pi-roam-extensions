@@ -4,7 +4,7 @@ import { agentTool, BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { conversationId, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider, type ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { ids, runTool } from "@earendil-works/pi-roam/v1/testing";
-import type { PromptSection } from "@earendil-works/pi-roam/v1/worker";
+import { type PromptSection, withChordHost } from "@earendil-works/pi-roam/v1/worker";
 import type { HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type Binding, ProfilesKind } from "../contract.ts";
 import type { Profile } from "../profile.ts";
@@ -98,6 +98,79 @@ test("read-only tools are main-only and recheck live grants at execution to reje
 	granted.add("use");
 	state.value.kind = "loading";
 	assert.equal(liveProfiles(held), undefined);
+});
+
+test("resolve compares the re-read profile by value after loading models and rejects changed, disabled or removed profiles", async () => {
+	const provider = ids.thing("provider", ModelProvider);
+	const model = ids.model("reasoner");
+	const modeled: Profile = { ...profile, model: { provider, model }, thinking: "high" };
+	const rows: ProviderRows[] = [
+		{
+			provider,
+			name: "P",
+			providerName: "P",
+			models: [
+				{
+					model,
+					name: "Reasoner",
+					reasoning: true,
+					thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"],
+					contextWindow: 16000,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				},
+			],
+		},
+	];
+	// Every read() call returns fresh deep-equal objects, as a Durable re-render does.
+	const resolveWith = async (initial: Profile[], whileLoading?: (source: Profile[]) => Profile[]) => {
+		let source = structuredClone(initial);
+		const read = () => structuredClone(source);
+		const models = {
+			granted: new Set(["worker"]),
+			complete: {
+				watch: async () => ({ value: true, closed: new Promise(() => {}), stop: async () => {} }),
+			},
+			list: async () => {
+				if (whileLoading) source = whileLoading(source);
+				return rows;
+			},
+		};
+		const host = { root: async (fn: (ctx: unknown) => Promise<unknown>) => fn({ get: async () => models }) };
+		const context = withChordHost(host as never, BACKGROUND_CONTEXT);
+		const api = {
+			agent: async () => ({ model: { provider, modelId: ids.model("current") }, thinkingLevel: "off" }),
+		};
+		const tool = profileTools(read, ids.session("s")).find((t) => t.name === resolveName)!;
+		return tool.execute(args as never, api as never, context);
+	};
+
+	const resolved = await resolveWith([modeled]);
+	assert.deepEqual(resolved.structuredOutput, resolveSpawn(modeled, args, null, rows));
+
+	await assert.rejects(
+		resolveWith([modeled], (source) => source.map((p) => ({ ...p, thinking: "low" as const }))),
+		(error: unknown) => {
+			assert.equal((error as { code?: string }).code, "invalid");
+			assert.match(String((error as Error).message), /The profile has changed/);
+			return true;
+		},
+	);
+	await assert.rejects(
+		resolveWith([modeled], (source) => source.map((p) => ({ ...p, enabled: false }))),
+		(error: unknown) => {
+			assert.equal((error as { code?: string }).code, "invalid");
+			assert.match(String((error as Error).message), /No enabled profile matches this ID/);
+			return true;
+		},
+	);
+	await assert.rejects(
+		resolveWith([modeled], () => []),
+		(error: unknown) => {
+			assert.equal((error as { code?: string }).code, "invalid");
+			assert.match(String((error as Error).message), /No enabled profile matches this ID/);
+			return true;
+		},
+	);
 });
 
 test("spawn arguments include the role and task and distinguish inherited tools, no tools and an allowlist", () => {
