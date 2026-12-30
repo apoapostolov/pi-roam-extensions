@@ -582,6 +582,7 @@ function SkillEntry({
 	const inputRef = useRef<HTMLInputElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const pointerInside = useRef(false);
 	const [value, setValue] = useState("");
 	const [focused, setFocused] = useState(false);
 	const [hovered, setHovered] = useState(false);
@@ -663,11 +664,13 @@ function SkillEntry({
 		closeTimer.current = undefined;
 	};
 	const enterHover = () => {
+		pointerInside.current = true;
 		cancelClose();
 		if (disabled) return;
 		setHovered(true);
 	};
 	const leaveHover = () => {
+		pointerInside.current = false;
 		cancelClose();
 		closeTimer.current = setTimeout(() => {
 			closeTimer.current = undefined;
@@ -768,6 +771,7 @@ function SkillEntry({
 					disabled={disabled}
 					onBlur={() => {
 						cancelClose();
+						setHovered(pointerInside.current);
 						setFocused(false);
 						setActiveIndex(-1);
 						setDismissed(false);

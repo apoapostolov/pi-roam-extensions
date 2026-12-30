@@ -753,6 +753,42 @@ it("keeps hover-only suggestions open across the popup gap and preserves keyboar
 	assert.ok(!popup());
 });
 
+it("clears hover state when the field blurs within the hover-close grace", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	page.render(
+		<div>
+			<button data-outside="" type="button">
+				Outside
+			</button>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={[{ name: "review", description: "Review a change" }]}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const outside = document.querySelector<HTMLButtonElement>("[data-outside]")!;
+	await page.user.click(entry);
+	await page.loaded();
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "focus and hover open the popup");
+	const outsideRect = outside.getBoundingClientRect();
+	// Leave the field (starting the close grace) and blur to the outside control within that grace.
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	outside.focus();
+	assert.notEqual(document.activeElement, entry, "the field is blurred");
+	await pause(220);
+	assert.equal(entry.getAttribute("aria-expanded"), "false", "the popup closes after the blur");
+	assert.equal(document.querySelector("[data-projects-role-skill-suggestions]"), null);
+});
+
 it("scrolls the highlighted option into view in an overflowing list without moving the document", async () => {
 	const page = await componentPage({
 		as: "owner",
