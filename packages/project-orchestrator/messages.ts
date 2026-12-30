@@ -339,7 +339,7 @@ export const messages = projectsPlugin.messages({
 		reactsHint: "Threads act on failed checks, conflicts and reviews of pull requests they open.",
 		classifierRouting: "Classify tasks into a model role",
 		classifierRoutingHint:
-			"Classifies delegated tasks into a model role; sends task text and context to the configured Decision provider and may cost money.",
+			"Needs the Decision API classifier; sends task text and context to its provider (may cost money), otherwise routes normally.",
 		unavailableDefault: "Refuse spawns when the default role has no available model",
 		unavailableDefaultHint:
 			"Off: fall back to the cheapest offered model. On: refuse spawns until the default role has an offered model.",
@@ -381,7 +381,7 @@ export const messages = projectsPlugin.messages({
 		classifierRoutingSettingsHeading: "Classifier routing for new projects",
 		classifierRoutingSettings: "Classify tasks into a model role in new projects",
 		classifierRoutingSettingsHint:
-			"New projects start with classifier routing on; tasks and context go to the Decision provider and may cost money.",
+			"Needs the Decision API plugin and a selected classifier model; sends task text and context to its provider (may cost money), otherwise routes normally.",
 		rolesProjectNote:
 			"This project uses its own roles. Saving an empty list disables roles; the orchestrator can then name models itself.",
 		rolesUsingPi:

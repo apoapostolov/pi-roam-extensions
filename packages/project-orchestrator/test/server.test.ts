@@ -49,6 +49,7 @@ import server, {
 import { GIT_TIMEOUT_SECONDS, worktreeRemovalRenewMs } from "../src/agents/worktrees.ts";
 import { counts as countsOf } from "../src/shared/admission.ts";
 import { invariantsChars, knowledgeLineText } from "../src/shared/context-budget.ts";
+import oldSettingsV1Server from "./old-settings-v1-server.ts";
 import oldV2Server from "./old-v2-server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -3379,6 +3380,179 @@ it("starts new projects with Pi's classifier routing default as it is at creatio
 	assert.equal(await classifyOf(second), true);
 	const fourth = await k.thingIn(k.pi);
 	assert.equal(await classifyOf(fourth), true);
+});
+
+it("reloads a persisted version 1 settings seed into version 2 while an open version 1 holder stays alive", async () => {
+	const settled = async <T>(work: () => Promise<T>): Promise<T> => {
+		const deadline = Date.now() + 5_000;
+		for (;;) {
+			try {
+				return await work();
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (!message.includes("being read again") || Date.now() > deadline) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		}
+	};
+	const oldK = await kindServer(
+		{ name: projectsPlugin.name, root: ROOT, server: oldSettingsV1Server },
+		ProjectSettingsKindV1,
+		context,
+	);
+	try {
+		const ann = await settled(() => oldK.person("Ann"));
+		const seed = await settled(() =>
+			oldK.host.root(async (ctx) => {
+				const one = await ctx.get(OneThing, { kind: ProjectSettingsKind.name });
+				try {
+					return (await until(one.thing, (id) => id !== "", within("the v1 settings seed", ctx))) as ThingId;
+				} finally {
+					one.release();
+				}
+			}, context),
+		);
+		await settled(() => oldK.role(oldK.pi, seed, { kind: "person", person: ann.person }, "editor"));
+		const coding: ModelRole = {
+			name: "coding",
+			description: "Write code",
+			model: roleModel("deepseek-v4.1-flash"),
+			default: true,
+		};
+		const review: ModelRole = { name: "review", description: "Check work", model: roleModel("hy4-flash") };
+		// The v1 code writes its roles before the swap; the persisted seed holds the v1 roles value.
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const holder = await ctx.get(ProjectSettingsKindV1.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						assert.equal(holder.roles!.value.length, 0);
+						await holder.setRoles!({ roles: [coding] }, ctx);
+						await until(holder.roles!, (roles) => roles.length === 1, within("the v1 roles", ctx));
+						assert.equal(
+							(holder as unknown as { readonly classifierRouting?: unknown }).classifierRouting,
+							undefined,
+							"the v1 contract has no classifier default",
+						);
+					} finally {
+						holder.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		// Keep a v1 holder open across the server reload, as a page holding the v1 seed would.
+		const reached = Promise.withResolvers<void>();
+		const proceed = Promise.withResolvers<void>();
+		let held: Promise<void> = Promise.resolve();
+		for (;;) {
+			held = oldK.host.root(
+				async (ctx) => {
+					const holder = await ctx.get(ProjectSettingsKindV1.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						reached.resolve();
+						await proceed.promise;
+						await settled(() => holder.setRoles!({ roles: [review] }, ctx));
+					} finally {
+						holder.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			);
+			try {
+				await Promise.race([reached.promise, held]);
+				break;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (!message.includes("being read again")) throw error;
+			}
+		}
+		try {
+			await settled(() => oldK.world.reload(projectsPlugin.name, context, server));
+			proceed.resolve();
+			await held;
+		} finally {
+			proceed.resolve();
+		}
+		// The current v2 holder reads the roles the open v1 holder wrote after the upgrade and the new classifier
+		// default starts off (no stored value was invented from the v1 seed).
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectSettingsKind.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						await until(ref.roles!, (roles) => roles.length === 1, within("the migrated settings roles", ctx));
+						assert.deepEqual(ref.roles!.value, [review]);
+						assert.equal(ref.classifierRouting!.value, false);
+						await ref.setRoles!({ roles: [coding, review] }, ctx);
+						await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+						await until(ref.roles!, (roles) => roles.length === 2, within("the v2 holder's roles", ctx));
+						await until(ref.classifierRouting!, (on) => on === true, within("the v2 classifier default", ctx));
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		// A v1 holder opened after the reload still reads and writes its exact v1 shape: roles without classifier
+		// default, and its write keeps the current v2 holder's classifier setting.
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const old = await ctx.get(ProjectSettingsKindV1.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						assert.equal(
+							(old as unknown as { readonly classifierRouting?: unknown }).classifierRouting,
+							undefined,
+						);
+						assert.deepEqual(old.roles!.value, [coding, review]);
+						await old.setRoles!({ roles: [coding] }, ctx);
+						await until(old.roles!, (roles) => roles.length === 1, within("the v1 holder's roles", ctx));
+					} finally {
+						old.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectSettingsKind.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						assert.deepEqual(ref.roles!.value, [coding]);
+						assert.equal(ref.classifierRouting!.value, true, "the v2 classifier default stays");
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+	} finally {
+		await oldK.close();
+	}
 });
 
 it("keeps Pi's defaults live across a server reload and refuses removing the fixed seed", async () => {

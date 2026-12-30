@@ -222,6 +222,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	delete process.env.PROJECT_ORCHESTRATOR_MODELS_FAIL;
 	try {
 		await h?.close(context);
 	} finally {
@@ -558,6 +559,142 @@ it("keeps the existing behaviour when no offered model matches a suggested role"
 	assert.equal((await h.ask("Which coding role?", context)).status, "done");
 	assert.match(h.results().at(-1)?.text ?? "", /no model role "coding"/);
 	assert.match(h.results().at(-1)?.text ?? "", /none yet/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("reads changed inventory fresh for spawn, update and resolve_role instead of the stale prompt cache", async () => {
+	project = await makeProject();
+	await h.held(
+		project as never,
+		({ ref }) => (ref as { piRolesState?: { value: string } }).piRolesState?.value === "ready",
+		context,
+	);
+	// Warm the prompt cache with the automatic suggested roles.
+	h.respond([said("Ready.")]);
+	assert.equal((await h.ask("Hello.", context)).status, "done");
+	assert.match(h.sections().get("project") ?? "", /coding — Write, change and fix code — default/);
+	// Spawn one thread by an explicit role while the suggested models are offered.
+	const reader = await spawn("Reader", ', model: "research"');
+	assert.deepEqual(reader.model, { ...expected["gpt-5.6-luna"], thinking: "medium" });
+	// Hidden now: remove the suggested provider and wait for the offered rows to drop it.
+	const store = await thingsStore(t.host, context);
+	await store.remove({ workspace: h.workspace, thing: provider as never } as never, context);
+	const deadline = Date.now() + 5_000;
+	for (;;) {
+		const held = await t.host.get(SessionModels, { workspace: h.workspace, agents: "own" }, context);
+		await until(held.complete, (now) => now === true, within("the offered models", context));
+		const present = held.list === undefined ? [] : await held.list({}, context);
+		if (!present.some((row) => row.models.some((info) => info.model === "deepseek-v4.1-flash"))) break;
+		if (Date.now() > deadline) throw new Error("the suggested provider never left the offered models");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	// A spawn without a model no longer sees automatic roles: no stale coding model is used.
+	const afterChange = await spawn("After change");
+	assert.equal(afterChange.model ?? null, null);
+	// An update naming an automatic role is refused against the fresh roles, not the stale cache.
+	h.respond([
+		script(
+			'try { await tools.pi__subagents__tools__update({ name: "Reader", model: "research" }); return "ran"; } catch (error) { return String(error); }',
+		),
+		said("Blocked."),
+	]);
+	assert.equal((await h.ask("Move Reader.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /no model role "research"/);
+	// resolve_role reads the fresh roles too: no automatic coding role remains.
+	h.respond([
+		script(
+			'try { await tools.apo__project_orchestrator__project__resolve_role({ name: "coding" }); return "found"; } catch (error) { return String(error); }',
+		),
+		said("None."),
+	]);
+	assert.equal((await h.ask("Which coding role?", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /no model role "coding"/);
+	// The fresh snapshot also refreshed the prompt cache: no suggested roles are listed now.
+	h.respond([said("Still here.")]);
+	assert.equal((await h.ask("Hello again.", context)).status, "done");
+	assert.match(h.sections().get("project") ?? "", /No model roles are set in this project yet/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("treats an unreadable offered-model inventory as unknown, never stale cache, and keeps manual roles stable", async () => {
+	project = await makeProject();
+	await h.held(
+		project as never,
+		({ ref }) => (ref as { piRolesState?: { value: string } }).piRolesState?.value === "ready",
+		context,
+	);
+	// Warm the prompt cache with the automatic suggested roles.
+	h.respond([said("Ready.")]);
+	assert.equal((await h.ask("Hello.", context)).status, "done");
+	assert.match(h.sections().get("project") ?? "", /coding — Write, change and fix code — default/);
+	process.env.PROJECT_ORCHESTRATOR_MODELS_FAIL = "1";
+	try {
+		// With the inventory unreadable (unknown), automatic roles cannot be derived: a spawn without a model does
+		// not use the stale coding role from the prompt cache, and resolve_role no longer finds it.
+		const unknown = await spawn("Unknown");
+		assert.equal(unknown.model ?? null, null);
+		h.respond([
+			script(
+				'try { await tools.apo__project_orchestrator__project__resolve_role({ name: "coding" }); return "found"; } catch (error) { return String(error); }',
+			),
+			said("None."),
+		]);
+		assert.equal((await h.ask("Which coding role?", context)).status, "done");
+		assert.match(h.results().at(-1)?.text ?? "", /no model role "coding"/);
+		// A project's own manual roles stay stable: unknown inventory passes their configured model through.
+		const manualModel: ModelRole = {
+			name: "manual",
+			description: "A manual role",
+			model: { ...expected["deepseek-v4.1-flash"], thinking: "high" },
+			default: true,
+		};
+		await editProject(project, (edit, ctx) =>
+			(edit.setRoles as (args: unknown, c: unknown) => Promise<null>)({ roles: [manualModel] }, ctx),
+		);
+		await h.held(
+			project as never,
+			({ ref }) =>
+				(ref as { rolesSource?: { value: string } }).rolesSource?.value === "project" &&
+				((ref as { effectiveRoles?: { value: readonly ModelRole[] } }).effectiveRoles?.value ?? []).some(
+					(role) => role.name === "manual",
+				),
+			context,
+		);
+		const manual = await spawn("Manual");
+		assert.deepEqual(manual.model, { ...expected["deepseek-v4.1-flash"], thinking: "high" });
+		const receipts = await projectValue<Readonly<Record<string, Receipt>>>(
+			project,
+			"receipts",
+			(all) => all[manual.conversation]?.route?.role === "manual",
+		);
+		assert.equal(receipts[manual.conversation]?.route?.inventory, "unknown");
+		assert.deepEqual(receipts[manual.conversation]?.route?.chosen, {
+			...expected["deepseek-v4.1-flash"],
+			thinking: "high",
+		});
+		// An update naming the manual role resolves the same configured model while inventory is unknown.
+		await run('return await tools.pi__subagents__tools__update({ name: "Manual", model: "manual" });');
+		assert.deepEqual(lastOutput<Spawned>().model, {
+			...expected["deepseek-v4.1-flash"],
+			thinking: "high",
+		});
+		// resolve_role reports the stable manual profile: as configured, offered under unknown inventory.
+		h.respond([
+			script('return await tools.apo__project_orchestrator__project__resolve_role({ name: "manual" });'),
+			said("Read."),
+		]);
+		assert.equal((await h.ask("What is manual?", context)).status, "done");
+		const profile = lastOutput<{
+			readonly role: string;
+			readonly offered: boolean;
+			readonly model: unknown;
+		}>();
+		assert.equal(profile.role, "manual");
+		assert.equal(profile.offered, true);
+		assert.deepEqual(profile.model, { ...expected["deepseek-v4.1-flash"], thinking: "high" });
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_MODELS_FAIL;
+	}
 	assert.deepEqual(h.errors, []);
 });
 

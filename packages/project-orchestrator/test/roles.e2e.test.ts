@@ -257,8 +257,8 @@ it("edits, saves and reloads Pi's default model roles from the Settings page und
 		"Saved list empty: projects using Pi defaults use suggested roles",
 		"Saved changes apply to projects using Pi defaults from their next routing decision",
 		"Classifier routing for new projects",
-		"New projects start with classifier routing on",
-		"Decision provider and may cost money",
+		"Needs the Decision API plugin and a selected classifier model",
+		"otherwise routes normally",
 	]) {
 		assert.ok(text.toLowerCase().includes(words.toLowerCase()), `the page says ${JSON.stringify(words)}`);
 	}

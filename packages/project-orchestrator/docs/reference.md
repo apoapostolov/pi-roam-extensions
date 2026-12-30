@@ -792,7 +792,9 @@ saves roles and the Pi-wide classifier routing default **off** (see "Pi classifi
 below). The saved default roles keep their version 1 `default-roles` thing value, so the kind's version 1 → 2
 evolution preserves them (`ProjectSettingsKindV1.evolve(...)`; `thingServer` accepts version 1 holders, and both the
 read and edit ticks stay people-only, `for: "people"`, so a session's agent is refused even when granted Viewer or
-Editor on the seed). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
+Editor on the seed). A persisted version 1 settings seed reloads under version 2 with its saved roles and classifier
+default off while an open version 1 holder keeps reading and writing its v1 shape (`old-settings-v1-server.ts` in the
+upgrade test). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
 shared roles editor as a project's Settings under the place's real new-session model offer
 (`useSessionModels(workspace, "new")`), plus the classifier routing switch; it has no agent tool. Saving roles there
 affects every project that uses Pi defaults from its next routing decision on (threads already running keep their
@@ -826,6 +828,14 @@ default role, the cheap fallback, receipts and `spawn_routed` traces), `resolve_
 prompts, the thread-role skills reminder and Settings. The worker reads offered models asynchronously for routing
 and caches the last successful list for the synchronous prompt render, prefetching it once in the harness `effect`
 before work resumes so the first turn and first spawn see the automatic roles; an async route refreshes the cache.
+Each spawn/update decision and each `resolve_role` call takes **one fresh offered-model snapshot** (`SessionModels`
+read once) and carries that same snapshot through automatic-role derivation and every model resolution in the
+decision — the role's model/backups, the narrow-model note and the cheap fallback — so a second inventory read cannot
+race it. Dispatch never falls back to the prompt cache: a missing or failed read is `undefined` (unknown) for that
+decision, which leaves automatic roles absent while a project's own (or Pi's saved) manual roles keep resolving their
+configured models as before with `inventory: "unknown"`. The prompt cache is refreshed after a successful fresh read
+and cleared on failure. (`PROJECT_ORCHESTRATOR_MODELS_FAIL=1` is a diagnostic test knob that makes the worker's
+offered-model read fail.)
 Settings previews the automatic roles with `useSessionModels` and says loading, failed, unavailable or
 no-suggested-model honestly: a project's Settings while inheriting says Pi's saved list is empty and automatic roles
 are used, the Pi defaults page says the same and previews them under the new-session offer, and **Edit a project
@@ -838,7 +848,9 @@ active; editable and savable as the project's own list, which may be saved empty
 confirmation) discards the project's list and follows Pi again (`usePiRoles`, people edit tick). `setRoles` still
 saves the project's list and now selects `project` mode even for `[]`. Stored roles are a version 3 value
 `{ source, roles }`: version 1 or 2 arrays migrate through `migrateRoles` — a nonempty list becomes `project`, an
-empty one follows `pi` — so upgrading changes no project's routing until a person saves Pi roles. Each role's
+empty one follows `pi`; with Pi's saved list empty, an upgrading project that follows Pi now gets the automatic
+suggested roles from its session's offered models immediately (a project's own list, including an explicit empty one,
+keeps its routing). Each role's
 optional `skills` list (up to 12 exact names, 1–100 characters each after trimming, ordered, case-sensitively
 unique, no line breaks, control or bidi characters, and never a path) joins its name, description, model, default,
 playbook, tools and backups; unknown names are kept because names are matched where each thread runs. Roles are
@@ -990,8 +1002,9 @@ offered models are unknown the default role's own model is passed through as con
 Pi's general settings thing (`apo.project-orchestrator.settings`, version 2) also carries a Pi-wide classifier routing
 default (`classifierRouting`, a boolean in a version 1 `default-classifier-routing` thing value, default off), read
 and edited by people only (the same people-only read/edit ticks; `setClassifierRouting` on the edit tick) and shown on
-the same Pi settings page as the default roles: **Classifier routing for new projects** with a short hint warning
-that classification sends task text and context to the configured Decision provider and may incur charges. When a new
+the same Pi settings page as the default roles: **Classifier routing for new projects** with a short hint saying
+that a configured Decision API plugin and selected classifier model are needed (otherwise spawns route normally) and
+warning that classification sends task text and context to the configured Decision provider and may incur charges. When a new
 project is made, `ProjectKind`'s `making` hook reads the current Pi value as the server (the `classifier-default`
 local service's `forNewProject` method reads the seeded settings thing through the root) and writes it into the new
 project's own stored `classifier-routing` value. So a project created while the Pi default is on starts with

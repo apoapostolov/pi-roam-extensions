@@ -229,6 +229,12 @@ const NAMES: ToolNames = {
 	intercomStatus: INTERCOM_STATUS,
 };
 
+/** One routing decision's fresh offered-model snapshot and the effective roles derived from it (one read). */
+type RoleSnapshot = {
+	readonly rows: readonly ProviderRows[] | undefined;
+	readonly roles: readonly ModelRole[];
+};
+
 export default defineFacet((host) => {
 	contribute(host, projectsPlugin.id("project-part"), (self) => {
 		// The orchestrator names a model role as `model` on the subagents' `spawn` and `update`. Their own schema takes
@@ -595,8 +601,15 @@ export default defineFacet((host) => {
 		 * sync prompt sections and thread-role reminder read. Async routing reads fresh rows and updates this cache.
 		 */
 		let rolesNow: () => readonly ModelRole[] = () => [];
-		/** The project's effective model roles, read against fresh offered models for a route or resolve_role. */
-		let rolesFor: (context: Context) => Promise<readonly ModelRole[]> = async () => [];
+		/**
+		 * The project's effective roles read against one fresh offered-model snapshot for a route or resolve_role. The
+		 * snapshot is the single per-decision inventory read: missing/failed reads stay `undefined` (unknown), never the
+		 * stale prompt cache.
+		 */
+		let roleSnapshotFor: (context: Context) => Promise<RoleSnapshot> = async () => ({
+			rows: undefined,
+			roles: [],
+		});
 		/** The session's thread-role assignments, held live while this session's project part is installed. */
 		let threadRoles: Reference<typeof ThreadRoles> | undefined;
 		/** The server-issued secret bound to this worker incarnation, and the bind in flight (never sent to models). */
@@ -689,8 +702,17 @@ export default defineFacet((host) => {
 			if (outcome.value.stage === "rejected") return { category: "classifier_error" };
 			return classifierVerdict(outcome.value.result, roles);
 		};
-		/** The models the session's agents are offered, or none while they can't be read (also updating the sync cache). */
+		/**
+		 * One fresh read of the models the session's agents are offered, or none while they can't be read (missing or
+		 * failed: unknown). Also updates the sync prompt cache; routing decisions read it once and pass that snapshot on.
+		 */
 		const offeredRows = async (context: Context): Promise<readonly ProviderRows[] | undefined> => {
+			// Diagnostic test knob: makes an inventory read fail (missing/failure -> unknown), as an unavailable
+			// SessionModels read would, without touching the stale prompt cache.
+			if (process.env.PROJECT_ORCHESTRATOR_MODELS_FAIL === "1") {
+				offeredCache = undefined;
+				return undefined;
+			}
 			const workspace = workspaceNow();
 			if (workspace === undefined) {
 				offeredCache = undefined;
@@ -714,18 +736,16 @@ export default defineFacet((host) => {
 		 * refusal naming the role when the session offers none of its models. No offered rows to check against: the role's
 		 * own choice, as given (and no backup index is known).
 		 */
-		const roleModel = async (
+		const roleModel = (
 			role: ModelRole,
-			context: Context,
-		): Promise<
+			rows: readonly ProviderRows[] | undefined,
+		):
 			| {
 					readonly model: ModelRole["model"];
 					readonly backup?: number;
 					readonly resolved: Omit<ReceiptRoute, "via" | "role">;
 			  }
-			| { readonly block: string }
-		> => {
-			const rows = await offeredRows(context);
+			| { readonly block: string } => {
 			if (rows === undefined)
 				return {
 					model: role.model,
@@ -773,11 +793,14 @@ export default defineFacet((host) => {
 		 * silently switched — and the thread is told the window and the measured need so it can keep the work narrow or
 		 * ask the orchestrator to split it. An unoffered or unknown model stays quiet: there is nothing to measure against.
 		 */
-		const narrowModelNote = async (model: unknown, task: unknown, context: Context): Promise<string | undefined> => {
+		const narrowModelNote = (
+			model: unknown,
+			task: unknown,
+			rows: readonly ProviderRows[] | undefined,
+		): string | undefined => {
 			if (typeof task !== "string" || task.trim() === "") return undefined;
 			const choice = modelChoiceOf(model);
 			if (choice === undefined) return undefined;
-			const rows = await offeredRows(context);
 			if (rows === undefined) return undefined;
 			const info = rows
 				.find((row) => row.provider === choice.provider)
@@ -808,11 +831,11 @@ export default defineFacet((host) => {
 					readonly task?: unknown;
 					readonly location?: unknown;
 				};
-				// Effective roles against fresh offered models, resolved once for this call (also updating the sync prompt cache).
-				let rolesPromise: Promise<readonly ModelRole[]> | undefined;
-				const roles = () => {
-					rolesPromise ??= rolesFor(context);
-					return rolesPromise;
+				// One fresh offered-model snapshot and its effective roles for this whole spawn/update decision.
+				let snapshotPromise: Promise<RoleSnapshot> | undefined;
+				const snapshot = () => {
+					snapshotPromise ??= roleSnapshotFor(context);
+					return snapshotPromise;
 				};
 				// Who asked, as far as this worker can prove: the calling conversation (never a person's name).
 				const caller = conversationKey(api.conversationId);
@@ -865,9 +888,13 @@ export default defineFacet((host) => {
 					resolved: Omit<ReceiptRoute, "via" | "role">,
 				): ReceiptRoute => ({ via, role: role.name, ...resolved });
 				/** The task with the narrow-model note appended, when the chosen model cannot hold the measured spawn. */
-				const withTaskNote = async (task: unknown, model: unknown): Promise<string | undefined> => {
+				const withTaskNote = (
+					task: unknown,
+					model: unknown,
+					rows: readonly ProviderRows[] | undefined,
+				): string | undefined => {
 					if (typeof task !== "string") return undefined;
-					const note = await narrowModelNote(model, task, context);
+					const note = narrowModelNote(model, task, rows);
 					return note === undefined ? undefined : `${task}${note}`;
 				};
 				// A spawn given a role gets its playbook appended to the task; the task itself stays as given.
@@ -879,7 +906,7 @@ export default defineFacet((host) => {
 				// A string in `model` is a role's name: the role's model replaces it before the call is validated.
 				if (typeof args.model === "string") {
 					const given = args.model.trim();
-					const knownRoles = await roles();
+					const { roles: knownRoles, rows } = await snapshot();
 					const role = knownRoles.find((one) => one.name.toLowerCase() === given.toLowerCase());
 					if (role === undefined) {
 						const names = knownRoles.map((one) => one.name).join(", ");
@@ -888,7 +915,7 @@ export default defineFacet((host) => {
 							{ route: "explicit", fallback: "unknown_role" },
 						);
 					}
-					const resolved = await roleModel(role, context);
+					const resolved = roleModel(role, rows);
 					if ("block" in resolved)
 						return await refuseRoute(resolved.block, { route: "explicit", fallback: "role_primary_unoffered" });
 					pendingRoles.set(call.id, role.name);
@@ -903,7 +930,7 @@ export default defineFacet((host) => {
 						...roleReceiptFields(role, isSpawn),
 					});
 					const baseArgs = { ...forRole(role), model: resolved.model };
-					const task = await withTaskNote((baseArgs as { readonly task?: unknown }).task, resolved.model);
+					const task = withTaskNote((baseArgs as { readonly task?: unknown }).task, resolved.model, rows);
 					return { arguments: task === undefined ? baseArgs : { ...baseArgs, task } };
 				}
 				// `null`: the thread follows the orchestrator's model; left as given. On `update` an explicit model
@@ -917,7 +944,7 @@ export default defineFacet((host) => {
 					}
 					// A model object while the project has roles is refused: roles are how this project gives a thread its
 					// model, and a copied model id goes stale when a person edits a role in Settings.
-					const knownRoles = await roles();
+					const { roles: knownRoles, rows } = await snapshot();
 					if (knownRoles.length > 0) {
 						const example = knownRoles[0]?.name ?? "coding";
 						const names = knownRoles.map((one) => one.name).join(", ");
@@ -935,21 +962,21 @@ export default defineFacet((host) => {
 						route: { via: "explicit-model", requested, chosen: requested, inventory: "unknown" },
 					});
 					if (!isSpawn) return undefined;
-					const task = await withTaskNote(args.task, args.model);
+					const task = withTaskNote(args.task, args.model, rows);
 					return task === undefined ? undefined : { arguments: { ...call.arguments, task } };
 				}
 				// An update without a model changes none.
 				if (!isSpawn) return undefined;
 				// Why this route had to fall back (classifier failure, unoffered default): one bounded category.
 				let fallbackBecause: TraceFallback | undefined;
-				const knownRoles = await roles();
+				const { roles: knownRoles, rows } = await snapshot();
 				// No model: classified into a role when the project asks for it and one fits with confidence.
 				if (classifyNow()) {
 					const verdict = await classifiedRoleFor(args, knownRoles, context);
 					const role =
 						verdict.role === undefined ? undefined : knownRoles.find((one) => one.name === verdict.role);
 					if (role !== undefined) {
-						const resolved = await roleModel(role, context);
+						const resolved = roleModel(role, rows);
 						if ("model" in resolved) {
 							pendingRoles.set(call.id, role.name);
 							await traceRoute({
@@ -963,7 +990,7 @@ export default defineFacet((host) => {
 								...roleReceiptFields(role, isSpawn),
 							});
 							const baseArgs = { ...forRole(role), model: resolved.model };
-							const task = await withTaskNote((baseArgs as { readonly task?: unknown }).task, resolved.model);
+							const task = withTaskNote((baseArgs as { readonly task?: unknown }).task, resolved.model, rows);
 							return { arguments: task === undefined ? baseArgs : { ...baseArgs, task } };
 						}
 						fallbackBecause = "classifier_role_unoffered";
@@ -974,7 +1001,7 @@ export default defineFacet((host) => {
 				// No model: the default role's model, when the session offers it (or as configured while inventory is unknown).
 				const fallback = knownRoles.find((one) => one.default === true);
 				if (fallback !== undefined) {
-					const picked = await roleModel(fallback, context);
+					const picked = roleModel(fallback, rows);
 					if ("model" in picked) {
 						pendingRoles.set(call.id, fallback.name);
 						await traceRoute({
@@ -988,7 +1015,7 @@ export default defineFacet((host) => {
 							...roleReceiptFields(fallback, isSpawn),
 						});
 						const baseArgs = { ...forRole(fallback), model: picked.model };
-						const task = await withTaskNote((baseArgs as { readonly task?: unknown }).task, picked.model);
+						const task = withTaskNote((baseArgs as { readonly task?: unknown }).task, picked.model, rows);
 						return { arguments: task === undefined ? baseArgs : { ...baseArgs, task } };
 					}
 					// The default role has no offered model and the session's inventory is known: this project may refuse
@@ -1013,7 +1040,6 @@ export default defineFacet((host) => {
 					remember({ route: { via: "follow-model", inventory: "unknown" } });
 					return undefined;
 				}
-				const rows = await offeredRows(context);
 				if (rows === undefined) {
 					await traceRoute({ route: "inherit", outcome: "none", fallback: fallbackBecause ?? "cheap_none" });
 					remember({ route: { via: "follow-model", inventory: "unknown" } });
@@ -1798,7 +1824,10 @@ export default defineFacet((host) => {
 				return resolveEffectiveRoles(source, own, piSaved, now?.piRolesState?.value, rows);
 			};
 			rolesNow = () => rolesFromRows(offeredCache);
-			rolesFor = async (context) => rolesFromRows(await offeredRows(context));
+			roleSnapshotFor = async (context) => {
+				const rows = await offeredRows(context);
+				return { rows, roles: rolesFromRows(rows) };
+			};
 			classifyNow = () => read?.classifierRouting.value === true;
 			unavailableDefaultNow = () => read?.unavailableDefault.value ?? "continue";
 			goalNow = () => read?.goal.value ?? "";
@@ -2011,7 +2040,7 @@ export default defineFacet((host) => {
 						shouldArchive: shouldAutoArchive,
 					}),
 					...knowledgeTools(project.thing, () => settings.value),
-					resolveRoleTool(rolesFor, offeredRows),
+					resolveRoleTool(roleSnapshotFor),
 					startIntentTool({
 						project: project.thing,
 						settings: () => settings.value,
@@ -2821,10 +2850,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
  * when none of them is offered), its backups, the tools it reaches for and its playbook. Read-only: the same role
  * resolution a spawn goes through, so the orchestrator can pass the exact model, tools and playbook on.
  */
-function resolveRoleTool(
-	roles: (context: Context) => Promise<readonly ModelRole[]>,
-	rows: (context: Context) => Promise<readonly ProviderRows[] | undefined>,
-) {
+function resolveRoleTool(snapshot: (context: Context) => Promise<RoleSnapshot>) {
 	return defineTool({
 		name: RESOLVE_ROLE,
 		description:
@@ -2843,7 +2869,7 @@ function resolveRoleTool(
 		}),
 		replay: "safe",
 		execute: async ({ name }, _api, context) => {
-			const all = await roles(context);
+			const { roles: all, rows } = await snapshot(context);
 			const role = all.find((one) => one.name.toLowerCase() === name.trim().toLowerCase());
 			if (role === undefined) {
 				const names = all.map((one) => one.name).join(", ");
@@ -2852,7 +2878,7 @@ function resolveRoleTool(
 					`projects: no model role "${name}" in this project. Its model roles are: ${names || "none yet"}.`,
 				);
 			}
-			const profile = roleProfile(role, await rows(context));
+			const profile = roleProfile(role, rows);
 			return answered({
 				role: profile.role,
 				description: profile.description,
