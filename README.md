@@ -51,7 +51,7 @@
 
 **Todo 1.1.3** — Fixes the subtask tree so that one continuous hairline runs per ancestor depth, connecting rows even across gaps. A parent's subtitle now stays inline after the subject and wraps above the progress bar instead. Also includes 1.1.2's subtask tree features: parent progress bars, cascade delete, nested TODO.md support, and aligned columns.
 
-**Ask & Next 1.2.2** — Artifact choices now have a darkroom overlay. Click an image, or a video thumbnail anywhere except the Play button, and it opens at 90% of the window size so you can see full detail or use the video controls. Close it by pressing Escape, clicking the backdrop, or using the close button.
+**Ask & Next 1.2.3** — macOS alerts now show a Tilted Bubble icon and Glass sound for every pending Ask & Next request. Titles and content are specific to each card — questions, approvals, next steps, votes, secrets, reviews, interviews, priorities, image marks and more — and alerts stay quiet while the page has focus.
 
 **Idle Compact 1.0.2** — Idle compaction now also kicks in when a conversation already has a compaction summary in its history. When context crosses the auto-compact percentage, it still compacts right after the answering run, while the prompt cache is warm.
 

@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.ask-next",
-	"version": "1.2.2",
+	"version": "1.2.3",
 	"title": "Ask & Next Steps",
 	"description": "Ask questions with choices, typed answers, evidence and handoffs; vote, secret, consent, target, redline, grill, preference, prioritize and image pointing cards; next steps, artifact choices and a minimal Proceed approval row.",
 	"icon": "forum"

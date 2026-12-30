@@ -4,10 +4,11 @@ How the agent asks you: proper questions with choices, your own words, comments 
 only you can do, and clickable next steps at the end of a reply. Two tools, two card layouts, one plugin and one
 visual language. A port of the Pi **Ask** and **Next Steps** (and Hermes Next Steps) extensions to Pi Roam.
 
-## New in 1.2.2
+## New in 1.2.3
 
 Beyond questions, next steps, artifacts and the Proceed approval card, the plugin now offers the full interactive asking suite:
 
+- **macOS alerts (1.2.3):** while Pi Roam is unfocused, pending Ask & Next requests show a macOS banner with the transparent **Tilted Bubble** icon and **Glass** sound, with a specific title per request type and the actual question or action as content.
 - **Vote** (`vote`): live-tally questions with ordering, quorum, multi-pick ballots and anonymous counts.
 - **Secret** (`secret`): masked vault-backed entry; the agent only receives a reference and last-four hint.
 - **Consent** (`consent`): exact action previews, impact bullets, risk, once/session/place scopes and typed high-risk confirmation.

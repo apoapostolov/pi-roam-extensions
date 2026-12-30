@@ -1,3 +1,17 @@
+## [1.2.3]
+
+macOS notifications for every Ask & Next request, with the Tilted Bubble icon, specific titles and Glass sound.
+
+### Added
+
+- **macOS alerts**: while Pi Roam is unfocused, every pending Ask & Next request (ask, next steps, artifacts, vote, secret, consent, target, redline, grill, prefer, prioritize, point and proceed) shows a macOS banner with the **Tilted Bubble** icon and **Glass** sound. Owner page only, quiet while the page has focus, each request told once per page, with retries when an Inbox read or banner fails.
+- **Specific notification titles and content**: each request type has its own title (Question for you, Approval needed, Choose a next step, Vote requested, Secret requested, and so on) and shows the actual question, action, title or request detail as its content.
+- **Bundled macOS notifier**: ships a universal arm64/x86_64 notifier app (`mac-notifier/AskNextNotifier.app`) that carries the transparent Ask & Next icon; falls back to `osascript` when the helper cannot run. Words still travel as arguments, never inside a script or shell.
+
+### Tests
+
+- 78 server/pure and 52 page/component tests pass; alert tests cover all 13 request types, titles and content, paging, dedupe, argument escaping and the bundled notifier's sender, icon and Glass sound arguments.
+
 ## [1.2.2]
 
 A darkroom detail view for image and video artifacts.
@@ -17,7 +31,7 @@ Corrected the tool guidance and usage so the AI knows what every Ask & Next tool
 ### Fixed
 
 - Rewrote the on-demand `api("apo__ask_next__tools")` catalog so all 13 tools (`ask`, `next_steps`, `artifacts`, `vote`, `secret`, `consent`, `target`, `redline`, `grill`, `prefer`, `prioritize`, `point`, `proceed`) appear with their signatures, return shape and when-to-use rules. Fixed a stray statement that dropped the prioritize/point sentence and added the missing tools.
-- Corrected stale tool descriptions and usage texts: `vote` keeps options in original order with live counts and bars (no reordering); `next_steps` is for 2+ genuine next-step choices, `proceed` for exactly one natural next action with no decision, and `ask` for decisions or missing information. Added routing between `artifacts`/`prefer`/`point`, `prioritize`/`next_steps`/`prefer`, `grill`/`ask`, `redline`/`ask`/`proceed`, `consent`/`proceed`, and `target` versus prose questions.
+- Corrected stale tool descriptions and usage texts: `vote` keeps options in original order with live counts and bars (no reordering); `next_steps` is for 2+ next-step choices, `proceed` for exactly one natural next action with no decision, and `ask` for decisions or missing information. Added routing between `artifacts`/`prefer`/`point`, `prioritize`/`next_steps`/`prefer`, `grill`/`ask`, `redline`/`ask`/`proceed`, `consent`/`proceed`, and `target` versus prose questions.
 - Fixed stale usage texts: `ask` and `artifacts` now describe the waiting result instead of an immediate receipt; `grill` usage matches its text result; clarify that `{}` returns usage where offered and `next_steps` requires `options`.
 - Added guidance tests covering all 13 tool names and descriptions, usage in instructions, routing rules between overlapping tools, and callable-only prompt paragraphs.
 
