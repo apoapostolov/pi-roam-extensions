@@ -90,16 +90,6 @@ export function workFingerprint(input: RevisionInput): string {
 	return `w1:${sha256Hex(canonical)}`;
 }
 
-/**
- * The exact revision after a passed review settles an archived thread: the reviewed revision with only a `ready` output
- * status cleared. Derived from the reviewed revision itself, never from state re-read after the work may have changed.
- */
-export function settledRevisionInput(reviewed: RevisionInput): RevisionInput {
-	if (reviewed.status !== "ready") return reviewed;
-	const { status: _ready, ...settled } = reviewed;
-	return settled;
-}
-
 /** Whether two review records are the same write identity (at plus fields), both absent/null counting equal. */
 export function sameReviewWrite(a: ReviewRecord | null | undefined, b: ReviewRecord | null | undefined): boolean {
 	const left = a ?? null;
@@ -122,7 +112,8 @@ export function sameVerifiedWrite(a: VerifiedWrite | null | undefined, b: Verifi
 	return (
 		left.at === right.at &&
 		left.verdict === right.verdict &&
-		(left.fingerprint ?? undefined) === (right.fingerprint ?? undefined)
+		(left.fingerprint ?? undefined) === (right.fingerprint ?? undefined) &&
+		(left.workFingerprint ?? undefined) === (right.workFingerprint ?? undefined)
 	);
 }
 
@@ -182,6 +173,7 @@ export type Verdict = {
 	readonly at: number;
 	readonly verifier?: ConversationKey;
 	readonly fingerprint?: string;
+	readonly workFingerprint?: string;
 	readonly legacy?: true;
 };
 

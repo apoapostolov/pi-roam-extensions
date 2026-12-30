@@ -14,7 +14,6 @@ import {
 	resultFingerprint,
 	SELF_VERIFY,
 	settledRevisionCurrent,
-	settledRevisionInput,
 	shouldAutoArchive,
 	threadNamed,
 	type Verdict,
@@ -264,26 +263,15 @@ it("fails closed at the archive boundary when the reviewed revision is no longer
 	assert.equal(shouldAutoArchive({ ...base, currentFingerprint: newResultFingerprint }), false, "new result");
 	assert.equal(shouldAutoArchive({ ...base, currentFingerprint: "" }), false, "missing current revision");
 	assert.equal(shouldAutoArchive({ ...base }), false, "missing current fingerprint fails closed");
-	// Settlement derives only from the reviewed revision (clearing its ready status), never from changed work.
-	const settled = settledRevisionInput(reviewed);
-	assert.equal(settled.status, undefined);
-	assert.deepEqual({ ...settled, status: reviewed.status }, reviewed);
-	assert.equal(
-		settledRevisionInput(changed).lastActivityAt,
-		1_001,
-		"changed input stays changed, not used for binding",
-	);
-	const expected = resultFingerprint(settledRevisionInput(reviewed));
-	assert.equal(resultFingerprint(settledRevisionInput(changed)), resultFingerprint({ ...changed, status: undefined }));
-	assert.notEqual(expected, resultFingerprint(settledRevisionInput(changed)));
-	const settledWork = workFingerprint(settledRevisionInput(reviewed));
+	const expected = resultFingerprint(reviewed);
+	const expectedWork = workFingerprint(reviewed);
 	assert.equal(
 		settledRevisionCurrent({
 			archived: true,
 			fingerprint: expected,
-			work: settledWork,
+			work: expectedWork,
 			expectedFingerprint: expected,
-			expectedWork: settledWork,
+			expectedWork,
 		}),
 		true,
 	);
@@ -291,9 +279,9 @@ it("fails closed at the archive boundary when the reviewed revision is no longer
 		settledRevisionCurrent({
 			archived: false,
 			fingerprint: expected,
-			work: settledWork,
+			work: expectedWork,
 			expectedFingerprint: expected,
-			expectedWork: settledWork,
+			expectedWork,
 		}),
 		false,
 		"archived:false fails the post-settle check",
@@ -301,10 +289,10 @@ it("fails closed at the archive boundary when the reviewed revision is no longer
 	assert.equal(
 		settledRevisionCurrent({
 			archived: true,
-			fingerprint: resultFingerprint(settledRevisionInput(changed)),
-			work: workFingerprint(settledRevisionInput(changed)),
+			fingerprint: changedFingerprint,
+			work: workFingerprint(changed),
 			expectedFingerprint: expected,
-			expectedWork: settledWork,
+			expectedWork,
 		}),
 		false,
 		"changed settled revision fails the post-settle check",

@@ -20,11 +20,9 @@ import {
 	invalid,
 	type JsonValue,
 	keyed,
-	lit,
 	map,
 	method,
 	obj,
-	oneOf,
 	opt,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
@@ -103,7 +101,9 @@ import {
 	ThreadRolesMap,
 	UnavailableDefault,
 	type VerifiedMap,
+	VerifiedMapV8,
 	type VerifiedRecord,
+	type VerifiedRecordV8,
 	type VerifiedWrite,
 	VIEWS_KEPT,
 	View,
@@ -541,6 +541,63 @@ export function migrateVerified(old: JsonValue, from: number): VerifiedMap {
 	return next;
 }
 
+/** The verified map as versions 1 through 7 carry it: the same records without the version 8 work fingerprint. */
+function withoutVerdictWork(map: VerifiedMapV8): VerifiedMap {
+	return Object.fromEntries(
+		Object.entries(map).map(([conversation, record]) => {
+			const { workFingerprint: _workFingerprint, ...rest } = record;
+			return [conversation, rest];
+		}),
+	);
+}
+
+/**
+ * Stored verification verdicts as version 3: versions 1 and 2 migrate through `migrateVerified` and gain no work
+ * fingerprint; version 3 records keep their optional work fingerprint. A record that is no verdict is dropped.
+ */
+export function migrateVerifiedV8(old: JsonValue, from: number): VerifiedMapV8 {
+	if (from > 3 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	if (from <= 2) return migrateVerified(old, from);
+	const next: Record<string, VerifiedRecordV8> = {};
+	for (const [conversation, raw] of Object.entries(old)) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as Record<string, unknown>;
+		const verdict = record.verdict === "passed" || record.verdict === "failed" ? record.verdict : undefined;
+		const evidence =
+			typeof record.evidence === "string" && record.evidence.trim() !== ""
+				? record.evidence.slice(0, 400)
+				: undefined;
+		const by = typeof record.by === "string" ? record.by.slice(0, 200) : undefined;
+		const at =
+			typeof record.at === "number" && Number.isFinite(record.at) && record.at >= 0
+				? (record.at as EpochMs)
+				: undefined;
+		if (verdict === undefined || evidence === undefined || by === undefined || at === undefined) continue;
+		const verifier = typeof record.verifier === "string" && record.verifier !== "" ? record.verifier : undefined;
+		const fingerprint =
+			typeof record.fingerprint === "string" && record.fingerprint !== ""
+				? record.fingerprint.slice(0, 200)
+				: undefined;
+		const workFingerprint =
+			typeof record.workFingerprint === "string" && record.workFingerprint !== ""
+				? record.workFingerprint.slice(0, 200)
+				: undefined;
+		next[conversation] =
+			record.legacy === true || verifier === undefined
+				? { verdict, evidence, by, at, ...(record.legacy === true ? { legacy: true as const } : {}) }
+				: {
+						verdict,
+						evidence,
+						by,
+						at,
+						verifier: verifier as ConversationKey,
+						...(fingerprint === undefined ? {} : { fingerprint }),
+						...(workFingerprint === undefined ? {} : { workFingerprint }),
+					};
+	}
+	return next;
+}
+
 export function migrateKnowledge(old: JsonValue, from: number): KnowledgeEntry[] {
 	if (from > 2 || !Array.isArray(old)) return [];
 	const entries: KnowledgeEntry[] = [];
@@ -724,22 +781,12 @@ const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
 	schema: Receipts,
 	empty: {},
 });
-/** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
+/** A project's verification verdicts: version 3 adds the thread work revision to version 2's full result binding. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
-	version: 2,
-	schema: map(
-		obj({
-			verdict: oneOf("passed", "failed"),
-			evidence: str({ min: 1, max: 400 }),
-			by: str({ max: 200 }),
-			verifier: opt(ConversationKey),
-			fingerprint: opt(str({ min: 1, max: 200 })),
-			at: int<EpochMs>({ min: 0 }),
-			legacy: opt(lit(true)),
-		}),
-	),
+	version: 3,
+	schema: VerifiedMapV8,
 	empty: {},
-	migrate: migrateVerified,
+	migrate: migrateVerifiedV8,
 });
 /** A project's knowledge: version 2 adds revisions, edition provenance, archive state and always-included priority. */
 const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
@@ -1062,40 +1109,54 @@ export default defineFacet((host, facet) => {
 		// Versions 1 through 7 holders bind: version 4 changed the `roles` state's role schema (each role may carry
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
 		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
-		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds the `reviews` state
-		// with `setReviewState` and `commitReview` (nothing existing changed in 6, 7 or 8, so versions 5 to 7 bind
-		// with no mapping). Versions 1 to 3 map both roles and worktrees; version 4 maps the worktree members only.
+		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds the `reviews` metadata
+		// state plus the work-fingerprint verdict schema (`verified` mapping strips it for every older holder) with
+		// `setReviewState` and `commitVerdict`. Versions 1 to 3 map roles, worktrees and verified; version 4 maps
+		// worktrees and verified; versions 5 to 7 map verified only.
 		accepts: {
 			1: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			2: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			3: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			4: {
-				state: { worktrees: worktreeAccepts.state.worktrees },
+				state: { worktrees: worktreeAccepts.state.worktrees, verified: withoutVerdictWork },
 				methods: { ...worktreeAccepts.methods },
 			},
-			5: {},
+			5: { state: { verified: withoutVerdictWork } },
 			// Version 7 only adds the `trace` state and `recordTrace` method, which a version 6 holder does not see.
-			6: {},
-			// Version 8 only adds the `reviews` state and its two methods, which a version 7 holder does not see.
-			7: {},
+			6: { state: { verified: withoutVerdictWork } },
+			// Version 8 adds the `reviews` state/metadata methods and the work-fingerprint verdict schema; older holders
+			// keep their exact verified shape mapped back and see none of the new methods.
+			7: { state: { verified: withoutVerdictWork } },
 		},
 		values: [
 			Goal,
@@ -2503,158 +2564,54 @@ export default defineFacet((host, facet) => {
 				 * if a later check fails, and never overwrites a later write. A same-fingerprint newer verdict or hold has a
 				 * newer monotonic `at` identity, so the precondition fails and the later write is preserved.
 				 */
-				commitReview: async ({ conversation, expected, verdict, review, clearReady }, ctx) => {
+				/** Writes the current verdict on the one `verified` value after checking expected verdict and review identities. */
+				commitVerdict: async ({ conversation, expected, verdict }, ctx) => {
 					if (ctx.principal?.kind !== "worker")
-						throw forbidden("projects: only a session's agent commits a review");
+						throw forbidden("projects: only a session's agent commits a verdict");
 					if (verdict.verifier === conversation)
 						throw forbidden(
 							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
 						);
-					let reason: "review-changed" | "verdict-changed" | "state-changed" | undefined;
-					const priorReview = expected.review ?? undefined;
-					let writtenReview: ReviewRecord | undefined;
-					let reviewTouched = false;
-					await reviews.update((before) => {
-						if (!sameReviewRecord(before[conversation], expected.review)) {
-							reason = "review-changed";
-							return before;
-						}
-						const found = before[conversation];
-						if (review === null) {
-							if (found === undefined) {
-								reviewTouched = false;
-								return before;
-							}
-							writtenReview = undefined;
-							reviewTouched = true;
-							return withoutReview(before, conversation);
-						}
-						const cleanReason = review.reason?.trim();
-						const record: ReviewRecord = {
-							kind: review.kind,
-							...(cleanReason === undefined || cleanReason === "" ? {} : { reason: cleanReason }),
-							by: review.by.trim().slice(0, 200) || "Orchestrator",
-							fingerprint: review.fingerprint,
-							at: Math.max(Date.now(), (found?.at ?? 0) + 1) as EpochMs,
-						};
-						writtenReview = record;
-						reviewTouched = true;
-						// No provisional pruning: a failed guarded commit must not drop an unrelated oldest hold.
-						return { ...before, [conversation]: record };
-					}, ctx);
-					if (reason !== undefined) return { committed: false, reason };
-					const rollbackReview = async () => {
-						if (!reviewTouched) return;
-						reviewTouched = false;
-						await reviews.update((before) => {
-							const current = before[conversation];
-							const ours =
-								writtenReview === undefined ? current === undefined : sameReviewRecord(current, writtenReview);
-							if (!ours) return before;
-							return priorReview === undefined
-								? withoutReview(before, conversation)
-								: { ...before, [conversation]: priorReview };
-						}, ctx);
-					};
-					let priorVerified: VerifiedRecord | undefined;
-					let writtenVerified: VerifiedRecord | undefined;
-					let verifiedTouched = false;
+					let reason: "verdict-changed" | "review-changed" | undefined;
+					let priorVerified: VerifiedRecordV8 | undefined;
+					let written: VerifiedRecordV8 | undefined;
 					await verified.update((before) => {
 						if (!sameVerifiedWrite(before[conversation], expected.verified)) {
 							reason = "verdict-changed";
 							return before;
 						}
+						if (!sameReviewRecord(reviews.value.value[conversation], expected.review)) {
+							reason = "review-changed";
+							return before;
+						}
 						priorVerified = before[conversation] === undefined ? undefined : { ...before[conversation] };
 						const at = Math.max(Date.now(), (priorVerified?.at ?? 0) + 1) as EpochMs;
-						const record: VerifiedRecord = {
+						const record: VerifiedRecordV8 = {
 							verdict: verdict.verdict,
 							evidence: verdict.evidence,
 							by: verdict.by,
 							verifier: verdict.verifier,
 							fingerprint: verdict.fingerprint,
+							...(verdict.workFingerprint === undefined ? {} : { workFingerprint: verdict.workFingerprint }),
 							at,
 						};
-						writtenVerified = record;
-						verifiedTouched = true;
+						written = record;
 						return { ...before, [conversation]: record };
 					}, ctx);
-					const rollbackVerified = async () => {
-						if (!verifiedTouched) return;
-						verifiedTouched = false;
-						await verified.update((before) => {
-							const current = before[conversation];
-							if (!sameVerifiedRecord(current, writtenVerified)) return before;
-							if (priorVerified === undefined) {
-								const { [conversation]: _gone, ...rest } = before;
-								return rest;
-							}
-							return { ...before, [conversation]: priorVerified };
-						}, ctx);
-					};
-					if (reason !== undefined) {
-						await rollbackReview();
-						return { committed: false, reason };
-					}
-					let publishedOutput: NonNullable<Outputs[string]> | undefined;
-					if (clearReady) {
-						// All other checks run inside the output transaction, as close as possible to the one destructive write.
-						await outputs.update((all) => {
-							const current = all[conversation];
-							const noteNow = notes.value.value[conversation]?.at ?? null;
-							const reportNow = reports.value.value[conversation]?.at ?? null;
-							const reviewNow = reviews.value.value[conversation];
-							const reviewOurs =
-								writtenReview === undefined
-									? reviewNow === undefined
-									: sameReviewRecord(reviewNow, writtenReview);
-							const verifiedNow = verified.value.value[conversation];
-							const verifiedOurs = sameVerifiedRecord(verifiedNow, writtenVerified);
-							if (
-								!sameOutputSnapshot(current, expected.output) ||
-								noteNow !== (expected.noteAt ?? null) ||
-								reportNow !== (expected.reportAt ?? null) ||
-								!reviewOurs ||
-								!verifiedOurs
-							) {
-								reason = "state-changed";
-								return all;
-							}
-							const base = current ?? { files: [], pulls: [] };
-							const next: NonNullable<Outputs[string]> =
-								base.status === "ready"
-									? {
-											files: base.files.map((file) => ({ machine: file.machine, path: file.path })),
-											pulls: [...base.pulls],
-										}
-									: {
-											...(base.status === undefined ? {} : { status: base.status }),
-											files: base.files.map((file) => ({ machine: file.machine, path: file.path })),
-											pulls: [...base.pulls],
-										};
-							publishedOutput = next;
-							return sameOutputSnapshot(current, next) ? all : { ...all, [conversation]: next };
-						}, ctx);
-						if (reason !== undefined) {
-							await rollbackVerified();
-							await rollbackReview();
-							return { committed: false, reason };
-						}
-					}
-					// Cap pruning happens only after every check succeeded (never on a failed guarded commit).
-					if (writtenReview !== undefined) await reviews.update((before) => boundedReviews(before), ctx);
+					if (reason !== undefined || written === undefined)
+						return { committed: false, ...(reason === undefined ? {} : { reason }) };
 					if (
 						priorVerified !== undefined &&
 						priorVerified.verdict === "passed" &&
 						priorVerified.fingerprint !== undefined &&
-						priorVerified.fingerprint !== verdict.fingerprint &&
-						writtenVerified !== undefined
+						priorVerified.fingerprint !== verdict.fingerprint
 					)
 						appendTrace(
 							[
 								{
 									v: TRACE_SCHEMA_VERSION,
 									id: traceRef(`verify_invalidated:${conversation}:${priorVerified.at}`),
-									at: writtenVerified.at,
+									at: written.at,
 									kind: "verify_invalidated",
 									conversation: verdict.verifier,
 									subject: conversation,
@@ -2665,57 +2622,13 @@ export default defineFacet((host, facet) => {
 						);
 					return {
 						committed: true,
-						...(writtenReview === undefined ? {} : { review: { ...writtenReview } }),
-						...(writtenVerified === undefined
-							? {}
-							: {
-									verified: {
-										at: writtenVerified.at,
-										verdict: writtenVerified.verdict,
-										...(writtenVerified.fingerprint === undefined
-											? {}
-											: { fingerprint: writtenVerified.fingerprint }),
-									},
-								}),
-						...(publishedOutput === undefined ? {} : { output: { ...publishedOutput } }),
+						verified: {
+							at: written.at,
+							verdict: written.verdict,
+							...(written.fingerprint === undefined ? {} : { fingerprint: written.fingerprint }),
+							...(written.workFingerprint === undefined ? {} : { workFingerprint: written.workFingerprint }),
+						},
 					};
-				},
-				/** Guarded revert of a just-committed settlement, only where its exact written identities are still current. */
-				revertReviewCommit: async ({ conversation, expected, prior }, ctx) => {
-					if (ctx.principal?.kind !== "worker")
-						throw forbidden("projects: only a session's agent reverts a review commit");
-					let reviewOk = false;
-					let verifiedOk = false;
-					let outputOk = false;
-					await reviews.update((before) => {
-						if (!sameReviewRecord(before[conversation], expected.review)) return before;
-						reviewOk = true;
-						if (prior.review === null) return withoutReview(before, conversation);
-						return boundedReviews({ ...before, [conversation]: { ...prior.review } });
-					}, ctx);
-					await verified.update((before) => {
-						if (!sameVerifiedWrite(before[conversation], expected.verified)) return before;
-						verifiedOk = true;
-						if (prior.verified === null) {
-							const { [conversation]: _gone, ...rest } = before;
-							return rest;
-						}
-						return { ...before, [conversation]: { ...prior.verified } };
-					}, ctx);
-					await outputs.update((all) => {
-						if (!sameOutputSnapshot(all[conversation], expected.output)) return all;
-						const noteNow = notes.value.value[conversation]?.at ?? null;
-						const reportNow = reports.value.value[conversation]?.at ?? null;
-						if (noteNow !== (expected.noteAt ?? null) || reportNow !== (expected.reportAt ?? null)) return all;
-						outputOk = true;
-						const restored: NonNullable<Outputs[string]> = {
-							...(prior.output.status === undefined ? {} : { status: prior.output.status }),
-							files: prior.output.files.map((file) => ({ machine: file.machine, path: file.path })),
-							pulls: [...prior.output.pulls],
-						};
-						return { ...all, [conversation]: restored };
-					}, ctx);
-					return { reverted: reviewOk && verifiedOk && outputOk };
 				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;
@@ -2931,36 +2844,17 @@ function sameReviewRecord(actual: ReviewRecord | undefined, expected: ReviewReco
 	);
 }
 
-/** A verification verdict's write identity (at plus verdict and fingerprint), null for none. */
-function sameVerifiedWrite(actual: VerifiedRecord | undefined, expected: VerifiedWrite | null | undefined): boolean {
+/** A verification verdict's write identity (at plus verdict and fingerprints), null for none. */
+function sameVerifiedWrite(actual: VerifiedRecordV8 | undefined, expected: VerifiedWrite | null | undefined): boolean {
 	const a = actual ?? null;
 	const b = expected ?? null;
 	if (a === null || b === null) return a === b;
-	return a.at === b.at && a.verdict === b.verdict && (a.fingerprint ?? undefined) === (b.fingerprint ?? undefined);
-}
-
-/** Whether a stored verdict is the exact one this commit wrote. */
-function sameVerifiedRecord(actual: VerifiedRecord | undefined, expected: VerifiedRecord | undefined): boolean {
-	if (actual === undefined || expected === undefined) return actual === expected;
 	return (
-		actual.at === expected.at &&
-		actual.verdict === expected.verdict &&
-		actual.fingerprint === expected.fingerprint &&
-		actual.evidence === expected.evidence &&
-		actual.by === expected.by &&
-		actual.verifier === expected.verifier
+		a.at === b.at &&
+		a.verdict === b.verdict &&
+		(a.fingerprint ?? undefined) === (b.fingerprint ?? undefined) &&
+		(a.workFingerprint ?? undefined) === (b.workFingerprint ?? undefined)
 	);
-}
-
-/** An output snapshot's comparable form: status, files and pull request addresses. */
-function sameOutputSnapshot(actual: Outputs[string] | undefined, expected: Outputs[string]): boolean {
-	const normalize = (value: Outputs[string] | undefined) =>
-		JSON.stringify({
-			status: value?.status ?? null,
-			files: (value?.files ?? []).map((file) => [file.machine, file.path]),
-			pulls: value?.pulls ?? [],
-		});
-	return normalize(actual) === normalize(expected);
 }
 
 /** `reviews` without `conversation`'s record (the same object when it had none). */

@@ -559,6 +559,28 @@ export type VerifiedRecord = Static<typeof VerifiedRecord>;
 export const VerifiedMap = map(VerifiedRecord);
 export type VerifiedMap = Static<typeof VerifiedMap>;
 
+/**
+ * Version 8 verification verdict: the same verdict fields plus the thread's work revision fingerprint (ignoring
+ * external pull request check state), so a failed review can derive Changes requested across pull request drift while
+ * the full result fingerprint still binds pass freshness and resolve authority. Versioned kind contracts 1–7 keep the
+ * old `VerifiedRecord` schema and exact fingerprints.
+ */
+export const VerifiedRecordV8 = obj({
+	verdict: oneOf("passed", "failed"),
+	evidence: str({ min: 1, max: 400 }),
+	by: str({ max: 200 }),
+	verifier: opt(ConversationKey),
+	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	at: int<EpochMs>({ min: 0 }),
+	legacy: opt(lit(true)),
+});
+export type VerifiedRecordV8 = Static<typeof VerifiedRecordV8>;
+
+/** Each thread's latest verification verdict by its conversation (version 8 schema). */
+export const VerifiedMapV8 = map(VerifiedRecordV8);
+export type VerifiedMapV8 = Static<typeof VerifiedMapV8>;
+
 /** The longest reason an orchestrator may give for holding a ready thread for the person's attention. */
 export const REVIEW_REASON_MAX = 300;
 
@@ -598,69 +620,40 @@ export type ReviewRecordInput = Static<typeof ReviewRecordInput>;
 export const Reviews = map(ReviewRecord);
 export type Reviews = Static<typeof Reviews>;
 
-/** The write identity of a verification verdict as a guarded commit expects to find it. */
+/** The write identity of a verification verdict as a guarded verdict commit expects to find it. */
 export const VerifiedWrite = obj({
 	at: int<EpochMs>({ min: 0 }),
 	verdict: oneOf("passed", "failed"),
 	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
 });
 export type VerifiedWrite = Static<typeof VerifiedWrite>;
 
-/**
- * What a guarded review commit expects to be current immediately before its scoped writes: the exact verified output
- * snapshot (status, files, pull requests), its note/report timestamps, the current review/hold record by its write
- * identity (`at` plus fields) and the current verification verdict by its write identity. Any later write makes the
- * precondition fail closed and is preserved.
- */
-export const ReviewPrecondition = obj({
-	output: Output,
-	noteAt: union([int<EpochMs>({ min: 0 }), nul()]),
-	reportAt: union([int<EpochMs>({ min: 0 }), nul()]),
-	review: union([ReviewRecord, nul()]),
-	verified: union([VerifiedWrite, nul()]),
-});
-export type ReviewPrecondition = Static<typeof ReviewPrecondition>;
-
-/** A verdict write in a guarded review commit. */
-export const VerdictWrite = obj({
+/** A verdict write carrying the full result revision and the thread's work revision. */
+export const VerdictInput = obj({
 	verdict: oneOf("passed", "failed"),
 	evidence: str({ min: 1, max: 400 }),
 	by: str({ max: 200 }),
 	verifier: ConversationKey,
 	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
 });
-export type VerdictWrite = Static<typeof VerdictWrite>;
+export type VerdictInput = Static<typeof VerdictInput>;
 
-export const CommitReviewResult = obj({
-	committed: bool(),
-	reason: opt(oneOf("review-changed", "verdict-changed", "state-changed")),
-	/** The exact write identities this commit wrote, when committed (for a guarded revert). */
-	review: opt(ReviewRecord),
-	verified: opt(VerifiedWrite),
-	output: opt(Output),
-});
-export type CommitReviewResult = Static<typeof CommitReviewResult>;
-
-/** The written state a guarded review-commit revert expects to replace. */
-export const ReviewRevertExpected = obj({
-	review: union([ReviewRecord, nul()]),
+/** The guarded verdict commit's expected identities: current verdict and current review/hold record. */
+export const VerdictCommitExpectation = obj({
 	verified: union([VerifiedWrite, nul()]),
-	output: Output,
-	noteAt: union([int<EpochMs>({ min: 0 }), nul()]),
-	reportAt: union([int<EpochMs>({ min: 0 }), nul()]),
-});
-export type ReviewRevertExpected = Static<typeof ReviewRevertExpected>;
-
-/** The prior state a guarded review-commit revert restores, only where the written state is still current. */
-export const ReviewRevertPrior = obj({
 	review: union([ReviewRecord, nul()]),
-	verified: union([VerifiedRecord, nul()]),
-	output: Output,
 });
-export type ReviewRevertPrior = Static<typeof ReviewRevertPrior>;
+export type VerdictCommitExpectation = Static<typeof VerdictCommitExpectation>;
 
-export const RevertReviewResult = obj({ reverted: bool() });
-export type RevertReviewResult = Static<typeof RevertReviewResult>;
+export const CommitVerdictResult = obj({
+	committed: bool(),
+	reason: opt(oneOf("verdict-changed", "review-changed")),
+	/** The exact verdict write identity, when committed. */
+	verified: opt(VerifiedWrite),
+});
+export type CommitVerdictResult = Static<typeof CommitVerdictResult>;
 
 export const SetReviewStateResult = obj({ committed: bool() });
 export type SetReviewStateResult = Static<typeof SetReviewStateResult>;
@@ -1742,16 +1735,17 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 );
 
 /**
- * Version 8 adds explicit review states: the `reviews` state member (each thread's needs-person hold, changes-requested
- * or settled record with its reason, author, time and work revision), the agent write-tick `setReviewState` method
- * (guarded by an expected write identity; null clears it), `commitReview` (a guarded pass/fail verdict + review
- * record + optional ready-status clear under write-identity preconditions) and `revertReviewCommit` (a guarded revert
- * of a just-committed settlement, only where its write identities are still current). The read tick exposes `reviews` to the panel and agents. Version 7 keeps its exact fingerprint
+ * Version 8 adds metadata-only review states and a version 8 verdict schema: `reviews` holds explicit user-attention
+ * records (`needs-person`, metadata only, guarded by expected write identity; no output status is cleared or restored),
+ * `commitVerdict` writes the current verdict on the single `verified` value after checking expected verdict and review
+ * identities (one logically atomic value write, no provisional writes or cross-value rollback), and `setReviewState`
+ * guards hold set/clear writes. The read tick exposes `reviews` and the version 8 `verified` map. Version 7 keeps its exact fingerprint
  * (`2fc6536b19a8c35e`); versions 1 to 7 holders are accepted (`accepts` in the server) and simply do not see the added
  * members.
  */
 export const ProjectKind = ProjectKindV7.evolve((e) =>
 	e
+		.state("verified", VerifiedMapV8)
 		.addState("reviews", Reviews)
 		.addMethod(
 			"setReviewState",
@@ -1763,24 +1757,13 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 			SetReviewStateResult,
 		)
 		.addMethod(
-			"commitReview",
+			"commitVerdict",
 			obj({
 				conversation: ConversationKey,
-				expected: ReviewPrecondition,
-				verdict: VerdictWrite,
-				review: union([ReviewRecordInput, nul()]),
-				clearReady: bool(),
+				expected: VerdictCommitExpectation,
+				verdict: VerdictInput,
 			}),
-			CommitReviewResult,
-		)
-		.addMethod(
-			"revertReviewCommit",
-			obj({
-				conversation: ConversationKey,
-				expected: ReviewRevertExpected,
-				prior: ReviewRevertPrior,
-			}),
-			RevertReviewResult,
+			CommitVerdictResult,
 		)
 		.changeTick("read", {
 			gives: [
@@ -1868,8 +1851,7 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"recordReceipt",
 				"recordTrace",
 				"setReviewState",
-				"commitReview",
-				"revertReviewCommit",
+				"commitVerdict",
 			],
 		}),
 );

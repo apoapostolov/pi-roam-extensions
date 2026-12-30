@@ -492,3 +492,82 @@ it("treats an open pull request as awaiting review, and a failed review or hold 
 	});
 	assert.deepEqual([reworked.group, reworked.review], ["ready", "pending"]);
 });
+
+it("derives Changes requested and settled readiness from the single verdict value", () => {
+	const pull = "https://github.com/acme/films/pull/7";
+	const openPulls = {
+		[pull]: { is: { state: "open" as const, checks: "running" as const, title: "Export" }, at: 1 as EpochMs },
+	};
+	const closedPulls = {
+		[pull]: { is: { state: "closed" as const, checks: "passed" as const, title: "Export" }, at: 2 as EpochMs },
+	};
+	const issued = row("12", "Verdict thread", { kind: "idle" }, 100);
+	const conversation = issued.conversation;
+	const output = { status: "ready" as const, files: [], pulls: [pull] };
+	const openInput = revisionOf({
+		conversation,
+		row: issued,
+		output,
+		pulls: openPulls,
+		noteAt: undefined,
+		reportAt: undefined,
+	});
+	const closedInput = revisionOf({
+		conversation,
+		row: issued,
+		output,
+		pulls: closedPulls,
+		noteAt: undefined,
+		reportAt: undefined,
+	});
+	const work = workFingerprint(openInput);
+	assert.equal(workFingerprint(closedInput), work, "external PR state is not thread work");
+	const failedVerdict = {
+		verdict: "failed" as const,
+		evidence: "Missing checks.",
+		by: "Orchestrator",
+		verifier: "1" as ConversationKey,
+		fingerprint: resultFingerprint(openInput),
+		workFingerprint: work,
+		at: 1 as EpochMs,
+	};
+	const failedAfterDrift = threadStanding(issued, output, closedPulls, {
+		revision: resultFingerprint(closedInput),
+		workRevision: work,
+		verified: failedVerdict,
+	});
+	assert.deepEqual([failedAfterDrift.group, failedAfterDrift.review], ["idle", "changes-requested"]);
+	const passedVerdict = {
+		verdict: "passed" as const,
+		evidence: "Checked.",
+		by: "Orchestrator",
+		verifier: "1" as ConversationKey,
+		fingerprint: resultFingerprint(openInput),
+		workFingerprint: work,
+		at: 2 as EpochMs,
+	};
+	const settled = threadStanding(issued, output, openPulls, {
+		revision: resultFingerprint(openInput),
+		workRevision: work,
+		verified: passedVerdict,
+	});
+	assert.deepEqual(
+		[settled.group, settled.review],
+		["idle", undefined],
+		"fresh pass settles without clearing outputs",
+	);
+	const afterNewWorkInput = revisionOf({
+		conversation,
+		row: { ...issued, lastActivityAt: 200 as EpochMs },
+		output,
+		pulls: openPulls,
+		noteAt: undefined,
+		reportAt: undefined,
+	});
+	const afterNewWork = threadStanding({ ...issued, lastActivityAt: 200 as EpochMs }, output, openPulls, {
+		revision: resultFingerprint(afterNewWorkInput),
+		workRevision: workFingerprint(afterNewWorkInput),
+		verified: passedVerdict,
+	});
+	assert.deepEqual([afterNewWork.group, afterNewWork.review], ["ready", "pending"]);
+});

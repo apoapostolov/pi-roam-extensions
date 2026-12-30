@@ -92,7 +92,7 @@ import {
 	STEPS_MAX,
 	Steps,
 	ThreadRoles,
-	type VerifiedRecord,
+	type VerifiedRecordV8,
 	WORKTREE_CLAIM_MAX,
 	WORKTREE_REMOVAL_TOKEN_MAX,
 	type Worktree,
@@ -125,7 +125,6 @@ import {
 	revisionOf,
 	SELF_VERIFY,
 	settledRevisionCurrent,
-	settledRevisionInput,
 	shouldAutoArchive,
 	threadNamed,
 	type Verdict,
@@ -2697,7 +2696,7 @@ type VerifyDeps = {
 	readonly archiveThread: (conversation: ConversationKey, context: Context) => Promise<void>;
 	readonly restoreThread: (conversation: ConversationKey, context: Context) => Promise<void>;
 	readonly freshProjectState: (context: Context) => Promise<{
-		readonly verified: Readonly<Record<string, VerifiedRecord>>;
+		readonly verified: Readonly<Record<string, VerifiedRecordV8>>;
 		readonly outputs: Outputs;
 		readonly pulls: Pulls;
 		readonly notes: Notes;
@@ -2727,9 +2726,9 @@ type VerifyDeps = {
 /**
  * Records an independent, revision-bound verification verdict of a thread's work, by its name as the person sees it.
  * Refuses a thread verifying itself; records the trusted calling conversation and the target's current result
- * fingerprint. A passed verdict on a resting ready-for-review thread archives it, clears its ready status and any
- * hold, and binds the verdict to the settled revision; a failed verdict leaves the thread open, out of Ready for review
- * through its bound failure, and clears any hold.
+ * fingerprint and work revision on the single verified value; a passed verdict on a resting ready-for-review thread
+ * archives it and clears its hold through a guarded review-state write (Outputs are never cleared or restored), while
+ * a failed verdict leaves the thread open and moves it out of Ready for review through the derived work revision.
  */
 /** Test-only barrier after the original decision snapshot is taken; inert unless the test env/global sets it. */
 async function verifyDecisionGate(): Promise<void> {
@@ -2754,7 +2753,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 	return defineTool({
 		name: VERIFY,
 		description:
-			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. A thread cannot verify itself; the call records the calling conversation and the thread's current result revision, so new work makes an earlier pass stale. A passed verdict on a resting thread ready for review resolves (archives) it automatically and clears its ready status; a failed verdict moves a ready thread out of Ready for review into idle rework (it does not stay ready, and any review hold is cleared). The orchestrator resolves other resting threads (archive: true) only while a passed verdict matches their current result. Use hold_for_person when the review needs the person's attention instead of the AI settling it.",
+			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. A thread cannot verify itself; the call records the calling conversation and the thread's current result revision, so new work makes an earlier pass stale. A passed verdict on a resting thread ready for review resolves (archives) it automatically (Outputs stay untouched; the fresh pass settles the row); a failed verdict moves a ready thread out of Ready for review into idle rework (it does not stay ready), and any review hold is cleared through its guarded state write. The orchestrator resolves other resting threads (archive: true) only while a passed verdict matches their current result. Use hold_for_person when the review needs the person's attention instead of the AI settling it.",
 		parameters: obj({
 			name: str({ min: 1, max: 200 }),
 			verdict: oneOf("passed", "failed"),
@@ -2807,64 +2806,46 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 									at: verified.at,
 									verdict: verified.verdict,
 									...(verified.fingerprint === undefined ? {} : { fingerprint: verified.fingerprint }),
+									...(verified.workFingerprint === undefined
+										? {}
+										: { workFingerprint: verified.workFingerprint }),
 								},
 				};
 			};
 			const initialExpected = snapshotOf(fresh);
-			const initialVerified = fresh.verified[thread.conversation];
 			await verifyDecisionGate();
 			const commit = async (args: {
 				readonly expected: ReturnType<typeof snapshotOf>;
 				readonly verdict: "passed" | "failed";
 				readonly fingerprint: string;
-				readonly review: {
-					readonly kind: "settled" | "changes-requested";
-					readonly by: string;
-					readonly fingerprint: string;
-				} | null;
-				readonly clearReady: boolean;
+				readonly workFingerprint: string;
 			}) =>
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, project, "write", ctx);
-					return await write.commitReview(
+					return await write.commitVerdict(
 						{
 							conversation: thread.conversation,
-							expected: args.expected,
+							expected: { verified: args.expected.verified, review: args.expected.review },
 							verdict: {
 								verdict: args.verdict,
 								evidence,
 								by,
 								verifier: caller,
 								fingerprint: args.fingerprint,
+								workFingerprint: args.workFingerprint,
 							},
-							review: args.review,
-							clearReady: args.clearReady,
 						},
 						ctx,
 					);
 				}, context);
-			const revertCommit = async (result: Awaited<ReturnType<typeof commit>>) =>
+			const clearInitialHold = async () => {
+				const hold = initialExpected.review;
+				if (hold?.kind !== "needs-person") return;
 				await chord(async (ctx) => {
 					const write = await getThingWith(ProjectKind, project, "write", ctx);
-					return await write.revertReviewCommit(
-						{
-							conversation: thread.conversation,
-							expected: {
-								review: result.review ?? null,
-								verified: result.verified ?? null,
-								output: result.output ?? initialExpected.output,
-								noteAt: initialExpected.noteAt,
-								reportAt: initialExpected.reportAt,
-							},
-							prior: {
-								review: initialExpected.review ?? null,
-								verified: initialVerified ?? null,
-								output: initialExpected.output,
-							},
-						},
-						ctx,
-					);
+					await write.setReviewState({ conversation: thread.conversation, expected: hold, state: null }, ctx);
 				}, context);
+			};
 			const revisionNow = async () => {
 				const current = await deps.readThreadState(thread.conversation, context);
 				const freshNow = await deps.freshProjectState(context);
@@ -2884,7 +2865,6 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 			};
 			if (verdict === "passed") {
 				if (!state.archived && thread.archived !== true) {
-					// The archive fence: only the exact reviewed revision, still resting and eligible, may be archived.
 					const latest = await revisionNow();
 					const latestStanding =
 						latest === undefined
@@ -2910,24 +2890,20 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 						})
 					) {
 						await deps.archiveThread(thread.conversation, context);
-						// Verify the archived row is still the exact reviewed revision before touching its output/records.
 						const after = await revisionNow();
 						if (
 							after?.state.archived === true &&
 							after.revision.fingerprint === target.fingerprint &&
 							reviewDecisionMatches(initialExpected, snapshotOf(after.fresh))
 						) {
-							const expectedInput = settledRevisionInput(target.input);
-							const expectedFingerprint = resultFingerprint(expectedInput);
-							const expectedWork = workFingerprint(expectedInput);
 							const result = await commit({
 								expected: initialExpected,
 								verdict: "passed",
-								fingerprint: expectedFingerprint,
-								review: { kind: "settled", by, fingerprint: expectedWork },
-								clearReady: true,
+								fingerprint: target.fingerprint,
+								workFingerprint: target.work,
 							});
 							if (result.committed) {
+								await clearInitialHold();
 								await verifyPostSettleGate();
 								const post = await revisionNow();
 								if (
@@ -2936,14 +2912,11 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 										archived: post.state.archived,
 										fingerprint: post.revision.fingerprint,
 										work: post.revision.work,
-										expectedFingerprint,
-										expectedWork,
+										expectedFingerprint: target.fingerprint,
+										expectedWork: target.work,
 									})
 								)
 									return answered({ archived: true });
-								// Guarded project commitment succeeded but the post-settle archive/revision check failed: revert the
-								// project settlement where its identities are still current, then keep the core archive boundary separate.
-								await revertCommit(result);
 								if (post?.state.archived === true) {
 									try {
 										await deps.restoreThread(thread.conversation, context);
@@ -2951,13 +2924,11 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 								}
 								return answered({ archived: false });
 							}
-							// Refused precondition: preserve the later write and fail closed from the archive.
 							try {
 								await deps.restoreThread(thread.conversation, context);
 							} catch {}
 							return answered({ archived: false });
 						}
-						// Changed in the archive window: fail closed, undo the archive when the agent tick allows it.
 						if (after?.state.archived === true) {
 							try {
 								await deps.restoreThread(thread.conversation, context);
@@ -2971,17 +2942,14 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 						latest.revision.fingerprint === target.fingerprint &&
 						reviewDecisionMatches(initialExpected, snapshotOf(latest.fresh))
 					) {
-						const expectedInput = settledRevisionInput(target.input);
-						const expectedFingerprint = resultFingerprint(expectedInput);
-						const expectedWork = workFingerprint(expectedInput);
 						const result = await commit({
 							expected: initialExpected,
 							verdict: "passed",
-							fingerprint: expectedFingerprint,
-							review: { kind: "settled", by, fingerprint: expectedWork },
-							clearReady: true,
+							fingerprint: target.fingerprint,
+							workFingerprint: target.work,
 						});
 						if (result.committed) {
+							await clearInitialHold();
 							await verifyPostSettleGate();
 							const post = await revisionNow();
 							if (
@@ -2990,33 +2958,31 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 									archived: post.state.archived,
 									fingerprint: post.revision.fingerprint,
 									work: post.revision.work,
-									expectedFingerprint,
-									expectedWork,
+									expectedFingerprint: target.fingerprint,
+									expectedWork: target.work,
 								})
 							)
 								return answered({ archived: false });
-							await revertCommit(result);
 						}
 						return answered({ archived: false });
 					}
 				}
-				// Record a pass bound to the exact reviewed revision; clearReady false preserves any later Ready status/hold.
-				await commit({
+				const committed = await commit({
 					expected: initialExpected,
 					verdict: "passed",
 					fingerprint: target.fingerprint,
-					review: null,
-					clearReady: false,
+					workFingerprint: target.work,
 				});
+				if (committed.committed) await clearInitialHold();
 				return answered({ archived: false });
 			}
-			await commit({
+			const committed = await commit({
 				expected: initialExpected,
 				verdict: "failed",
 				fingerprint: target.fingerprint,
-				review: { kind: "changes-requested", by, fingerprint: target.work },
-				clearReady: false,
+				workFingerprint: target.work,
 			});
+			if (committed.committed) await clearInitialHold();
 			return answered({ archived: false });
 		},
 	});

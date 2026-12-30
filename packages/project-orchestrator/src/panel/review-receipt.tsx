@@ -13,7 +13,7 @@ import type {
 	Receipt,
 	ReceiptRouteVia,
 	ReviewRecord,
-	VerifiedRecord,
+	VerifiedRecordV8,
 	Worktree,
 } from "../../contract.ts";
 import { messages } from "../../messages.ts";
@@ -72,7 +72,7 @@ export type ReviewReceiptProps = {
 	/** The stored dispatch receipt, when one was recorded. */
 	readonly receipt: Receipt | undefined;
 	/** The latest verification verdict, when one was recorded. */
-	readonly verified: VerifiedRecord | undefined;
+	readonly verified: VerifiedRecordV8 | undefined;
 	/** The thread's current result revision fingerprint. */
 	readonly revision: string;
 	/** What the thread needs now (its panel group). */

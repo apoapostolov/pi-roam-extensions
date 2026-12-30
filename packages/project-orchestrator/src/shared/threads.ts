@@ -17,11 +17,11 @@ import type {
 	Reports,
 	ReviewRecord,
 	Reviews,
-	VerifiedMap,
-	VerifiedRecord,
+	VerifiedMapV8,
+	VerifiedRecordV8,
 	Worktree,
 } from "../../contract.ts";
-import { failedAtRevision, resultFingerprint, revisionOf, workFingerprint } from "../agents/verify.ts";
+import { failedAtRevision, resultFingerprint, revisionOf, verdictState, workFingerprint } from "../agents/verify.ts";
 import { folderName, isWorktreeFolder, sameFolder, worktreeBranchName } from "./folders.ts";
 
 export type Group = "needs" | "ready" | "failed" | "working" | "waiting" | "idle" | "resolved";
@@ -63,7 +63,7 @@ export type Thread = {
 	/** Its compact dispatch receipt, when one was recorded. */
 	readonly receipt: Receipt | undefined;
 	/** Its latest verification verdict and whether it still matches the current result revision. */
-	readonly verified: VerifiedRecord | undefined;
+	readonly verified: VerifiedRecordV8 | undefined;
 	/** The current result revision fingerprint. */
 	readonly revision: string;
 	/** How its review stands, when it is ready or sent back to rework. */
@@ -91,7 +91,7 @@ export type ThreadSource = {
 	readonly pulls: Pulls;
 	/** The project's receipts, verification verdicts, review records and worktree records, when read. */
 	readonly receipts?: Receipts;
-	readonly verified?: VerifiedMap;
+	readonly verified?: VerifiedMapV8;
 	readonly reviews?: Reviews;
 	readonly worktrees?: readonly Worktree[];
 	/** The question each conversation waits on a person for. */
@@ -201,7 +201,7 @@ function threadOf(
  * current work revision (for review grouping, ignoring external pull request state) and any stored review record.
  */
 export type ReviewFacts = {
-	readonly verified?: VerifiedRecord;
+	readonly verified?: VerifiedRecordV8;
 	readonly revision?: string;
 	readonly workRevision?: string;
 	readonly record?: ReviewRecord;
@@ -284,11 +284,23 @@ function restingStanding(
 	if (record?.kind === "needs-person") return { group: "ready", review: "needs-you", hold: record };
 	if (record?.kind === "changes-requested") return { group: "idle", review: "changes-requested", hold: undefined };
 	if (record?.kind === "settled") return { group: "idle", review: undefined, hold: undefined };
+	// Derived from the one verdict value: a failed verdict for the current work revision (independent of external PR
+	// check drift) is Changes requested; a legacy record only matches its full result fingerprint.
+	const verified = facts.verified;
+	const failedWork =
+		verified?.verdict === "failed" &&
+		verified.workFingerprint !== undefined &&
+		facts.workRevision !== undefined &&
+		facts.workRevision !== "" &&
+		verified.workFingerprint === facts.workRevision;
+	if (failedWork || failedAtRevision(verified, facts.revision))
+		return { group: "idle", review: "changes-requested", hold: undefined };
 	const wantsReady = status === "ready" || (status === undefined && own.some(({ is }) => is?.state === "open"));
 	if (!wantsReady) return { group: "idle", review: undefined, hold: undefined };
-	// Older data without a review record: a failed verdict for this exact result still moves it out of Ready.
-	if (failedAtRevision(facts.verified, facts.revision))
-		return { group: "idle", review: "changes-requested", hold: undefined };
+	// A fresh passed verdict derived from the same revision settles the thread: no Ready pile after a passed review,
+	// even when it is reopened (metadata-only; the output status is never cleared or restored).
+	if (verdictState(verified, facts.revision) === "fresh-pass")
+		return { group: "idle", review: undefined, hold: undefined };
 	return { group: "ready", review: "pending", hold: undefined };
 }
 

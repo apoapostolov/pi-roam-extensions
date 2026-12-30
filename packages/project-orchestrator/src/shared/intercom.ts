@@ -20,7 +20,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, InputAuthor, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
-import type { Notes, Outputs, Pulls, Reports, Reviews, VerifiedMap, Worktree } from "../../contract.ts";
+import type { Notes, Outputs, Pulls, Reports, Reviews, VerifiedMapV8, Worktree } from "../../contract.ts";
 import { resultFingerprint, revisionOf, workFingerprint } from "../agents/verify.ts";
 import { type Admissions, EMPTY_ADMISSIONS, executingNow } from "./admission.ts";
 import { outboxWireRequestId } from "./outbox.ts";
@@ -1177,7 +1177,7 @@ export type IntercomRosterSource = {
 	readonly outputs: Outputs;
 	readonly pulls: Pulls;
 	readonly reports?: Reports;
-	readonly verified?: VerifiedMap;
+	readonly verified?: VerifiedMapV8;
 	readonly reviews?: Reviews;
 	readonly worktrees: readonly Worktree[];
 	readonly asked: ReadonlyMap<ConversationKey, { readonly request?: string }>;

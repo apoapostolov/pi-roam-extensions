@@ -686,11 +686,12 @@ it("refuses a thread verifying itself, and an independent pass on a ready thread
 	);
 	assert.ok(after.archived.some((row) => row.conversation === conv));
 	assert.equal((await projectValue(thing, "verified"))[conv]?.verdict, "passed", "the passed verdict stays recorded");
-	// No ready status lingers once the archive succeeded; the pass binds to the settled result revision.
-	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, undefined, "the ready status was cleared");
+	// Metadata-only: the Ready output status is never cleared or restored; the fresh pass governs the group.
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the ready status stays untouched");
 	const settled = await standingOf(thing, conv as ConversationKey);
 	const passRecord = (await projectValue(thing, "verified"))[conv] as { readonly fingerprint?: string };
-	assert.equal(passRecord.fingerprint, settled.revision, "the pass stays fresh for the settled revision");
+	assert.equal(passRecord.fingerprint, settled.revision, "the pass binds to the archived result revision");
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no review record is written for a verdict");
 	assert.deepEqual(h.errors, []);
 });
 
@@ -879,13 +880,8 @@ it("holds a ready thread for the person only by the orchestrator, keeps it ready
 		(state) => state.archived.some((row) => row.conversation === conv),
 	);
 	assert.ok(after.archived.some((row) => row.conversation === conv));
-	await projectValue(thing, "reviews", (all) => all[conv]?.kind === "settled");
-	assert.equal(
-		(await projectValue(thing, "reviews"))[conv]?.kind,
-		"settled",
-		"the hold is settled, not a person hold",
-	);
-	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, undefined);
+	await projectValue(thing, "reviews", (all) => all[conv] === undefined);
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "no output was cleared or restored");
 	assert.deepEqual(h.errors, []);
 });
 
@@ -1108,10 +1104,10 @@ it("archives a pull-request-only held thread on a pass through the guarded commi
 		after.archived.some((row) => row.conversation === conv),
 		"the held row archived on a pass",
 	);
-	await projectValue(thing, "reviews", (all) => all[conv]?.kind === "settled");
+	await projectValue(thing, "reviews", (all) => all[conv] === undefined);
 	const output = (await projectValue(thing, "outputs"))[conv];
 	assert.equal(output?.status, undefined);
-	assert.deepEqual(output?.pulls, [pullUrl], "settling keeps the thread's pull request record");
+	assert.deepEqual(output?.pulls, [pullUrl], "the verdict leaves the thread's pull request record untouched");
 	const verified = (await projectValue(thing, "verified"))[conv] as {
 		readonly verdict?: string;
 		readonly fingerprint?: string;
@@ -1122,7 +1118,7 @@ it("archives a pull-request-only held thread on a pass through the guarded commi
 	assert.deepEqual(h.errors, []);
 });
 
-it("reverts project settlement when the archive is restored before the post-settle check", async () => {
+it("keeps the metadata-only verdict when the archive is restored before the post-settle check", async () => {
 	const thing = await makeProject();
 	h.respond([
 		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
@@ -1165,8 +1161,10 @@ it("reverts project settlement when the archive is restored before the post-sett
 		]);
 		const asking = h.ask("Verify it.", context);
 		await reached;
-		// The guarded project settlement committed and archived the thread; restore it before the post-settle check.
-		assert.equal((await projectValue(thing, "reviews"))[conv]?.kind, "settled");
+		// The guarded verdict committed and archived the thread; restore it before the post-settle check.
+		const during = await projectValue(thing, "verified");
+		assert.equal(during[conv]?.verdict, "passed");
+		assert.equal((await projectValue(thing, "reviews"))[conv], undefined);
 		await archiveThread(conv, false);
 		await eventually(
 			() => agentRows(),
@@ -1185,11 +1183,118 @@ it("reverts project settlement when the archive is restored before the post-sett
 		"the thread stayed open",
 	);
 	assert.ok(!rows.archived.some((row) => row.conversation === conv));
-	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the ready status was restored");
-	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "the settled record was reverted");
-	assert.equal((await projectValue(thing, "verified"))[conv], undefined, "the pass verdict was reverted");
+	assert.equal(
+		(await projectValue(thing, "outputs"))[conv]?.status,
+		"ready",
+		"the Ready status is neither cleared nor restored",
+	);
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no review record is written");
+	assert.equal((await projectValue(thing, "verified"))[conv]?.verdict, "passed", "the verdict is the legacy boundary");
 	const standing = await standingOf(thing, conv);
-	assert.deepEqual([standing.group, standing.review], ["ready", "pending"]);
+	assert.deepEqual([standing.group, standing.review], ["idle", undefined], "the fresh pass settles the reopened row");
+	assert.deepEqual(h.errors, []);
+});
+
+it("does not restore an older pass's Ready status over a newer verifier's no-status failed result", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const holder = globalThis as {
+		__projectOrchestratorVerifyPostSettleGate?: () => Promise<void>;
+	};
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyPostSettleGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Older pass." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// While the older pass waits in its post-settle check, newer work lands with no status and a newer verifier fails it.
+		await writeProject(thing, async (write, ctx) => {
+			await write.setNote!({ conversation: conv, line: "Newer result" }, ctx);
+		});
+		await projectValue(thing, "outputs", (all) => all[conv]?.status === undefined && all[conv] !== undefined);
+		await projectValue(thing, "notes", (all) => all[conv]?.line === "Newer result");
+		const newer = await standingOf(thing, conv);
+		const olderPass = (await projectValue(thing, "verified"))[conv]!;
+		const committed = await writeProject(thing, async (write, ctx) => {
+			return await write.commitVerdict!(
+				{
+					conversation: conv,
+					expected: {
+						verified: {
+							at: olderPass.at,
+							verdict: olderPass.verdict,
+							...(olderPass.fingerprint === undefined ? {} : { fingerprint: olderPass.fingerprint }),
+							...(olderPass.workFingerprint === undefined ? {} : { workFingerprint: olderPass.workFingerprint }),
+						},
+						review: null,
+					},
+					verdict: {
+						verdict: "failed",
+						evidence: "Newer failed.",
+						by: "Orchestrator",
+						verifier: "1" as ConversationKey,
+						fingerprint: newer.revision,
+						workFingerprint: newer.work,
+					},
+				},
+				ctx,
+			);
+		});
+		assert.equal(committed.committed, true);
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE;
+		delete holder.__projectOrchestratorVerifyPostSettleGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the changed work stayed open",
+	);
+	assert.equal(
+		(await projectValue(thing, "outputs"))[conv]?.status,
+		undefined,
+		"the older pass did not restore Ready over the newer no-status result",
+	);
+	const verified = (await projectValue(thing, "verified"))[conv]!;
+	assert.equal(verified.verdict, "failed", "the newer verifier verdict stays authoritative");
+	assert.equal(verified.evidence, "Newer failed.");
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no review record was restored or written");
+	const standing = await standingOf(thing, conv);
+	assert.deepEqual([standing.group, standing.review], ["idle", "changes-requested"]);
 	assert.deepEqual(h.errors, []);
 });
 
