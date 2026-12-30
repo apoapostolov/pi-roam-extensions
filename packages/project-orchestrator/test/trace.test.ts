@@ -15,6 +15,8 @@ import {
 	EMPTY_TRACE,
 	nextNoticeAttempt,
 	noticeAttemptEvent,
+	noticeEventId,
+	noticeTaskRef,
 	questionSettledEvent,
 	recordTraceEvent,
 	runSettledEvent,
@@ -455,6 +457,31 @@ it("allocates notice attempts from the committed ledger, so two attempts never s
 			[1, "sent"],
 			[2, "transient_failure"],
 		],
+	);
+});
+
+it("keeps notice attempt keys unique past 1000", () => {
+	let ledger = EMPTY_TRACE;
+	const now = 10_000;
+	for (let want = 1; want <= 1005; want++) {
+		const at = now + want;
+		const event = allocateNoticeAttempt(
+			ledger,
+			noticeAttemptEvent({ noticeId: "nudge:many", notice: "nudge", attempt: 1, outcome: "sent", at }),
+		);
+		assert.equal(event.attempt, want, `attempt ${want} is allocated one past the ledger's highest`);
+		ledger = recordTraceEvent(ledger, event, at).ledger;
+	}
+	assert.equal(ledger.events.length, TRACE_EVENT_MAX);
+	assert.equal(
+		new Set(ledger.events.map((one) => one.id)).size,
+		TRACE_EVENT_MAX,
+		"no attempt key is reused past 1000",
+	);
+	assert.equal(Math.max(...ledger.events.map((one) => one.attempt ?? 0)), 1005);
+	assert.equal(
+		ledger.events.some((one) => one.id === noticeEventId(noticeTaskRef("nudge:many"), 1005)),
+		true,
 	);
 });
 

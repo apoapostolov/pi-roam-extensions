@@ -86,6 +86,7 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	Receipts,
 	type Refusal,
 	Reports,
 	RoleDefaultsState,
@@ -134,6 +135,7 @@ import {
 	reconcile as reconcileAdmissionState,
 	releaseReservation,
 } from "./src/shared/admission.ts";
+import { CONTEXT_BUDGET, invariantsChars } from "./src/shared/context-budget.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
@@ -146,6 +148,7 @@ import {
 	succeedOutbox,
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
+import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
 import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
 import {
@@ -703,6 +706,12 @@ const StoredOutbox = projectsPlugin.thingValue(ProjectKind, "outbox", {
 	schema: Outbox,
 	empty: [],
 });
+/** A project's compact dispatch/result receipts by thread conversation: version 1, structured metadata only. */
+const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
+	version: 1,
+	schema: Receipts,
+	empty: {},
+});
 /** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
 	version: 2,
@@ -1036,10 +1045,12 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(ThreadRolesService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 4 holders bind: version 4 changed the `roles` state's role schema (each role may carry
-		// skills) and `setRoles`'s arguments to match, and version 5 changed the worktree records (spawn claim and
-		// removal hold), their methods' arguments and results. Versions 1 to 3 map both; version 4 maps the worktree
-		// members only.
+		// Versions 1 through 6 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
+		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
+		// method, and version 7 adds the `trace` state and `recordTrace` method (nothing existing changed in either,
+		// so a version 5 or 6 holder binds with no mapping). Versions 1 to 3 map both roles and worktrees; version 4
+		// maps the worktree members only.
 		accepts: {
 			1: {
 				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
@@ -1066,8 +1077,9 @@ export default defineFacet((host, facet) => {
 				state: { worktrees: worktreeAccepts.state.worktrees },
 				methods: { ...worktreeAccepts.methods },
 			},
-			// Version 6 only adds the `trace` state and `recordTrace` method, which a version 5 holder does not see.
 			5: {},
+			// Version 7 only adds the `trace` state and `recordTrace` method, which a version 6 holder does not see.
+			6: {},
 		},
 		values: [
 			Goal,
@@ -1096,6 +1108,7 @@ export default defineFacet((host, facet) => {
 			Refusals,
 			Asked,
 			StoredOutbox,
+			StoredReceipts,
 			Verified,
 			Knowledge,
 			Notices,
@@ -1130,6 +1143,7 @@ export default defineFacet((host, facet) => {
 			const refusals = Refusals.at(self, thing);
 			const asked = Asked.at(self, thing);
 			const outbox = StoredOutbox.at(self, thing);
+			const receipts = StoredReceipts.at(self, thing);
 			const verified = Verified.at(self, thing);
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
@@ -1210,6 +1224,7 @@ export default defineFacet((host, facet) => {
 				refusals: () => refusals.value,
 				asked: () => asked.value,
 				outbox: () => outbox.value,
+				receipts: () => receipts.value,
 				verified: () => verified.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
@@ -1816,6 +1831,14 @@ export default defineFacet((host, facet) => {
 					}
 					return { removed };
 				},
+				recordReceipt: async ({ conversation, dispatch }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await receipts.update(
+						(before) => keepReceipt(before, conversation, withDispatch(before[conversation], dispatch, at)),
+						ctx,
+					);
+					return null;
+				},
 				setVerified: async ({ conversation, verdict, evidence, by, verifier, fingerprint }, ctx) => {
 					if (ctx.principal?.kind !== "worker")
 						throw forbidden("projects: only a session's agent records a verification verdict");
@@ -1875,7 +1898,7 @@ export default defineFacet((host, facet) => {
 						if (before.filter((entry) => entry.archivedAt === undefined).length >= KNOWLEDGE_ACTIVE_KEPT)
 							throw invalid("args", KNOWLEDGE_FULL);
 						const label = by.trim().slice(0, KNOWLEDGE_BY_MAX) || "Agent";
-						const entry = {
+						const entry: KnowledgeEntry = {
 							id: fresh,
 							kind,
 							text: clean,
@@ -1888,7 +1911,7 @@ export default defineFacet((host, facet) => {
 							author,
 							source: { conversation: from },
 						};
-						return [...before, entry];
+						return changedKnowledge(before, [...before, entry]);
 					}, ctx);
 					return { id: answer };
 				},
@@ -1904,12 +1927,15 @@ export default defineFacet((host, facet) => {
 						if (entry.archivedAt !== undefined) return before;
 						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
 							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
-						return before.with(at_index, {
-							...entry,
-							archivedAt: at,
-							revision: entry.revision + 1,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...entry,
+								archivedAt: at,
+								revision: entry.revision + 1,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return null;
 				},
@@ -1943,7 +1969,7 @@ export default defineFacet((host, facet) => {
 							updatedAt: at,
 							author,
 						};
-						return [...before, entry];
+						return changedKnowledge(before, [...before, entry]);
 					}, ctx);
 					return answer;
 				},
@@ -1974,15 +2000,18 @@ export default defineFacet((host, facet) => {
 							throw invalid("args", KNOWLEDGE_DUPLICATE);
 						const { evidence: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							kind: nextKind,
-							text: nextText,
-							...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
-							revision: nextRevision,
-							updatedAt: at,
-							editedBy: author,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								kind: nextKind,
+								text: nextText,
+								...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
+								revision: nextRevision,
+								updatedAt: at,
+								editedBy: author,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -2001,12 +2030,15 @@ export default defineFacet((host, facet) => {
 						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
 							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...entry,
-							archivedAt: at,
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...entry,
+								archivedAt: at,
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -2026,11 +2058,14 @@ export default defineFacet((host, facet) => {
 							throw invalid("args", KNOWLEDGE_FULL);
 						const { archivedAt: _archived, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -2044,12 +2079,15 @@ export default defineFacet((host, facet) => {
 						if (entry.revision !== revision) throw knowledgeChanged();
 						const { alwaysInclude: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							...(alwaysInclude ? { alwaysInclude: true as const } : {}),
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								...(alwaysInclude ? { alwaysInclude: true as const } : {}),
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -2435,6 +2473,21 @@ export default defineFacet((host, facet) => {
 							[...before, { id, kind: "review" as const, conversation, text: noticeText(text), at }].slice(-50),
 						ctx,
 					);
+					// A person's review request is part of the thread's receipt, with the actor only when Pi proved one.
+					const reviewer = ctx.principal?.kind === "person" ? knowledgeAuthorOf(ctx.principal) : undefined;
+					await receipts.update(
+						(before) =>
+							keepReceipt(
+								before,
+								conversation,
+								withReviewRequest(
+									before[conversation],
+									{ at, ...(reviewer === undefined ? {} : { by: reviewer }) },
+									at,
+								),
+							),
+						ctx,
+					);
 					return null;
 				},
 			};
@@ -2533,6 +2586,26 @@ function knowledgeChanged() {
 	return forbidden("projects: the knowledge entry changed meanwhile", {
 		message: messages.message("knowledgeChanged"),
 	});
+}
+
+/**
+ * The next knowledge list after a mutation, refused when the change would push the active always-included invariants
+ * past their character budget. Every mutation that writes the knowledge value goes through here, so no path — pinning,
+ * correcting an active pin's text, evidence or kind, restoring an archived pin, or any future edit — can widen the
+ * rendered invariants past the budget by another route. The characters are the same ones the prompt selector accounts:
+ * the `always included:` heading once plus each active pinned entry's whole rendered line (kind, statement, author
+ * label, evidence and id). A change that does not widen the pinned set stays allowed even when older stored data
+ * already passes the budget, so an overflow can still be unpinned, shortened or archived back into shape.
+ */
+function changedKnowledge(before: readonly KnowledgeEntry[], next: readonly KnowledgeEntry[]): KnowledgeEntry[] {
+	const was = invariantsChars(before);
+	const now = invariantsChars(next);
+	if (now > CONTEXT_BUDGET.invariantsChars && now > was)
+		throw invalid(
+			"args",
+			`projects: always-included knowledge is limited to ${CONTEXT_BUDGET.invariantsChars} characters as the prompt renders it (this change would need ${now}): unpin or shorten a pinned entry first`,
+		);
+	return next as KnowledgeEntry[];
 }
 
 /** A new custom view's id. */

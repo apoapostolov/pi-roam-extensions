@@ -40,6 +40,9 @@ export const TRACE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 /** The longest id, task, run or cause reference: bounded; stored references are canonical safe ids or hashes. */
 export const TRACE_REF_MAX = 200;
 
+/** The largest notice attempt number: far past any real retry count so an attempt key never reuses another. */
+export const TRACE_ATTEMPT_MAX = 1_000_000_000;
+
 /** The largest token count or cost a numeric metric may hold (clamped; a larger number is not trusted). */
 export const TRACE_METRIC_MAX = 1_000_000_000_000;
 
@@ -192,7 +195,7 @@ export const TraceEvent = obj({
 	subject: opt(ConversationKey),
 	task: opt(TraceRef),
 	run: opt(TraceRef),
-	attempt: opt(int({ min: 0, max: 1_000 })),
+	attempt: opt(int({ min: 0, max: TRACE_ATTEMPT_MAX })),
 	cause: opt(TraceRef),
 	outcome: opt(TraceOutcome),
 	route: opt(TraceRoute),
@@ -745,7 +748,7 @@ export function noticeAttemptEvent(args: {
 	readonly conversation?: ConversationKey;
 }): TraceEvent {
 	const task = noticeTaskRef(args.noticeId);
-	const attempt = Math.max(0, Math.min(1_000, Math.round(args.attempt)));
+	const attempt = Math.max(0, Math.min(TRACE_ATTEMPT_MAX, Math.round(args.attempt)));
 	return {
 		v: TRACE_SCHEMA_VERSION,
 		id: noticeEventId(task, attempt),
@@ -780,7 +783,7 @@ export function nextNoticeAttemptForTask(ledger: TraceLedger, task: string): num
 		if (event.kind !== "notice" || event.task !== task) continue;
 		max = Math.max(max, event.attempt ?? 0);
 	}
-	return Math.min(1_000, max + 1);
+	return Math.min(TRACE_ATTEMPT_MAX, max + 1);
 }
 
 /** The next 1-based attempt number for notice id `noticeId` in `ledger` (see `nextNoticeAttemptForTask`). */

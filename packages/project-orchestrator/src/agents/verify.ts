@@ -1,10 +1,10 @@
 // The verification gate before a thread is resolved, and who a verdict or a knowledge entry is by: the orchestrator or
 // the thread that called the tool. Pure: the worker's tools and hooks and the tests share them.
 
-import { createHash } from "node:crypto";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import type { Outputs, Pulls } from "../../contract.ts";
+import { sha256Hex } from "../shared/sha256.ts";
 
 /** A session's known settings, as far as identity needs them. */
 export type KnownCallers = {
@@ -66,7 +66,43 @@ export function resultFingerprint(input: RevisionInput): string {
 			return [url, is?.state ?? null, is?.checks ?? null];
 		}),
 	});
-	return `v1:${createHash("sha256").update(canonical).digest("hex")}`;
+	return `v1:${sha256Hex(canonical)}`;
+}
+
+/** A run's terminal key in a result revision fingerprint. */
+export function runKeyOf(run: { readonly kind: string; readonly reason?: string }): string {
+	if (run.kind === "failed") return `failed:${run.reason ?? ""}`;
+	if (run.kind === "stopped") return `stopped:${run.reason ?? ""}`;
+	return run.kind;
+}
+
+/** The revision input of one thread as the worker records it and the panel recomputes it (see `resultFingerprint`). */
+export function revisionOf(args: {
+	readonly conversation: ConversationKey;
+	readonly row: Pick<SubagentRow, "run" | "lastActivityAt">;
+	readonly output: Outputs[string] | undefined;
+	readonly pulls: Pulls;
+	readonly noteAt?: number;
+	readonly reportAt?: number;
+}): RevisionInput {
+	const { conversation, row, output, pulls, noteAt, reportAt } = args;
+	const pullStates = Object.fromEntries(
+		(output?.pulls ?? []).map((url) => {
+			const is = pulls[url]?.is;
+			return [url, is === undefined ? undefined : { state: is.state, checks: is.checks }];
+		}),
+	);
+	return {
+		conversation,
+		run: runKeyOf(row.run),
+		lastActivityAt: row.lastActivityAt,
+		...(output?.status === undefined ? {} : { status: output.status }),
+		files: output?.files ?? [],
+		pulls: output?.pulls ?? [],
+		pullStates,
+		...(noteAt === undefined ? {} : { noteAt }),
+		...(reportAt === undefined ? {} : { reportAt }),
+	};
 }
 
 /** A stored verdict as freshness reads it. */
