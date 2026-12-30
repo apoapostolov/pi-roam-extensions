@@ -31,7 +31,7 @@
 
 **Conversation Navigation 1.0.0** — First release under Apo's plugins. It's a timeline rail for conversation turns, full-text search across paged history with `Tab` completion, synced bookmarks and search history, and composer shortcuts (`↑`/`↓` for prompt recall, `Ctrl+S` to stash a draft, `Ctrl+U`/`Ctrl+W`/`Ctrl+Y` for editing) with customizable keys. The rail's bottom tick now lands on the conversation's newest reply.
 
-**Project Orchestrator 1.0.5** — The Skills tab title, counters and filter stay fixed while you scroll through the skills list. Includes 1.0.4: new Files and Skills tabs, showing every Pi skill with include, pin and filter options, built to handle 1000+ skills. It also brings structured Project instructions (Main goal, Constraints, Review gates, Completion gates) as a modal and editable card, plus a cleaner Context and Files panel.
+**Project Orchestrator 1.1.0** — Pi-wide default model roles and per-role skills with project copies, an expandable Review evidence receipt showing what a thread was given and what needs action, budgeted project context with `recall_knowledge`, and worker intercom: a sibling roster plus bounded one-way follow-ups with admission receipts. Projects also get queued admission limits and crash-safe worktrees.
 
 **Agent Profiles 1.0.2** — You can reorder profiles in settings using the Move up and Move down buttons, and there's a new Order menu by usage switch that sorts the composer's profile menu by usage. Clicking the edit action on a profile row now opens settings, the Fallback model uses the searchable model picker, and the composer chip and menu spacing now matches the model picker. This also includes the optional fallback model feature from 1.0.1.
 
