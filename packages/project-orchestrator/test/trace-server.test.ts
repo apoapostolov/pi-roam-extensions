@@ -389,6 +389,58 @@ it("increments notice attempts across retries and never overwrites an earlier fa
 	});
 });
 
+it("allocates notice attempts atomically on the server: a delayed failure and a faster retry never select the same attempt", async () => {
+	const { principal, where } = await agentOf("01999999-0000-7000-8000-000000000211");
+	const project = await k.thingIn(where);
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const id = "nudge:9:race";
+		const task = traceRef(id);
+		// The failure write is slow (server trace delay); the retry (a recorded notice) runs while it is still pending.
+		process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS = "400";
+		try {
+			const failure = noticeAttemptEvent({
+				noticeId: id,
+				notice: "nudge",
+				attempt: 1,
+				outcome: "transient_failure",
+				at: Date.now(),
+				conversation,
+			});
+			const delayed = ref.recordTrace!({ event: failure }, ctx);
+			// Started before the delay is read: drop the knob so the retry commits first, while the failure is in flight.
+			delete process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS;
+			await ref.notice!({ id, kind: "nudge", conversation, text: "Room is free" }, ctx);
+			await until(
+				ref.trace!,
+				(ledger) => ledger.events.filter((one) => one.kind === "notice").length === 1,
+				within("the faster retry's attempt", ctx),
+			);
+			// The delayed failure lands afterwards; the server allocates it the next attempt instead of reusing attempt 1.
+			await delayed;
+			await until(
+				ref.trace!,
+				(ledger) => ledger.events.filter((one) => one.kind === "notice").length === 2,
+				within("both notice attempts", ctx),
+			);
+		} finally {
+			delete process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS;
+		}
+		const notices = ref
+			.trace!.value.events.filter((one) => one.kind === "notice")
+			.sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0));
+		assert.deepEqual(
+			notices.map((one) => [one.task, one.attempt, one.outcome]),
+			[
+				[task, 1, "sent"],
+				[task, 2, "transient_failure"],
+			],
+			"the faster retry is attempt 1 and the delayed failure is attempt 2; neither overwrote the other",
+		);
+		assert.equal(new Set(notices.map((one) => one.id)).size, 2, "distinct attempt event ids");
+		assert.equal(JSON.stringify(ref.trace!.value).includes(id), false, "the raw notice id is never stored");
+	});
+});
+
 it("keeps the trace permission matrix: people read it, agents write it, another session has no trace access", async () => {
 	const ann = await k.person("Ann");
 	const vic = await k.person("Vic");

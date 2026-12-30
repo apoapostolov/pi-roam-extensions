@@ -746,3 +746,26 @@ it("never delays or fails a spawn, a report send or a stop on a slow or failing 
 		delete process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_FAIL;
 	}
 });
+
+it("aborts a slow trace write at its timeout, dropping it with no late side effect", async () => {
+	process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS = "500";
+	process.env.PROJECT_ORCHESTRATOR_TRACE_TIMEOUT_MS = "80";
+	try {
+		h.respond([
+			script('return await tools.pi__subagents__tools__spawn({ name: "Timeout thread", task: "Start." });'),
+			said("Thread done."),
+			said("Started."),
+			said("More."),
+		]);
+		assert.equal((await h.ask("Go.", context)).status, "done");
+		assert.equal(h.results().at(-1)?.isError, false, "the spawn itself succeeded while its trace writes timed out");
+		// Wait past the server-side delay: a write that was merely race-losing would still commit its event late.
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		const ledger = await traceOf();
+		assert.deepEqual(ledger.events, [], "every timed-out trace write was aborted before it could commit");
+		assert.deepEqual(h.errors, []);
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS;
+		delete process.env.PROJECT_ORCHESTRATOR_TRACE_TIMEOUT_MS;
+	}
+});

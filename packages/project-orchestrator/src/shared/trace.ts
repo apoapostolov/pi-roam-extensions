@@ -744,11 +744,11 @@ export function noticeAttemptEvent(args: {
 	readonly at: number;
 	readonly conversation?: ConversationKey;
 }): TraceEvent {
-	const task = traceRef(args.noticeId);
+	const task = noticeTaskRef(args.noticeId);
 	const attempt = Math.max(0, Math.min(1_000, Math.round(args.attempt)));
 	return {
 		v: TRACE_SCHEMA_VERSION,
-		id: traceRef(`notice:${args.noticeId}:${attempt}`),
+		id: noticeEventId(task, attempt),
 		at: args.at as EpochMs,
 		kind: "notice",
 		notice: args.notice,
@@ -764,20 +764,40 @@ export function noticeTaskRef(noticeId: string): string {
 	return traceRef(noticeId);
 }
 
+/** The stable event id of notice `task`'s `attempt`: one event per notice and attempt, never an overwrite of another. */
+export function noticeEventId(task: string, attempt: number): string {
+	return traceRef(`notice:${task}:${Math.round(attempt)}`);
+}
+
 /**
- * The next 1-based attempt number for a notice id in `ledger`: one past the highest attempt already recorded for
- * that notice (1 when none). Retries therefore add a new `notice` attempt event and never overwrite an earlier
- * failure with a later success (or earlier success with a retry). Pure: the server's `notice` method, the sweep
- * and the tests share it.
+ * The next 1-based attempt number for a notice's canonical `task` reference in `ledger`: one past the highest attempt
+ * already recorded for that notice (1 when none). Pure: the server allocates every attempt inside one serialized
+ * ledger update from this, so concurrent or delayed senders never select the same attempt.
  */
-export function nextNoticeAttempt(ledger: TraceLedger, noticeId: string): number {
-	const task = noticeTaskRef(noticeId);
+export function nextNoticeAttemptForTask(ledger: TraceLedger, task: string): number {
 	let max = 0;
 	for (const event of ledger.events) {
 		if (event.kind !== "notice" || event.task !== task) continue;
 		max = Math.max(max, event.attempt ?? 0);
 	}
 	return Math.min(1_000, max + 1);
+}
+
+/** The next 1-based attempt number for notice id `noticeId` in `ledger` (see `nextNoticeAttemptForTask`). */
+export function nextNoticeAttempt(ledger: TraceLedger, noticeId: string): number {
+	return nextNoticeAttemptForTask(ledger, noticeTaskRef(noticeId));
+}
+
+/**
+ * `event` as it is stored for a notice: its attempt is allocated from `ledger` atomically (one past the attempts
+ * already committed for its canonical task) and its id is rebuilt from that task and attempt, so a delayed failure and
+ * a faster retry always get distinct attempts and neither can overwrite the other. Other event kinds are returned as
+ * they are.
+ */
+export function allocateNoticeAttempt(ledger: TraceLedger, event: TraceEvent): TraceEvent {
+	if (event.kind !== "notice" || event.task === undefined) return event;
+	const attempt = nextNoticeAttemptForTask(ledger, event.task);
+	return { ...event, attempt, id: noticeEventId(event.task, attempt) };
 }
 
 /** A run's settled event: its generation task id is the stable id, `usage` its measured or unknown usage. */

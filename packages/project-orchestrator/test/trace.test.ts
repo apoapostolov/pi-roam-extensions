@@ -10,6 +10,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { classifierVerdict } from "../src/shared/roles.ts";
 import {
 	aggregateRunUsage,
+	allocateNoticeAttempt,
 	canonicalTraceEvent,
 	EMPTY_TRACE,
 	nextNoticeAttempt,
@@ -427,6 +428,36 @@ it("summarises counts and measured usage without presenting an unmeasured cost a
 	assert.equal("costEstimatedMicros" in summary.usage, false, "no estimated cost measured: absent, not zero");
 });
 
+it("allocates notice attempts from the committed ledger, so two attempts never share an id", () => {
+	const failed = noticeAttemptEvent({
+		noticeId: "nudge:race",
+		notice: "nudge",
+		attempt: 1,
+		outcome: "transient_failure",
+		at: 1,
+	});
+	const retried = noticeAttemptEvent({ noticeId: "nudge:race", notice: "nudge", attempt: 1, outcome: "sent", at: 2 });
+	// Both callers handed in attempt 1 (e.g. one from a stale read); allocation from the committed ledger separates them.
+	const first = allocateNoticeAttempt(EMPTY_TRACE, retried);
+	assert.equal(first.attempt, 1);
+	const afterFirst = recordTraceEvent(EMPTY_TRACE, first, 3).ledger;
+	const second = allocateNoticeAttempt(afterFirst, failed);
+	assert.equal(second.attempt, 2);
+	assert.notEqual(second.id, first.id);
+	const ledger = recordTraceEvent(afterFirst, second, 4).ledger;
+	assert.equal(ledger.events.length, 2, "both attempts are kept, neither overwritten");
+	assert.deepEqual(
+		ledger.events
+			.slice()
+			.sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0))
+			.map((one) => [one.attempt, one.outcome]),
+		[
+			[1, "sent"],
+			[2, "transient_failure"],
+		],
+	);
+});
+
 it("numbers notice attempts per notice and keeps earlier attempts when a retry succeeds", () => {
 	let ledger = EMPTY_TRACE;
 	assert.equal(nextNoticeAttempt(ledger, "nudge:9:5"), 1);
@@ -444,7 +475,10 @@ it("numbers notice attempts per notice and keeps earlier attempts when a retry s
 	ledger = recordTraceEvent(ledger, second, 4).ledger;
 	assert.equal(ledger.events.length, 2, "both attempts are kept");
 	assert.deepEqual(
-		ledger.events.map((one) => [one.attempt, one.outcome]),
+		ledger.events
+			.slice()
+			.sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0))
+			.map((one) => [one.attempt, one.outcome]),
 		[
 			[1, "transient_failure"],
 			[2, "sent"],

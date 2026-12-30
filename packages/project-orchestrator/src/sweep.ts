@@ -49,9 +49,9 @@ import {
 	roomNotice,
 	roomOpenNotice,
 } from "./shared/notices.ts";
-import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxWireRequestId } from "./shared/outbox.ts";
+import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxRetryRequestId } from "./shared/outbox.ts";
 import { missedRuns, roomFreed, settledQuestions } from "./shared/sweep.ts";
-import { nextNoticeAttempt, noticeAttemptEvent } from "./shared/trace.ts";
+import { noticeAttemptEvent } from "./shared/trace.ts";
 
 /** How often the sweep runs; `PROJECT_ORCHESTRATOR_SWEEP_MS` for tests. */
 const EVERY_MS = Number(process.env.PROJECT_ORCHESTRATOR_SWEEP_MS) || 30_000;
@@ -195,14 +195,13 @@ async function project(
 		const read = withTicks(ref, "read");
 		const write = withTicks(ref, "write");
 		if (read === undefined || write === undefined) return;
-		const [nudged, limit, refusals, asked, outbox, admissions, traceLedger] = await Promise.all([
+		const [nudged, limit, refusals, asked, outbox, admissions] = await Promise.all([
 			until(read.nudged, (value) => value !== undefined, ctx),
 			until(read.maxThreads, (value) => value !== undefined, ctx),
 			until(read.refusals, (value) => value !== undefined, ctx),
 			until(read.asked, (value) => value !== undefined, ctx),
 			until(read.outbox, (value) => value !== undefined, ctx),
 			until(read.admissions, (value) => value !== undefined, ctx),
-			until(read.trace!, (value) => value !== undefined, ctx),
 		]);
 		const session = sessionOf(workspace);
 		const now = await sessionNow(session, workspace, ctx);
@@ -223,13 +222,14 @@ async function project(
 					ctx,
 				);
 			} catch (error) {
-				// A failed send is recorded as the next notice attempt (metadata only); the ledger read at the start of
-				// the pass gives the attempt number so a retry adds its own event and never overwrites an earlier attempt.
+				// A failed send is recorded as a transient notice attempt (metadata only). The server allocates the attempt
+				// number atomically from the committed ledger, so a delayed failure and a faster retry always get distinct
+				// attempts and neither overwrites the other (no snapshot-based numbering here).
 				try {
 					const event = noticeAttemptEvent({
 						noticeId: id,
 						notice: kind,
-						attempt: nextNoticeAttempt(traceLedger, id),
+						attempt: 1,
 						outcome: "transient_failure",
 						at: Date.now(),
 						...(about === undefined ? {} : { conversation: about }),
@@ -256,7 +256,7 @@ async function project(
 								conversation: now.main,
 								text: entry.text,
 								author: entry.author,
-								requestId: outboxWireRequestId(entry.id),
+								requestId: outboxRetryRequestId(entry.id),
 								whenBusy: entry.whenBusy,
 							},
 							ctx,

@@ -61,7 +61,8 @@
 					"outboxState": "sent",
 					"notices": 1,
 					"traceNotices": 1,
-					"traceNoticeOutcomes": ["sent"]
+					"traceNoticeOutcomes": ["sent"],
+					"retryRequestIdMatches": true
 				}
 			}
 		},

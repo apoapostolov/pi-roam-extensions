@@ -41,7 +41,15 @@ import { cheaperModel } from "../src/agents/cheap-model.ts";
 import { projectSkillsPrompt } from "../src/agents/skills-prompt.ts";
 import type { Admissions } from "../src/shared/admission.ts";
 import type { Notice } from "../src/shared/notices.ts";
-import { dueOutbox, enqueueOutbox, failOutbox, type Outbox, outboxSubmissionRequestId } from "../src/shared/outbox.ts";
+import {
+	dueOutbox,
+	enqueueOutbox,
+	failOutbox,
+	type Outbox,
+	outboxAuthorKey,
+	outboxRetryRequestId,
+	outboxSubmissionRequestId,
+} from "../src/shared/outbox.ts";
 import { offeredRole, withRoleTask } from "../src/shared/roles.ts";
 import {
 	EMPTY_TRACE,
@@ -331,6 +339,9 @@ function rowsFromFixture(
 	];
 }
 
+const transcriptCopies = (h: TestHarness, text: string) => async (): Promise<number> =>
+	(await conversationTranscript(h)).split(text).length - 1;
+
 const author = { kind: "plugin" as const, plugin: projectsPlugin.name as never, name: "Project Orchestrator" };
 
 // ── Drivers ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -407,34 +418,41 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 					ctx,
 				);
 			});
-			// A send that reached the recipient before the acknowledgement was recorded: the recipient's durable
-			// admission takes the input once under the outbox row's stable request id.
 			const open = await h.harness(context);
-			const requestId = outboxSubmissionRequestId(author, outboxId);
-			const submit = () =>
-				open.submit("1" as ConversationKey, { text, requestId, author, whenBusy: "steer" }, context);
+			// The worker's direct send uses outboxSubmissionRequestId; the recipient took the report once under it.
+			const directRequestId = outboxSubmissionRequestId(author, outboxId);
 			h.respond([said("Got it once.")]);
-			await submit();
-			const pendingAfterFirstSend = (await readProject(thing)).outbox[0]?.state ?? "missing";
-			const copiesAfterFirst = await eventually(
-				async () => (await conversationTranscript(h)).split(text).length - 1,
-				(count) => count >= 1,
+			await open.submit(
+				"1" as ConversationKey,
+				{ text, requestId: directRequestId, author, whenBusy: "steer" },
+				context,
 			);
-			// A retry with the same request id (the crash-after-send duplicate) adds no second recipient action.
-			await submit();
-			await new Promise((resolve) => setTimeout(resolve, 200));
-			const recipientCopies = (await conversationTranscript(h)).split(text).length - 1;
-			// The sweep acknowledges the pending row and remembers the notice once.
+			const pendingAfterFirstSend = (await readProject(thing)).outbox[0]?.state ?? "missing";
+			const copiesAfterFirst = await eventually(transcriptCopies(h, text), (count) => count >= 1);
+			// Run the production retry first: the server sweep retries the pending row through SessionControl and settles it.
 			await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
 			const final = await projectWhen(
 				readProject,
 				thing,
 				(now) => now.outbox[0]?.state === "sent" && now.trace.events.some((one) => one.kind === "notice"),
 			);
+			// The exact effective request id the production retry sends with: SessionControl prefixes the sweep's wire id
+			// (outboxRetryRequestId) with the author key. It must equal the worker's direct-send id, or a retry would duplicate.
+			const retryRequestId = `inputs:${outboxAuthorKey(author)}:${outboxRetryRequestId(outboxId)}`;
+			const retryRequestIdMatches = retryRequestId === directRequestId;
+			// Now deliver that exact retry to the recipient admission: deduped by the matching request id, one copy remains.
+			await open.submit(
+				"1" as ConversationKey,
+				{ text, requestId: retryRequestId, author, whenBusy: "steer" },
+				context,
+			);
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			const recipientCopies = (await conversationTranscript(h)).split(text).length - 1;
 			const notices = final.trace.events.filter((one) => one.kind === "notice");
 			const signals = {
 				pendingAfterUnackedSend: pendingAfterFirstSend,
 				copiesAfterFirst,
+				retryRequestIdMatches,
 				recipientCopies,
 				outboxState: final.outbox[0]?.state ?? "missing",
 				notices: final.notices.length,
@@ -444,6 +462,7 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 			const ok =
 				signals.pendingAfterUnackedSend === "pending" &&
 				signals.copiesAfterFirst === 1 &&
+				signals.retryRequestIdMatches &&
 				signals.recipientCopies === 1 &&
 				signals.outboxState === "sent" &&
 				signals.notices === 1 &&
@@ -454,7 +473,7 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 				: {
 						signals,
 						orchestrationFailure:
-							"a duplicate send reached the recipient twice or the sweep did not settle the row once",
+							"the production retry's request id did not match the direct send or a duplicate reached the recipient twice",
 					};
 		});
 	},

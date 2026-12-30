@@ -149,9 +149,9 @@ import { planned } from "./src/shared/plan.ts";
 import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
 import {
+	allocateNoticeAttempt,
 	canonicalTraceEvent,
 	EMPTY_TRACE,
-	nextNoticeAttempt,
 	noticeAttemptEvent,
 	questionSettledEvent,
 	recordTraceEvent,
@@ -759,6 +759,27 @@ const traceWriteDelayMs = (): number => {
 	return Number.isFinite(delay) && delay > 0 ? delay : 0;
 };
 const traceWriteFails = (): boolean => process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_FAIL === "1";
+/** Waits `ms` unless the context aborts first (a cancelled trace write is dropped instead of committing late). */
+function pauseForTrace(ms: number, ctx: { readonly abortSignal?: AbortSignal }): Promise<void> {
+	if (!(ms > 0)) return Promise.resolve();
+	return new Promise((resolve, reject) => {
+		const signal = ctx.abortSignal;
+		const aborted = () => new Error("projects: the trace write was aborted");
+		if (signal?.aborted) {
+			reject(signal.reason ?? aborted());
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? aborted());
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -1118,28 +1139,32 @@ export default defineFacet((host, facet) => {
 			/**
 			 * Appends metadata-only trace events to the project's ledger without delaying the transition that records
 			 * them: the update starts immediately, is not awaited and swallows every failure, and every reference field is
-			 * canonicalised (hashed when not a safe internal id) so no caller string is ever stored raw. `events` may be a
-			 * function of the current ledger (for an attempt number computed from the attempts already recorded).
+			 * canonicalised (hashed when not a safe internal id) so no caller string is ever stored raw. Notice attempts are
+			 * allocated atomically inside the serialized ledger update (one past the attempts already committed), so a
+			 * delayed failure and a faster retry never pick the same attempt or overwrite each other.
 			 */
-			const appendTrace = (
-				events: readonly TraceEvent[] | ((ledger: TraceLedger) => readonly TraceEvent[]),
-				ctx: Parameters<typeof trace.update>[1],
-			) => {
+			const appendTrace = (events: readonly TraceEvent[], ctx: Parameters<typeof trace.update>[1]) => {
+				if (events.length === 0) return;
 				try {
 					const now = Date.now();
 					const delay = traceWriteDelayMs();
 					const run = async (): Promise<void> => {
 						if (traceWriteFails()) return;
-						if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+						try {
+							await pauseForTrace(delay, ctx);
+						} catch {
+							return;
+						}
 						await trace.update((before) => {
-							const list = typeof events === "function" ? events(before) : events;
 							let ledger = before;
-							for (const event of list)
+							for (const raw of events) {
+								const allocated = allocateNoticeAttempt(ledger, canonicalTraceEvent(raw));
 								ledger = recordTraceEvent(
 									ledger,
-									{ ...canonicalTraceEvent(event), project: thing as unknown as ThingId },
+									{ ...allocated, project: thing as unknown as ThingId },
 									now,
 								).ledger;
+							}
 							return ledger;
 						}, ctx);
 					};
@@ -1521,8 +1546,13 @@ export default defineFacet((host, facet) => {
 							].slice(-50);
 						}, ctx);
 					}
-					await outbox.update((before) => succeedOutbox(before, id, now).outbox, ctx);
-					if (entry !== undefined)
+					let acked = false;
+					await outbox.update((before) => {
+						const done = succeedOutbox(before, id, now);
+						acked = done.changed;
+						return done.outbox;
+					}, ctx);
+					if (entry !== undefined && acked)
 						appendTrace(
 							[
 								noticeAttemptEvent({
@@ -2035,11 +2065,11 @@ export default defineFacet((host, facet) => {
 					// The attempt number is one past the attempts already traced for this notice, so a retry after a
 					// failed send records attempt 2 (or later) and never overwrites the earlier failure with the success.
 					appendTrace(
-						(before) => [
+						[
 							noticeAttemptEvent({
 								noticeId: id,
 								notice: kind,
-								attempt: nextNoticeAttempt(before, id),
+								attempt: 1,
 								outcome: "sent",
 								at,
 								...(conversation === undefined ? {} : { conversation }),
@@ -2057,8 +2087,11 @@ export default defineFacet((host, facet) => {
 				recordTrace: async ({ event }, ctx) => {
 					const now = Date.now();
 					if (traceWriteFails()) throw new Error("projects: the trace write failed");
-					const delay = traceWriteDelayMs();
-					if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+					try {
+						await pauseForTrace(traceWriteDelayMs(), ctx);
+					} catch {
+						return { recorded: false };
+					}
 					// Every reference field is canonicalised first: a caller string that is not already a safe internal id
 					// (a path, URL, word or secret-shaped value) is stored only as its opaque hash, never raw.
 					const canonical = canonicalTraceEvent(event);
@@ -2073,7 +2106,8 @@ export default defineFacet((host, facet) => {
 					let recorded = false;
 					try {
 						await trace.update((before) => {
-							const done = recordTraceEvent(before, { ...canonical, project: thing as unknown as ThingId }, now);
+							const allocated = allocateNoticeAttempt(before, canonical);
+							const done = recordTraceEvent(before, { ...allocated, project: thing as unknown as ThingId }, now);
 							recorded = done.recorded;
 							return done.ledger;
 						}, ctx);

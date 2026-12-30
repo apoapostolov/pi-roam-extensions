@@ -26,6 +26,7 @@ import {
 	until,
 	Workspace,
 	type WorkspaceId,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { FilePath } from "@earendil-works/pi-roam/v1/files";
@@ -288,8 +289,11 @@ export default defineFacet((host) => {
 		const RESPONSES_PER_ATTEMPT_KEPT = 64;
 		/** The most committed run entries read to verify a run's measured response count; more history stays unknown. */
 		const MAX_RUN_ENTRIES = 256;
-		/** How long an unawaited trace write may take before its context is abandoned (never delays a caller). */
-		const TRACE_WRITE_TIMEOUT_MS = 5_000;
+		/** How long an unawaited trace write may take before it is aborted (never delays a caller). */
+		const traceWriteTimeoutMs = (): number => {
+			const ms = Number(process.env.PROJECT_ORCHESTRATOR_TRACE_TIMEOUT_MS);
+			return Number.isFinite(ms) && ms > 0 ? ms : 5_000;
+		};
 		/** A stable signature of one terminal provider message, so a replayed `afterResponse` is not counted twice. */
 		const responseSignature = (message: {
 			readonly responseId?: string;
@@ -407,7 +411,6 @@ export default defineFacet((host) => {
 		 * never delay or fail the spawn, report, stop or router that described it.
 		 */
 		const traceNow = (project: ProjectId, event: TraceEvent): void => {
-			let timer: ReturnType<typeof setTimeout> | undefined;
 			let background: Context | undefined;
 			try {
 				// Detached from the hook/tool context so a write still in flight when the hook returns is not cancelled with it.
@@ -416,17 +419,21 @@ export default defineFacet((host) => {
 				background = undefined;
 			}
 			if (background === undefined) return;
+			// A real abortable call: when the timeout fires the bounded context is cancelled, aborting the write so it cannot
+			// commit a late side effect; the server's delayed trace write also checks its abort signal before committing.
+			const { context: bounded, cancel } = withCancel(background);
+			let timer: ReturnType<typeof setTimeout> | undefined;
 			const write = chord(async (ctx) => {
 				const write = await getThingWith(ProjectKind, project, "write", ctx);
 				await write.recordTrace({ event }, ctx);
-			}, background).then(
+			}, bounded).then(
 				() => undefined,
 				() => undefined,
 			);
-			const timeout = new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => resolve(undefined), TRACE_WRITE_TIMEOUT_MS);
-			});
-			void Promise.race([write, timeout]).finally(() => {
+			timer = setTimeout(() => {
+				cancel(new Error("projects: the trace write timed out"));
+			}, traceWriteTimeoutMs());
+			void write.finally(() => {
 				if (timer !== undefined) clearTimeout(timer);
 			});
 		};
