@@ -38,9 +38,9 @@ import {
 } from "@earendil-works/pi-roam/v1/sessions";
 import { ProjectKind, Projects } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import { IntercomService } from "./server/intercom.ts";
+import { IntercomService, readServerProjectState, sourceOf } from "./server/intercom.ts";
 import type { AdmissionEvent, AdmissionSnapshot } from "./shared/admission.ts";
-import { INTERCOM_PER_PASS } from "./shared/intercom.ts";
+import { INTERCOM_PER_PASS, intercomExecutingBase, intercomWakeFor } from "./shared/intercom.ts";
 import {
 	admissionFailedNotice,
 	admissionNotice,
@@ -260,8 +260,8 @@ async function project(
 				ctx.abortSignal?.throwIfAborted();
 				reportError(`projects: the sweep could not retry the outbox of ${thing}`, error, ctx);
 			}
-			// 0b. Durable peer intercom rows due now: retry as the server principal, only to still-open threads, and
-			// acknowledge only after a successful send. A row whose recipient is gone is dead-lettered, never retargeted.
+			// 0b. Durable peer intercom rows due now: retry as the server principal after re-running full wake
+			// eligibility, atomically claiming any needed idle slot, acknowledging only after a successful send.
 			try {
 				const intercom = await ctx.get(IntercomService, {});
 				const duePeer = await intercom.due(
@@ -270,41 +270,46 @@ async function project(
 				);
 				for (const entry of duePeer) {
 					try {
-						const stillOpen =
-							entry.target !== undefined && now.subagents.some((row) => row.conversation === entry.target);
-						if (!stillOpen || entry.text === undefined) {
-							await intercom.fail(
-								{
-									session,
-									sender: entry.sender,
-									id: entry.id,
-									error: "projects: the recipient thread is archived or no longer open",
-									permanent: true,
-								},
-								ctx,
-							);
-							continue;
-						}
+						const projectState = await readServerProjectState(session, thing, ctx);
+						const source = sourceOf(now, entry.sender, projectState, Date.now());
+						const wake =
+							entry.target === undefined
+								? { eligible: false, reason: "recipient thread is no longer open", wakes: false }
+								: intercomWakeFor(source, entry.target);
+						const decision = await intercom.claimRetry(
+							{
+								session,
+								id: entry.id,
+								eligible: wake.eligible,
+								reason: wake.reason,
+								wakes: wake.wakes,
+								maxExecuting: source.maxExecuting,
+								executingBase: intercomExecutingBase(source),
+							},
+							ctx,
+						);
+						const row = decision.row;
+						if (!decision.ok || row === null || row.target === undefined || row.text === undefined) continue;
 						await control.send(
 							{
-								conversation: entry.target!,
-								text: entry.text,
-								author: entry.author,
-								requestId: outboxWireRequestId(entry.id),
+								conversation: row.target,
+								text: row.text,
+								author: row.author,
+								requestId: outboxWireRequestId(row.id),
 								whenBusy: "followUp",
 							},
 							ctx,
 						);
-						await intercom.ack({ session, sender: entry.sender, id: entry.id }, ctx);
+						await intercom.ack({ session, sender: row.sender, id: row.id }, ctx);
 					} catch {
 						ctx.abortSignal?.throwIfAborted();
-						// Leave the row pending at its due time; the session worker's retry pass revalidates the open
-						// recipient, shares the effective request id and dead-letters a gone one.
+						// Leave the row pending at its due time; the session worker's retry pass revalidates and claims
+						// the same effective request id, or dead-letters a recipient that truly went away.
 					}
 				}
 			} catch (error) {
 				ctx.abortSignal?.throwIfAborted();
-				reportError(`projects: the sweep could not retry the intercom outbox of ${thing}`, error, ctx);
+				reportError("projects: the sweep could not retry the intercom outbox of " + thing, error, ctx);
 			}
 			// 1. Missed runs: a thread rested with activity after the orchestrator's own last one (and after its last nudge).
 			try {

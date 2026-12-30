@@ -2,7 +2,13 @@
 // message bodies live here, never in project state or its broad read tick. Delivery uses Pi's ordinary input path (the
 // worker's direct follow-up submission, and the sweep's SessionControl retry), with the same effective request id on
 // both sides so a crash between send and acknowledgement never admits a message twice.
+//
+// Sender identity is not trusted from a bare key: one session worker serves every conversation, so the server issues
+// one secret to the bound session worker incarnation and every send/ack/fail/status must carry the per-sender HMAC
+// capability derived from it; the worker retry path carries its own retry capability for due rows and retry claims.
+// Local server-host calls posing as a worker are refused by incarnation.
 
+import type { JsonValue } from "@earendil-works/pi-roam/v1";
 import {
 	type Admission,
 	type Admit,
@@ -26,10 +32,12 @@ import {
 	SessionId,
 	str,
 	ThingsList,
+	union,
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { Intercom, ProjectKind } from "../../contract.ts";
@@ -37,6 +45,7 @@ import { projectsPlugin } from "../../plugin.ts";
 import { type Admissions, EMPTY_ADMISSIONS } from "../shared/admission.ts";
 import {
 	ackIntercomMessage,
+	claimIntercomRetry,
 	dueIntercomMessages,
 	enqueueIntercomBatch,
 	failIntercomMessage,
@@ -47,23 +56,32 @@ import {
 	INTERCOM_RECIPIENTS_MAX,
 	INTERCOM_TEXT_MAX,
 	IntercomBatchRequest,
+	IntercomBindResult,
 	IntercomDoc,
 	IntercomMessage,
 	IntercomReceipt,
+	IntercomRetryResult,
 	type IntercomRosterSource,
 	IntercomStatusResult,
 	intercomBatchId,
+	intercomExecutingBase,
 	intercomStatusOf,
 	isWildcardRecipient,
 	planIntercomTargets,
+	pruneWakeReservations,
 	sanitizeIntercomMessage,
 	sanitizeIntercomOp,
 	sanitizeIntercomReason,
 	sanitizeIntercomText,
 } from "../shared/intercom.ts";
+import {
+	intercomNewSecret,
+	intercomRetryToken,
+	intercomSenderToken,
+	intercomTokenMatches,
+} from "../shared/intercom-auth.ts";
 import { classifyOutboxError, outboxWireRequestId } from "../shared/outbox.ts";
 
-/** How long a failed peer delivery waits before its next sweep attempt (tests override via env). */
 function backoffBaseMs(): number {
 	const raw = process.env.PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_BASE_MS;
 	if (raw === undefined || raw.trim() === "") return 15_000;
@@ -78,13 +96,42 @@ function backoffCapMs(): number {
 	return Number.isFinite(value) && value >= 0 ? value : 5 * 60_000;
 }
 
-/** One session's stored peer outbox (a keyed document, server-private). */
+function wakeTtlMs(): number | undefined {
+	const raw = process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS;
+	if (raw === undefined || raw.trim() === "") return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
+	if (from > 2 || typeof old !== "object" || old === null || Array.isArray(old))
+		return { messages: [], wakeReservations: [] };
+	const record = old as { readonly [key: string]: unknown };
+	const messages = Array.isArray(record.messages) ? (record.messages as JsonValue[]) : [];
+	const nextMessages = messages.flatMap((raw) => {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+		const row = raw as { readonly [key: string]: unknown };
+		if (typeof row.id !== "string" || typeof row.batch !== "string") return [];
+		return [
+			{
+				...row,
+				bodyHash:
+					typeof row.bodyHash === "string" ? row.bodyHash : typeof row.textHash === "string" ? row.textHash : "0",
+				wakes: row.wakes === true,
+			} as never,
+		];
+	});
+	return { messages: nextMessages, wakeReservations: [] };
+}
+
+/** One session's stored peer outbox (a keyed document, server-private). Version 2 adds wake reservations and binding. */
 const IntercomStore = projectsPlugin.document("intercom", {
-	version: 1,
+	version: 2,
 	schema: IntercomDoc,
 	keyed: true,
 	persist: true,
-	initial: () => ({ messages: [] }),
+	initial: () => ({ messages: [], wakeReservations: [] }),
+	migrate: migrateIntercomDoc,
 	checkpointWhen: () => true,
 });
 
@@ -97,6 +144,11 @@ export const IntercomService = projectsPlugin.local("intercom-store", {
 	members: {
 		snapshots: keyed(IntercomDoc),
 		enqueue: method(IntercomBatchRequest, EnqueueResult),
+		bind: method(obj({ session: SessionId, incarnation: str({ min: 1, max: 200 }) }), IntercomBindResult),
+		secretFor: method(
+			obj({ session: SessionId, incarnation: str({ min: 1, max: 200 }) }),
+			union([str({ min: 1, max: 200 }), nul()]),
+		),
 		ack: method(
 			obj({
 				session: SessionId,
@@ -123,6 +175,18 @@ export const IntercomService = projectsPlugin.local("intercom-store", {
 				limit: int({ min: 1, max: 50 }),
 			}),
 			arr(IntercomMessage, { max: 50 }),
+		),
+		claimRetry: method(
+			obj({
+				session: SessionId,
+				id: str({ min: 1, max: INTERCOM_ID_MAX }),
+				eligible: bool(),
+				reason: union([str({ max: 300 }), nul()]),
+				wakes: bool(),
+				maxExecuting: int({ min: 0, max: 50 }),
+				executingBase: int({ min: 0, max: 1_000 }),
+			}),
+			IntercomRetryResult,
 		),
 		status: method(
 			obj({
@@ -185,7 +249,7 @@ async function readSessionAgents(session: SessionId, ctx: Ctx<PiRoamPrincipal>):
 }
 
 /** The project values the roster policy needs, read fresh on the server. */
-async function readProjectState(
+export async function readServerProjectState(
 	session: SessionId,
 	project: string,
 	ctx: Ctx<PiRoamPrincipal>,
@@ -235,7 +299,7 @@ async function readProjectState(
 /** A sender as the session's agent thing proves it: derived name/author, never trusted from the caller's word. */
 type Member = { readonly author: InputAuthor; readonly name: string; readonly archived: boolean };
 
-function memberOf(agents: SessionAgents, sender: ConversationKey): Member | undefined {
+export function memberOf(agents: SessionAgents, sender: ConversationKey): Member | undefined {
 	const nameOf = (raw: string) =>
 		sanitizeIntercomText(raw, INTERCOM_NAME_MAX, { singleLine: true, truncate: true }).trim() || "thread";
 	if (sender === agents.main) {
@@ -258,10 +322,10 @@ function memberOf(agents: SessionAgents, sender: ConversationKey): Member | unde
 	return undefined;
 }
 
-function sourceOf(
+export function sourceOf(
 	agents: SessionAgents,
 	sender: ConversationKey,
-	project: Awaited<ReturnType<typeof readProjectState>>,
+	project: Awaited<ReturnType<typeof readServerProjectState>>,
 	now: number,
 ): IntercomRosterSource {
 	const asked = new Map<ConversationKey, { readonly request?: string }>();
@@ -297,10 +361,29 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 			enqueue: (request, ctx) =>
 				self.tx(async (tx) => {
 					const doc = await tx.draft(docs, request.session);
-					const outcome = enqueueIntercomBatch(doc.messages, request, Date.now());
+					const outcome = enqueueIntercomBatch(doc.messages, doc.wakeReservations, request, Date.now(), {
+						wakeTtlMs: wakeTtlMs(),
+					});
 					if (!outcome.ok) throw invalid("args", outcome.error);
-					if (outcome.changed) doc.messages = outcome.messages;
+					if (outcome.changed) {
+						doc.messages = outcome.messages;
+						doc.wakeReservations = outcome.wakeReservations;
+					}
 					return { results: outcome.results };
+				}, ctx),
+			bind: async ({ session, incarnation }, ctx) =>
+				await self.tx(async (tx) => {
+					const doc = await tx.draft(docs, session);
+					if (doc.worker?.incarnation === incarnation)
+						throw forbidden("projects: this session's worker is already bound to intercom");
+					const secret = intercomNewSecret();
+					doc.worker = { incarnation, secret };
+					return { secret };
+				}, ctx),
+			secretFor: async ({ session, incarnation }, ctx) =>
+				await self.tx(async (tx) => {
+					const doc = await tx.draft(docs, session);
+					return doc.worker?.incarnation === incarnation ? doc.worker.secret : null;
 				}, ctx),
 			ack: async ({ session, sender, id }, ctx) => {
 				await self.tx(async (tx) => {
@@ -308,8 +391,11 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 					const existing = doc.messages.find((row) => row.id === id);
 					if (existing !== undefined && existing.sender !== sender)
 						throw forbidden("projects: that intercom message belongs to another sender");
-					const outcome = ackIntercomMessage(doc.messages, id, Date.now());
-					if (outcome.changed) doc.messages = outcome.messages;
+					const outcome = ackIntercomMessage(doc.messages, doc.wakeReservations, id, Date.now());
+					if (outcome.changed) {
+						doc.messages = outcome.messages;
+						doc.wakeReservations = outcome.wakeReservations;
+					}
 					return null;
 				}, ctx);
 				return null;
@@ -320,14 +406,17 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 					const existing = doc.messages.find((row) => row.id === id);
 					if (existing !== undefined && existing.sender !== sender)
 						throw forbidden("projects: that intercom message belongs to another sender");
-					const outcome = failIntercomMessage(doc.messages, id, {
+					const outcome = failIntercomMessage(doc.messages, doc.wakeReservations, id, {
 						now: Date.now(),
 						error,
 						permanent: permanent || classifyOutboxError(error) === "permanent",
 						backoffBaseMs: backoffBaseMs(),
 						backoffCapMs: backoffCapMs(),
 					});
-					if (outcome.changed) doc.messages = outcome.messages;
+					if (outcome.changed) {
+						doc.messages = outcome.messages;
+						doc.wakeReservations = outcome.wakeReservations;
+					}
 					return null;
 				}, ctx);
 				return null;
@@ -335,13 +424,27 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 			due: async ({ session, project, now, limit }, ctx) =>
 				await self.tx(async (tx) => {
 					const doc = await tx.draft(docs, session);
-					// Plain copies: draft rows must not escape the committed transaction overlay.
+					doc.wakeReservations = pruneWakeReservations(doc.wakeReservations, now);
 					return dueIntercomMessages(doc.messages, { now, project, limit }).map(
 						(row): IntercomMessage => ({
 							...row,
 							author: { ...row.author } as IntercomMessage["author"],
 						}),
 					);
+				}, ctx),
+			claimRetry: async ({ session, id, eligible, reason, wakes, maxExecuting, executingBase }, ctx) =>
+				await self.tx(async (tx) => {
+					const doc = await tx.draft(docs, session);
+					const outcome = claimIntercomRetry(
+						doc.messages,
+						doc.wakeReservations,
+						{ id, eligible, reason, wakes, maxExecuting, executingBase },
+						Date.now(),
+						{ wakeTtlMs: wakeTtlMs() },
+					);
+					doc.messages = outcome.messages;
+					doc.wakeReservations = outcome.wakeReservations;
+					return { ok: outcome.ok, row: outcome.row, reason: outcome.reason };
 				}, ctx),
 			status: async ({ session, sender, batch, requestId }, ctx) =>
 				await self.tx(async (tx) => {
@@ -364,6 +467,8 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 				await self.tx(async (tx) => {
 					const doc = await tx.draft(docs, session);
 					doc.messages = [];
+					doc.wakeReservations = [];
+					if (doc.worker !== undefined) delete doc.worker;
 					return null;
 				}, ctx);
 				return null;
@@ -384,13 +489,41 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 		Intercom,
 		({ session }, principal, _admitted, self) => {
 			const store = self.get(IntercomService, {});
+			const serverRuntime = self.registry(ServerRuntime);
 			const requireWorker = () => {
 				if (principal.kind !== "worker" || principal.session !== session)
 					throw forbidden("projects: intercom is only for this session's own worker");
 			};
+			const requireRemoteWorker = (ctx: Ctx<PiRoamPrincipal>) => {
+				requireWorker();
+				if (ctx.incarnation === serverRuntime.value.host.incarnation)
+					throw forbidden("projects: intercom calls must come from the session's worker");
+			};
+			const authenticate = async (
+				ctx: Ctx<PiRoamPrincipal>,
+				token: string | undefined,
+				options: { readonly sender?: ConversationKey; readonly retry?: boolean },
+			) => {
+				requireRemoteWorker(ctx);
+				const secret = await store.secretFor({ session, incarnation: ctx.incarnation }, ctx);
+				if (secret === null) throw forbidden("projects: this session's worker has not bound intercom");
+				if (options.retry === true) {
+					if (!intercomTokenMatches(token, intercomRetryToken(secret)))
+						throw forbidden("projects: the intercom retry capability does not match this worker");
+				} else if (
+					options.sender === undefined ||
+					!intercomTokenMatches(token, intercomSenderToken(secret, options.sender))
+				)
+					throw forbidden("projects: the sender capability does not match the sender");
+				return secret;
+			};
 			return {
+				bind: async (_args, ctx) => {
+					requireRemoteWorker(ctx);
+					return await store.bind({ session, incarnation: ctx.incarnation }, ctx);
+				},
 				send: async (args, ctx) => {
-					requireWorker();
+					await authenticate(ctx, args.senderToken, { sender: args.sender });
 					if (args.to.length > INTERCOM_RECIPIENTS_MAX)
 						throw invalid(
 							"args",
@@ -409,9 +542,9 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 					const sender = memberOf(agents, args.sender);
 					if (sender === undefined) throw forbidden("projects: the sender is not a conversation of this session");
 					if (sender.archived) throw forbidden("projects: an archived thread cannot send intercom messages");
-					let project: Awaited<ReturnType<typeof readProjectState>>;
+					let project: Awaited<ReturnType<typeof readServerProjectState>>;
 					try {
-						project = await readProjectState(session, args.project, ctx);
+						project = await readServerProjectState(session, args.project, ctx);
 					} catch (error) {
 						ctx.abortSignal?.throwIfAborted();
 						throw forbidden(
@@ -433,6 +566,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 						to: plan.to,
 						target: plan.target,
 						refusal: plan.ok ? null : sanitizeIntercomReason(plan.reason),
+						wakes: plan.ok ? plan.wakes : false,
 					}));
 					const result = await store.enqueue(
 						{
@@ -445,6 +579,8 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 							text,
 							...(args.inReplyTo === undefined ? {} : { replyTo: args.inReplyTo }),
 							targets,
+							maxExecuting: source.maxExecuting,
+							executingBase: intercomExecutingBase(source),
 						},
 						ctx,
 					);
@@ -457,7 +593,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 					};
 				},
 				ack: async (args, ctx) => {
-					requireWorker();
+					await authenticate(ctx, args.senderToken, { sender: args.sender });
 					const agents = await readSessionAgents(session, ctx);
 					if (agents === undefined || memberOf(agents, args.sender) === undefined)
 						throw forbidden("projects: the sender is not a conversation of this session");
@@ -465,7 +601,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				},
 				fail: async (args, ctx) => {
-					requireWorker();
+					await authenticate(ctx, args.senderToken, { sender: args.sender });
 					const agents = await readSessionAgents(session, ctx);
 					if (agents === undefined || memberOf(agents, args.sender) === undefined)
 						throw forbidden("projects: the sender is not a conversation of this session");
@@ -482,7 +618,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 					return null;
 				},
 				status: async (args, ctx) => {
-					requireWorker();
+					await authenticate(ctx, args.senderToken, { sender: args.sender });
 					const agents = await readSessionAgents(session, ctx);
 					if (agents === undefined || memberOf(agents, args.sender) === undefined)
 						throw forbidden("projects: the sender is not a conversation of this session");
@@ -497,8 +633,23 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 					);
 				},
 				due: async (args, ctx) => {
-					requireWorker();
+					await authenticate(ctx, args.retryToken, { retry: true });
 					return await store.due({ session, project: args.project, now: Date.now(), limit: args.limit }, ctx);
+				},
+				claimRetry: async (args, ctx) => {
+					await authenticate(ctx, args.retryToken, { retry: true });
+					return await store.claimRetry(
+						{
+							session,
+							id: args.id,
+							eligible: args.eligible,
+							reason: args.reason,
+							wakes: args.wakes,
+							maxExecuting: args.maxExecuting,
+							executingBase: args.executingBase,
+						},
+						ctx,
+					);
 				},
 			};
 		},

@@ -8,6 +8,7 @@ import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/s
 import { EMPTY_ADMISSIONS } from "../src/shared/admission.ts";
 import {
 	ackIntercomMessage,
+	claimIntercomRetry,
 	dueIntercomMessages,
 	enqueueIntercomBatch,
 	failIntercomMessage,
@@ -18,6 +19,7 @@ import {
 	intercomRoster,
 	intercomStatusOf,
 	intercomTextHash,
+	intercomWakeFor,
 	isWildcardRecipient,
 	planIntercomTargets,
 	sanitizeIntercomMessage,
@@ -74,10 +76,13 @@ function source(overrides: Partial<IntercomRosterSource> = {}): IntercomRosterSo
 	};
 }
 
+type LooseTarget = Omit<IntercomBatchRequest["targets"][number], "wakes"> & { readonly wakes?: boolean };
+
 function request(
 	text: string,
-	targets: IntercomBatchRequest["targets"],
+	targets: readonly LooseTarget[],
 	batch = "intercom:2:op1",
+	options: { readonly maxExecuting?: number; readonly executingBase?: number } = {},
 ): IntercomBatchRequest {
 	return {
 		session: "session-1" as never,
@@ -87,8 +92,20 @@ function request(
 		senderName: "Alpha",
 		author: AUTHOR,
 		text,
-		targets,
+		targets: targets.map((target) => ({ ...target, wakes: target.wakes ?? true })),
+		maxExecuting: options.maxExecuting ?? 0,
+		executingBase: options.executingBase ?? 0,
 	};
+}
+
+function enqueue(
+	messages: Parameters<typeof enqueueIntercomBatch>[0],
+	req: IntercomBatchRequest,
+	now: number,
+	limits?: Parameters<typeof enqueueIntercomBatch>[4],
+	reservations: Parameters<typeof enqueueIntercomBatch>[1] = [],
+) {
+	return enqueueIntercomBatch(messages, reservations, req, now, limits);
 }
 
 it("sanitizes summaries and messages and redacts credential-like text", () => {
@@ -259,6 +276,13 @@ it("plans explicit targets: no self/main/archived/wildcard, no accidental wake, 
 	assert.equal(oneSlot[0]?.ok, true);
 	assert.equal(oneSlot[1]?.ok, false);
 	assert.match((oneSlot[1] as { reason: string }).reason, /executing limit/);
+
+	// A thread marked waiting (even without a person request) is not woken.
+	const waitingSource = source({ outputs: { [B]: { status: "waiting", files: [], pulls: [] } } as never });
+	const waitingPlan = planIntercomTargets(waitingSource, ["Beta"]);
+	assert.equal(waitingPlan[0]?.ok, false);
+	assert.match((waitingPlan[0] as { reason: string }).reason, /waiting/);
+	assert.equal(intercomWakeFor(waitingSource, B).eligible, false);
 });
 
 it("enqueues an explicit batch durably, idempotently and without expanding the audience on replay", () => {
@@ -266,7 +290,7 @@ it("enqueues an explicit batch durably, idempotently and without expanding the a
 		{ to: "Beta", target: B, refusal: null },
 		{ to: "Gamma", target: C, refusal: null },
 	]);
-	const first = enqueueIntercomBatch([], req, 1_000);
+	const first = enqueue([], req, 1_000);
 	assert.ok(first.ok && first.changed);
 	if (!first.ok) return;
 	assert.equal(first.messages.length, 2);
@@ -281,16 +305,19 @@ it("enqueues an explicit batch durably, idempotently and without expanding the a
 	assert.match(first.results[0]!.requestId ?? "", /^projects:intercom:2:op1:3$/);
 	assert.equal(first.messages[0]!.text, "Please check the parser");
 
-	const replay = enqueueIntercomBatch(
+	const mismatch = enqueue(first.messages, request("Changed text", [{ to: "Beta", target: B, refusal: null }]), 1_100);
+	assert.equal(mismatch.ok, false, "a replayed request id with different text is refused");
+	if (!mismatch.ok) assert.match(mismatch.error, /different message/);
+	const replay = enqueue(
 		first.messages,
-		request("Changed text", [{ to: "Beta", target: B, refusal: null }]),
+		request("Please check the parser", [{ to: "Beta", target: B, refusal: null }]),
 		1_100,
 	);
 	assert.ok(replay.ok && !replay.changed);
 	if (!replay.ok) return;
 	assert.equal(replay.messages.length, 2, "no new row on replay");
 	assert.equal(replay.results[0]!.state, "queued");
-	const expanded = enqueueIntercomBatch(
+	const expanded = enqueue(
 		first.messages,
 		request("Please check the parser", [
 			{ to: "Beta", target: B, refusal: null },
@@ -307,7 +334,7 @@ it("enqueues an explicit batch durably, idempotently and without expanding the a
 });
 
 it("refuses refused targets, rate limits, duplicates, ping-pong and long reply chains", () => {
-	const refused = enqueueIntercomBatch(
+	const refused = enqueue(
 		[],
 		request("Hello", [
 			{ to: "Ghost", target: null, refusal: "no open thread named Ghost" },
@@ -321,13 +348,13 @@ it("refuses refused targets, rate limits, duplicates, ping-pong and long reply c
 	assert.equal(refused.messages.find((m) => m.targetName === "Ghost")?.state, "refused");
 	assert.equal(refused.results[1]!.state, "queued");
 
-	const sent = ackIntercomMessage(refused.messages, refused.results[1]!.id!, 1_100);
+	const sent = ackIntercomMessage(refused.messages, [], refused.results[1]!.id!, 1_100);
 	assert.equal(sent.changed, true);
 	const sentRow = sent.messages.find((m) => m.id === refused.results[1]!.id)!;
 	assert.equal(sentRow.state, "sent");
 	assert.equal(sentRow.text, undefined, "body dropped once admitted");
 
-	const duplicate = enqueueIntercomBatch(
+	const duplicate = enqueue(
 		sent.messages,
 		request("Hello", [{ to: "Beta", target: B, refusal: null }], "intercom:2:op2"),
 		2_000,
@@ -337,7 +364,7 @@ it("refuses refused targets, rate limits, duplicates, ping-pong and long reply c
 	assert.equal(duplicate.results[0]!.state, "refused");
 	assert.match(duplicate.results[0]!.reason ?? "", /identical message/);
 
-	const reverse = enqueueIntercomBatch(
+	const reverse = enqueue(
 		sent.messages,
 		{
 			...request("Hello", [{ to: "Alpha", target: A, refusal: null }], "intercom:3:op1"),
@@ -358,7 +385,7 @@ it("refuses refused targets, rate limits, duplicates, ping-pong and long reply c
 	for (let at = 0; at <= INTERCOM_CHAIN_MAX; at++) {
 		const from = at % 2 === 0 ? A : B;
 		const to = at % 2 === 0 ? B : A;
-		const out = enqueueIntercomBatch(
+		const out = enqueue(
 			messages,
 			{
 				...request(
@@ -378,7 +405,7 @@ it("refuses refused targets, rate limits, duplicates, ping-pong and long reply c
 		lastId = out.results[0]!.id!;
 		messages = out.messages;
 	}
-	const tooLong = enqueueIntercomBatch(
+	const tooLong = enqueue(
 		messages,
 		{
 			...request("One more", [{ to: "Alpha", target: A, refusal: null }], "intercom:3:chain-final"),
@@ -393,7 +420,7 @@ it("refuses refused targets, rate limits, duplicates, ping-pong and long reply c
 	if (!tooLong.ok) assert.match(tooLong.error, /reply chain is too long/);
 
 	// Rate limit counts deliveries, not refused rows.
-	const rate = enqueueIntercomBatch(
+	const rate = enqueue(
 		[],
 		request(
 			"Burst",
@@ -414,11 +441,11 @@ it("refuses refused targets, rate limits, duplicates, ping-pong and long reply c
 });
 
 it("fails, retries due rows, dead-letters and keeps status per sender without bodies", () => {
-	const inserted = enqueueIntercomBatch([], request("Retry me", [{ to: "Beta", target: B, refusal: null }]), 1_000);
+	const inserted = enqueue([], request("Retry me", [{ to: "Beta", target: B, refusal: null }]), 1_000);
 	assert.ok(inserted.ok);
 	if (!inserted.ok) return;
 	const id = inserted.results[0]!.id!;
-	const transient = failIntercomMessage(inserted.messages, id, {
+	const transient = failIntercomMessage(inserted.messages, [], id, {
 		now: 2_000,
 		error: "temporarily unavailable",
 		permanent: false,
@@ -434,7 +461,7 @@ it("fails, retries due rows, dead-letters and keeps status per sender without bo
 	assert.equal(dueIntercomMessages(transient.messages, { now: rowAfter.dueAt, project: "project-1" }).length, 1);
 	assert.equal(dueIntercomMessages(transient.messages, { now: rowAfter.dueAt, project: "other" }).length, 0);
 
-	const dead = failIntercomMessage(transient.messages, id, {
+	const dead = failIntercomMessage(transient.messages, [], id, {
 		now: 3_000,
 		error: "recipient archived",
 		permanent: true,
@@ -445,7 +472,7 @@ it("fails, retries due rows, dead-letters and keeps status per sender without bo
 	assert.equal(deadRow.lastError, "recipient archived");
 
 	// Status only shows this sender's rows and never the body.
-	const other = enqueueIntercomBatch(
+	const other = enqueue(
 		dead.messages,
 		{
 			...request("From Beta", [{ to: "Alpha", target: A, refusal: null }], "intercom:3:own"),
@@ -466,4 +493,207 @@ it("fails, retries due rows, dead-letters and keeps status per sender without bo
 	assert.equal(betaStatus.length, 1);
 	assert.match(betaStatus[0]!.requestId ?? "", /intercom:3:own/);
 	assert.equal(intercomTextHash("A  B") === intercomTextHash("a b"), true);
+});
+
+it("atomically reserves idle wake slots across concurrent batches and releases them on ack", () => {
+	const first = enqueue(
+		[],
+		request("Wake Beta", [{ to: "Beta", target: B, refusal: null }], "intercom:2:w1", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		10_000,
+	);
+	assert.ok(first.ok);
+	if (!first.ok) return;
+	assert.equal(first.results[0]?.state, "queued");
+	assert.equal(first.wakeReservations.length, 1);
+	assert.equal(first.wakeReservations[0]?.target, B);
+	assert.equal(first.messages[0]?.wakes, true);
+
+	const refused = enqueue(
+		first.messages,
+		request("Wake Gamma", [{ to: "Gamma", target: C, refusal: null }], "intercom:2:w2", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		10_100,
+		undefined,
+		first.wakeReservations,
+	);
+	assert.ok(refused.ok);
+	if (!refused.ok) return;
+	assert.equal(refused.results[0]?.state, "refused");
+	assert.match(refused.results[0]?.reason ?? "", /executing limit/);
+	assert.equal(refused.wakeReservations.length, 1, "the refused target takes no slot");
+
+	const shared = enqueue(
+		refused.messages,
+		request("Wake Beta again", [{ to: "Beta", target: B, refusal: null }], "intercom:2:w3", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		10_200,
+		undefined,
+		refused.wakeReservations,
+	);
+	assert.ok(shared.ok);
+	if (!shared.ok) return;
+	assert.equal(shared.results[0]?.state, "queued");
+	assert.equal(shared.wakeReservations.length, 1, "two pending wakes to one target share one slot");
+	assert.equal(shared.wakeReservations[0]?.rows.length, 2);
+
+	const firstId = first.results[0]!.id!;
+	const secondId = shared.results[0]!.id!;
+	const ackOne = ackIntercomMessage(shared.messages, shared.wakeReservations, firstId, 10_300);
+	assert.equal(ackOne.wakeReservations.length, 1, "one pending row still holds the slot");
+	const ackTwo = ackIntercomMessage(ackOne.messages, ackOne.wakeReservations, secondId, 10_400);
+	assert.equal(ackTwo.wakeReservations.length, 0, "the last ack releases the slot");
+
+	const afterRelease = enqueue(
+		ackTwo.messages,
+		request("Wake Gamma now", [{ to: "Gamma", target: C, refusal: null }], "intercom:2:w4", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		10_500,
+		undefined,
+		ackTwo.wakeReservations,
+	);
+	assert.ok(afterRelease.ok);
+	if (!afterRelease.ok) return;
+	assert.equal(afterRelease.results[0]?.state, "queued");
+	assert.equal(afterRelease.wakeReservations.length, 1);
+});
+
+it("rechecks full wake eligibility on retry and atomically claims/reserves slots for concurrent retries", () => {
+	const pending = enqueue(
+		[],
+		request("Retry check", [{ to: "Beta", target: B, refusal: null }], "intercom:2:r1"),
+		1_000,
+	);
+	assert.ok(pending.ok);
+	if (!pending.ok) return;
+	const id = pending.results[0]!.id!;
+
+	const blocked = claimIntercomRetry(
+		pending.messages,
+		pending.wakeReservations,
+		{
+			id,
+			eligible: false,
+			reason: "ready for review; a follow-up would wake it",
+			wakes: false,
+			maxExecuting: 0,
+			executingBase: 0,
+		},
+		2_000,
+	);
+	assert.equal(blocked.ok, false);
+	assert.equal(blocked.row, null);
+	const dead = blocked.messages.find((row) => row.id === id)!;
+	assert.equal(dead.state, "dead");
+	assert.match(dead.lastError ?? "", /ready for review/);
+
+	const one = enqueue([], request("Claim one", [{ to: "Beta", target: B, refusal: null }], "intercom:2:r2"), 3_000);
+	const two = enqueue(
+		one.ok ? one.messages : [],
+		request("Claim Gamma", [{ to: "Gamma", target: C, refusal: null }], "intercom:2:r3"),
+		3_100,
+	);
+	assert.ok(one.ok && two.ok);
+	if (!one.ok || !two.ok) return;
+	const rowOne = one.results[0]!.id!;
+	const rowTwo = two.results[0]!.id!;
+
+	const full = claimIntercomRetry(
+		two.messages,
+		two.wakeReservations,
+		{ id: rowOne, eligible: true, reason: null, wakes: true, maxExecuting: 1, executingBase: 1 },
+		4_000,
+	);
+	assert.equal(full.ok, false);
+	assert.equal(full.row, null);
+	assert.equal(full.messages.find((row) => row.id === rowOne)?.state, "pending");
+	assert.ok(full.messages.find((row) => row.id === rowOne)!.attempts > 0);
+
+	const claimed = claimIntercomRetry(
+		full.messages,
+		full.wakeReservations,
+		{ id: rowOne, eligible: true, reason: null, wakes: true, maxExecuting: 1, executingBase: 0 },
+		5_000,
+	);
+	assert.equal(claimed.ok, true);
+	assert.ok(claimed.row?.text !== undefined);
+	assert.equal(claimed.wakeReservations.length, 1);
+
+	const concurrent = claimIntercomRetry(
+		claimed.messages,
+		claimed.wakeReservations,
+		{ id: rowTwo, eligible: true, reason: null, wakes: true, maxExecuting: 1, executingBase: 0 },
+		5_100,
+	);
+	assert.equal(concurrent.ok, false, "a concurrent retry cannot take the reserved slot");
+	assert.equal(concurrent.row, null);
+
+	const settled = ackIntercomMessage(claimed.messages, claimed.wakeReservations, rowOne, 5_200);
+	const second = claimIntercomRetry(
+		settled.messages,
+		settled.wakeReservations,
+		{ id: rowTwo, eligible: true, reason: null, wakes: true, maxExecuting: 1, executingBase: 0 },
+		5_300,
+	);
+	assert.equal(second.ok, true);
+	assert.equal(second.wakeReservations.length, 1);
+});
+
+it("keeps rate-window rows despite refusal floods and the settled history cap", () => {
+	let messages: readonly IntercomMessage[] = [];
+	let reservations: Parameters<typeof enqueueIntercomBatch>[1] = [];
+	const limits = { senderWindowMax: 1_000, sessionWindowMax: 1_000 };
+	for (let at = 0; at < 320; at++) {
+		const out = enqueue(
+			messages,
+			request("Unique body " + at, [{ to: "Beta", target: B, refusal: null }], "intercom:2:hist" + at),
+			10_000 + at,
+			limits,
+			reservations,
+		);
+		assert.ok(out.ok);
+		if (!out.ok) return;
+		const settled = ackIntercomMessage(out.messages, out.wakeReservations, out.results[0]!.id!, 10_000 + at);
+		messages = settled.messages;
+		reservations = settled.wakeReservations;
+	}
+	assert.ok(messages.length > 300, "all accepted rows inside the rate window are kept");
+	for (let at = 0; at < 220; at++) {
+		const out = enqueue(
+			messages,
+			request(
+				"Refused " + at,
+				[{ to: "Ghost", target: null, refusal: "no open thread named Ghost" }],
+				"intercom:2:ref" + at,
+			),
+			10_400 + at,
+			limits,
+			reservations,
+		);
+		assert.ok(out.ok);
+		if (!out.ok) return;
+		messages = out.messages;
+		reservations = out.wakeReservations;
+	}
+	const accepted = messages.filter((row) => row.state === "sent");
+	assert.equal(accepted.length, 320, "refusal floods never evict accepted delivery rows still in the window");
+	const limited = enqueue(
+		messages,
+		request("One more", [{ to: "Beta", target: B, refusal: null }], "intercom:2:limit-after"),
+		11_000,
+		{ senderWindowMax: 320, sessionWindowMax: 1_000 },
+		reservations,
+	);
+	assert.ok(limited.ok);
+	if (!limited.ok) return;
+	assert.equal(limited.results[0]?.state, "refused");
+	assert.match(limited.results[0]?.reason ?? "", /sender rate limit/);
 });

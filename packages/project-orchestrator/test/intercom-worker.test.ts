@@ -27,7 +27,7 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { ProjectKind } from "../contract.ts";
+import { Intercom, ProjectKind } from "../contract.ts";
 import { IntercomService } from "../src/server/intercom.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
@@ -37,7 +37,12 @@ let h: TestHarness;
 let copy: Awaited<ReturnType<typeof pluginCopy>>;
 const SUBAGENTS = join(installed("@earendil-works/pi-roam"), "plugins", "subagents");
 
+let previousRetryMs: string | undefined;
+let previousWakeTtl: string | undefined;
 beforeEach(async () => {
+	previousRetryMs = process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS;
+	previousWakeTtl = process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS;
+	process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS = "100";
 	copy = await pluginCopy();
 	t = await testServer({ plugins: [copy.dir, TEST_MODEL_PROVIDER] }, context);
 	h = await testHarness(t, { plugins: [copy.dir, SUBAGENTS], settings: "agent thing" }, context);
@@ -48,6 +53,10 @@ afterEach(async () => {
 	} finally {
 		await t?.close(context);
 		await copy?.remove();
+		if (previousRetryMs === undefined) delete process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS;
+		else process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS = previousRetryMs;
+		if (previousWakeTtl === undefined) delete process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS;
+		else process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS = previousWakeTtl;
 	}
 });
 
@@ -427,7 +436,9 @@ it("delivers a durably enqueued peer follow-up once from the server sweep and re
 					senderName: "main",
 					author: mainAuthor,
 					text: "From the sweep: check the parser edge case",
-					targets: [{ to: "Beta", target: beta.conversation, refusal: null }],
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
 				},
 				ctx,
 			);
@@ -487,5 +498,327 @@ it("refuses waking a ready-for-review thread, too many recipients and an oversiz
 	assert.match(out.long, /message is too long \(max 2000 characters\)/);
 	const betaAfter = await transcriptOf(beta.conversation);
 	assert.doesNotMatch(betaAfter, /One more thing/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("refuses a replayed request id with a different body and preserves the original pending body", async () => {
+	await makeProject();
+	const beta = await spawnThread("Beta", "Wait for a follow-up.");
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:replay-pending",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "original pending body",
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	h.respond([
+		script(
+			'try { await tools.apo__project_orchestrator__project__intercom_send({ to: ["Beta"], text: "MISMATCHED NEW BODY", request_id: "replay-pending" }); return "sent"; } catch (error) { return String(error); }',
+		),
+		fauxAssistantMessage([fauxText("ok")]),
+		fauxAssistantMessage([fauxText("ok")]),
+	]);
+	assert.equal((await h.ask("Replay with a different body.", context)).status, "done");
+	assert.match(h.results().at(-1)?.text ?? "", /already used with a different message/);
+	const transcript = await eventually(
+		() => transcriptOf(beta.conversation),
+		(text) => text.includes("original pending body"),
+	);
+	assert.doesNotMatch(transcript, /MISMATCHED NEW BODY/);
+	const status = await eventually(
+		() => peerStatus("1" as ConversationKey),
+		(now) =>
+			now.results.some(
+				(row) =>
+					row.requestId === `projects:intercom:1:replay-pending:${beta.conversation}` && row.state === "admitted",
+			),
+	);
+	assert.equal(status.results.length, 1, "no extra row from the mismatched replay");
+});
+
+it("rechecks full wake eligibility on worker retries: a waiting thread is dead-lettered, not woken", async () => {
+	const thing = await makeProject();
+	const beta = await spawnThread("Beta", "Wait for a waking check.");
+	await writeProject(thing, (write, ctx) =>
+		write.setNote({ conversation: beta.conversation, line: "Waiting on a build", status: "waiting" }, ctx),
+	);
+	await h.held(
+		thing as never,
+		({ ref }) =>
+			(ref as { outputs?: { value: Record<string, { status?: string }> } }).outputs?.value?.[beta.conversation]
+				?.status === "waiting",
+		context,
+	);
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:retry-wait",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "Should not wake a waiting thread",
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	const status = await eventually(
+		() => peerStatus("1" as ConversationKey),
+		(now) =>
+			now.results.some(
+				(row) => row.requestId === `projects:intercom:1:retry-wait:${beta.conversation}` && row.state === "failed",
+			),
+	);
+	const row = status.results.find((one) => one.requestId === `projects:intercom:1:retry-wait:${beta.conversation}`)!;
+	assert.match(row.reason ?? "", /waiting/);
+	const transcript = await transcriptOf(beta.conversation);
+	assert.doesNotMatch(transcript, /Should not wake a waiting thread/);
+});
+
+it("serializes concurrent sends for one executing slot and reserves atomically", async () => {
+	await makeProject();
+	const beta = await spawnThread("Beta", "Wait.");
+	const gamma = await spawnThread("Gamma", "Wait.");
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	const enqueueOne = (to: string, target: ConversationKey, batch: string) =>
+		t.host.root(
+			async (ctx) => {
+				const store = await ctx.get(IntercomService, {});
+				return await store.enqueue(
+					{
+						session: h.session,
+						project: projectId as unknown as string,
+						batch,
+						sender: "1" as ConversationKey,
+						senderName: "main",
+						author: mainAuthor,
+						text: `Wake ${to} once`,
+						targets: [{ to, target, refusal: null, wakes: true }],
+						maxExecuting: 1,
+						executingBase: 0,
+					},
+					ctx,
+				);
+			},
+			context,
+			{ principal: { kind: "server" } },
+		);
+	const [first, second] = await Promise.all([
+		enqueueOne("Beta", beta.conversation, "intercom:1:concurrent-beta"),
+		enqueueOne("Gamma", gamma.conversation, "intercom:1:concurrent-gamma"),
+	]);
+	const states = [first.results[0]!.state, second.results[0]!.state].sort();
+	assert.deepEqual(states, ["queued", "refused"], "only one concurrent idle wake takes the single slot");
+	const refused = [first, second].find((out) => out.results[0]!.state === "refused")!;
+	assert.match(refused.results[0]!.reason ?? "", /executing limit/);
+});
+
+it("authenticates the remote boundary: forged sender, cross-session and due body exposure", async () => {
+	await makeProject();
+	const beta = await spawnThread("Beta", "Wait for auth checks.");
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	// Wait until the worker's project part has bound its intercom secret.
+	await eventually(
+		async () => {
+			try {
+				return await h.host.root(
+					async (ctx) => {
+						const intercom = await ctx.get(Intercom, { session: h.session });
+						try {
+							await intercom.send(
+								{
+									project: projectId as unknown as string,
+									sender: "1" as ConversationKey,
+									senderToken: "forged-token",
+									op: "auth-probe",
+									to: ["Beta"],
+									text: "forged",
+								},
+								ctx,
+							);
+							return "accepted";
+						} catch (error) {
+							return String(error);
+						}
+					},
+					context,
+					{ principal: { kind: "worker", session: h.session } },
+				);
+			} catch (error) {
+				return String(error);
+			}
+		},
+		(text) => /sender capability does not match/.test(text),
+	);
+	// With a bound worker incarnation, a forged sender token is rejected through the remote itself.
+	const forged = await h.host.root(
+		async (ctx) => {
+			const intercom = await ctx.get(Intercom, { session: h.session });
+			try {
+				await intercom.send(
+					{
+						project: projectId as unknown as string,
+						sender: "1" as ConversationKey,
+						senderToken: "forged-token",
+						op: "auth-forged",
+						to: ["Beta"],
+						text: "forged body",
+					},
+					ctx,
+				);
+				return "accepted";
+			} catch (error) {
+				return String(error);
+			}
+		},
+		context,
+		{ principal: { kind: "worker", session: h.session } },
+	);
+	assert.match(forged, /sender capability does not match the sender/);
+	const rowsAfterForged = await peerStatus("1" as ConversationKey);
+	assert.equal(rowsAfterForged.results.length, 0, "no row was created by the forged send");
+	// A local server-host call posing as the worker is refused by incarnation.
+	const local = await t.host.root(
+		async (ctx) => {
+			const intercom = await ctx.get(Intercom, { session: h.session });
+			try {
+				await intercom.send(
+					{
+						project: projectId as unknown as string,
+						sender: "1" as ConversationKey,
+						senderToken: "forged-token",
+						op: "auth-local",
+						to: ["Beta"],
+						text: "local forged body",
+					},
+					ctx,
+				);
+				return "accepted";
+			} catch (error) {
+				return String(error);
+			}
+		},
+		context,
+		{ principal: { kind: "worker", session: h.session } },
+	);
+	assert.match(local, /must come from the session's worker/);
+	// Another session's worker principal is refused at admission.
+	await assert.rejects(
+		t.host.root(
+			async (ctx) => {
+				const intercom = await ctx.get(Intercom, { session: h.session });
+				return await intercom.status({ sender: "1" as ConversationKey, senderToken: "forged-token" }, ctx);
+			},
+			context,
+			{ principal: { kind: "worker", session: "other-session" as never } },
+		),
+	);
+	// Pending bodies are never exposed by due without the retry capability.
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:due-secret",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "SECRET_DUE_BODY",
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: false }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	const dueError = await h.host.root(
+		async (ctx) => {
+			const intercom = await ctx.get(Intercom, { session: h.session });
+			try {
+				await intercom.due(
+					{ project: projectId as unknown as string, limit: 10, retryToken: "forged-retry-token" },
+					ctx,
+				);
+				return "leaked";
+			} catch (error) {
+				return String(error);
+			}
+		},
+		context,
+		{ principal: { kind: "worker", session: h.session } },
+	);
+	assert.match(dueError, /retry capability does not match/);
+	assert.doesNotMatch(dueError, /SECRET_DUE_BODY/);
 	assert.deepEqual(h.errors, []);
 });

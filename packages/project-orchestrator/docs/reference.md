@@ -463,9 +463,10 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
   model, location, tools, archived; no main row and no task, role or goal metadata); `pi__subagents__tools__send`
   targets **one** named sibling or `main` and cannot cross sessions or broadcast to several targets; a worker's send
   to an archived sibling is refused (only the main agent can restore one); `pi__subagents__tools__answer` reads a
-  named subagent's latest answer without notifying it. A send commits a background durable carrier that **steers** the
-  recipient — a message mid-run joins its next step and can interrupt unrelated work — and later returns the
-  recipient's **run outcome** to the sender automatically. That outcome is deduplicated per sender and run, not a
+  named subagent's latest answer without notifying it. A send to a **sibling** commits a background durable carrier
+  that **steers** the recipient — a message mid-run joins its next step and can interrupt unrelated work — and later
+  returns the recipient's **run outcome** to the sender automatically. A send to `main` is a direct steer input with
+  **no automatic answer returned** to the worker. The sibling outcome is deduplicated per sender and run, not a
   per-message receipt: several sends may share one outcome and the same answer can reach several senders; it does not
   say the recipient read or answered a particular message. A worker cannot reach another session's agent through
   these tools (Pi's agent-to-agent tools are main-only and separate).
@@ -478,31 +479,42 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 
 | Tool | What it does |
 | --- | --- |
-| `intercom_list({})` | Read-only roster of this session's open sibling threads (never self, `main` or archived): name, role label and whether roles were known, resolved model and its source (`role`, `thread`, `inherited` or `unknown`), the thread's own note line as a bounded sanitized assignment summary (or an explicit unknown marker), run state, project status, review readiness, whether it waits on a person, its worktree branch and base when recorded (never paths), last activity (`null` when unknown) and whether a follow-up is allowed with the reason. Raw spawn prompts, transcripts, messages, evidence, private questions and file paths are never included; a note is sanitized (control characters removed, obvious credential-like tokens redacted, capped at 160 characters). Unknown metadata is `null` (and `roleKnown`/`worktreeKnown` flags), never guessed. Scope is only this session's own agent thing and project read tick; there is no cross-project lookup. |
-| `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. There is no broadcast, wildcard (`all`, `*`, …) or `main` recipient: those are refused plainly before anything is enqueued. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run, unless it is ready for review, waiting on a person, failed, stopped, or the project's executing limit would be exceeded (`maxExecuting`), in which case that recipient is refused and not woken. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
+| `intercom_list({})` | Read-only roster of this session's open sibling threads (never self, `main` or archived): name, role label and whether roles were known, resolved model and its source (`role`, `thread`, `inherited` or `unknown`), the thread's own note line as a bounded sanitized assignment summary (or an explicit unknown marker), run state, project status, review readiness, whether it waits on a person, its worktree branch and base when recorded (never paths), last activity (`null` when unknown) and whether a follow-up is allowed with the reason. Raw spawn prompts, transcripts, messages, evidence and private questions are never included; worktree folder paths are not returned (only branch and base). The one freely written text is the thread's own note line, used as its deliberately shareable assignment summary: it is sanitized (control characters removed, obvious credential-like tokens redacted, capped at 160 characters) but it can still contain whatever the thread wrote there, including a path; prompts tell threads to keep the note shareable and not put secrets, tokens, private prompts or private paths in it. Unknown metadata is `null` (and `roleKnown`/`worktreeKnown` flags), never guessed. Scope is only this session's own agent thing and project read tick; there is no cross-project lookup. |
+| `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction until its row is admitted, dead-lettered or the reservation expires. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
-- **Durable, private outbox.** One logical batch is persisted before any delivery attempt in a server-private,
-  session-keyed document (never in project state or its broad read tick): one row per recipient with its state
-  (`pending`, `sent`, `dead`, `refused`), attempts, last error, due time and the server-derived author. The body is
-  dropped once a row settles. A row is acknowledged only after the submission succeeded; the sender is derived from
-  the calling conversation and checked for membership in this session's agent thing on the server (forged senders,
+- **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
+  in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
+  with its state (`pending`, `sent`, `dead`, `refused`), attempts, last error, due time, a sanitized-body hash, whether
+  it is an idle wake, its wake-slot reservation link and the server-derived author. The body is dropped once a row
+  settles. One session worker serves every conversation, so the server binds its worker incarnation once with a
+  server-issued secret; every `send`/`ack`/`fail`/`status` call must carry the per-sender capability derived from that
+  secret (a bare member key or bogus token is refused, and a local server-host call posing as the worker is refused by
+  incarnation). The sender is checked for membership in this session's agent thing on the server (forged senders,
   non-member conversations, other sessions' workers and nonexistent projects are refused), and the author is derived
-  from that membership (`main` or the thread's name), never from a tool argument. A request id replayed (same
-  `request_id` or the tool task on a Durable replay) returns the stored batch's results and never expands or retargets
-  its audience.
+  from that membership (`main` or the thread's name), never from a tool argument. The worker retry path uses a
+  separate retry capability: `due` returns pending row bodies only to that authenticated retry caller, never to a
+  forged or sender-scoped call. A request id replayed (same `request_id` or the tool task on a Durable replay) must
+  match the stored body; a mismatched body is refused, and a replay returns the stored batch's results and never
+  expands, retargets or pairs a new body with an old row id.
 - **Retry and idempotence.** A transient failure leaves the row pending with exponential full-jitter backoff (15 s
   doubling to 5 min, 5 attempts then dead-letter; `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_BASE_MS` and
-  `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_CAP_MS` override for tests). The server sweep retries due rows through
-  `SessionControl` as the server principal, re-checking that the recipient is still open before sending and
-  dead-lettering a gone/archived recipient instead of retargeting a reused name. The session's worker also runs its own
-  retry pass every 2 seconds (`PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS`) through its session harness, covering a crash
-  after enqueue before submit. Both paths share one effective Durable request id (`inputs:<authorKey>:projects:<id>`),
-  so a crash between send and acknowledgement never admits the message twice; delivery is an admission, not proof the
-  recipient read it. An archive after the re-check can still win a race and the input may sit queued or be withdrawn
-  by the recipient's lifecycle; it is never retargeted.
+  `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_CAP_MS` override for tests). Both the server sweep (through `SessionControl`
+  as the server principal) and the session worker's own retry pass every 2 seconds
+  (`PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS`) re-run the full wake eligibility on fresh state before every delivery:
+  the recipient must still be open and not ready for review, waiting (project status `waiting`, including waiting on
+  a person), failed or stopped; an idle wake must atomically claim/reserve a slot under `maxExecuting`. A recipient
+  that is gone, archived or no longer eligible is dead-lettered (releasing its reservation) instead of retargeted; no
+  capacity is retried later with backoff. An idle wake's slot reservation is held until the row is admitted,
+  dead-lettered or expires (10 minutes; `PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS` for tests), and a concurrent send
+  or retry cannot take the same slot. Both delivery paths share one effective Durable request id
+  (`inputs:<authorKey>:projects:<id>`), so a crash between send and acknowledgement never admits the message twice;
+  delivery is an admission, not proof the recipient read it. An archive after the re-check can still win a race and
+  the input may sit queued or be withdrawn by the recipient's lifecycle; it is never retargeted.
 - **Anti-loop and budget controls.** Per sender 20 accepted deliveries per minute and per session 80; at most 8 pending
-  rows per recipient and 24 per sender; 100 pending rows per session (600 rows kept, 300 newest settled within 24 h).
+  rows per recipient and 24 per sender; 100 pending rows per session (1,200 rows kept; all accepted rows inside the
+  live 60 s rate/dedupe window are kept regardless of caps, 300 newest older accepted rows are kept as history and
+  refused rows have a separate 150-row bound so refusal floods never evict accepted deliveries still in the window).
   Identical normalized text to the same recipient within 60 s is refused as a duplicate; the same text in the reverse
   direction within 60 s is refused as a possible ping-pong loop; reply chains are capped at 4; duplicate recipients
   collapse to one; self, `main`, archived threads, unknown names and wildcards are refused. The tool description and
@@ -776,7 +788,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
-| `intercom_list({})` | Read-only safe shareable roster of this session's open sibling threads (role, model and source, note summary, run/status, review readiness, worktree branch/base, whether messageable); never raw prompts, transcripts or paths |
+| `intercom_list({})` | Read-only safe shareable roster of this session's open sibling threads (role, model and source, sanitized note summary, run/status, review readiness, worktree branch/base, whether messageable); never raw prompts or transcripts, no worktree paths (the thread's own shareable note may mention a path it wrote) |
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Bounded one-way follow-up (≤ 2000 chars, explicit ≤ 8 names, no all/wildcard/main) through Pi's follow-up input path; returns per-recipient admission states (queued/admitted/refused/failed), never read; durable private outbox retried with a stable request id |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (≤ 50 rows, no bodies); another sender's batch is refused |
 
@@ -888,7 +900,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   full paths and skipped files; the tab only names the navigation hint because no public link target for that settings
   part is exposed. Per-role skill lists in the role editor are deferred to a typed Pi Prompt integration.
 
-- **Peer intercom limits**: `intercom_list`/`intercom_send`/`intercom_status` exist only while this session holds a project and are session-scoped; a worker cannot message another session, `main` or an archived sibling. `intercom_send` is a follow-up input, never a steer or interrupt; an idle wake is refused for review-ready, waiting-on-person, failed, stopped or over-`maxExecuting` recipients, but a busy recipient queues the message behind its run and a race may archive it after the re-check. Receipts are admission states only (queued/admitted/refused/failed), never read/answered/placed; the message body is redacted for obvious credentials and bounded, not a confidentiality guarantee among transcript readers. Broadcast/all/wildcard is deferred (no primitive). The private outbox is a server-private session document (100 pending, 600 rows, 24 h settled retention); the server sweep's `SessionControl` retries and the session worker's 2 s retry pass share the effective request id, so retries dedupe within Pi's Durable dedupe window, not exactly-once processing. The roster's assignment summary is the thread's own note line, not its raw spawn task (which is never mined or forwarded).
+- **Peer intercom limits**: `intercom_list`/`intercom_send`/`intercom_status` exist only while this session holds a project and are session-scoped; a worker cannot message another session, `main` or an archived sibling. `intercom_send` is a follow-up input, never a steer or interrupt; an idle wake is refused for ready-for-review, `waiting` (including waiting on a person), failed, stopped or over-`maxExecuting` recipients, and an idle wake reserves its executing slot atomically until admitted/dead-lettered/expired; a busy recipient queues the message behind its run and a race may archive it after the re-check. Receipts are admission states only (queued/admitted/refused/failed), never read/answered/placed; the message body is redacted for obvious credentials and bounded, not a confidentiality guarantee among transcript readers. The server binds one worker incarnation with a server-issued secret; per-sender capabilities and the retry capability are required at the remote boundary and pending bodies are never returned by `due` without the retry capability. Broadcast/all/wildcard is deferred (no primitive). The private outbox is a server-private session document (100 pending, 1,200 rows, accepted rows kept through the live rate window, refused rows bounded separately); the server sweep's `SessionControl` retries and the session worker's 2 s retry pass both re-run full eligibility, atomically claim/reserve slots and share the effective request id, so retries dedupe within Pi's Durable dedupe window, not exactly-once processing. The roster's assignment summary is the thread's own note line, not its raw spawn task (which is never mined or forwarded); note sanitization removes controls and obvious credentials, not paths.
 ## Develop
 
 You need Node 26.15.1 or newer, and Chrome or Chromium for the end-to-end tests. Run `npm install --ignore-scripts` once

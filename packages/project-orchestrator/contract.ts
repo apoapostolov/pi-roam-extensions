@@ -53,8 +53,12 @@ import {
 } from "./src/shared/admission.ts";
 import {
 	IntercomAckArgs,
+	IntercomBindResult,
+	IntercomDueArgs,
 	IntercomFailArgs,
 	IntercomMessage,
+	IntercomRetryArgs,
+	IntercomRetryResult,
 	IntercomSendArgs,
 	IntercomSendResult,
 	IntercomStatusArgs,
@@ -1403,6 +1407,8 @@ export const Intercom = projectsPlugin.remote("intercom", {
 	hostAddress: () => Server(),
 	admission: obj({}),
 	methods: {
+		/** One-time binding of this session worker incarnation to a server-issued intercom secret. */
+		bind: method(obj({}), IntercomBindResult),
 		/** Persists one logical follow-up batch for explicit thread names, with per-recipient admission receipts. */
 		send: method(IntercomSendArgs, IntercomSendResult),
 		/** Marks a pending recipient row admitted by Pi after its direct submission succeeded. */
@@ -1411,11 +1417,10 @@ export const Intercom = projectsPlugin.remote("intercom", {
 		fail: method(IntercomFailArgs, nul()),
 		/** Reads the calling sender's own bounded delivery status (never another sender's; never a body). */
 		status: method(IntercomStatusArgs, IntercomStatusResult),
-		/** Due pending rows of this session's project, for the worker's own retry pass (worker-plugin code only). */
-		due: method(
-			obj({ project: str({ min: 1, max: 200 }), limit: int({ min: 1, max: 50 }) }),
-			arr(IntercomMessage, { max: 50 }),
-		),
+		/** Due pending rows of this session's project, only for the authenticated worker retry path. */
+		due: method(IntercomDueArgs, arr(IntercomMessage, { max: 50 })),
+		/** Atomically rechecks wake eligibility and reserves an idle slot for one due retry row. */
+		claimRetry: method(IntercomRetryArgs, IntercomRetryResult),
 	},
 });
 

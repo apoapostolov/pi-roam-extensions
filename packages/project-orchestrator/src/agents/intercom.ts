@@ -40,6 +40,7 @@ import {
 	sanitizeIntercomOp,
 	sanitizeIntercomReason,
 } from "../shared/intercom.ts";
+import { intercomSenderToken } from "../shared/intercom-auth.ts";
 import { classifyOutboxError, outboxErrorMessage, outboxSubmissionRequestId } from "../shared/outbox.ts";
 
 export const INTERCOM_LIST = agentTool(ProjectKind.name, "intercom-list");
@@ -58,9 +59,11 @@ export type IntercomToolDeps = {
 	}>;
 	readonly threadRoles: () => Reference<typeof ThreadRoles> | undefined;
 	readonly session: () => SessionId | undefined;
+	/** The bound worker secret for per-sender capabilities (never exposed to model tools). */
+	readonly secret: (context: Context) => Promise<string>;
 };
 
-type Snapshot = {
+export type IntercomProjectSnapshot = {
 	readonly known: boolean;
 	readonly notes: Record<string, { readonly line: string; readonly at: number }>;
 	readonly outputs: Record<string, unknown>;
@@ -78,7 +81,7 @@ type Snapshot = {
 	readonly asked: Record<string, { readonly conversation: ConversationKey; readonly request?: string }>;
 };
 
-const EMPTY_SNAPSHOT: Snapshot = {
+const EMPTY_SNAPSHOT: IntercomProjectSnapshot = {
 	known: false,
 	notes: {},
 	outputs: {},
@@ -90,7 +93,10 @@ const EMPTY_SNAPSHOT: Snapshot = {
 };
 
 /** Fresh project state (safe shareable metadata only); an unreadable project yields explicit unknowns. */
-async function readProjectSnapshot(project: ProjectId, context: Context): Promise<Snapshot> {
+export async function readIntercomProjectSnapshot(
+	project: ProjectId,
+	context: Context,
+): Promise<IntercomProjectSnapshot> {
 	try {
 		return await chord(async (ctx) => {
 			const ref = await getThingWith(ProjectKind, project, "read", ctx);
@@ -128,7 +134,7 @@ function rolesOf(ref: Reference<typeof ThreadRoles> | undefined): ReadonlyMap<Co
 	return new Map(Object.entries(values) as [ConversationKey, string][]);
 }
 
-function sourceOf(
+export function buildIntercomSource(
 	caller: ConversationKey,
 	settings: Extract<SessionSettings, { readonly known: true }>,
 	rows: {
@@ -136,7 +142,7 @@ function sourceOf(
 		readonly archivedSubagents: readonly SubagentRow[];
 		readonly conversations: readonly ConversationInfo[];
 	},
-	project: Snapshot,
+	project: IntercomProjectSnapshot,
 	roles: ReadonlyMap<ConversationKey, string> | undefined,
 	now: number,
 ): IntercomRosterSource {
@@ -190,9 +196,10 @@ export function intercomListTool(deps: IntercomToolDeps) {
 		description:
 			"Lists this session's open sibling threads with safe, shareable metadata you can use to choose who to message: " +
 			"name, role label (if assigned), resolved model and its source, the thread's own note line as its assignment " +
-			"summary, run state, whether it is ready for review or waiting on a person, its worktree branch and base when " +
+			"summary, run state, whether it is ready for review, waiting, or waiting on a person, its worktree branch and base when " +
 			"recorded, last activity, and whether a one-way follow-up is allowed (with why not). Read-only. It never " +
-			"returns raw spawn prompts, transcripts, messages, evidence or file paths; unknown metadata is shown as null. " +
+			"returns raw spawn prompts, transcripts, messages, evidence or private questions; file paths are not taken " +
+			"from project metadata, though the thread's own note line is deliberately shareable text and may mention a path it wrote; unknown metadata is shown as null. " +
 			"The orchestrator and each thread see only this session's own open threads (never themselves, main or " +
 			"archived ones). Use intercom_send for an explicit follow-up and report to tell the orchestrator where your " +
 			"work stands; native pi__subagents__tools__send steers one sibling and returns its run outcome, not a read " +
@@ -210,9 +217,9 @@ export function intercomListTool(deps: IntercomToolDeps) {
 				rows.archivedSubagents.some((row) => row.conversation === caller);
 			if (!isMain && !isThread)
 				throw forbidden("projects: only the orchestrator or a thread of this project can read the intercom roster");
-			const project = await readProjectSnapshot(deps.project, context);
+			const project = await readIntercomProjectSnapshot(deps.project, context);
 			const roles = rolesOf(deps.threadRoles());
-			const source = sourceOf(caller, settings, rows, project, roles, Date.now());
+			const source = buildIntercomSource(caller, settings, rows, project, roles, Date.now());
 			const threads = intercomRoster(source);
 			return answered({
 				observedAt: source.now,
@@ -233,8 +240,8 @@ export function intercomSendTool(deps: IntercomToolDeps) {
 			"Sends a bounded one-way follow-up (at most 2000 characters) from you to an explicit list of open sibling " +
 			"thread names in this session (at most 8; duplicate names are sent once). A follow-up is admitted through " +
 			"Pi's ordinary input path: a busy recipient queues it behind its current run without steering or interrupting " +
-			"it, and an idle recipient starts a new run unless it is ready for review, waiting on a person, failed, " +
-			"stopped, or the project's executing limit would be exceeded (those are refused per recipient). There is no " +
+			"it, and an idle recipient starts a new run unless it is ready for review, waiting (including waiting on a " +
+			"person), failed, stopped, or the project's executing limit would be exceeded (those are refused per recipient). There is no " +
 			"broadcast, wildcard (all, *, ...) or main target; use report to reach the orchestrator or native " +
 			"pi__subagents__tools__send to steer a sibling. The message is durable before any send and retried by the " +
 			"server sweep with a stable request id; the answer gives each recipient's admission state " +
@@ -278,12 +285,14 @@ export function intercomSendTool(deps: IntercomToolDeps) {
 			const op = sanitizeIntercomOp(requestKey ?? String(api.taskId));
 			if (op === "") throw invalid("args", "projects: a request operation id is required");
 			const caller = conversationKey(api.conversationId);
+			const senderToken = intercomSenderToken(await deps.secret(context), caller);
 			const sent = await chord(async (ctx) => {
 				const intercom = await ctx.get(Intercom, { session });
 				return await intercom.send(
 					{
 						project: deps.project as unknown as string,
 						sender: caller,
+						senderToken,
 						op,
 						to: args.to,
 						text,
@@ -319,7 +328,7 @@ export function intercomSendTool(deps: IntercomToolDeps) {
 					try {
 						await chord(async (ctx) => {
 							const intercom = await ctx.get(Intercom, { session });
-							await intercom.ack({ sender: caller, id }, ctx);
+							await intercom.ack({ sender: caller, senderToken, id }, ctx);
 						}, context);
 					} catch {
 						// The row stays pending for the sweep; the same request id dedupes the retry in Pi.
@@ -331,7 +340,7 @@ export function intercomSendTool(deps: IntercomToolDeps) {
 					try {
 						await chord(async (ctx) => {
 							const intercom = await ctx.get(Intercom, { session });
-							await intercom.fail({ sender: caller, id, error: message, permanent }, ctx);
+							await intercom.fail({ sender: caller, senderToken, id, error: message, permanent }, ctx);
 						}, context);
 					} catch {
 						// The row stays pending for the sweep to retry.
@@ -369,12 +378,14 @@ export function intercomStatusTool(deps: IntercomToolDeps) {
 			settingsOf(deps);
 			const session = sessionOf(deps);
 			const caller = conversationKey(api.conversationId);
+			const senderToken = intercomSenderToken(await deps.secret(context), caller);
 			const requestId = args.request_id ?? args.requestId;
 			return await chord(async (ctx) => {
 				const intercom = await ctx.get(Intercom, { session });
 				const result = await intercom.status(
 					{
 						sender: caller,
+						senderToken,
 						...(args.batch === undefined ? {} : { batch: args.batch }),
 						...(requestId === undefined ? {} : { requestId }),
 					},

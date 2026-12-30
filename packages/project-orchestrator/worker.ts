@@ -81,12 +81,14 @@ import { openThreadKeys, openThreadNames, openThreads, queuedBlock, refusedBlock
 import { spawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import {
+	buildIntercomSource,
 	INTERCOM_LIST,
 	INTERCOM_SEND,
 	INTERCOM_STATUS,
 	intercomListTool,
 	intercomSendTool,
 	intercomStatusTool,
+	readIntercomProjectSnapshot,
 } from "./src/agents/intercom.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
@@ -136,6 +138,8 @@ import {
 } from "./src/shared/admission.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { sameFolder } from "./src/shared/folders.ts";
+import { intercomExecutingBase, intercomWakeFor } from "./src/shared/intercom.ts";
+import { intercomRetryToken, intercomSenderToken } from "./src/shared/intercom-auth.ts";
 import { samePin } from "./src/shared/items.ts";
 import { activeKnowledge } from "./src/shared/knowledge.ts";
 import { reportNotice } from "./src/shared/notices.ts";
@@ -321,6 +325,31 @@ export default defineFacet((host) => {
 		let rolesNow: () => readonly ModelRole[] = () => [];
 		/** The session's thread-role assignments, held live while this session's project part is installed. */
 		let threadRoles: Reference<typeof ThreadRoles> | undefined;
+		/** The server-issued secret bound to this worker incarnation, and the bind in flight (never sent to models). */
+		let intercomSecret: string | undefined;
+		let intercomBind: Promise<string> | undefined;
+		const ensureIntercomSecret = async (context: Context): Promise<string> => {
+			if (intercomSecret !== undefined) return intercomSecret;
+			if (intercomBind === undefined) {
+				const session = sessionNow();
+				if (session === undefined)
+					throw invalid("args", "projects: this session is not known yet: try again in a moment");
+				intercomBind = chord(async (ctx) => {
+					const intercom = await ctx.get(Intercom, { session });
+					return (await intercom.bind({}, ctx)).secret;
+				}, context).then(
+					(secret) => {
+						intercomSecret = secret;
+						return secret;
+					},
+					(error: unknown) => {
+						intercomBind = undefined;
+						throw error;
+					},
+				);
+			}
+			return await intercomBind;
+		};
 		/** Whether the project classifies a spawn without a model into a role. */
 		let classifyNow: () => boolean = () => false;
 		/** What a spawn without a model does when the default role has no model offered: cheapest model or refused. */
@@ -1054,9 +1083,10 @@ export default defineFacet((host) => {
 						},
 						{ once: true },
 					);
-					// The durable peer intercom outbox retries pending rows of this project itself: server retries go
-					// through SessionControl (same effective request id), and this worker pass covers a crash after
-					// enqueue before submit and a deployment where the worker owns the submission path.
+					// The durable peer intercom outbox retries pending rows itself: server retries go through SessionControl
+					// (same effective request id), while the worker re-runs full wake eligibility and atomically claims its
+					// slot through the authenticated retry capability.
+					void ensureIntercomSecret(context).catch(() => {});
 					const harnessRegistry = sessionHarnesses;
 					const retryMs = Number(process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS) || 2_000;
 					const aborted = () => context.abortSignal?.aborted === true;
@@ -1071,51 +1101,68 @@ export default defineFacet((host) => {
 							try {
 								const sessionId = sessionNow();
 								if (sessionId === undefined) continue;
+								const secret = await ensureIntercomSecret(context);
+								const retryToken = intercomRetryToken(secret);
 								const due = await chord(async (ctx) => {
 									const intercom = await ctx.get(Intercom, { session: sessionId });
-									return await intercom.due({ project: project.thing as unknown as string, limit: 10 }, ctx);
+									return await intercom.due(
+										{ project: project.thing as unknown as string, limit: 10, retryToken },
+										ctx,
+									);
 								}, context);
 								if (due.length === 0) continue;
-								const rows = readAgentRows === undefined ? undefined : await readAgentRows(context);
 								const open = (await until(harnessRegistry, (value) => value !== undefined, context))!;
 								for (const entry of due) {
-									const target = entry.target;
-									const stillOpen =
-										target !== undefined &&
-										entry.text !== undefined &&
-										rows !== undefined &&
-										rows.subagents.some((row) => row.conversation === target);
-									if (!stillOpen) {
-										try {
-											await chord(async (ctx) => {
-												const intercom = await ctx.get(Intercom, { session: sessionId });
-												await intercom.fail(
-													{
-														sender: entry.sender,
-														id: entry.id,
-														error: "projects: the recipient thread is archived or no longer open",
-														permanent: true,
-													},
-													ctx,
-												);
-											}, context);
-										} catch {}
+									const rows = readAgentRows === undefined ? undefined : await readAgentRows(context);
+									const current = settings.value;
+									if (rows === undefined || current?.known !== true) continue;
+									const snapshot = await readIntercomProjectSnapshot(project.thing, context);
+									if (!snapshot.known) continue;
+									const source = buildIntercomSource(
+										entry.sender,
+										current,
+										rows,
+										snapshot,
+										undefined,
+										Date.now(),
+									);
+									const wake =
+										entry.target === undefined
+											? { eligible: false, reason: "recipient thread is no longer open", wakes: false }
+											: intercomWakeFor(source, entry.target);
+									const claim = await chord(async (ctx) => {
+										const intercom = await ctx.get(Intercom, { session: sessionId });
+										return await intercom.claimRetry(
+											{
+												retryToken,
+												id: entry.id,
+												eligible: wake.eligible,
+												reason: wake.reason,
+												wakes: wake.wakes,
+												maxExecuting: source.maxExecuting,
+												executingBase: intercomExecutingBase(source),
+											},
+											ctx,
+										);
+									}, context);
+									const row = claim.row;
+									if (!claim.ok || row === null || row.target === undefined || row.text === undefined)
 										continue;
-									}
+									const senderToken = intercomSenderToken(secret, row.sender);
 									try {
 										await open.submit(
-											target!,
+											row.target,
 											{
-												text: entry.text!,
-												author: entry.author,
-												requestId: outboxSubmissionRequestId(entry.author, entry.id),
+												text: row.text,
+												author: row.author,
+												requestId: outboxSubmissionRequestId(row.author, row.id),
 												whenBusy: "followUp",
 											},
 											context,
 										);
 										await chord(async (ctx) => {
 											const intercom = await ctx.get(Intercom, { session: sessionId });
-											await intercom.ack({ sender: entry.sender, id: entry.id }, ctx);
+											await intercom.ack({ sender: row.sender, senderToken, id: row.id }, ctx);
 										}, context);
 									} catch (error) {
 										if (aborted()) break;
@@ -1125,8 +1172,9 @@ export default defineFacet((host) => {
 												const intercom = await ctx.get(Intercom, { session: sessionId });
 												await intercom.fail(
 													{
-														sender: entry.sender,
-														id: entry.id,
+														sender: row.sender,
+														senderToken,
+														id: row.id,
 														error: outboxErrorMessage(error),
 														permanent,
 													},
@@ -1165,6 +1213,7 @@ export default defineFacet((host) => {
 						readAgentRows,
 						threadRoles: () => threadRoles,
 						session: () => sessionNow(),
+						secret: ensureIntercomSecret,
 					}),
 					intercomSendTool({
 						project: project.thing,
@@ -1172,6 +1221,7 @@ export default defineFacet((host) => {
 						readAgentRows,
 						threadRoles: () => threadRoles,
 						session: () => sessionNow(),
+						secret: ensureIntercomSecret,
 					}),
 					intercomStatusTool({
 						project: project.thing,
@@ -1179,6 +1229,7 @@ export default defineFacet((host) => {
 						readAgentRows,
 						threadRoles: () => threadRoles,
 						session: () => sessionNow(),
+						secret: ensureIntercomSecret,
 					}),
 					addFilesTool(project.thing, locationOf),
 					...memoryTools(project.thing),

@@ -40,11 +40,15 @@ export const INTERCOM_OP_MAX = 80;
 /** The most reply links allowed in one chain (inReplyTo). */
 export const INTERCOM_CHAIN_MAX = 4;
 /** The most rows kept per session. */
-export const INTERCOM_ROWS_MAX = 600;
+export const INTERCOM_ROWS_MAX = 1_200;
 /** The most pending peer rows a session keeps; new ones past it are refused. */
 export const INTERCOM_PENDING_MAX = 100;
-/** The newest settled rows kept (sent, dead or refused). */
+/** The newest settled accepted rows kept (sent or dead), plus all accepted rows inside the live rate window. */
 export const INTERCOM_SETTLED_KEPT = 300;
+/** The newest refused rows kept separately, so refusals never evict accepted deliveries still in a rate window. */
+export const INTERCOM_REFUSED_KEPT = 150;
+/** How long an idle-wake slot is reserved while its pending row awaits delivery or expiry. */
+export const INTERCOM_WAKE_TTL_MS = 10 * 60 * 1_000;
 export const INTERCOM_RETENTION_MS = 24 * 60 * 60 * 1_000;
 export const INTERCOM_ATTEMPTS_MAX = 5;
 export const INTERCOM_BACKOFF_BASE_MS = 15_000;
@@ -79,6 +83,10 @@ export const IntercomMessage = obj({
 	targetName: str({ max: INTERCOM_NAME_MAX }),
 	text: opt(str({ max: INTERCOM_TEXT_MAX })),
 	textHash: str({ min: 1, max: 32 }),
+	/** Exact sanitized body hash: a replayed request id with different text is refused. */
+	bodyHash: str({ min: 1, max: 32 }),
+	/** Whether this follow-up was admitted as an idle wake requiring an executing slot reservation. */
+	wakes: bool(),
 	state: IntercomMessageState,
 	attempts: int({ min: 0, max: 1_000 }),
 	lastError: opt(str({ max: INTERCOM_ERROR_MAX })),
@@ -92,8 +100,28 @@ export const IntercomMessage = obj({
 });
 export type IntercomMessage = Static<typeof IntercomMessage>;
 
+/** One idle-wake executing slot reservation, held until its rows ack/dead-letter or it expires. */
+export const WakeReservation = obj({
+	target: ConversationKey,
+	rows: arr(str({ min: 1, max: INTERCOM_ID_MAX }), { max: 100 }),
+	at: int<EpochMs>({ min: 0 }),
+	expiresAt: int<EpochMs>({ min: 0 }),
+});
+export type WakeReservation = Static<typeof WakeReservation>;
+
+/** The bound session worker's incarnation and server-issued secret (never exposed to model tools). */
+export const WorkerBinding = obj({
+	incarnation: str({ min: 1, max: 200 }),
+	secret: str({ min: 1, max: 200 }),
+});
+export type WorkerBinding = Static<typeof WorkerBinding>;
+
 /** One session's stored peer outbox. */
-export const IntercomDoc = obj({ messages: arr(IntercomMessage, { max: INTERCOM_ROWS_MAX }) });
+export const IntercomDoc = obj({
+	messages: arr(IntercomMessage, { max: INTERCOM_ROWS_MAX }),
+	wakeReservations: arr(WakeReservation, { max: 100 }),
+	worker: opt(WorkerBinding),
+});
 export type IntercomDoc = Static<typeof IntercomDoc>;
 
 /** One target as the server resolved it (or why it was refused before storage). */
@@ -101,6 +129,8 @@ export const IntercomTarget = obj({
 	to: str({ min: 1, max: INTERCOM_NAME_MAX }),
 	target: union([ConversationKey, nul()]),
 	refusal: union([str({ max: INTERCOM_REASON_MAX }), nul()]),
+	/** True when the target is an idle thread whose follow-up will start a new run (needs a slot). */
+	wakes: bool(),
 });
 export type IntercomTarget = Static<typeof IntercomTarget>;
 
@@ -115,6 +145,9 @@ export const IntercomBatchRequest = obj({
 	text: str({ min: 1, max: INTERCOM_TEXT_MAX }),
 	replyTo: opt(str({ min: 1, max: INTERCOM_ID_MAX })),
 	targets: arr(IntercomTarget, { min: 1, max: 32 }),
+	/** The project's executing cap (0 unlimited) and executing count observed before the atomic reservation. */
+	maxExecuting: int({ min: 0, max: 50 }),
+	executingBase: int({ min: 0, max: 1_000 }),
 });
 export type IntercomBatchRequest = Static<typeof IntercomBatchRequest>;
 
@@ -140,6 +173,7 @@ export const IntercomSendOutputSchema = obj({
 export const IntercomSendArgs = obj({
 	project: str({ min: 1, max: 200 }),
 	sender: ConversationKey,
+	senderToken: str({ min: 1, max: 100 }),
 	op: str({ min: 1, max: INTERCOM_OP_MAX }),
 	to: arr(str({ min: 1, max: INTERCOM_NAME_MAX }), { min: 1, max: 32 }),
 	text: str({ min: 1, max: INTERCOM_TEXT_INPUT_MAX }),
@@ -159,12 +193,14 @@ export type IntercomSendResult = Static<typeof IntercomSendResult>;
 
 export const IntercomAckArgs = obj({
 	sender: ConversationKey,
+	senderToken: str({ min: 1, max: 100 }),
 	id: str({ min: 1, max: INTERCOM_ID_MAX }),
 });
 export type IntercomAckArgs = Static<typeof IntercomAckArgs>;
 
 export const IntercomFailArgs = obj({
 	sender: ConversationKey,
+	senderToken: str({ min: 1, max: 100 }),
 	id: str({ min: 1, max: INTERCOM_ID_MAX }),
 	error: str({ min: 1, max: 1_000 }),
 	permanent: opt(bool()),
@@ -173,6 +209,7 @@ export type IntercomFailArgs = Static<typeof IntercomFailArgs>;
 
 export const IntercomStatusArgs = obj({
 	sender: ConversationKey,
+	senderToken: str({ min: 1, max: 100 }),
 	batch: opt(str({ min: 1, max: INTERCOM_BATCH_MAX })),
 	requestId: opt(str({ min: 1, max: 300 })),
 });
@@ -198,6 +235,47 @@ export const IntercomStatusResult = obj({
 	results: arr(IntercomStatusEntry, { max: 50 }),
 });
 export type IntercomStatusResult = Static<typeof IntercomStatusResult>;
+
+/** The worker session's intercom binding answer: its per-incarnation secret for per-sender capabilities. */
+export const IntercomBindResult = obj({ secret: str({ min: 1, max: 200 }) });
+export type IntercomBindResult = Static<typeof IntercomBindResult>;
+
+/** Authenticated worker retry pass: due rows of one project (requires the retry capability). */
+export const IntercomDueArgs = obj({
+	project: str({ min: 1, max: 200 }),
+	limit: int({ min: 1, max: 50 }),
+	retryToken: str({ min: 1, max: 100 }),
+});
+export type IntercomDueArgs = Static<typeof IntercomDueArgs>;
+
+/** What a retry caller observed about the target before the atomic claim rechecks reservations. */
+export const IntercomRetryPolicy = obj({
+	id: str({ min: 1, max: INTERCOM_ID_MAX }),
+	eligible: bool(),
+	reason: union([str({ max: INTERCOM_REASON_MAX }), nul()]),
+	wakes: bool(),
+	maxExecuting: int({ min: 0, max: 50 }),
+	executingBase: int({ min: 0, max: 1_000 }),
+});
+export type IntercomRetryPolicy = Static<typeof IntercomRetryPolicy>;
+
+export const IntercomRetryArgs = obj({
+	retryToken: str({ min: 1, max: 100 }),
+	id: str({ min: 1, max: INTERCOM_ID_MAX }),
+	eligible: bool(),
+	reason: union([str({ max: INTERCOM_REASON_MAX }), nul()]),
+	wakes: bool(),
+	maxExecuting: int({ min: 0, max: 50 }),
+	executingBase: int({ min: 0, max: 1_000 }),
+});
+export type IntercomRetryArgs = Static<typeof IntercomRetryArgs>;
+
+export const IntercomRetryResult = obj({
+	ok: bool(),
+	row: union([IntercomMessage, nul()]),
+	reason: union([str({ max: INTERCOM_REASON_MAX }), nul()]),
+});
+export type IntercomRetryResult = Static<typeof IntercomRetryResult>;
 
 /** Names that mean broadcast or a wildcard; refused plainly, never resolved as threads. */
 const WILDCARD_NAMES = new Set([
@@ -295,6 +373,18 @@ export function intercomTextHash(text: string): string {
 	return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+/** Exact sanitized-body hash: replayed request ids with a different body are refused, never paired with an old id. */
+export function intercomBodyHash(text: string): string {
+	let h1 = 0x811c9dc5;
+	let h2 = 0x1b873593;
+	for (let at = 0; at < text.length; at++) {
+		const code = text.charCodeAt(at);
+		h1 = Math.imul(h1 ^ code, 0x01000193);
+		h2 = Math.imul(h2 + code, 0x85ebca6b) ^ (h2 >>> 13);
+	}
+	return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** The stable batch id of a sender's operation key. */
 export function intercomBatchId(sender: ConversationKey, op: string): string {
 	return `intercom:${sender}:${op}`.slice(0, INTERCOM_BATCH_MAX);
@@ -347,16 +437,48 @@ export function intercomStatusEntryOf(row: IntercomMessage): IntercomStatusEntry
 	};
 }
 
-/** Drops old settled rows and keeps pending rows plus the newest settled ones, preserving order. */
-export function trimIntercomMessages(messages: readonly IntercomMessage[], now: number): IntercomMessage[] {
+/**
+ * Drops old settled rows while keeping every row relevant to the live rate/dedupe/replay windows, preserving order.
+ * Accepted rows inside the window are never evicted by refusal floods; refused rows have their own bounded history.
+ */
+export function trimIntercomMessages(
+	messages: readonly IntercomMessage[],
+	now: number,
+	windowMs = INTERCOM_WINDOW_MS,
+): IntercomMessage[] {
+	const keepWindow = Math.max(INTERCOM_WINDOW_MS, INTERCOM_DEDUPE_WINDOW_MS, windowMs);
 	const pending = messages.filter((row) => row.state === "pending");
 	const settled = messages
 		.filter((row) => row.state !== "pending")
 		.filter((row) => now - row.updatedAt < INTERCOM_RETENTION_MS)
+		.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+	const inWindow = settled.filter((row) => now - row.updatedAt < keepWindow);
+	const older = settled.filter((row) => now - row.updatedAt >= keepWindow);
+	const acceptedInWindow = inWindow.filter((row) => row.state !== "refused");
+	const acceptedOlder = older.filter((row) => row.state !== "refused").slice(0, INTERCOM_SETTLED_KEPT);
+	const refusedKept = settled
+		.filter((row) => row.state === "refused")
 		.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)
-		.slice(0, INTERCOM_SETTLED_KEPT);
-	const keep = new Set([...pending, ...settled].map((row) => row.id));
+		.slice(0, INTERCOM_REFUSED_KEPT);
+	const keep = new Set([...pending, ...acceptedInWindow, ...acceptedOlder, ...refusedKept].map((row) => row.id));
 	return messages.filter((row) => keep.has(row.id)).slice(-INTERCOM_ROWS_MAX);
+}
+
+/** Drops expired wake reservations (or empty ones), preserving order. */
+export function pruneWakeReservations(reservations: readonly WakeReservation[], now: number): WakeReservation[] {
+	return reservations
+		.filter((one) => one.expiresAt > now && one.rows.length > 0)
+		.map((one) => ({ ...one, rows: [...one.rows] }));
+}
+
+/** Releases one row id from the wake reservations; a reservation with no rows left goes. */
+export function releaseWakeRow(reservations: readonly WakeReservation[], id: string, now: number): WakeReservation[] {
+	const released: WakeReservation[] = [];
+	for (const one of pruneWakeReservations(reservations, now)) {
+		const rows = one.rows.filter((row) => row !== id);
+		if (rows.length > 0) released.push({ ...one, rows });
+	}
+	return released;
 }
 
 /** The retry delay for attempt `attempts` (1-based) with full jitter under an exponential ceiling. */
@@ -380,24 +502,28 @@ export type IntercomLimits = {
 	readonly pendingMax?: number;
 	readonly dedupeWindowMs?: number;
 	readonly chainMax?: number;
+	readonly wakeTtlMs?: number;
 };
 
 export type IntercomEnqueueOutcome =
 	| {
 			readonly ok: true;
 			readonly messages: IntercomMessage[];
+			readonly wakeReservations: WakeReservation[];
 			readonly results: IntercomReceipt[];
 			readonly changed: boolean;
 	  }
 	| { readonly ok: false; readonly error: string };
 
 /**
- * The durable enqueue transaction: an existing batch is returned as it is (a replay never expands or redirects the
- * audience); otherwise validates reply chains, sanitizes the body, applies rate/pending/dedupe/anti-loop controls and
- * stores one row per target before any delivery is attempted. Refused targets are kept as rows so status shows them.
+ * The durable enqueue transaction: an existing batch is returned as it is (a replay with mismatched body is refused;
+ * a replay never expands or redirects the audience); otherwise validates reply chains, sanitizes the body, applies
+ * rate/pending/dedupe/anti-loop controls and atomically reserves an executing slot for each idle wake before storing
+ * one row per target. Refused targets are kept as rows so status shows them, without a reservation.
  */
 export function enqueueIntercomBatch(
 	messages: readonly IntercomMessage[],
+	wakeReservations: readonly WakeReservation[],
 	request: Omit<IntercomBatchRequest, "session">,
 	now: number,
 	limits: IntercomLimits = {},
@@ -410,9 +536,23 @@ export function enqueueIntercomBatch(
 	const senderPendingMax = limits.senderPendingMax ?? INTERCOM_SENDER_PENDING_MAX;
 	const pendingMax = limits.pendingMax ?? INTERCOM_PENDING_MAX;
 	const dedupeWindowMs = limits.dedupeWindowMs ?? INTERCOM_DEDUPE_WINDOW_MS;
+	const wakeTtlMs = limits.wakeTtlMs ?? INTERCOM_WAKE_TTL_MS;
 
+	const text = sanitizeIntercomMessage(request.text);
+	if (text === "") return { ok: false, error: "projects: the message is empty" };
+	if (Array.from(text).length > INTERCOM_TEXT_MAX)
+		return {
+			ok: false,
+			error: `projects: the message is too long (max ${INTERCOM_TEXT_MAX} characters)`,
+		};
+	const textHash = intercomTextHash(text);
+	const bodyHash = intercomBodyHash(text);
+
+	const activeReservations = pruneWakeReservations(wakeReservations, now);
 	const existing = messages.filter((row) => row.batch === request.batch);
 	if (existing.length > 0) {
+		const sameBody = existing.every((row) => row.bodyHash === bodyHash);
+		if (!sameBody) return { ok: false, error: "projects: this request id was already used with a different message" };
 		const results = request.targets.map((target): IntercomReceipt => {
 			const found =
 				existing.find((row) => row.targetName === target.to) ??
@@ -424,20 +564,17 @@ export function enqueueIntercomBatch(
 				id: null,
 				requestId: null,
 				state: "refused",
-				reason: "this request id was already used for a different message",
+				reason: "this request id was already used for a different recipient",
 			};
 		});
-		return { ok: true, messages: [...messages], results, changed: false };
-	}
-
-	const text = sanitizeIntercomMessage(request.text);
-	if (text === "") return { ok: false, error: "projects: the message is empty" };
-	if (Array.from(text).length > INTERCOM_TEXT_MAX)
 		return {
-			ok: false,
-			error: `projects: the message is too long (max ${INTERCOM_TEXT_MAX} characters)`,
+			ok: true,
+			messages: [...messages],
+			wakeReservations: activeReservations,
+			results,
+			changed: false,
 		};
-	const textHash = intercomTextHash(text);
+	}
 
 	let depth = 0;
 	if (request.replyTo !== undefined) {
@@ -466,12 +603,31 @@ export function enqueueIntercomBatch(
 	let pendingTotal = messages.filter((row) => row.state === "pending").length;
 
 	const next: IntercomMessage[] = [...messages];
+	const reservations: WakeReservation[] = [...activeReservations];
 	const results: IntercomReceipt[] = [];
 	const targetPending = new Map<string, number>();
 	for (const row of messages) {
 		if (row.state === "pending" && row.target !== undefined)
 			targetPending.set(row.target, (targetPending.get(row.target) ?? 0) + 1);
 	}
+
+	const reserveWake = (targetKey: ConversationKey, rowId: string): boolean => {
+		if (request.maxExecuting <= 0) return true;
+		const held = reservations.find((one) => one.target === targetKey);
+		if (held !== undefined) {
+			if (!held.rows.includes(rowId)) held.rows.push(rowId);
+			return true;
+		}
+		const base = Math.max(0, request.executingBase);
+		if (base + reservations.length >= request.maxExecuting) return false;
+		reservations.push({
+			target: targetKey,
+			rows: [rowId],
+			at: now as EpochMs,
+			expiresAt: (now + wakeTtlMs) as EpochMs,
+		});
+		return true;
+	};
 
 	const refusedReason = (target: IntercomTarget, reason: string, index: number): IntercomReceipt => {
 		const clean = sanitizeIntercomReason(reason);
@@ -485,6 +641,8 @@ export function enqueueIntercomBatch(
 			...(target.target === null ? {} : { target: target.target }),
 			targetName: target.to,
 			textHash,
+			bodyHash,
+			wakes: false,
 			state: "refused",
 			attempts: 0,
 			lastError: clean,
@@ -558,6 +716,14 @@ export function enqueueIntercomBatch(
 			continue;
 		}
 		const id = intercomRowId(request.batch, targetKey);
+		if (target.wakes && !reserveWake(targetKey, id)) {
+			refusedReason(
+				target,
+				`executing limit (${request.maxExecuting}) reached; waking another thread is blocked`,
+				index,
+			);
+			continue;
+		}
 		const row: IntercomMessage = {
 			id,
 			batch: request.batch,
@@ -568,6 +734,8 @@ export function enqueueIntercomBatch(
 			targetName: target.to,
 			text,
 			textHash,
+			bodyHash,
+			wakes: target.wakes,
 			state: "pending",
 			attempts: 0,
 			dueAt: now as EpochMs,
@@ -586,19 +754,37 @@ export function enqueueIntercomBatch(
 		targetPending.set(targetKey, (targetPending.get(targetKey) ?? 0) + 1);
 	}
 
-	return { ok: true, messages: trimIntercomMessages(next, now), results, changed: true };
+	return {
+		ok: true,
+		messages: trimIntercomMessages(next, now, Math.max(windowMs, dedupeWindowMs)),
+		wakeReservations: pruneWakeReservations(reservations, now),
+		results,
+		changed: true,
+	};
 }
 
-/** Marks a pending row sent (admitted by Pi) and drops its body; already settled rows do not change. */
+/** Marks a pending row sent (admitted by Pi), drops its body and releases its wake reservation. */
 export function ackIntercomMessage(
 	messages: readonly IntercomMessage[],
+	wakeReservations: readonly WakeReservation[],
 	id: string,
 	now: number,
-): { readonly messages: IntercomMessage[]; readonly changed: boolean } {
+	windowMs = INTERCOM_WINDOW_MS,
+): { readonly messages: IntercomMessage[]; readonly wakeReservations: WakeReservation[]; readonly changed: boolean } {
 	const at = messages.findIndex((row) => row.id === id);
-	if (at === -1) return { messages: [...messages], changed: false };
+	if (at === -1)
+		return {
+			messages: [...messages],
+			wakeReservations: pruneWakeReservations(wakeReservations, now),
+			changed: false,
+		};
 	const row = messages[at]!;
-	if (row.state !== "pending") return { messages: [...messages], changed: false };
+	if (row.state !== "pending")
+		return {
+			messages: [...messages],
+			wakeReservations: pruneWakeReservations(wakeReservations, now),
+			changed: false,
+		};
 	const { text: _text, lastError: _lastError, ...rest } = row;
 	const sent: IntercomMessage = {
 		...rest,
@@ -606,12 +792,17 @@ export function ackIntercomMessage(
 		sentAt: now as EpochMs,
 		updatedAt: now as EpochMs,
 	};
-	return { messages: trimIntercomMessages(messages.with(at, sent), now), changed: true };
+	return {
+		messages: trimIntercomMessages(messages.with(at, sent), now, windowMs),
+		wakeReservations: releaseWakeRow(wakeReservations, id, now),
+		changed: true,
+	};
 }
 
-/** Records a failed delivery attempt: retry with backoff or dead-letter; the body is dropped on death. */
+/** Records a failed delivery attempt: retry with backoff or dead-letter; a dead row releases its wake slot. */
 export function failIntercomMessage(
 	messages: readonly IntercomMessage[],
+	wakeReservations: readonly WakeReservation[],
 	id: string,
 	failure: {
 		readonly now: number;
@@ -620,16 +811,30 @@ export function failIntercomMessage(
 		readonly random?: () => number;
 		readonly backoffBaseMs?: number;
 		readonly backoffCapMs?: number;
+		readonly windowMs?: number;
 	},
 ): {
 	readonly messages: IntercomMessage[];
+	readonly wakeReservations: WakeReservation[];
 	readonly changed: boolean;
 	readonly state: IntercomMessageState | "missing";
 } {
 	const at = messages.findIndex((row) => row.id === id);
-	if (at === -1) return { messages: [...messages], changed: false, state: "missing" };
+	if (at === -1)
+		return {
+			messages: [...messages],
+			wakeReservations: pruneWakeReservations(wakeReservations, failure.now),
+			changed: false,
+			state: "missing",
+		};
 	const row = messages[at]!;
-	if (row.state !== "pending") return { messages: [...messages], changed: false, state: row.state };
+	if (row.state !== "pending")
+		return {
+			messages: [...messages],
+			wakeReservations: pruneWakeReservations(wakeReservations, failure.now),
+			changed: false,
+			state: row.state,
+		};
 	const attempts = row.attempts + 1;
 	const dead = failure.permanent || attempts >= INTERCOM_ATTEMPTS_MAX;
 	const lastError = sanitizeIntercomReason(failure.error);
@@ -657,9 +862,89 @@ export function failIntercomMessage(
 				updatedAt: failure.now as EpochMs,
 			};
 	return {
-		messages: trimIntercomMessages(messages.with(at, nextRow), failure.now),
+		messages: trimIntercomMessages(messages.with(at, nextRow), failure.now, failure.windowMs ?? INTERCOM_WINDOW_MS),
+		wakeReservations: dead
+			? releaseWakeRow(wakeReservations, id, failure.now)
+			: pruneWakeReservations(wakeReservations, failure.now),
 		changed: true,
 		state: dead ? "dead" : "pending",
+	};
+}
+
+/** Atomically decides and reserves a due row for a retry after full fresh wake eligibility was evaluated. */
+export function claimIntercomRetry(
+	messages: readonly IntercomMessage[],
+	wakeReservations: readonly WakeReservation[],
+	policy: Omit<IntercomRetryPolicy, "reason"> & { readonly reason?: string | null },
+	now: number,
+	limits: IntercomLimits = {},
+): {
+	readonly ok: boolean;
+	readonly messages: IntercomMessage[];
+	readonly wakeReservations: WakeReservation[];
+	readonly row: IntercomMessage | null;
+	readonly reason: string | null;
+} {
+	const pruned = pruneWakeReservations(wakeReservations, now);
+	const at = messages.findIndex((row) => row.id === policy.id);
+	if (at === -1 || messages[at]?.state !== "pending")
+		return { ok: false, messages: [...messages], wakeReservations: pruned, row: null, reason: "row is not pending" };
+	const row = messages[at]!;
+	if (!policy.eligible) {
+		const reason = sanitizeIntercomReason(policy.reason ?? "recipient is no longer eligible");
+		const failed = failIntercomMessage(messages, pruned, row.id, {
+			now,
+			error: reason,
+			permanent: true,
+			windowMs: limits.windowMs,
+		});
+		return {
+			ok: false,
+			messages: failed.messages,
+			wakeReservations: failed.wakeReservations,
+			row: null,
+			reason,
+		};
+	}
+	if (row.target === undefined || row.text === undefined)
+		return { ok: false, messages: [...messages], wakeReservations: pruned, row: null, reason: "row has no target" };
+	const reservations = pruned.map((one) => ({ ...one, rows: [...one.rows] }));
+	if (policy.wakes && policy.maxExecuting > 0) {
+		const held = reservations.find((one) => one.target === row.target);
+		if (held !== undefined) {
+			if (!held.rows.includes(row.id)) held.rows.push(row.id);
+		} else {
+			const base = Math.max(0, policy.executingBase);
+			if (base + reservations.length >= policy.maxExecuting) {
+				const reason = `projects: executing limit (${policy.maxExecuting}) reached; waking another thread is blocked`;
+				const failed = failIntercomMessage(messages, pruned, row.id, {
+					now,
+					error: reason,
+					permanent: false,
+					windowMs: limits.windowMs,
+				});
+				return {
+					ok: false,
+					messages: failed.messages,
+					wakeReservations: failed.wakeReservations,
+					row: null,
+					reason,
+				};
+			}
+			reservations.push({
+				target: row.target,
+				rows: [row.id],
+				at: now as EpochMs,
+				expiresAt: (now + (limits.wakeTtlMs ?? INTERCOM_WAKE_TTL_MS)) as EpochMs,
+			});
+		}
+	}
+	return {
+		ok: true,
+		messages: [...messages],
+		wakeReservations: reservations,
+		row: { ...row, text: row.text, author: { ...row.author } as IntercomMessage["author"] },
+		reason: null,
 	};
 }
 
@@ -785,8 +1070,8 @@ function busyKeys(source: IntercomRosterSource): string[] {
 	return [...busy];
 }
 
-function wakeSlots(source: IntercomRosterSource): number {
-	if (source.maxExecuting <= 0) return Number.POSITIVE_INFINITY;
+/** Executing slots already in use outside intercom: reservations plus busy unmanaged conversations. */
+export function intercomExecutingBase(source: IntercomRosterSource): number {
 	const clean: Admissions = source.admissions ?? EMPTY_ADMISSIONS;
 	const inventory = {
 		open: source.open.length,
@@ -794,32 +1079,30 @@ function wakeSlots(source: IntercomRosterSource): number {
 		busy: busyKeys(source),
 		openConversations: source.open.map((row) => row.conversation as string),
 	};
-	return Math.max(0, source.maxExecuting - executingNow(clean, inventory));
+	return executingNow(clean, inventory);
+}
+
+function wakeSlots(source: IntercomRosterSource): number {
+	if (source.maxExecuting <= 0) return Number.POSITIVE_INFINITY;
+	return Math.max(0, source.maxExecuting - intercomExecutingBase(source));
 }
 
 type Eligibility = { readonly messageable: boolean; readonly reason: string; readonly wakes: boolean };
 
-function eligibility(
-	source: IntercomRosterSource,
-	entry: Pick<IntercomRosterEntry, "run" | "reviewReady" | "needsPerson">,
-	remainingSlots: number,
-): Eligibility {
-	if (entry.run === "failed")
-		return {
-			messageable: false,
-			reason: "failed; the orchestrator decides whether to restart or message it",
-			wakes: false,
-		};
-	if (entry.run === "stopped")
-		return {
-			messageable: false,
-			reason: "stopped; the orchestrator decides whether to restart it",
-			wakes: false,
-		};
-	if (entry.reviewReady === true)
-		return { messageable: false, reason: "ready for review; a follow-up would wake it", wakes: false };
-	if (entry.needsPerson === true)
-		return { messageable: false, reason: "waiting on a person; a follow-up would wake it", wakes: false };
+type PolicyFields = Pick<IntercomRosterEntry, "run" | "status" | "reviewReady" | "needsPerson">;
+
+function blockedReason(entry: PolicyFields): string | null {
+	if (entry.run === "failed") return "failed; the orchestrator decides whether to restart or message it";
+	if (entry.run === "stopped") return "stopped; the orchestrator decides whether to restart it";
+	if (entry.status === "waiting") return "waiting; a follow-up would wake it";
+	if (entry.reviewReady === true) return "ready for review; a follow-up would wake it";
+	if (entry.needsPerson === true) return "waiting on a person; a follow-up would wake it";
+	return null;
+}
+
+function eligibility(source: IntercomRosterSource, entry: PolicyFields, remainingSlots: number): Eligibility {
+	const blocked = blockedReason(entry);
+	if (blocked !== null) return { messageable: false, reason: blocked, wakes: false };
 	const working = entry.run === "working";
 	if (!working) {
 		if (remainingSlots <= 0)
@@ -871,8 +1154,9 @@ function entryOf(source: IntercomRosterSource, row: SubagentRow, remainingSlots:
 					branch: sanitizeIntercomText(rawWorktree.branch, 200, { singleLine: true, truncate: true }),
 					base: sanitizeIntercomText(rawWorktree.base, 200, { singleLine: true, truncate: true }),
 				};
-	const base: Pick<IntercomRosterEntry, "run" | "reviewReady" | "needsPerson"> = {
+	const base: PolicyFields = {
 		run,
+		status,
 		reviewReady,
 		needsPerson,
 	};
@@ -912,6 +1196,32 @@ export function intercomRoster(source: IntercomRosterSource): IntercomRosterEntr
 		.filter((row) => row.conversation !== source.main && row.conversation !== source.caller)
 		.map((row) => entryOf(source, row, slots))
 		.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Fresh wake eligibility for one target, independent of the executing cap (the atomic claim checks the cap). */
+export function intercomWakeFor(
+	source: IntercomRosterSource,
+	target: ConversationKey,
+): { readonly eligible: boolean; readonly reason: string | null; readonly wakes: boolean } {
+	const row = source.open.find((one) => one.conversation === target);
+	if (row === undefined) {
+		const archived = source.archived.some((one) => one.conversation === target);
+		return {
+			eligible: false,
+			reason: archived
+				? "thread is archived; only the orchestrator can restore it"
+				: "recipient thread is no longer open",
+			wakes: false,
+		};
+	}
+	const output = source.outputs[target];
+	const reviewReady = source.known ? reviewReadyOf(row, output, source.pulls) : null;
+	const needsPerson = source.known ? source.asked.has(target) : null;
+	const run = runOf(row);
+	const status = output?.status ?? null;
+	const blocked = blockedReason({ run, status, reviewReady, needsPerson });
+	if (blocked !== null) return { eligible: false, reason: blocked, wakes: false };
+	return { eligible: true, reason: null, wakes: run !== "working" };
 }
 
 export type IntercomTargetPlan =
@@ -982,7 +1292,8 @@ export function planIntercomTargets(source: IntercomRosterSource, names: readonl
 		const reviewReady = source.known ? reviewReadyOf(row, output, source.pulls) : null;
 		const needsPerson = source.known ? source.asked.has(conversation) : null;
 		const run = runOf(row);
-		const elig = eligibility(source, { run, reviewReady, needsPerson }, remainingSlots);
+		const status = output?.status ?? null;
+		const elig = eligibility(source, { run, status, reviewReady, needsPerson }, remainingSlots);
 		if (!elig.messageable) {
 			plans.push({ to, ok: false, target: conversation, reason: elig.reason });
 			continue;
