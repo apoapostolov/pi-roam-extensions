@@ -132,6 +132,20 @@ function useWrappedCards(give: (cards: readonly ToolCardEntry[]) => void): void 
 	}, [spawn, send, script, projects, give]);
 }
 
+/** The built-ins these stable wrappers stand in for, read at render so the wrapper identity never changes. */
+let senderBuiltIn: ComponentType<SenderLineProps> | undefined;
+let barBuiltIn: ComponentType<{ readonly session: SessionId }> | undefined;
+
+function SenderReplacement(props: SenderLineProps) {
+	const BuiltIn = senderBuiltIn;
+	return BuiltIn === undefined ? null : <Sent {...props} BuiltIn={BuiltIn} />;
+}
+
+function BarReplacement(props: { readonly session: SessionId }) {
+	const BuiltIn = barBuiltIn;
+	return BuiltIn === undefined ? null : <WorkingThreads {...props} BuiltIn={BuiltIn} />;
+}
+
 /** Gives Pi's sender line and its line of subagents above the composer, in projects this plugin's. */
 function useWrappedParts(give: (parts: readonly ComponentEntry[]) => void): void {
 	const table = useRegistry(Components);
@@ -139,26 +153,14 @@ function useWrappedParts(give: (parts: readonly ComponentEntry[]) => void): void
 	const bar = useTheirs(table?.get(SubagentsBar.name));
 	useEffect(() => {
 		// The registry keeps each part under its token's name, with its token's props.
-		const Sender = sender?.component as ComponentType<SenderLineProps> | undefined;
-		const Bar = bar?.component as ComponentType<{ readonly session: SessionId }> | undefined;
+		const nextSender = sender?.component as ComponentType<SenderLineProps> | undefined;
+		const nextBar = bar?.component as ComponentType<{ readonly session: SessionId }> | undefined;
+		senderBuiltIn = nextSender;
+		barBuiltIn = nextBar;
 		give(
 			given([
-				...(Sender === undefined
-					? []
-					: [
-							componentOf(SenderLine, (props: SenderLineProps) => <Sent {...props} BuiltIn={Sender} />, {
-								replaces: true,
-							}),
-						]),
-				...(Bar === undefined
-					? []
-					: [
-							componentOf(
-								SubagentsBar,
-								(props: { readonly session: SessionId }) => <WorkingThreads {...props} BuiltIn={Bar} />,
-								{ replaces: true },
-							),
-						]),
+				...(nextSender === undefined ? [] : [componentOf(SenderLine, SenderReplacement, { replaces: true })]),
+				...(nextBar === undefined ? [] : [componentOf(SubagentsBar, BarReplacement, { replaces: true })]),
 			]),
 		);
 	}, [sender, bar, give]);
@@ -271,14 +273,16 @@ function Sent({ sender, BuiltIn }: SenderLineProps & { readonly BuiltIn: Compone
 	const { t } = useMessages(messages);
 	const projects = useKnownProjects();
 	const anchor = useRef<HTMLSpanElement>(null);
+	const needsSession = sender.kind === "subagent" && sender.outcome !== undefined;
 	const [session, setSession] = useState<SessionId | null>();
 	useLayoutEffect(() => {
+		if (!needsSession) return;
 		// The coding app marks a session's view with its id.
 		const view = anchor.current?.closest<HTMLElement>("[data-coding-session]");
-		setSession((view?.dataset.codingSession as SessionId | undefined) ?? null);
-	}, []);
-	if (sender.kind !== "subagent" || sender.outcome === undefined || session === null)
-		return <BuiltIn sender={sender} />;
+		const next = (view?.dataset.codingSession as SessionId | undefined) ?? null;
+		setSession((prev) => (Object.is(prev, next) ? prev : next));
+	}, [needsSession]);
+	if (!needsSession || session === null) return <BuiltIn sender={sender} />;
 	if (session === undefined) return <span hidden ref={anchor} />;
 	if (!projects.has(session)) return <BuiltIn sender={sender} />;
 	const { name, conversation, outcome } = sender;
