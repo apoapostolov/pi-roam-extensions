@@ -184,6 +184,21 @@ export function failedAtRevision(record: Verdict | undefined, currentFingerprint
 }
 
 /**
+ * Whether a settled revision is still the exact one this verification produced: the thread must still be archived
+ * and its current full and work fingerprints must equal the expected settled ones. A restored thread (`archived:
+ * false`) or any later write fails this post-settle check closed.
+ */
+export function settledRevisionCurrent(args: {
+	readonly archived: boolean;
+	readonly fingerprint: string;
+	readonly work: string;
+	readonly expectedFingerprint: string;
+	readonly expectedWork: string;
+}): boolean {
+	return args.archived === true && args.fingerprint === args.expectedFingerprint && args.work === args.expectedWork;
+}
+
+/**
  * Whether a passed verdict on a thread archives it now: only a thread that rests (its run is neither busy nor failed),
  * is not archived yet, and is in the panel's ready-for-review group (status `ready`, or no status with an open pull
  * request). A waiting thread with an open pull request is on hold, not ready; a busy thread (new work started), a failed

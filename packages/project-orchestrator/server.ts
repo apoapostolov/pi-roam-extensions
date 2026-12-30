@@ -104,6 +104,7 @@ import {
 	UnavailableDefault,
 	type VerifiedMap,
 	type VerifiedRecord,
+	type VerifiedWrite,
 	VIEWS_KEPT,
 	View,
 	Watch,
@@ -1062,7 +1063,7 @@ export default defineFacet((host, facet) => {
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
 		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
 		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds the `reviews` state
-		// with `setReviewState` and `settleReview` (nothing existing changed in 6, 7 or 8, so versions 5 to 7 bind
+		// with `setReviewState` and `commitReview` (nothing existing changed in 6, 7 or 8, so versions 5 to 7 bind
 		// with no mapping). Versions 1 to 3 map both roles and worktrees; version 4 maps the worktree members only.
 		accepts: {
 			1: {
@@ -1269,8 +1270,11 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setNote: async ({ conversation, line, status }, ctx) => {
-					const at = Date.now() as EpochMs;
-					await notes.update((before) => newest({ ...before, [conversation]: { line, at } }), ctx);
+					await notes.update((before) => {
+						// Monotonic per conversation: the note timestamp is also the write identity against older settlements.
+						const at = Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs;
+						return newest({ ...before, [conversation]: { line, at } });
+					}, ctx);
 					await change(
 						conversation,
 						({ files, pulls }) => ({ files, pulls, ...(status === undefined ? {} : { status }) }),
@@ -1291,10 +1295,10 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setReport: async ({ conversation, kind, summary }, ctx) => {
-					const at = Date.now() as EpochMs;
 					await reports.update((all) => {
-						// The newest thread last, so the oldest go first.
-						const { [conversation]: _, ...others } = all;
+						// The newest thread last, so the oldest go first; monotonic at is the report's write identity.
+						const { [conversation]: previous, ...others } = all;
+						const at = Math.max(Date.now(), (previous?.at ?? 0) + 1) as EpochMs;
 						return Object.fromEntries(
 							[...Object.entries(others), [conversation, { kind, summary, at }]].slice(-NOTES_KEPT),
 						);
@@ -1866,15 +1870,16 @@ export default defineFacet((host, facet) => {
 						throw forbidden(
 							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
 						);
-					const at = Date.now() as EpochMs;
 					const previous = verified.value.value[conversation];
-					await verified.update(
-						(before) => ({
+					let at = Date.now() as EpochMs;
+					await verified.update((before) => {
+						// Monotonic per conversation: the verdict timestamp is its write identity, not just its fingerprint.
+						at = Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs;
+						return {
 							...before,
 							[conversation]: { verdict, evidence, by, verifier, fingerprint, at },
-						}),
-						ctx,
-					);
+						};
+					}, ctx);
 					// A verification verdict supersedes any earlier review record: the latest decision wins.
 					await reviews.update((before) => withoutReview(before, conversation), ctx);
 					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
@@ -2481,30 +2486,203 @@ export default defineFacet((host, facet) => {
 						return null;
 					}
 					const reason = state.reason?.trim();
-					const record: ReviewRecord = {
-						kind: state.kind,
-						...(reason === undefined || reason === "" ? {} : { reason }),
-						by: state.by.trim().slice(0, 200) || "Orchestrator",
-						fingerprint: state.fingerprint,
-						at: Date.now() as EpochMs,
-					};
-					await reviews.update((before) => boundedReviews({ ...before, [conversation]: record }), ctx);
+					await reviews.update((before) => {
+						// Monotonic per conversation: the record's at is its write identity (same-fingerprint holds differ).
+						const record: ReviewRecord = {
+							kind: state.kind,
+							...(reason === undefined || reason === "" ? {} : { reason }),
+							by: state.by.trim().slice(0, 200) || "Orchestrator",
+							fingerprint: state.fingerprint,
+							at: Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs,
+						};
+						return boundedReviews({ ...before, [conversation]: record });
+					}, ctx);
 					return null;
 				},
-				/** A passed review that archived the thread clears its ready status and review record: no ready state lingers. */
-				settleReview: async ({ conversation }, ctx) => {
+				/**
+				 * Guarded review commit: checks write-identity preconditions as close as possible to each scoped mutation,
+				 * writes the review record and verdict (and clears a ready output status when asked), rolls back what it wrote
+				 * if a later check fails, and never overwrites a later write. A same-fingerprint newer verdict or hold has a
+				 * newer monotonic `at` identity, so the precondition fails and the later write is preserved.
+				 */
+				commitReview: async ({ conversation, expected, verdict, review, clearReady }, ctx) => {
 					if (ctx.principal?.kind !== "worker")
-						throw forbidden("projects: only a session's agent settles a review");
-					await change(
-						conversation,
-						({ files, pulls, status }) =>
-							status === "ready"
-								? { files, pulls }
-								: { files, pulls, ...(status === undefined ? {} : { status }) },
-						ctx,
-					);
-					await reviews.update((before) => withoutReview(before, conversation), ctx);
-					return null;
+						throw forbidden("projects: only a session's agent commits a review");
+					if (verdict.verifier === conversation)
+						throw forbidden(
+							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
+						);
+					let reason: "review-changed" | "verdict-changed" | "state-changed" | undefined;
+					const priorReview = expected.review ?? undefined;
+					let writtenReview: ReviewRecord | undefined;
+					let reviewTouched = false;
+					await reviews.update((before) => {
+						if (!sameReviewRecord(before[conversation], expected.review)) {
+							reason = "review-changed";
+							return before;
+						}
+						const found = before[conversation];
+						const previous = found === undefined ? undefined : { ...found };
+						if (review === null) {
+							if (previous === undefined) {
+								reviewTouched = false;
+								return before;
+							}
+							writtenReview = undefined;
+							reviewTouched = true;
+							return withoutReview(before, conversation);
+						}
+						const cleanReason = review.reason?.trim();
+						const record: ReviewRecord = {
+							kind: review.kind,
+							...(cleanReason === undefined || cleanReason === "" ? {} : { reason: cleanReason }),
+							by: review.by.trim().slice(0, 200) || "Orchestrator",
+							fingerprint: review.fingerprint,
+							at: Math.max(Date.now(), (previous?.at ?? 0) + 1) as EpochMs,
+						};
+						writtenReview = record;
+						reviewTouched = true;
+						return boundedReviews({ ...before, [conversation]: record });
+					}, ctx);
+					if (reason !== undefined) return { committed: false, reason };
+					const rollbackReview = async () => {
+						if (!reviewTouched) return;
+						reviewTouched = false;
+						await reviews.update((before) => {
+							const current = before[conversation];
+							const ours =
+								writtenReview === undefined ? current === undefined : sameReviewRecord(current, writtenReview);
+							if (!ours) return before;
+							return priorReview === undefined
+								? withoutReview(before, conversation)
+								: boundedReviews({ ...before, [conversation]: priorReview });
+						}, ctx);
+					};
+					let priorVerified: VerifiedRecord | undefined;
+					let writtenVerified: VerifiedRecord | undefined;
+					let verifiedTouched = false;
+					await verified.update((before) => {
+						if (!sameVerifiedWrite(before[conversation], expected.verified)) {
+							reason = "verdict-changed";
+							return before;
+						}
+						priorVerified = before[conversation] === undefined ? undefined : { ...before[conversation] };
+						const at = Math.max(Date.now(), (priorVerified?.at ?? 0) + 1) as EpochMs;
+						const record: VerifiedRecord = {
+							verdict: verdict.verdict,
+							evidence: verdict.evidence,
+							by: verdict.by,
+							verifier: verdict.verifier,
+							fingerprint: verdict.fingerprint,
+							at,
+						};
+						writtenVerified = record;
+						verifiedTouched = true;
+						return { ...before, [conversation]: record };
+					}, ctx);
+					const rollbackVerified = async () => {
+						if (!verifiedTouched) return;
+						verifiedTouched = false;
+						await verified.update((before) => {
+							const current = before[conversation];
+							if (!sameVerifiedRecord(current, writtenVerified)) return before;
+							if (priorVerified === undefined) {
+								const { [conversation]: _gone, ...rest } = before;
+								return rest;
+							}
+							return { ...before, [conversation]: priorVerified };
+						}, ctx);
+					};
+					if (reason !== undefined) {
+						await rollbackReview();
+						return { committed: false, reason };
+					}
+					let outputTouched = false;
+					let writtenOutput: Outputs[string];
+					const rollbackOutput = async () => {
+						if (!outputTouched) return;
+						outputTouched = false;
+						await outputs.update((all) => {
+							if (!sameOutputSnapshot(all[conversation], writtenOutput)) return all;
+							const restored: NonNullable<Outputs[string]> = {
+								files: expected.output.files,
+								pulls: expected.output.pulls,
+								...(expected.output.status === undefined ? {} : { status: expected.output.status }),
+							};
+							return { ...all, [conversation]: restored };
+						}, ctx);
+					};
+					if (clearReady) {
+						await outputs.update((all) => {
+							const current = all[conversation];
+							if (!sameOutputSnapshot(current, expected.output)) {
+								reason = "state-changed";
+								return all;
+							}
+							const base = current ?? { files: [], pulls: [] };
+							const next: NonNullable<Outputs[string]> =
+								base.status === "ready"
+									? {
+											files: base.files.map((file) => ({ machine: file.machine, path: file.path })),
+											pulls: [...base.pulls],
+										}
+									: {
+											...(base.status === undefined ? {} : { status: base.status }),
+											files: base.files.map((file) => ({ machine: file.machine, path: file.path })),
+											pulls: [...base.pulls],
+										};
+							writtenOutput = next;
+							outputTouched = !sameOutputSnapshot(current, next);
+							return outputTouched ? { ...all, [conversation]: next } : all;
+						}, ctx);
+						if (reason !== undefined) {
+							await rollbackVerified();
+							await rollbackReview();
+							return { committed: false, reason };
+						}
+						const noteNow = notes.value.value[conversation]?.at ?? null;
+						const reportNow = reports.value.value[conversation]?.at ?? null;
+						if (noteNow !== (expected.noteAt ?? null) || reportNow !== (expected.reportAt ?? null)) {
+							await rollbackOutput();
+							await rollbackVerified();
+							await rollbackReview();
+							return { committed: false, reason: "state-changed" };
+						}
+					}
+					// Later writes after our review or verdict write are preserved; our still-current partial writes roll back.
+					const reviewNow = reviews.value.value[conversation];
+					const reviewOurs =
+						writtenReview === undefined ? reviewNow === undefined : sameReviewRecord(reviewNow, writtenReview);
+					const verifiedNow = verified.value.value[conversation];
+					const verifiedOurs = sameVerifiedRecord(verifiedNow, writtenVerified);
+					if (!reviewOurs || !verifiedOurs) {
+						await rollbackOutput();
+						await rollbackVerified();
+						await rollbackReview();
+						return { committed: false, reason: reviewOurs ? "verdict-changed" : "review-changed" };
+					}
+					if (
+						priorVerified !== undefined &&
+						priorVerified.verdict === "passed" &&
+						priorVerified.fingerprint !== undefined &&
+						priorVerified.fingerprint !== verdict.fingerprint &&
+						writtenVerified !== undefined
+					)
+						appendTrace(
+							[
+								{
+									v: TRACE_SCHEMA_VERSION,
+									id: traceRef(`verify_invalidated:${conversation}:${priorVerified.at}`),
+									at: writtenVerified.at,
+									kind: "verify_invalidated",
+									conversation: verdict.verifier,
+									subject: conversation,
+									outcome: "stale",
+								},
+							],
+							ctx,
+						);
+					return { committed: true };
 				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;
@@ -2708,6 +2886,48 @@ function keptWorktrees(all: readonly Worktree[]): Worktree[] {
 	const keptActive = active.slice(-WORKTREES_KEPT);
 	const room = Math.max(0, WORKTREES_KEPT - keptActive.length);
 	return [...keptActive, ...released.slice(0, room)];
+}
+
+/** A review record's write identity: status schema fields exact, null for none. */
+function sameReviewRecord(actual: ReviewRecord | undefined, expected: ReviewRecord | null | undefined): boolean {
+	const a = actual ?? null;
+	const b = expected ?? null;
+	if (a === null || b === null) return a === b;
+	return (
+		a.kind === b.kind && a.reason === b.reason && a.by === b.by && a.fingerprint === b.fingerprint && a.at === b.at
+	);
+}
+
+/** A verification verdict's write identity (at plus verdict and fingerprint), null for none. */
+function sameVerifiedWrite(actual: VerifiedRecord | undefined, expected: VerifiedWrite | null | undefined): boolean {
+	const a = actual ?? null;
+	const b = expected ?? null;
+	if (a === null || b === null) return a === b;
+	return a.at === b.at && a.verdict === b.verdict && (a.fingerprint ?? undefined) === (b.fingerprint ?? undefined);
+}
+
+/** Whether a stored verdict is the exact one this commit wrote. */
+function sameVerifiedRecord(actual: VerifiedRecord | undefined, expected: VerifiedRecord | undefined): boolean {
+	if (actual === undefined || expected === undefined) return actual === expected;
+	return (
+		actual.at === expected.at &&
+		actual.verdict === expected.verdict &&
+		actual.fingerprint === expected.fingerprint &&
+		actual.evidence === expected.evidence &&
+		actual.by === expected.by &&
+		actual.verifier === expected.verifier
+	);
+}
+
+/** An output snapshot's comparable form: status, files and pull request addresses. */
+function sameOutputSnapshot(actual: Outputs[string] | undefined, expected: Outputs[string]): boolean {
+	const normalize = (value: Outputs[string] | undefined) =>
+		JSON.stringify({
+			status: value?.status ?? null,
+			files: (value?.files ?? []).map((file) => [file.machine, file.path]),
+			pulls: value?.pulls ?? [],
+		});
+	return normalize(actual) === normalize(expected);
 }
 
 /** `reviews` without `conversation`'s record (the same object when it had none). */

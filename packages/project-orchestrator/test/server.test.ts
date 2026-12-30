@@ -591,19 +591,218 @@ it("holds a thread's review for the person, clears it by note, verdict or settle
 			ctx,
 		);
 		await until(ref.reviews!, (all) => all[conversation as string] !== undefined, within("held again", ctx));
-		await ref.settleReview!({ conversation }, ctx);
+		const expectation = () => {
+			const output = ref.outputs!.value[conversation as string] ?? { files: [], pulls: [] };
+			const found = ref.verified!.value[conversation as string];
+			return {
+				output: {
+					...(output.status === undefined ? {} : { status: output.status }),
+					files: output.files,
+					pulls: output.pulls,
+				},
+				noteAt: ref.notes!.value[conversation as string]?.at ?? null,
+				reportAt: ref.reports!.value[conversation as string]?.at ?? null,
+				review: ref.reviews!.value[conversation as string] ?? null,
+				verified:
+					found === undefined
+						? null
+						: {
+								at: found.at,
+								verdict: found.verdict,
+								...(found.fingerprint === undefined ? {} : { fingerprint: found.fingerprint }),
+							},
+			};
+		};
+		const committed = await ref.commitReview!(
+			{
+				conversation,
+				expected: expectation(),
+				verdict: {
+					verdict: "passed",
+					evidence: "Green.",
+					by: "Orchestrator",
+					verifier: "1" as never,
+					fingerprint: "v1:settled",
+				},
+				review: { kind: "settled", by: "Orchestrator", fingerprint: "w1:settled" },
+				clearReady: true,
+			},
+			ctx,
+		);
+		assert.equal(committed.committed, true);
 		await until(
 			ref.outputs!,
 			(all) => all[conversation as string]?.status === undefined,
 			within("the settled output", ctx),
 		);
 		assert.deepEqual(ref.outputs!.value[conversation as string], { files: [], pulls: [] });
-		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("settled hold", ctx));
+		await until(
+			ref.reviews!,
+			(all) => all[conversation as string]?.kind === "settled",
+			within("the settled review", ctx),
+		);
+		assert.equal(ref.reviews!.value[conversation as string]?.fingerprint, "w1:settled");
+		assert.equal(ref.verified!.value[conversation as string]?.fingerprint, "v1:settled");
 	});
 	await k.holding(ann, where, project, async (ref) => {
 		assert.equal(ref.setReviewState, undefined, "holding is the agent's write");
-		assert.equal(ref.settleReview, undefined, "settling is the agent's write");
+		assert.equal(ref.commitReview, undefined, "committing is the agent's write");
 		assert.ok(ref.reviews !== undefined, "a person reads the holds");
+	});
+});
+
+it("guards review commits with write-identity preconditions and preserves later ready, hold and verdict writes", async () => {
+	const session = "01999999-0000-7000-8000-00000000010c";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "31" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const expectation = () => {
+			const output = ref.outputs!.value[conversation as string] ?? { files: [], pulls: [] };
+			const found = ref.verified!.value[conversation as string];
+			return {
+				output: {
+					...(output.status === undefined ? {} : { status: output.status }),
+					files: output.files,
+					pulls: output.pulls,
+				},
+				noteAt: ref.notes!.value[conversation as string]?.at ?? null,
+				reportAt: ref.reports!.value[conversation as string]?.at ?? null,
+				review: ref.reviews!.value[conversation as string] ?? null,
+				verified:
+					found === undefined
+						? null
+						: {
+								at: found.at,
+								verdict: found.verdict,
+								...(found.fingerprint === undefined ? {} : { fingerprint: found.fingerprint }),
+							},
+			};
+		};
+		const pass = (expected: ReturnType<typeof expectation>, clearReady: boolean) =>
+			ref.commitReview!(
+				{
+					conversation,
+					expected,
+					verdict: {
+						verdict: "passed",
+						evidence: "Checked.",
+						by: "Orchestrator",
+						verifier: "1" as never,
+						fingerprint: "v1:settled",
+					},
+					review: { kind: "settled", by: "Orchestrator", fingerprint: "w1:settled" },
+					clearReady,
+				},
+				ctx,
+			);
+		// A newer Ready note after the snapshot is preserved; the stale commit fails closed and writes no verdict.
+		await ref.setNote!({ conversation, line: "First", status: "ready" }, ctx);
+		await until(ref.outputs!, (all) => all[conversation as string]?.status === "ready", within("ready", ctx));
+		const beforeNewReady = expectation();
+		await ref.setNote!({ conversation, line: "Later ready", status: "ready" }, ctx);
+		await until(
+			ref.notes!,
+			(all) => all[conversation as string]?.line === "Later ready",
+			within("the later ready note", ctx),
+		);
+		const refusedReady = await pass(beforeNewReady, true);
+		assert.equal(refusedReady.committed, false, "the stale settlement was refused");
+		assert.equal(refusedReady.reason, "state-changed");
+		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready", "the newer Ready status stays");
+		assert.equal(ref.notes!.value[conversation as string]?.line, "Later ready");
+		assert.equal(ref.verified!.value[conversation as string], undefined, "no verdict was left behind");
+		assert.equal(ref.reviews!.value[conversation as string], undefined, "no settled record was left behind");
+
+		// A same-fingerprint newer hold has its own write identity and is preserved over an older snapshot/hold.
+		await ref.setReviewState!(
+			{
+				conversation,
+				state: { kind: "needs-person", reason: "First hold", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		const olderHold = await until(
+			ref.reviews!,
+			(all) => all[conversation as string]?.reason === "First hold",
+			within("the first hold", ctx),
+		);
+		const beforeNewHold = expectation();
+		assert.equal(beforeNewHold.review?.reason, "First hold");
+		assert.ok(olderHold[conversation as string] !== undefined);
+		await ref.setReviewState!(
+			{
+				conversation,
+				state: { kind: "needs-person", reason: "Second hold", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		await until(
+			ref.reviews!,
+			(all) => all[conversation as string]?.reason === "Second hold",
+			within("the newer same-fingerprint hold", ctx),
+		);
+		const newerHold = ref.reviews!.value[conversation as string]!;
+		assert.notEqual(
+			newerHold.at,
+			olderHold[conversation as string]?.at,
+			"same-fingerprint holds have distinct write ids",
+		);
+		const refusedHold = await pass(beforeNewHold, true);
+		assert.equal(refusedHold.committed, false);
+		assert.equal(refusedHold.reason, "review-changed");
+		assert.deepEqual(ref.reviews!.value[conversation as string], newerHold, "the newer hold stays");
+		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready");
+		assert.equal(ref.verified!.value[conversation as string], undefined);
+
+		// A same-fingerprint newer verdict is preserved and the stale commit's just-written review record rolls back.
+		await ref.setReviewState!({ conversation, state: null }, ctx);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("hold cleared", ctx));
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "passed",
+				evidence: "Older verdict.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:settled",
+			},
+			ctx,
+		);
+		await until(
+			ref.verified!,
+			(all) => all[conversation as string]?.evidence === "Older verdict.",
+			within("the older verdict", ctx),
+		);
+		const beforeNewVerdict = expectation();
+		assert.equal(beforeNewVerdict.review, null);
+		const olderAt = ref.verified!.value[conversation as string]?.at;
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "passed",
+				evidence: "Newer verdict.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:settled",
+			},
+			ctx,
+		);
+		const newerVerdict = await until(
+			ref.verified!,
+			(all) => all[conversation as string]?.evidence === "Newer verdict.",
+			within("the newer verdict", ctx),
+		);
+		assert.ok(
+			(newerVerdict[conversation as string]?.at ?? 0) > (olderAt ?? 0),
+			"same-fingerprint verdicts have distinct monotonic write identities",
+		);
+		const refusedVerdict = await pass(beforeNewVerdict, true);
+		assert.equal(refusedVerdict.committed, false);
+		assert.equal(refusedVerdict.reason, "verdict-changed");
+		assert.deepEqual(ref.verified!.value[conversation as string], newerVerdict[conversation as string]);
+		assert.equal(ref.reviews!.value[conversation as string], undefined, "the unreliable settle record rolled back");
+		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready");
 	});
 });
 
@@ -1936,7 +2135,7 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
 	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
 	// (12fc65097cbad246); version 7 evolves live version 6 with the metadata-only trace ledger (2fc6536b19a8c35e) and
-	// version 8 evolves version 7 with the review states (`reviews`, `setReviewState`, `settleReview`) and never
+	// version 8 evolves version 7 with the review states (`reviews`, `setReviewState`, `commitReview`) and never
 	// rewrites any earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders
 	// with `accepts`, so old members keep their exact shapes; versions 6 and 7 simply do not see the later added
 	// members.
@@ -1955,7 +2154,7 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	assert.equal(ProjectKindV7.contract.version, 7);
 	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
 	assert.equal(ProjectKind.contract.version, 8);
-	assert.equal(ProjectKind.contract.fingerprint, "0fb011ce166f859f");
+	assert.equal(ProjectKind.contract.fingerprint, "9ecca88deeb9a58a");
 	assert.equal(ProjectKind.info.versions.length, 8);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
@@ -2302,12 +2501,12 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 				const loose = v7 as unknown as {
 					readonly reviews?: unknown;
 					readonly setReviewState?: unknown;
-					readonly settleReview?: unknown;
+					readonly commitReview?: unknown;
 					readonly recordTrace?: unknown;
 				};
 				assert.equal(loose.reviews, undefined, "version 8's reviews is not given to a person holder");
 				assert.equal(loose.setReviewState, undefined, "version 8's setReviewState is not given to a person holder");
-				assert.equal(loose.settleReview, undefined, "version 8's settleReview is not given to a person holder");
+				assert.equal(loose.commitReview, undefined, "version 8's commitReview is not given to a person holder");
 				await v7.setGoal!({ goal: "v7 holder goal" }, ctx);
 			} finally {
 				v7.release();
@@ -2323,12 +2522,12 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 				const loose = v7 as unknown as {
 					readonly reviews?: unknown;
 					readonly setReviewState?: unknown;
-					readonly settleReview?: unknown;
+					readonly commitReview?: unknown;
 					readonly recordTrace?: unknown;
 				};
 				assert.equal(loose.reviews, undefined, "version 8's reviews is not given to a v7 holder");
 				assert.equal(loose.setReviewState, undefined, "version 8's setReviewState is not given to a v7 holder");
-				assert.equal(loose.settleReview, undefined, "version 8's settleReview is not given to a v7 holder");
+				assert.equal(loose.commitReview, undefined, "version 8's commitReview is not given to a v7 holder");
 				assert.notEqual(v7.recordTrace, undefined, "a version 7 holder keeps its trace writer");
 				assert.notEqual(v7.recordReceipt, undefined, "a version 7 holder keeps its receipt writer");
 				await v7.recordReceipt!(

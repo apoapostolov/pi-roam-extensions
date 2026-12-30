@@ -540,7 +540,8 @@ export type Worktrees = Static<typeof Worktrees>;
 
 /**
  * One verification verdict of a thread's result. It binds to the exact result revision (`fingerprint`) and records the
- * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded. A migrated
+ * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded (`at`, a
+ * server-stamped monotonic write identity). A migrated
  * version 1 record has `legacy: true` and no verifier or fingerprint: it is kept for history and is always stale.
  */
 export const VerifiedRecord = obj({
@@ -574,7 +575,7 @@ export const REVIEWS_KEPT = 200;
 export const ReviewKind = oneOf("needs-person", "changes-requested", "settled");
 export type ReviewKind = Static<typeof ReviewKind>;
 
-/** One explicit review state record (see `ReviewKind`). */
+/** One explicit review state record (see `ReviewKind`); `at` is its server-stamped monotonic write identity. */
 export const ReviewRecord = obj({
 	kind: ReviewKind,
 	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
@@ -596,6 +597,45 @@ export type ReviewRecordInput = Static<typeof ReviewRecordInput>;
 /** Each thread's latest review state record by its conversation. */
 export const Reviews = map(ReviewRecord);
 export type Reviews = Static<typeof Reviews>;
+
+/** The write identity of a verification verdict as a guarded commit expects to find it. */
+export const VerifiedWrite = obj({
+	at: int<EpochMs>({ min: 0 }),
+	verdict: oneOf("passed", "failed"),
+	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+});
+export type VerifiedWrite = Static<typeof VerifiedWrite>;
+
+/**
+ * What a guarded review commit expects to be current immediately before its scoped writes: the exact verified output
+ * snapshot (status, files, pull requests), its note/report timestamps, the current review/hold record by its write
+ * identity (`at` plus fields) and the current verification verdict by its write identity. Any later write makes the
+ * precondition fail closed and is preserved.
+ */
+export const ReviewPrecondition = obj({
+	output: Output,
+	noteAt: union([int<EpochMs>({ min: 0 }), nul()]),
+	reportAt: union([int<EpochMs>({ min: 0 }), nul()]),
+	review: union([ReviewRecord, nul()]),
+	verified: union([VerifiedWrite, nul()]),
+});
+export type ReviewPrecondition = Static<typeof ReviewPrecondition>;
+
+/** A verdict write in a guarded review commit. */
+export const VerdictWrite = obj({
+	verdict: oneOf("passed", "failed"),
+	evidence: str({ min: 1, max: 400 }),
+	by: str({ max: 200 }),
+	verifier: ConversationKey,
+	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+});
+export type VerdictWrite = Static<typeof VerdictWrite>;
+
+export const CommitReviewResult = obj({
+	committed: bool(),
+	reason: opt(oneOf("review-changed", "verdict-changed", "state-changed")),
+});
+export type CommitReviewResult = Static<typeof CommitReviewResult>;
 
 /** How many dispatch/result receipts a project keeps, the newest: old ones go as threads are forgotten. */
 export const RECEIPTS_KEPT = 200;
@@ -1676,8 +1716,8 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 /**
  * Version 8 adds explicit review states: the `reviews` state member (each thread's needs-person hold, changes-requested
  * or settled record with its reason, author, time and work revision), the agent write-tick `setReviewState` method
- * (null clears it) and `settleReview` (clears a thread's ready status and review record when a passed review archives
- * it). The read tick exposes `reviews` to the panel and agents. Version 7 keeps its exact fingerprint
+ * (null clears it) and `commitReview` (a guarded pass/fail verdict + review record + optional ready-status clear under
+ * write-identity preconditions). The read tick exposes `reviews` to the panel and agents. Version 7 keeps its exact fingerprint
  * (`2fc6536b19a8c35e`); versions 1 to 7 holders are accepted (`accepts` in the server) and simply do not see the added
  * members.
  */
@@ -1689,7 +1729,17 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 			obj({ conversation: ConversationKey, state: union([ReviewRecordInput, nul()]) }),
 			nul(),
 		)
-		.addMethod("settleReview", obj({ conversation: ConversationKey }), nul())
+		.addMethod(
+			"commitReview",
+			obj({
+				conversation: ConversationKey,
+				expected: ReviewPrecondition,
+				verdict: VerdictWrite,
+				review: union([ReviewRecordInput, nul()]),
+				clearReady: bool(),
+			}),
+			CommitReviewResult,
+		)
 		.changeTick("read", {
 			gives: [
 				"goal",
@@ -1776,7 +1826,7 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"recordReceipt",
 				"recordTrace",
 				"setReviewState",
-				"settleReview",
+				"commitReview",
 			],
 		}),
 );

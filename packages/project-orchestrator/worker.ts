@@ -123,6 +123,7 @@ import {
 	resultFingerprint,
 	revisionOf,
 	SELF_VERIFY,
+	settledRevisionCurrent,
 	settledRevisionInput,
 	shouldAutoArchive,
 	threadNamed,
@@ -1986,13 +1987,6 @@ export default defineFacet((host) => {
 								? Promise.reject(new Error("projects: the session's agent archive tick is not held"))
 								: archiveThreadNow(conversation, context, false),
 						freshProjectState: (context) => freshProjectState(project.thing, context),
-						settleReview: (conversation, context) =>
-							chord(async (ctx) => {
-								await (await getThingWith(ProjectKind, project.thing, "write", ctx)).settleReview(
-									{ conversation },
-									ctx,
-								);
-							}, context),
 						fingerprintOf,
 						shouldArchive: shouldAutoArchive,
 					}),
@@ -2709,7 +2703,6 @@ type VerifyDeps = {
 		readonly reports: Reports;
 		readonly reviews: Reviews;
 	}>;
-	readonly settleReview: (conversation: ConversationKey, context: Context) => Promise<void>;
 	readonly fingerprintOf: (
 		row: SubagentRow,
 		conversation: ConversationKey,
@@ -2775,10 +2768,59 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 				fresh.notes[thread.conversation]?.at,
 				fresh.reports[thread.conversation]?.at,
 			);
-			let fingerprint = target.fingerprint;
-			let work = target.work;
-			let archived = false;
-			let settled = false;
+			const snapshotOf = (freshNow: Awaited<ReturnType<VerifyDeps["freshProjectState"]>>) => {
+				const output = freshNow.outputs[thread.conversation];
+				const verified = freshNow.verified[thread.conversation];
+				return {
+					output: {
+						...(output?.status === undefined ? {} : { status: output.status }),
+						files: output?.files ?? [],
+						pulls: output?.pulls ?? [],
+					},
+					noteAt: freshNow.notes[thread.conversation]?.at ?? null,
+					reportAt: freshNow.reports[thread.conversation]?.at ?? null,
+					review: freshNow.reviews[thread.conversation] ?? null,
+					verified:
+						verified === undefined
+							? null
+							: {
+									at: verified.at,
+									verdict: verified.verdict,
+									...(verified.fingerprint === undefined ? {} : { fingerprint: verified.fingerprint }),
+								},
+				};
+			};
+			const initialExpected = snapshotOf(fresh);
+			const commit = async (args: {
+				readonly expected: ReturnType<typeof snapshotOf>;
+				readonly verdict: "passed" | "failed";
+				readonly fingerprint: string;
+				readonly review: {
+					readonly kind: "settled" | "changes-requested";
+					readonly by: string;
+					readonly fingerprint: string;
+				} | null;
+				readonly clearReady: boolean;
+			}) =>
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, project, "write", ctx);
+					return await write.commitReview(
+						{
+							conversation: thread.conversation,
+							expected: args.expected,
+							verdict: {
+								verdict: args.verdict,
+								evidence,
+								by,
+								verifier: caller,
+								fingerprint: args.fingerprint,
+							},
+							review: args.review,
+							clearReady: args.clearReady,
+						},
+						ctx,
+					);
+				}, context);
 			const revisionNow = async () => {
 				const current = await deps.readThreadState(thread.conversation, context);
 				const freshNow = await deps.freshProjectState(context);
@@ -2797,11 +2839,18 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 				};
 			};
 			if (verdict === "passed") {
-				let archiveNow = false;
-				let maySettle = false;
 				if (!state.archived && thread.archived !== true) {
 					// The archive fence: only the exact reviewed revision, still resting and eligible, may be archived.
 					const latest = await revisionNow();
+					const latestStanding =
+						latest === undefined
+							? undefined
+							: threadStanding(latest.state.row, latest.fresh.outputs[thread.conversation], latest.fresh.pulls, {
+									verified: latest.fresh.verified[thread.conversation],
+									revision: latest.revision.fingerprint,
+									workRevision: latest.revision.work,
+									record: latest.fresh.reviews[thread.conversation],
+								});
 					if (
 						latest !== undefined &&
 						deps.shouldArchive({
@@ -2812,18 +2861,52 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 							pulls: latest.fresh.pulls,
 							reviewedFingerprint: target.fingerprint,
 							currentFingerprint: latest.revision.fingerprint,
+							held: latestStanding?.review === "needs-you",
 						})
 					) {
 						await deps.archiveThread(thread.conversation, context);
-						archiveNow = true;
 						// Verify the archived row is still the exact reviewed revision before touching its output/records.
 						const after = await revisionNow();
 						if (after?.state.archived === true && after.revision.fingerprint === target.fingerprint) {
-							maySettle = true;
-							archived = true;
-						} else {
-							// Changed in the archive window: fail closed, undo the archive when the agent tick allows it.
-							archiveNow = false;
+							const expectedInput = settledRevisionInput(target.input);
+							const expectedFingerprint = resultFingerprint(expectedInput);
+							const expectedWork = workFingerprint(expectedInput);
+							const result = await commit({
+								expected: snapshotOf(after.fresh),
+								verdict: "passed",
+								fingerprint: expectedFingerprint,
+								review: { kind: "settled", by, fingerprint: expectedWork },
+								clearReady: true,
+							});
+							if (result.committed) {
+								const post = await revisionNow();
+								if (
+									post !== undefined &&
+									settledRevisionCurrent({
+										archived: post.state.archived,
+										fingerprint: post.revision.fingerprint,
+										work: post.revision.work,
+										expectedFingerprint,
+										expectedWork,
+									})
+								)
+									return answered({ archived: true });
+								// Fail closed: a later write or restore changed the settled state; preserve it.
+								if (post?.state.archived === true) {
+									try {
+										await deps.restoreThread(thread.conversation, context);
+									} catch {}
+								}
+								return answered({ archived: false });
+							}
+							// Refused precondition: preserve the later write and fail closed from the archive.
+							try {
+								await deps.restoreThread(thread.conversation, context);
+							} catch {}
+							return answered({ archived: false });
+						}
+						// Changed in the archive window: fail closed, undo the archive when the agent tick allows it.
+						if (after?.state.archived === true) {
 							try {
 								await deps.restoreThread(thread.conversation, context);
 							} catch {}
@@ -2831,70 +2914,52 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 					}
 				} else {
 					const latest = await revisionNow();
-					if (latest?.state.archived === true && latest.revision.fingerprint === target.fingerprint)
-						maySettle = true;
-				}
-				if (maySettle) {
-					// Never derive the settled revision from changed work: start from the exact reviewed revision and clear
-					// only the ready status that settleReview proves it cleared, then check the settled state matches.
-					const expectedInput = settledRevisionInput(target.input);
-					const expectedFingerprint = resultFingerprint(expectedInput);
-					const expectedWork = workFingerprint(expectedInput);
-					await deps.settleReview(thread.conversation, context);
-					const after = await revisionNow();
-					if (
-						after !== undefined &&
-						after.revision.fingerprint === expectedFingerprint &&
-						after.revision.work === expectedWork
-					) {
-						fingerprint = expectedFingerprint;
-						work = expectedWork;
-						settled = true;
-					} else {
-						// Changed during settlement: fail closed, keep the pass bound to the reviewed revision (stale for the
-						// changed work) and undo the archive when possible.
-						if (archiveNow) {
-							try {
-								await deps.restoreThread(thread.conversation, context);
-							} catch {}
+					if (latest?.state.archived === true && latest.revision.fingerprint === target.fingerprint) {
+						const expectedInput = settledRevisionInput(target.input);
+						const expectedFingerprint = resultFingerprint(expectedInput);
+						const expectedWork = workFingerprint(expectedInput);
+						const result = await commit({
+							expected: snapshotOf(latest.fresh),
+							verdict: "passed",
+							fingerprint: expectedFingerprint,
+							review: { kind: "settled", by, fingerprint: expectedWork },
+							clearReady: true,
+						});
+						if (result.committed) {
+							const post = await revisionNow();
+							if (
+								post !== undefined &&
+								settledRevisionCurrent({
+									archived: post.state.archived,
+									fingerprint: post.revision.fingerprint,
+									work: post.revision.work,
+									expectedFingerprint,
+									expectedWork,
+								})
+							)
+								return answered({ archived: false });
 						}
-						archived = false;
-						fingerprint = target.fingerprint;
-						work = target.work;
+						return answered({ archived: false });
 					}
 				}
+				// Record a pass bound to the exact reviewed revision; clearReady false preserves any later Ready status/hold.
+				await commit({
+					expected: initialExpected,
+					verdict: "passed",
+					fingerprint: target.fingerprint,
+					review: null,
+					clearReady: false,
+				});
+				return answered({ archived: false });
 			}
-			await chord(async (ctx) => {
-				const write = await getThingWith(ProjectKind, project, "write", ctx);
-				await write.setVerified(
-					{
-						conversation: thread.conversation,
-						verdict,
-						evidence,
-						by,
-						verifier: caller,
-						fingerprint,
-					},
-					ctx,
-				);
-				if (verdict === "failed")
-					await write.setReviewState(
-						{
-							conversation: thread.conversation,
-							state: { kind: "changes-requested", by, fingerprint: work },
-						},
-						ctx,
-					);
-				else if (settled)
-					await write.setReviewState(
-						{
-							conversation: thread.conversation,
-							state: { kind: "settled", by, fingerprint: work },
-						},
-						ctx,
-					);
-			}, context);
-			return answered({ archived });
+			await commit({
+				expected: initialExpected,
+				verdict: "failed",
+				fingerprint: target.fingerprint,
+				review: { kind: "changes-requested", by, fingerprint: target.work },
+				clearReady: false,
+			});
+			return answered({ archived: false });
 		},
 	});
 }

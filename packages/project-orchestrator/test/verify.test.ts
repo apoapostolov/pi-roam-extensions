@@ -13,6 +13,7 @@ import {
 	type RevisionInput,
 	resultFingerprint,
 	SELF_VERIFY,
+	settledRevisionCurrent,
 	settledRevisionInput,
 	shouldAutoArchive,
 	threadNamed,
@@ -275,6 +276,39 @@ it("fails closed at the archive boundary when the reviewed revision is no longer
 	const expected = resultFingerprint(settledRevisionInput(reviewed));
 	assert.equal(resultFingerprint(settledRevisionInput(changed)), resultFingerprint({ ...changed, status: undefined }));
 	assert.notEqual(expected, resultFingerprint(settledRevisionInput(changed)));
+	const settledWork = workFingerprint(settledRevisionInput(reviewed));
+	assert.equal(
+		settledRevisionCurrent({
+			archived: true,
+			fingerprint: expected,
+			work: settledWork,
+			expectedFingerprint: expected,
+			expectedWork: settledWork,
+		}),
+		true,
+	);
+	assert.equal(
+		settledRevisionCurrent({
+			archived: false,
+			fingerprint: expected,
+			work: settledWork,
+			expectedFingerprint: expected,
+			expectedWork: settledWork,
+		}),
+		false,
+		"archived:false fails the post-settle check",
+	);
+	assert.equal(
+		settledRevisionCurrent({
+			archived: true,
+			fingerprint: resultFingerprint(settledRevisionInput(changed)),
+			work: workFingerprint(settledRevisionInput(changed)),
+			expectedFingerprint: expected,
+			expectedWork: settledWork,
+		}),
+		false,
+		"changed settled revision fails the post-settle check",
+	);
 });
 
 it("names the author from the calling conversation and finds a thread by name, never main", () => {

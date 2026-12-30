@@ -274,6 +274,7 @@ async function standingOf(
 	readonly review: string | undefined;
 	readonly hold: { readonly reason?: string; readonly fingerprint: string } | undefined;
 	readonly revision: string;
+	readonly work: string;
 	readonly archived: boolean;
 }> {
 	const [notes, outputs, pulls, reports, verified, reviews, rows] = await Promise.all([
@@ -301,10 +302,11 @@ async function standingOf(
 		...(reportAt === undefined ? {} : { reportAt }),
 	});
 	const revision = resultFingerprint(input);
+	const work = workFingerprint(input);
 	const standing = threadStanding(row, output, pulls, {
 		verified: verified[conversation] as never,
 		revision,
-		workRevision: workFingerprint(input),
+		workRevision: work,
 		record: reviews[conversation] as never,
 	});
 	return {
@@ -312,6 +314,7 @@ async function standingOf(
 		review: standing.review,
 		hold: standing.hold as never,
 		revision,
+		work,
 		archived: archived !== undefined,
 	};
 }
@@ -883,6 +886,78 @@ it("holds a ready thread for the person only by the orchestrator, keeps it ready
 		"the hold is settled, not a person hold",
 	);
 	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, undefined);
+	assert.deepEqual(h.errors, []);
+});
+
+it("archives a pull-request-only held thread on a pass through the guarded commit even without an open PR", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		fauxAssistantMessage([fauxText("Cut it finished.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	const pullUrl = "https://github.com/acme/films/pull/7";
+	await writeProject(thing, async (write, ctx) => {
+		await write.addPulls!({ conversation: conv, pulls: [pullUrl] }, ctx);
+	});
+	await projectValue(
+		thing,
+		"outputs",
+		(all) => all[conv]?.pulls.includes(pullUrl) === true && all[conv]?.status === undefined,
+	);
+	const unheld = await standingOf(thing, conv);
+	assert.deepEqual(
+		[unheld.group, unheld.review],
+		["idle", undefined],
+		"no open PR state and no status: not ready by itself",
+	);
+	await writeProject(thing, async (write, ctx) => {
+		await write.setReviewState!(
+			{
+				conversation: conv,
+				state: { kind: "needs-person", reason: "Approve the design", by: "Orchestrator", fingerprint: unheld.work },
+			},
+			ctx,
+		);
+	});
+	await projectValue(thing, "reviews", (all) => all[conv]?.reason === "Approve the design");
+	const held = await standingOf(thing, conv);
+	assert.deepEqual([held.group, held.review, held.hold?.reason], ["ready", "needs-you", "Approve the design"]);
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+		),
+		fauxAssistantMessage([fauxText("Resolved.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify it.", context)).status, "done");
+	const after = await eventually(
+		() => agentRows(),
+		(state) => state.archived.some((row) => row.conversation === conv),
+	);
+	assert.ok(
+		after.archived.some((row) => row.conversation === conv),
+		"the held row archived on a pass",
+	);
+	await projectValue(thing, "reviews", (all) => all[conv]?.kind === "settled");
+	const output = (await projectValue(thing, "outputs"))[conv];
+	assert.equal(output?.status, undefined);
+	assert.deepEqual(output?.pulls, [pullUrl], "settling keeps the thread's pull request record");
+	const verified = (await projectValue(thing, "verified"))[conv] as {
+		readonly verdict?: string;
+		readonly fingerprint?: string;
+	};
+	assert.equal(verified.verdict, "passed");
+	const settled = await standingOf(thing, conv);
+	assert.equal(verified.fingerprint, settled.revision, "the pass binds to the archived settled revision");
 	assert.deepEqual(h.errors, []);
 });
 
