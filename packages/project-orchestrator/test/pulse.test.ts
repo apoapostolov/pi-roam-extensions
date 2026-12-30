@@ -151,6 +151,107 @@ it("maps the repeated local time in the fall-back DST overlap to its first occur
 	assert.equal(next?.slot, "daily:2026-10-26T03:30@Europe/Sofia");
 });
 
+it("resolves every minute of a fall-back overlap to its first occurrence in any zone, for daily and cron", () => {
+	// America/New_York falls back on 2026-11-01: 02:00 EDT becomes 01:00 EST (transition at 06:00 UTC). Every minute
+	// of 01:00–01:59 happens twice; the first is still on EDT (UTC-4), so 01:30 is 05:30 UTC, never 06:30 UTC (EST).
+	for (let mi = 0; mi < 60; mi++) {
+		assert.equal(
+			resolveLocal("America/New_York", 2026, 11, 1, 1, mi),
+			Date.UTC(2026, 10, 1, 5, mi),
+			`New York 01:${String(mi).padStart(2, "0")} is its first occurrence`,
+		);
+	}
+	assert.equal(resolveLocal("America/New_York", 2026, 11, 1, 1, 30), Date.UTC(2026, 10, 1, 5, 30));
+	assert.equal(resolveLocal("America/New_York", 2026, 11, 1, 1, 20), Date.UTC(2026, 10, 1, 5, 20));
+	// Europe/Sofia falls back on 2026-10-25 at 01:00 UTC; 03:00–03:59 repeats, the first on EEST (UTC+3): 03:50 is
+	// 00:50 UTC, never 01:50 UTC (EET).
+	for (let mi = 0; mi < 60; mi++) {
+		assert.equal(
+			resolveLocal("Europe/Sofia", 2026, 10, 25, 3, mi),
+			Date.UTC(2026, 9, 25, 0, mi),
+			`Sofia 03:${String(mi).padStart(2, "0")} is its first occurrence`,
+		);
+	}
+	assert.equal(resolveLocal("Europe/Sofia", 2026, 10, 25, 3, 50), Date.UTC(2026, 9, 25, 0, 50));
+	assert.equal(resolveLocal("Europe/Sofia", 2026, 10, 25, 3, 30), Date.UTC(2026, 9, 25, 0, 30));
+	// Ordinary times on either side of the overlap are exact.
+	assert.equal(resolveLocal("America/New_York", 2026, 11, 1, 0, 59), Date.UTC(2026, 10, 1, 4, 59));
+	assert.equal(resolveLocal("America/New_York", 2026, 11, 1, 2, 0), Date.UTC(2026, 10, 1, 7, 0));
+
+	// Daily: 01:30 in New York runs at the first 01:30 (05:30 UTC); just after it the next is the following day (06:30
+	// UTC on EST, UTC-5).
+	const newYorkDaily = schedule({ time: "01:30", zone: "America/New_York" });
+	assert.deepEqual(nextPulseSlot(newYorkDaily, 0, Date.UTC(2026, 9, 31, 12, 0)), {
+		at: Date.UTC(2026, 10, 1, 5, 30),
+		slot: "daily:2026-11-01T01:30@America/New_York",
+	});
+	assert.deepEqual(nextPulseSlot(newYorkDaily, 0, Date.UTC(2026, 10, 1, 5, 31)), {
+		at: Date.UTC(2026, 10, 2, 6, 30),
+		slot: "daily:2026-11-02T01:30@America/New_York",
+	});
+	// Daily: Sofia 03:50 runs at 00:50 UTC, and the next day's 03:50 is 01:50 UTC on EET (UTC+2).
+	const sofiaDaily = schedule({ time: "03:50" });
+	assert.deepEqual(nextPulseSlot(sofiaDaily, 0, Date.UTC(2026, 9, 24, 12, 0)), {
+		at: Date.UTC(2026, 9, 25, 0, 50),
+		slot: "daily:2026-10-25T03:50@Europe/Sofia",
+	});
+	assert.deepEqual(nextPulseSlot(sofiaDaily, 0, Date.UTC(2026, 9, 25, 0, 51)), {
+		at: Date.UTC(2026, 9, 26, 1, 50),
+		slot: "daily:2026-10-26T03:50@Europe/Sofia",
+	});
+
+	// Cron reads the same: 01:30 in New York once, at 05:30 UTC, never a second run at 06:30 UTC.
+	const newYorkCron = parsePulseCron("30 1 * * *");
+	assert.ok(newYorkCron.ok);
+	const newYorkFirst = nextCronMatch("America/New_York", newYorkCron.cron, Date.UTC(2026, 9, 31, 12, 0));
+	assert.deepEqual(newYorkFirst, {
+		at: Date.UTC(2026, 10, 1, 5, 30),
+		day: "2026-11-01",
+		time: "01:30",
+	});
+	assert.deepEqual(nextCronMatch("America/New_York", newYorkCron.cron, Date.UTC(2026, 10, 1, 5, 0)), newYorkFirst);
+	assert.deepEqual(nextCronMatch("America/New_York", newYorkCron.cron, Date.UTC(2026, 10, 1, 5, 31)), {
+		at: Date.UTC(2026, 10, 2, 6, 30),
+		day: "2026-11-02",
+		time: "01:30",
+	});
+	assert.deepEqual(
+		nextPulseSlot(
+			schedule({ mode: "cron", cron: "30 1 * * *", zone: "America/New_York" }),
+			0,
+			Date.UTC(2026, 9, 31, 12, 0),
+		),
+		{
+			at: Date.UTC(2026, 10, 1, 5, 30),
+			slot: "cron:2026-11-01T01:30@America/New_York",
+		},
+	);
+	// Cron at Sofia 03:50 runs at 00:50 UTC, and the next day at 01:50 UTC.
+	const sofiaCron = parsePulseCron("50 3 * * *");
+	assert.ok(sofiaCron.ok);
+	assert.deepEqual(nextCronMatch("Europe/Sofia", sofiaCron.cron, Date.UTC(2026, 9, 24, 12, 0)), {
+		at: Date.UTC(2026, 9, 25, 0, 50),
+		day: "2026-10-25",
+		time: "03:50",
+	});
+	assert.deepEqual(nextPulseSlot(schedule({ mode: "cron", cron: "50 3 * * *" }), 0, Date.UTC(2026, 9, 25, 0, 51)), {
+		at: Date.UTC(2026, 9, 26, 1, 50),
+		slot: "cron:2026-10-26T03:50@Europe/Sofia",
+	});
+	// A spring-forward gap still maps to the transition instant, in a negative-offset zone too: New York 2026-03-08
+	// 02:00–02:59 does not exist, so every one of those times is the transition at 07:00 UTC (03:00 EDT).
+	assert.equal(resolveLocal("America/New_York", 2026, 3, 8, 2, 30), Date.UTC(2026, 2, 8, 7, 0));
+	assert.deepEqual(
+		nextPulseSlot(schedule({ time: "02:30", zone: "America/New_York" }), 0, Date.UTC(2026, 2, 7, 12, 0)),
+		{
+			at: Date.UTC(2026, 2, 8, 7, 0),
+			slot: "daily:2026-03-08T02:30@America/New_York",
+		},
+	);
+	// Half- and quarter-hour offsets resolve exactly too.
+	assert.equal(resolveLocal("Asia/Kathmandu", 2026, 6, 1, 12, 0), Date.UTC(2026, 5, 1, 6, 15));
+});
+
 it("anchors the interval to its start and never shifts the phase for a late run", () => {
 	const anchor = Date.UTC(2026, 0, 15, 9, 0);
 	const interval = schedule({ mode: "interval", everyMinutes: 30, zone: "UTC" });

@@ -398,11 +398,21 @@ function localMsAt(zone: string, at: number): number | undefined {
 	return Date.UTC(clock.y, clock.mo - 1, clock.d, clock.h, clock.mi, clock.s);
 }
 
+/** The zone's offset at `at` (its local wall clock minus UTC, in ms), or undefined for an unknown zone. */
+function zoneOffsetAt(zone: string, at: number): number | undefined {
+	const whole = Math.floor(at / 1_000) * 1_000;
+	const local = localMsAt(zone, whole);
+	return local === undefined ? undefined : local - whole;
+}
+
 /**
  * The earliest instant whose local wall-clock time in `zone` is at or after the requested local date and time.
- * For an ordinary local time that is the exact instant; for the second occurrence in a fall-back overlap it is the
- * first occurrence; for a local time inside a spring-forward gap it is the first valid local instant after the gap
- * (the transition itself).
+ * For an ordinary local time that is the exact instant. For a local time repeated in a fall-back overlap it is the
+ * first occurrence, never the second: each offset the zone carries around that time gives one candidate
+ * `local - offset` whose wall clock is checked against the request, and the earliest exact one wins (bisecting on the
+ * wall clock itself is unsafe there, because the wall clock jumps backwards inside an overlap). For a local time inside
+ * a spring-forward gap it is the first valid local instant after the gap (the transition itself), where the wall clock
+ * only jumps forward.
  */
 export function resolveLocal(
 	zone: string,
@@ -414,18 +424,37 @@ export function resolveLocal(
 ): number | undefined {
 	if (formatterFor(zone) === undefined) return undefined;
 	const local = Date.UTC(y, mo - 1, d, h, mi);
-	// Real offsets are within ±14h of UTC, so this bracket always holds the answer.
-	let lo = local - 15 * 3_600_000;
-	let hi = local + 15 * 3_600_000;
+	// Real offsets are within ±14h of UTC, so this bracket always holds the answer, and its two ends with the middle
+	// show every offset the zone uses around the requested time: a daylight-saving change flips one end against the
+	// other.
+	const lo = local - 15 * 3_600_000;
+	const hi = local + 15 * 3_600_000;
+	const offsets = new Set<number>();
+	for (const at of [lo, local, hi]) {
+		const offset = zoneOffsetAt(zone, at);
+		if (offset === undefined) return undefined;
+		offsets.add(offset);
+	}
+	const exact: number[] = [];
+	for (const offset of offsets) {
+		const at = local - offset;
+		if (localMsAt(zone, at) === local) exact.push(at);
+	}
+	// An ordinary local time has one exact instant; an overlapped local time has two and the earlier one answers.
+	if (exact.length > 0) return Math.min(...exact);
+	// No instant has this wall clock: the requested local time fell inside a spring-forward gap. The answer is the
+	// first instant at or after the gap's transition; inside this bracket the wall clock only jumps forward there.
 	const atLeast = (t: number): boolean => (localMsAt(zone, t) ?? 0) >= local;
 	if (atLeast(lo)) return lo;
 	if (!atLeast(hi)) return undefined;
-	while (hi - lo > 1_000) {
-		const mid = lo + Math.floor((hi - lo) / 2_000) * 1_000;
-		if (atLeast(mid)) hi = mid;
-		else lo = mid;
+	let before = lo;
+	let after = hi;
+	while (after - before > 1_000) {
+		const mid = before + Math.floor((after - before) / 2_000) * 1_000;
+		if (atLeast(mid)) after = mid;
+		else before = mid;
 	}
-	return hi;
+	return after;
 }
 
 function addLocalDays(y: number, mo: number, d: number, add: number): { y: number; mo: number; d: number } {

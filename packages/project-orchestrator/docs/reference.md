@@ -438,7 +438,8 @@ check of a card is always its next slot in the future, never an immediate run.
 
 **When a check runs.** Daylight saving follows the local time in the card's zone: a time skipped by a spring-forward gap
 runs at the first valid local instant after the gap (03:30 during the gap runs at 04:00 local); a time repeated in a
-fall-back overlap runs once, at its first occurrence. Cron reads the same way: each matching local date and time of the
+fall-back overlap runs once, at its first occurrence (the earliest instant that local time happens, in any zone and
+at any minute of the repeated hour). Cron reads the same way: each matching local date and time of the
 expression is resolved in the card's zone, a gap maps forward and an overlap runs at the first occurrence, and a cron
 slot's key is `cron:<date>T<time>@<zone>` for the nominal local time the expression named. Manual **Check now** on a
 card runs one check of that card without changing its regular schedule.
