@@ -786,47 +786,76 @@ testing → Qwen3.8 Flash, built only from the models the session is offered; ed
 
 ### Pi default roles and a project's own
 
-The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 1, named **Project
-Orchestrator**) at Pi, fixed there, with the default model roles **empty** until a person saves roles. Its standard
-Settings face is in Pi Settings → Things (no session open), rendering the same shared roles editor as a project's
-Settings under the place's real new-session model offer (`useSessionModels(workspace, "new")`); it is read by
-Viewers, edited with Edit by people — both ticks are people-only (`for: "people"`), so a session's agent is refused even when granted Viewer or Editor on the seed — and has no agent tool. Saving roles there affects every project that uses Pi
-defaults from its next routing decision on (threads already running keep their model and task); a project list is
-never copied at make time, and editing Pi's defaults changes the live list of every inheriting project at once.
+The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 2 — originally
+version 1 — named **Project Orchestrator**) at Pi, fixed there, with the default model roles **empty** until a person
+saves roles and the Pi-wide classifier routing default **off** (see "Pi classifier routing default for new projects"
+below). The saved default roles keep their version 1 `default-roles` thing value, so the kind's version 1 → 2
+evolution preserves them (`ProjectSettingsKindV1.evolve(...)`; `thingServer` accepts version 1 holders, and both the
+read and edit ticks stay people-only, `for: "people"`, so a session's agent is refused even when granted Viewer or
+Editor on the seed). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
+shared roles editor as a project's Settings under the place's real new-session model offer
+(`useSessionModels(workspace, "new")`), plus the classifier routing switch; it has no agent tool. Saving roles there
+affects every project that uses Pi defaults from its next routing decision on (threads already running keep their
+model and task); a project list is never copied at make time, and editing Pi's defaults changes the live list of
+every inheriting project at once.
 
 A project either **uses Pi defaults** (`rolesSource: "pi"`, its stored `roles` list empty) or **uses its own model
 roles** (`rolesSource: "project"`, its saved list, including an intentionally empty `[]` that disables roles). The
 project's read tick gives `roles` (its stored project list), `rolesSource`, `effectiveRoles` (its own list when
-`project`, else Pi's current defaults, live) and `piRolesState` (`ready`, `loading` or `failed` for the server's
-live read of Pi's defaults). The server holds the seeded settings thing from the root as the server, follows its id
-and roles live, and derives every project's `effectiveRoles` from that one projection, so the worker and the page use
-one precedence. A missing seed reads no defaults while loading (and the page says so); a failed or refused read logs
-once, reads no defaults, never throws from a spawn or bypasses an unreadable project, and retries until healthy.
+`project`, else Pi's saved defaults, live — the stored inherited list, before the automatic suggested fallback
+below) and `piRolesState` (`ready`, `loading` or `failed` for the server's live read of Pi's defaults). The server
+holds the seeded settings thing from the root as the server, follows its id and roles live, and derives every
+project's `effectiveRoles` from that one projection, so the worker and the page use one precedence. A missing seed
+reads no defaults while loading (and the page says so); a failed or refused read logs once, reads no defaults, never
+throws from a spawn or bypasses an unreadable project, and retries until healthy.
+
+### Automatic suggested defaults when Pi's saved list is empty
+
+When a project follows Pi (`rolesSource: "pi"`) and Pi's saved default list is empty (and `piRolesState` is
+`ready`), it automatically uses `suggestedRoles` built live from the session's offered models (`resolveEffectiveRoles`
+and `usesAutomaticRoles` in `src/shared/roles.ts`): coding on DeepSeek V4.1 Flash 1214 as the default when offered,
+plus research, review, writing and testing whose models are offered — with no settings visit, button or Save. A
+project's own list (including an explicit empty list that disables roles) still wins, and a nonempty Pi saved list
+still takes precedence. When no offered model matches a suggested role, or while Pi's defaults are loading/failed or
+the session's offered models are unknown/unavailable, there are no automatic roles and the existing behaviour stands
+(a spawn without a model falls through to the cheapest offered model or follows the orchestrator model; prompts say
+no roles are set). Automatic roles are never persisted into Pi settings: they are derived per session from the
+currently offered models, so changing the offered models changes them from the next routing decision on. The
+automatic list is consistent across spawn/update routing (explicit role names, the classifier's role list, the
+default role, the cheap fallback, receipts and `spawn_routed` traces), `resolve_role`, the orchestrator and thread
+prompts, the thread-role skills reminder and Settings. The worker reads offered models asynchronously for routing
+and caches the last successful list for the synchronous prompt render, prefetching it once in the harness `effect`
+before work resumes so the first turn and first spawn see the automatic roles; an async route refreshes the cache.
+Settings previews the automatic roles with `useSessionModels` and says loading, failed, unavailable or
+no-suggested-model honestly: a project's Settings while inheriting says Pi's saved list is empty and automatic roles
+are used, the Pi defaults page says the same and previews them under the new-session offer, and **Edit a project
+copy** starts from the automatic roles when they are active. ProjectKind's contract is unchanged (version 7,
+fingerprint `2fc6536b19a8c35e`): the automatic derivation is worker/page logic over the existing read members.
 
 Settings → **Model roles** for a project shows Pi's defaults read-only with the effective roles preview while it
-inherits; **Edit a project copy** stages a draft starting from them (editable and savable as the project's own list,
-which may be saved empty) and **Reset to Pi defaults** (with confirmation) discards the project's list and follows Pi
-again (`usePiRoles`, people edit tick). `setRoles` still saves the project's list and now selects `project` mode even
-for `[]`. Stored roles are a version 3 value `{ source, roles }`: version 1 or 2 arrays migrate through
-`migrateRoles` — a nonempty list becomes `project`, an empty one follows `pi` — so upgrading changes no project's
-routing until a person saves Pi roles. Each role's optional `skills` list (up to 12 exact names, 1–100 characters
-each after trimming, ordered, case-sensitively unique, no line breaks, control or bidi characters, and never a path)
-joins its name, description, model, default, playbook, tools and backups; unknown names are kept because names are
-matched where each thread runs. Roles are validated and normalised by the same `normaliseRoles` and `roleProblem`
-in `src/shared/roles.ts` for both setters and drafts. A nonempty effective list (inherited or own) refuses a raw model
-object on the orchestrator's `spawn`/`update`; `null` still follows the orchestrator's model. The project kind
-evolved to contract version 4 (`ProjectKindV3.evolve(...)`, fingerprint `4f1b7d9f1f4fc7d0`): `roles`'s schema
-is `ModelRole` with skills, the new state members are `rolesSource`, `effectiveRoles` and `piRolesState`, and
-`usePiRoles` is a people-only method; versions 1, 2 and 3 keep their exact fingerprints
-(`d5185cb727958890`, `51a61601724133f4`, `d0cdb195810306f6`) and older holders map `setRoles` arguments and
-`roles` both ways through `accepts`. The worktree hardening evolves version 4 to contract version 5
-(`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly (`4f1b7d9f1f4fc7d0`), and maps the
-worktree claim and removal hold out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also
-carry the version 4 roles mappings). Dispatch/result receipts evolve version 5 to contract version 6
-(`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to contract version 7
-(`ProjectKind`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; versions 5 and 6 bind with
-no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
-plugin leaves it as an unavailable row, like any uninstalled kind.
+inherits; **Edit a project copy** stages a draft starting from them (or from the automatic suggested roles when
+active; editable and savable as the project's own list, which may be saved empty) and **Reset to Pi defaults** (with
+confirmation) discards the project's list and follows Pi again (`usePiRoles`, people edit tick). `setRoles` still
+saves the project's list and now selects `project` mode even for `[]`. Stored roles are a version 3 value
+`{ source, roles }`: version 1 or 2 arrays migrate through `migrateRoles` — a nonempty list becomes `project`, an
+empty one follows `pi` — so upgrading changes no project's routing until a person saves Pi roles. Each role's
+optional `skills` list (up to 12 exact names, 1–100 characters each after trimming, ordered, case-sensitively
+unique, no line breaks, control or bidi characters, and never a path) joins its name, description, model, default,
+playbook, tools and backups; unknown names are kept because names are matched where each thread runs. Roles are
+validated and normalised by the same `normaliseRoles` and `roleProblem` in `src/shared/roles.ts` for both setters and
+drafts. A nonempty effective list (inherited, automatic or own) refuses a raw model object on the orchestrator's
+`spawn`/`update`; `null` still follows the orchestrator's model. The project kind evolved to contract version 4
+(`ProjectKindV3.evolve(...)`, fingerprint `4f1b7d9f1f4fc7d0`): `roles`'s schema is `ModelRole` with skills, the new
+state members are `rolesSource`, `effectiveRoles` and `piRolesState`, and `usePiRoles` is a people-only method;
+versions 1, 2 and 3 keep their exact fingerprints (`d5185cb727958890`, `51a61601724133f4`, `d0cdb195810306f6`) and
+older holders map `setRoles` arguments and `roles` both ways through `accepts`. The worktree hardening evolves
+version 4 to contract version 5 (`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly
+(`4f1b7d9f1f4fc7d0`), and maps the worktree claim and removal hold out for every holder of versions 1 through 4
+(`accepts` for versions 1 to 3 also carry the version 4 roles mappings). Dispatch/result receipts evolve version 5
+to contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to
+contract version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; versions
+5 and 6 bind with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
+leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups
 
@@ -956,8 +985,26 @@ offered models are unknown the default role's own model is passed through as con
 
 ## Classifier routing
 
-With **Classify tasks into a model role** ticked in Settings (off by default), the orchestrator's `spawn` calls that
-leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`apo.decision.classifiers`;
+### Pi classifier routing default for new projects
+
+Pi's general settings thing (`apo.project-orchestrator.settings`, version 2) also carries a Pi-wide classifier routing
+default (`classifierRouting`, a boolean in a version 1 `default-classifier-routing` thing value, default off), read
+and edited by people only (the same people-only read/edit ticks; `setClassifierRouting` on the edit tick) and shown on
+the same Pi settings page as the default roles: **Classifier routing for new projects** with a short hint warning
+that classification sends task text and context to the configured Decision provider and may incur charges. When a new
+project is made, `ProjectKind`'s `making` hook reads the current Pi value as the server (the `classifier-default`
+local service's `forNewProject` method reads the seeded settings thing through the root) and writes it into the new
+project's own stored `classifier-routing` value. So a project created while the Pi default is on starts with
+classifier routing on without anyone touching the project's toggle, and one created while it is off starts off;
+changing the Pi default later never flips an existing project's stored setting (projects created before this feature
+keep their stored behavior, default off), and people can still toggle each project on or off with `setClassifierRouting`.
+A missing seed, a failed read or an unreadable value reads off and never fails the make. ProjectKind's contract does
+not change (version 7, fingerprint `2fc6536b19a8c35e`).
+
+### Per-project classifier routing
+
+With **Classify tasks into a model role** ticked in Settings (off by default unless Pi's default turned it on when
+the project was made; see above), the orchestrator's `spawn` calls that leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`apo.decision.classifiers`;
 the plugin's own contract is copied in `src/shared/decision-contract.ts` so this plugin needs no runtime npm
 dependency on `@apoapostolov/pi-roam-decision`) is asked one `choice` question over the project's configured roles plus `other`, with
 the thread's task, its name, the project goal and each role's description as the state, and a 2 second timeout (the

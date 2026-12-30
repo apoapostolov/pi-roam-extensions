@@ -3,6 +3,9 @@
 // a project following Pi's defaults live, editing a project copy, keeping its override, resetting to Pi; and a phone
 // layout with no sideways scroll.
 import assert from "node:assert/strict";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
@@ -16,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
-import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	DESKTOP,
 	type OpenedPage,
@@ -154,6 +157,53 @@ async function offeredChoice(pi: WorkspaceId): Promise<ModelChoice> {
 	} as ModelChoice;
 }
 
+/** A faux model provider plugin offering the suggested models, in a temp folder of its own. */
+async function suggestedModelsPlugin(): Promise<{ readonly dir: string; readonly remove: () => Promise<void> }> {
+	const base = await mkdtemp(join(tmpdir(), "pi-roles-suggested-"));
+	const dir = join(base, "models");
+	await cp(TEST_MODEL_PROVIDER, dir, { recursive: true });
+	const patch = async (name: string, from: string, to: string) => {
+		const code = await readFile(join(dir, name), "utf8");
+		assert.ok(code.includes(from), `${name} changed`);
+		await writeFile(
+			join(dir, name),
+			code.replace(from, () => to),
+		);
+	};
+	await patch("plugin.json", '"pi.test-model-provider"', '"benv.suggested-models", "version": "0.0.1"');
+	await patch("contract.ts", 'plugin("pi.test-model-provider")', 'plugin("benv.suggested-models")');
+	await patch(
+		"contract.ts",
+		'["faux-1", "faux-thinking"].map((id) => ({',
+		'["deepseek-v4.1-flash", "gpt-5.6-luna", "deepseek-v4-pro", "hy4-flash", "qwen3.8-flash"].map((id) => ({',
+	);
+	await patch("contract.ts", 'reasoning: id === "faux-thinking",', "reasoning: true,");
+	return { dir, remove: () => rm(base, { recursive: true, force: true }) };
+}
+
+/** Makes a thing of the suggested models provider's kind in Pi, as the page's person. */
+async function makeSuggestedProvider(pi: WorkspaceId): Promise<void> {
+	await page.server.host.root(
+		async (ctx) => {
+			const things = await ctx.get(Things, {});
+			await makeThing(
+				things,
+				{ name: "benv.suggested-models.faux" } as never,
+				{
+					workspace: pi,
+					name: "Suggested",
+					input: {},
+					by: { kind: "person", person: page.as.person },
+				},
+				ctx,
+			);
+			return null;
+		},
+		context,
+		{ principal: { kind: "server" } as never },
+	);
+}
+
 /** The project thing in session and its roles state, read as the page's person. */
 async function projectRolesOf(session: WorkspaceId): Promise<{
 	readonly roles: readonly ModelRole[];
@@ -202,12 +252,20 @@ it("edits, saves and reloads Pi's default model roles from the Settings page und
 	const text = await browser.text("[data-projects-general-settings]");
 	for (const words of [
 		"Default model roles",
-		"Projects that use Pi defaults follow changes here",
-		"Projects with their own roles are unaffected",
-		"Saving changes here affects every project that uses Pi defaults",
+		"Projects using Pi defaults follow these roles",
+		"projects with their own roles are unaffected",
+		"Saved list empty: projects using Pi defaults use suggested roles",
+		"Saved changes apply to projects using Pi defaults from their next routing decision",
+		"Classifier routing for new projects",
+		"New projects start with classifier routing on",
+		"Decision provider and may cost money",
 	]) {
 		assert.ok(text.toLowerCase().includes(words.toLowerCase()), `the page says ${JSON.stringify(words)}`);
 	}
+	assert.ok(
+		await browser.evaluate("document.querySelector('[data-projects-auto-roles-preview]') !== null"),
+		"the automatic roles preview or its reason is shown",
+	);
 	// The new-session offer at Pi has models, so a new role starts with a model from that offer and can be saved.
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-roles-add]').disabled"),
@@ -395,7 +453,12 @@ it("follows Pi defaults live, edits a project copy, keeps its own roles over lat
 	await browser.click("[data-projects-roles-reset-confirm]");
 	await browser.wait("document.querySelector('[data-projects-roles][data-projects-roles-source=\"pi\"]') !== null");
 	await setPiRoles([]);
-	await browser.wait('document.querySelector("[data-projects-roles]").textContent.includes("No model roles yet")');
+	await browser.wait(
+		'document.querySelector("[data-projects-roles-defaults]").textContent.includes("saved roles list is empty")',
+	);
+	await browser.wait(
+		'document.querySelector("[data-projects-roles-preview]").textContent.includes("No suggested model is offered here")',
+	);
 	await browser.click("[data-projects-roles-edit-copy]");
 	await browser.wait("document.querySelector('[data-roles-editor]') !== null");
 	await browser.wait("document.querySelector('[data-projects-roles-save]').disabled === false");
@@ -409,6 +472,153 @@ it("follows Pi defaults live, edits a project copy, keeps its own roles over lat
 	);
 	assert.deepEqual(optedOut.effective, [], "the deliberately empty project list disables roles");
 	assert.deepEqual(browser.errors, []);
+});
+
+it("says saved-empty uses automatic roles and enables classifier routing for new projects from Pi's settings switch", async () => {
+	const { server, browser } = page;
+	const pi = await piOf();
+	await testModelProvider(server, { workspace: pi, by: page.as, script: [] }, context);
+	const settings = await settingsThing();
+	await page.open(`/w/${pi}/t/${settings}/settings`);
+	await browser.settled("[data-projects-general-settings] [data-roles-editor]");
+	// Saved list empty: the note and the automatic preview state say what happens (the faux models match no suggested role).
+	const general = await browser.text("[data-projects-general-settings]");
+	assert.ok(general.includes("Saved list empty: projects using Pi defaults use suggested roles"));
+	await browser.wait('document.querySelector("[data-projects-auto-roles-preview]") !== null');
+	assert.match(
+		await browser.text("[data-projects-auto-roles-preview]"),
+		/No suggested model is offered here; no automatic roles are used/,
+	);
+	// Turn Pi's classifier routing default on.
+	const piSwitch = '[data-projects-general-settings] [role="checkbox"]';
+	assert.equal(await browser.evaluate(`document.querySelector('${piSwitch}').getAttribute("aria-checked")`), "false");
+	await browser.click(piSwitch);
+	await browser.wait(`document.querySelector('${piSwitch}').getAttribute("aria-checked") === "true"`);
+	await browser.reload();
+	await browser.settled("[data-projects-general-settings] [data-roles-editor]");
+	assert.equal(
+		await browser.evaluate(`document.querySelector('${piSwitch}').getAttribute("aria-checked")`),
+		"true",
+		"the Pi setting persists",
+	);
+	// Make a new project from the sidebar: its own Switch starts ticked without anyone touching it, and its roles note
+	// says the saved Pi list is empty and automatic suggested roles apply.
+	await page.open(`/w/${pi}?app=pi.coding.app`);
+	await browser.settled("[data-projects-new]");
+	await browser.click("[data-projects-new]");
+	await browser.settled('input[aria-label="Project name"]');
+	await browser.type('input[aria-label="Project name"]', "Classified");
+	await browser.click('[data-sheet-frame] button[type="submit"]');
+	await browser.settled("[data-projects-panel]");
+	const session = (await browser.evaluate("location.pathname.split('/')[3]")) as WorkspaceId;
+	await browser.click("[data-projects-gear]");
+	await browser.wait("document.querySelector('[data-projects-settings]') !== null");
+	const projectSwitch = '[data-projects-classifier] [role="checkbox"]';
+	await browser.wait(`document.querySelector('${projectSwitch}') !== null`);
+	assert.equal(
+		await browser.evaluate(`document.querySelector('${projectSwitch}').getAttribute("aria-checked")`),
+		"true",
+		"a new project starts with classifier routing on",
+	);
+	assert.match(
+		await browser.text("[data-projects-roles-defaults]"),
+		/Pi's saved roles list is empty: suggested roles from this session's offered models are used automatically/,
+	);
+	assert.match(
+		await browser.text("[data-projects-roles-preview]"),
+		/No suggested model is offered here; no automatic roles are used/,
+	);
+	// A person can still turn the project's own switch off, and it persists.
+	await browser.click(projectSwitch);
+	await browser.wait(`document.querySelector('${projectSwitch}').getAttribute("aria-checked") === "false"`);
+	await browser.reload();
+	await browser.settled("[data-projects-panel]");
+	await openProjectSettings();
+	await browser.wait(`document.querySelector('${projectSwitch}').getAttribute("aria-checked") === "false"`);
+	const project = await projectRolesOf(session);
+	assert.equal(project.source, "pi");
+	assert.deepEqual(browser.errors, []);
+});
+
+it("previews the automatic suggested roles from the offered models on Pi's page and a new project, and copies them", async () => {
+	await page.close(context);
+	await copy.remove();
+	const suggested = await suggestedModelsPlugin();
+	try {
+		copy = await pluginCopy();
+		page = await openPage(
+			{
+				plugins: [copy.dir, suggested.dir],
+				as: owner,
+				viewport: DESKTOP,
+				colorScheme: "dark",
+				ownServer: "suggested models",
+			},
+			context,
+		);
+		await knownConflicts(page.browser);
+		const pi = await piOf();
+		await makeSuggestedProvider(pi);
+		const settings = await settingsThing();
+		await page.open(`/w/${pi}/t/${settings}/settings`);
+		await page.browser.settled("[data-projects-general-settings] [data-roles-editor]");
+		await page.browser.wait(
+			'document.querySelector("[data-projects-auto-roles-preview]").getAttribute("data-projects-auto-roles-preview") === "ready"',
+		);
+		const autoPreview = await page.browser.text("[data-projects-auto-roles-preview]");
+		for (const line of [
+			"coding — Write, change and fix code — default",
+			"research — Read code and docs, investigate, find out",
+			"review — Check another thread's work and evidence",
+			"writing — Docs, summaries, reports",
+			"testing — Write and run tests",
+		]) {
+			assert.ok(autoPreview.includes(line), `Pi's page previews ${line}`);
+		}
+		// Make a project from the sidebar: its Settings shows the automatic roles as the effective ones and the note says
+		// Pi's saved list is empty; a copy starts from those suggested roles.
+		await page.open(`/w/${pi}?app=pi.coding.app`);
+		await page.browser.settled("[data-projects-new]");
+		await page.browser.click("[data-projects-new]");
+		await page.browser.settled('input[aria-label="Project name"]');
+		await page.browser.type('input[aria-label="Project name"]', "Auto roles");
+		await page.browser.click('[data-sheet-frame] button[type="submit"]');
+		await page.browser.settled("[data-projects-panel]");
+		const session = (await page.browser.evaluate("location.pathname.split('/')[3]")) as WorkspaceId;
+		await page.browser.click("[data-projects-gear]");
+		await page.browser.wait(
+			'document.querySelector("[data-projects-roles-defaults]").textContent.includes("saved roles list is empty")',
+		);
+		await page.browser.wait(
+			'document.querySelector("[data-projects-roles-preview]").textContent.includes("coding — Write, change and fix code — default")',
+		);
+		assert.match(
+			await page.browser.text("[data-projects-roles-preview]"),
+			/research — Read code and docs, investigate, find out/,
+		);
+		assert.deepEqual(await projectRolesOf(session), { roles: [], source: "pi", effective: [] });
+		// Edit a project copy: the draft starts from the automatic suggested roles and saving pins them to the project.
+		await page.browser.click("[data-projects-roles-edit-copy]");
+		await page.browser.wait("document.querySelector('[data-roles-editor]') !== null");
+		assert.ok(await page.browser.evaluate("document.querySelector('[data-projects-role=\"coding\"]') !== null"));
+		await page.browser.click("[data-projects-roles-save]");
+		await page.browser.wait(
+			"document.querySelector('[data-projects-roles][data-projects-roles-source=\"project\"]') !== null",
+		);
+		await eventually(
+			() => projectRolesOf(session),
+			(now) => now.source === "project" && now.roles.some((role) => role.name === "coding" && role.default === true),
+		);
+		const pinned = await projectRolesOf(session);
+		assert.deepEqual(
+			pinned.roles.map((role) => role.name),
+			["coding", "research", "review", "writing", "testing"],
+		);
+		assert.equal(pinned.roles.find((role) => role.name === "coding")?.model.model, "deepseek-v4.1-flash");
+		assert.deepEqual(page.browser.errors, []);
+	} finally {
+		await suggested.remove();
+	}
 });
 
 it("fits the Pi settings page and its roles editor on a phone with no sideways scroll", async () => {

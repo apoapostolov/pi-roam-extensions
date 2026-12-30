@@ -202,10 +202,7 @@ it("caps skills at 12, stages suggested roles only on request and keeps unavaila
 	// A nonempty draft asks before replacing it.
 	await press(page, suggest ?? null);
 	await waitFor(() => assert.ok(document.querySelector("[data-roles-suggest-confirm]") !== null));
-	assert.match(
-		document.querySelector("[data-roles-suggest-confirm]")?.textContent ?? "",
-		/replaces the roles currently in the draft/,
-	);
+	assert.match(document.querySelector("[data-roles-suggest-confirm]")?.textContent ?? "", /replaces the draft/);
 	const cancel = [...document.querySelectorAll("[data-roles-suggest-confirm] button")].find(
 		(button) => button.textContent === "Cancel",
 	);
@@ -274,7 +271,7 @@ it("renders read-only without Edit, shows model loading and failures distinctly 
 		/>,
 	);
 	await page.loaded();
-	assert.match(document.body.textContent ?? "", /Only project editors can change these roles/);
+	assert.match(document.body.textContent ?? "", /Only project editors can change roles/);
 	assert.equal(document.querySelector("[data-projects-roles-save]"), null, "no Save without Edit");
 	assert.equal(document.querySelector("[data-projects-role-add-backup]"), null, "no add controls without Edit");
 	assert.equal(document.querySelector('[aria-label="Remove skill requesting-code-review"]'), null);
@@ -384,13 +381,25 @@ it("draws Pi's Project Orchestrator defaults page from its seeded settings thing
 	const text = document.body.textContent ?? "";
 	for (const words of [
 		"Default model roles",
-		"Projects that use Pi defaults follow changes here",
-		"Projects with their own roles are unaffected",
-		"saving changes here affects every project that uses Pi defaults",
+		"Projects using Pi defaults follow these roles",
+		"projects with their own roles are unaffected",
+		"saved list empty: projects using Pi defaults use suggested roles",
+		"Saved changes apply to projects using Pi defaults from their next routing decision",
+		"Classifier routing for new projects",
+		"New projects start with classifier routing on",
+		"Decision provider and may cost money",
 	]) {
 		assert.ok(text.toLowerCase().includes(words.toLowerCase()), `the page says "${words}"`);
 	}
 	assert.equal(document.querySelectorAll("[data-projects-role]").length, 0, "Pi's defaults start empty");
+	assert.ok(
+		document.querySelector("[data-projects-auto-roles-preview]") !== null,
+		"the page previews the automatic roles state (or why none can be shown)",
+	);
+	assert.ok(
+		document.querySelector('[data-projects-general-settings] [role="checkbox"]') !== null,
+		"the page draws the classifier routing switch",
+	);
 });
 
 it("offers Save for an unchanged or empty project copy only when allowUnchangedSave is set", async () => {

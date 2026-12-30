@@ -25,6 +25,7 @@ import {
 	normaliseRoles,
 	offeredChoice,
 	offeredRole,
+	resolveEffectiveRoles,
 	roleCandidates,
 	roleLine,
 	roleProblem,
@@ -32,6 +33,7 @@ import {
 	roleSkillsPrompt,
 	roleTask,
 	suggestedRoles,
+	usesAutomaticRoles,
 	withRoleTask,
 } from "../src/shared/roles.ts";
 
@@ -265,6 +267,36 @@ it("leaves out a suggested role whose model no provider offers", () => {
 		only.map((one) => one.name),
 		["coding"],
 	);
+});
+
+it("resolves effective roles: own list wins, nonempty Pi defaults win, empty Pi defaults use suggested roles", () => {
+	const own = [role("own")];
+	const piSaved = [role("saved")];
+	const suggested = suggestedRoles(rows);
+	// The project's own list wins, including an explicit empty list that disables roles.
+	assert.deepEqual(resolveEffectiveRoles("project", own, piSaved, "ready", rows), own);
+	assert.deepEqual(resolveEffectiveRoles("project", [], piSaved, "ready", rows), []);
+	// A nonempty Pi default list takes precedence over the automatic suggested roles.
+	assert.deepEqual(resolveEffectiveRoles("pi", [], piSaved, "ready", rows), piSaved);
+	// Following Pi with an empty saved list uses the suggested roles built from the offered models.
+	assert.deepEqual(resolveEffectiveRoles("pi", [], [], "ready", rows), suggested);
+	assert.ok(suggested.length > 0);
+	// Offered models unknown, no suggested model offered, or Pi's defaults still loading/failed: no automatic roles.
+	assert.deepEqual(resolveEffectiveRoles("pi", [], [], "ready", undefined), []);
+	assert.deepEqual(resolveEffectiveRoles("pi", [], [], "ready", rows.slice(0, 0)), []);
+	assert.deepEqual(
+		resolveEffectiveRoles("pi", [], [], "ready", [{ ...rows[0]!, models: [model("some-other-model", ["high"])] }]),
+		[],
+	);
+	assert.deepEqual(resolveEffectiveRoles("pi", [], [], "loading", rows), []);
+	assert.deepEqual(resolveEffectiveRoles("pi", [], [], "failed", rows), []);
+	assert.deepEqual(resolveEffectiveRoles("pi", [], [], undefined, rows), suggested);
+	// Whether roles are the automatic suggested defaults is only true for Pi-following with an empty ready saved list.
+	assert.equal(usesAutomaticRoles("pi", [], "ready"), true);
+	assert.equal(usesAutomaticRoles("pi", piSaved, "ready"), false);
+	assert.equal(usesAutomaticRoles("project", [], "ready"), false);
+	assert.equal(usesAutomaticRoles("pi", [], "loading"), false);
+	assert.equal(usesAutomaticRoles("pi", [], "failed"), false);
 });
 
 it("writes a role as the prompt lists it, marking the default", () => {

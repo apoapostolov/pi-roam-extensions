@@ -12,6 +12,8 @@ import {
 	ROLE_SKILLS_MAX,
 	ROLE_TOOL_MAX,
 	ROLE_TOOLS_MAX,
+	type RoleDefaultsState,
+	type RolesSource,
 } from "../../contract.ts";
 import type { ClassifyInput } from "./decision-contract.ts";
 import { canonicalSkillName, skillNameProblem } from "./skills.ts";
@@ -496,6 +498,39 @@ const SUGGESTED: readonly {
 	{ name: "writing", description: "Docs, summaries, reports", model: "hy4-flash", thinking: "off" },
 	{ name: "testing", description: "Write and run tests", model: "qwen3.8-flash", thinking: "low" },
 ];
+
+/**
+ * Whether a project's roles are the automatic suggested defaults: it follows Pi and Pi's saved default list is
+ * empty. A person's saved defaults, a project's own list (including an explicit empty one) and unknown Pi defaults
+ * are never automatic.
+ */
+export function usesAutomaticRoles(
+	source: RolesSource,
+	piRoles: readonly ModelRole[],
+	piState: RoleDefaultsState | undefined = "ready",
+): boolean {
+	return source === "pi" && piRoles.length === 0 && (piState === undefined || piState === "ready");
+}
+
+/**
+ * The roles a project routes with: its own saved list when it uses its own (including an explicit empty list that
+ * disables roles); Pi's saved defaults when it follows Pi and they are nonempty; otherwise, while it follows Pi and
+ * the saved list is empty, the suggested roles built from `rows`, the session's offered models (none while the
+ * offered models are unknown, or when no suggested model is offered). `piState` is the server's live read of Pi's
+ * defaults: while loading or failed the automatic list is not guessed. Derived, never stored.
+ */
+export function resolveEffectiveRoles(
+	source: RolesSource,
+	projectRoles: readonly ModelRole[],
+	piRoles: readonly ModelRole[],
+	piState: RoleDefaultsState | undefined,
+	rows: readonly ProviderRows[] | undefined,
+): readonly ModelRole[] {
+	if (source === "project") return projectRoles;
+	if (piRoles.length > 0) return piRoles;
+	if (piState !== undefined && piState !== "ready") return [];
+	return rows === undefined ? [] : suggestedRoles(rows);
+}
 
 /**
  * The roles to start from, built from the models `rows` offer: coding on DeepSeek V4.1 Flash 1214 (the default),

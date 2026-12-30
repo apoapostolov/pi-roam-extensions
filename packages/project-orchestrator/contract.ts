@@ -1638,12 +1638,14 @@ export const ProjectKind = ProjectKindV6.evolve((e) =>
 export type ProjectId = IdOf<typeof ProjectKind>;
 
 /**
- * The Pi-level general settings (`apo.project-orchestrator.settings`): one seeded configuration thing in Pi, fixed
- * there, holding the default model roles projects that use Pi defaults follow. Empty until a person saves roles, so
- * seeding changes no project's routing. Read by people (Viewer), edited with Edit; projects resolve the live list on
- * the server. No agent tool changes it.
+ * The Pi-level general settings, version 1 (`apo.project-orchestrator.settings`): one seeded configuration thing in Pi,
+ * fixed there, holding the default model roles projects that use Pi defaults follow. Empty until a person saves
+ * roles, so seeding changes no project's routing. Version 2 adds the Pi-wide default for classifier routing new
+ * projects start with (`classifierRouting`, default off) and the people-only `setClassifierRouting` method; the saved
+ * default roles are untouched (the stored roles value keeps its version 1 shape). Both ticks stay people-only. Read by
+ * people (Viewer), edited with Edit; projects resolve the live values on the server. No agent tool changes it.
  */
-export const ProjectSettingsKind = projectsPlugin.thing("settings", {
+export const ProjectSettingsKindV1 = projectsPlugin.thing("settings", {
 	version: 1,
 	state: { roles: Roles },
 	methods: {
@@ -1669,6 +1671,14 @@ export const ProjectSettingsKind = projectsPlugin.thing("settings", {
 	input: obj({}),
 	seed: { name: "Project Orchestrator", input: {} },
 });
+
+export const ProjectSettingsKind = ProjectSettingsKindV1.evolve((e) =>
+	e
+		.addState("classifierRouting", bool())
+		.addMethod("setClassifierRouting", obj({ classifierRouting: bool() }), nul())
+		.changeTick("read", { gives: ["roles", "classifierRouting"] })
+		.changeTick("edit", { gives: ["read", "setRoles", "setClassifierRouting"] }),
+);
 
 /** A Pi-level settings thing's id. */
 export type ProjectSettingsId = IdOf<typeof ProjectSettingsKind>;

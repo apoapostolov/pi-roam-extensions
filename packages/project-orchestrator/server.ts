@@ -888,6 +888,13 @@ const SettingsRoles = projectsPlugin.thingValue(ProjectSettingsKind, "default-ro
 	empty: [],
 });
 
+/** Pi's default for classifier routing on a new project: off until a person turns it on. */
+const SettingsClassifierRouting = projectsPlugin.thingValue(ProjectSettingsKind, "default-classifier-routing", {
+	version: 1,
+	schema: bool(),
+	empty: false,
+});
+
 /** What the live projection of Pi's default roles shows: the roles and how the read stands. */
 type DefaultsShown = { readonly roles: ModelRole[]; readonly state: RoleDefaultsState };
 
@@ -915,6 +922,43 @@ const ProjectRolesDefaults = projectsPlugin.local("role-defaults", {
 /** The roles a followed setting value holds, or none for a malformed value. */
 function rolesOf(value: unknown): ModelRole[] {
 	return Array.isArray(value) ? (value as ModelRole[]).map((role) => role) : [];
+}
+
+/**
+ * The classifier-routing default Pi's general settings hold now, read on demand for a new project's `making` hook.
+ * A local method rather than a followed projection: project creation needs the current value once, before its
+ * commit, and the settings thing may be seeded, changed or reloaded at any time. A missing seed, a failed read or an
+ * unreadable value reads off (the legacy behaviour), never failing the make.
+ */
+const ProjectClassifierDefault = projectsPlugin.local("classifier-default", {
+	version: 1,
+	params: {},
+	members: { forNewProject: method(obj({}), bool()) },
+});
+
+/** Serves `ProjectClassifierDefault` on `host` by reading the seeded settings thing as the server. */
+function serveProjectClassifierDefault(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(ProjectClassifierDefault, (_params, self) => {
+		const runtime = self.registry(ServerRuntime);
+		return {
+			forNewProject: async (_args, ctx) => {
+				try {
+					return await runtime.value.host.root(async (root) => {
+						const seeded = await root.get(OneThing, { kind: ProjectSettingsKind.name });
+						const id = seeded.thing.value as string;
+						if (id === "") return false;
+						const ref = await root.get(ProjectSettingsKind.contract, {
+							workspace: PI_WORKSPACE,
+							thing: id as ThingId,
+						});
+						return ref.classifierRouting !== undefined && ref.classifierRouting.value === true;
+					}, ctx);
+				} catch {
+					return false;
+				}
+			},
+		};
+	});
 }
 
 /** Serves `ProjectRolesDefaults` on `host`: OneThing followed, the seed read as the server at `PI_WORKSPACE`. */
@@ -1026,6 +1070,7 @@ export default defineFacet((host, facet) => {
 	serveIntercom(host);
 	serveThreadRoles(host);
 	serveProjectRolesDefaults(host);
+	serveProjectClassifierDefault(host);
 	host.serve(
 		ThreadRoles,
 		({ session }, principal, _admitted, self) => {
@@ -1118,6 +1163,13 @@ export default defineFacet((host, facet) => {
 			StoredWorktrees,
 			StoredTrace,
 		],
+		making: async ({ thing }, ctx) => {
+			// A new project starts with the Pi-wide classifier default as it is at creation: the value is written into
+			// the project's own stored value, so changing the Pi default later never flips an existing project.
+			const defaults = await ctx.get(ProjectClassifierDefault, {});
+			const on = await defaults.forNewProject({}, ctx);
+			await ClassifierRouting.start(thing, on, ctx);
+		},
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
 			const instructions = StoredInstructions.at(self, thing);
@@ -2497,11 +2549,14 @@ export default defineFacet((host, facet) => {
 		},
 	});
 	thingServer(host, ProjectSettingsKind, {
-		values: [SettingsRoles],
+		values: [SettingsRoles, SettingsClassifierRouting],
+		accepts: { 1: {} },
 		implement: ({ thing, self }) => {
 			const roles = SettingsRoles.at(self, thing);
+			const classifierRouting = SettingsClassifierRouting.at(self, thing);
 			return {
 				roles: () => roles.value,
+				classifierRouting: () => classifierRouting.value,
 				setRoles: async ({ roles: given }, ctx) => {
 					const normalised = normaliseRoles(given);
 					const problem = roleProblem(normalised);
@@ -2509,10 +2564,15 @@ export default defineFacet((host, facet) => {
 					await roles.update(() => normalised, ctx);
 					return null;
 				},
+				setClassifierRouting: async ({ classifierRouting: on }, ctx) => {
+					await classifierRouting.update(() => on, ctx);
+					return null;
+				},
 			};
 		},
 		making: async ({ thing }, ctx) => {
 			await SettingsRoles.start(thing, [], ctx);
+			await SettingsClassifierRouting.start(thing, false, ctx);
 		},
 	});
 });

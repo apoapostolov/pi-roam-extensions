@@ -30,6 +30,7 @@ import {
 	ProjectKindV5,
 	ProjectKindV6,
 	ProjectSettingsKind,
+	ProjectSettingsKindV1,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
 	type Worktree,
@@ -3270,6 +3271,114 @@ it("gives a project Pi's default roles live while it follows them, saves its own
 		);
 		assert.equal(ref.roles!.value.length, 0);
 	});
+});
+
+it("stores Pi's classifier routing default in settings version 2, preserves saved roles and keeps both people-only", async () => {
+	const thing = await piSettingsThing();
+	const ann = await k.person("Ann");
+	const vic = await k.person("Vic");
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, thing, { kind: "person", person: vic.person }, "viewer");
+	// The kind evolved from its version 1 shape, keeping that version's contract.
+	assert.equal(ProjectSettingsKindV1.info.versions.length, 1);
+	assert.equal(ProjectSettingsKind.info.versions.length, 2);
+	assert.equal(ProjectSettingsKind.info.versions[0]?.contract.fingerprint, ProjectSettingsKindV1.contract.fingerprint);
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: roleModel("deepseek-v4.1-flash"),
+		default: true,
+	};
+	await withPiSettings(ann, async (ref, ctx) => {
+		assert.equal(ref.classifierRouting!.value, false, "the classifier default starts off");
+		assert.equal(ref.roles!.value.length, 0, "the roles start empty");
+		await ref.setRoles!({ roles: [coding] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 1, within("the saved roles", ctx));
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("the classifier default", ctx));
+		// Saving the roles again does not change the classifier default, and vice versa.
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("the classifier default off", ctx));
+		assert.deepEqual(ref.roles!.value, [coding]);
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("the classifier default on", ctx));
+	});
+	// A viewer reads both values and cannot write either; an agent has no access to the seed at all.
+	await withPiSettings(vic, async (ref) => {
+		assert.equal(ref.classifierRouting!.value, true);
+		assert.equal(ref.roles!.value.length, 1);
+		assert.equal(ref.setRoles, undefined);
+		assert.equal(ref.setClassifierRouting, undefined);
+	});
+	const session = "01999999-0000-7000-8000-000000000132";
+	const { principal } = await agentOf(session);
+	const agent = { ...principal, kind: "worker" } as unknown as PiRoamPrincipal;
+	await assert.rejects(
+		withPiSettings(agent, async () => "read"),
+		/nothing given here|no access/,
+	);
+	await k.role(k.pi, thing, { kind: "agent", session: session as SessionId }, "editor");
+	await assert.rejects(
+		withPiSettings(agent, async (ref, ctx) => {
+			await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		}),
+		/nothing given here|no access/,
+	);
+	// Both values survive a server reload (the saved roles keep their stored value's shape).
+	await k.reload();
+	await withPiSettings(ann, async (ref) => {
+		assert.deepEqual(ref.roles!.value, [coding]);
+		assert.equal(ref.classifierRouting!.value, true);
+	});
+});
+
+it("starts new projects with Pi's classifier routing default as it is at creation, never flipping existing projects", async () => {
+	const ann = await k.person("Ann");
+	const settings = await piSettingsThing();
+	await k.role(k.pi, settings, { kind: "person", person: ann.person }, "editor");
+	const classifyOf = async (project: ThingId): Promise<boolean> => {
+		await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+		return await k.holding(ann, k.pi, project, async (ref) => ref.classifierRouting!.value);
+	};
+	// Created while Pi's default is off: starts off, and turning Pi's default on later does not flip it.
+	const first = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(first), false);
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("Pi's classifier default on", ctx));
+	});
+	assert.equal(await classifyOf(first), false, "an existing project keeps its stored setting");
+	// A new project created while Pi's default is on starts on without any project write.
+	const second = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(second), true);
+	// Turning Pi's default off later does not flip the project created while it was on.
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("Pi's classifier default off", ctx));
+	});
+	assert.equal(await classifyOf(second), true);
+	// A new project created after turning it off starts off.
+	const third = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(third), false);
+	// A person can still toggle any project's own switch both ways.
+	await k.holding(ann, k.pi, second, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("the project's classifier routing off", ctx));
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("the project's classifier routing on", ctx));
+	});
+	// A server reload keeps both the Pi default and the existing projects' stored choices, and new projects follow it.
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("Pi's classifier default on again", ctx));
+	});
+	await k.reload();
+	await withPiSettings(ann, async (ref) => {
+		assert.equal(ref.classifierRouting!.value, true);
+	});
+	assert.equal(await classifyOf(second), true);
+	const fourth = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(fourth), true);
 });
 
 it("keeps Pi's defaults live across a server reload and refuses removing the fixed seed", async () => {
