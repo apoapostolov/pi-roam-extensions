@@ -521,8 +521,11 @@ compare-and-set precondition checked as close as possible to the write: the exac
 identity, and the current verification verdict by write identity. Review records and verdicts get monotonic per-
 conversation `at` stamps, so a newer same-fingerprint hold or verdict has a different write identity; a stale
 precondition fails closed, rolls back only the writes this commit made that are still current, and preserves later
-writes (it never clears a newer Ready status or hold, and never overwrites a newer verdict or settled record). Before
-auto-archiving, the verifier requires the fresh live revision fingerprint to equal the exact reviewed revision
+writes (it never clears a newer Ready status or hold, and never overwrites a newer verdict or settled record). Every
+pass/fail commit carries the original decision snapshot taken when the verifier read the thread; fresh identities
+read later (after the archive or a re-read) are never adopted for a stale review, and a mismatch before archiving
+skips the archive while a mismatch after archiving restores it — the newer review, hold or verdict stays authoritative.
+Before auto-archiving, the verifier requires the fresh live revision fingerprint to equal the exact reviewed revision
 (`shouldAutoArchive`'s reviewed/current fence, passing active user-hold eligibility so a PR-only held thread whose PR
 closed externally can still archive on a pass), only after the archive re-reads the archived row (failing closed and
 restoring it if the result changed), then commits the settled revision derived from the reviewed input with only its

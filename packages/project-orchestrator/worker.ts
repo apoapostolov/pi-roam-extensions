@@ -121,6 +121,7 @@ import {
 	needsVerification,
 	type RevisionInput,
 	resultFingerprint,
+	reviewDecisionMatches,
 	revisionOf,
 	SELF_VERIFY,
 	settledRevisionCurrent,
@@ -2730,6 +2731,14 @@ type VerifyDeps = {
  * hold, and binds the verdict to the settled revision; a failed verdict leaves the thread open, out of Ready for review
  * through its bound failure, and clears any hold.
  */
+/** Test-only barrier after the original decision snapshot is taken; inert unless the test env/global sets it. */
+async function verifyDecisionGate(): Promise<void> {
+	if (process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE !== "1") return;
+	const gate = (globalThis as { readonly __projectOrchestratorVerifyGate?: () => Promise<void> })
+		.__projectOrchestratorVerifyGate;
+	if (gate !== undefined) await gate();
+}
+
 function verifyTool(project: ProjectId, settings: () => SessionSettings | undefined | null, deps: VerifyDeps) {
 	return defineTool({
 		name: VERIFY,
@@ -2791,6 +2800,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 				};
 			};
 			const initialExpected = snapshotOf(fresh);
+			await verifyDecisionGate();
 			const commit = async (args: {
 				readonly expected: ReturnType<typeof snapshotOf>;
 				readonly verdict: "passed" | "failed";
@@ -2853,6 +2863,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 								});
 					if (
 						latest !== undefined &&
+						reviewDecisionMatches(initialExpected, snapshotOf(latest.fresh)) &&
 						deps.shouldArchive({
 							verdict,
 							archived: latest.state.archived,
@@ -2867,12 +2878,16 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 						await deps.archiveThread(thread.conversation, context);
 						// Verify the archived row is still the exact reviewed revision before touching its output/records.
 						const after = await revisionNow();
-						if (after?.state.archived === true && after.revision.fingerprint === target.fingerprint) {
+						if (
+							after?.state.archived === true &&
+							after.revision.fingerprint === target.fingerprint &&
+							reviewDecisionMatches(initialExpected, snapshotOf(after.fresh))
+						) {
 							const expectedInput = settledRevisionInput(target.input);
 							const expectedFingerprint = resultFingerprint(expectedInput);
 							const expectedWork = workFingerprint(expectedInput);
 							const result = await commit({
-								expected: snapshotOf(after.fresh),
+								expected: initialExpected,
 								verdict: "passed",
 								fingerprint: expectedFingerprint,
 								review: { kind: "settled", by, fingerprint: expectedWork },
@@ -2914,12 +2929,16 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 					}
 				} else {
 					const latest = await revisionNow();
-					if (latest?.state.archived === true && latest.revision.fingerprint === target.fingerprint) {
+					if (
+						latest?.state.archived === true &&
+						latest.revision.fingerprint === target.fingerprint &&
+						reviewDecisionMatches(initialExpected, snapshotOf(latest.fresh))
+					) {
 						const expectedInput = settledRevisionInput(target.input);
 						const expectedFingerprint = resultFingerprint(expectedInput);
 						const expectedWork = workFingerprint(expectedInput);
 						const result = await commit({
-							expected: snapshotOf(latest.fresh),
+							expected: initialExpected,
 							verdict: "passed",
 							fingerprint: expectedFingerprint,
 							review: { kind: "settled", by, fingerprint: expectedWork },

@@ -889,6 +889,165 @@ it("holds a ready thread for the person only by the orchestrator, keeps it ready
 	assert.deepEqual(h.errors, []);
 });
 
+it("keeps a newer same-fingerprint hold authoritative when it lands after the verifier's original decision", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const before = await standingOf(thing, conv);
+	assert.deepEqual([before.group, before.review], ["ready", "pending"]);
+	const holder = globalThis as { __projectOrchestratorVerifyGate?: () => Promise<void> };
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// Deterministic interleaving: a same-fingerprint newer hold lands after the original decision snapshot.
+		await writeProject(thing, async (write, ctx) => {
+			await write.setReviewState!(
+				{
+					conversation: conv,
+					state: {
+						kind: "needs-person",
+						reason: "Newer hold",
+						by: "Orchestrator",
+						fingerprint: before.work,
+					},
+				},
+				ctx,
+			);
+		});
+		await projectValue(thing, "reviews", (all) => all[conv]?.reason === "Newer hold");
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE;
+		delete holder.__projectOrchestratorVerifyGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the stale pass did not archive the thread",
+	);
+	assert.ok(!rows.archived.some((row) => row.conversation === conv));
+	assert.equal((await projectValue(thing, "verified"))[conv], undefined, "no stale pass overwrote the decision");
+	const review = (await projectValue(thing, "reviews"))[conv];
+	assert.equal(review?.kind, "needs-person");
+	assert.equal(review?.reason, "Newer hold", "the newer hold stays authoritative");
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the original Ready status stays");
+	const held = await standingOf(thing, conv);
+	assert.deepEqual([held.group, held.review, held.hold?.reason], ["ready", "needs-you", "Newer hold"]);
+	assert.deepEqual(h.errors, []);
+});
+
+it("keeps a newer same-fingerprint verdict authoritative when it lands after the verifier's original decision", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const before = await standingOf(thing, conv);
+	const holder = globalThis as { __projectOrchestratorVerifyGate?: () => Promise<void> };
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// Deterministic interleaving: a newer verdict with the same full result fingerprint lands after the snapshot.
+		await writeProject(thing, async (write, ctx) => {
+			await write.setVerified!(
+				{
+					conversation: conv,
+					verdict: "passed",
+					evidence: "Newer verdict.",
+					by: "Orchestrator",
+					verifier: "1" as ConversationKey,
+					fingerprint: before.revision,
+				},
+				ctx,
+			);
+		});
+		await projectValue(thing, "verified", (all) => all[conv]?.evidence === "Newer verdict.");
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE;
+		delete holder.__projectOrchestratorVerifyGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the stale pass did not archive the thread",
+	);
+	const verified = (await projectValue(thing, "verified"))[conv];
+	assert.equal(verified?.evidence, "Newer verdict.", "the newer same-fingerprint verdict stays authoritative");
+	assert.equal(verified?.fingerprint, before.revision);
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no settled record overwrote the review");
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the original Ready status stays");
+	assert.deepEqual(h.errors, []);
+});
+
 it("archives a pull-request-only held thread on a pass through the guarded commit even without an open PR", async () => {
 	const thing = await makeProject();
 	h.respond([

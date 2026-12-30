@@ -3,7 +3,7 @@
 
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
-import type { Outputs, Pulls } from "../../contract.ts";
+import type { Outputs, Pulls, ReviewRecord, VerifiedWrite } from "../../contract.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 
 /** A session's known settings, as far as identity needs them. */
@@ -98,6 +98,44 @@ export function settledRevisionInput(reviewed: RevisionInput): RevisionInput {
 	if (reviewed.status !== "ready") return reviewed;
 	const { status: _ready, ...settled } = reviewed;
 	return settled;
+}
+
+/** Whether two review records are the same write identity (at plus fields), both absent/null counting equal. */
+export function sameReviewWrite(a: ReviewRecord | null | undefined, b: ReviewRecord | null | undefined): boolean {
+	const left = a ?? null;
+	const right = b ?? null;
+	if (left === null || right === null) return left === right;
+	return (
+		left.kind === right.kind &&
+		left.reason === right.reason &&
+		left.by === right.by &&
+		left.fingerprint === right.fingerprint &&
+		left.at === right.at
+	);
+}
+
+/** Whether two verification verdicts are the same write identity (at plus verdict/fingerprint), null counting none. */
+export function sameVerifiedWrite(a: VerifiedWrite | null | undefined, b: VerifiedWrite | null | undefined): boolean {
+	const left = a ?? null;
+	const right = b ?? null;
+	if (left === null || right === null) return left === right;
+	return (
+		left.at === right.at &&
+		left.verdict === right.verdict &&
+		(left.fingerprint ?? undefined) === (right.fingerprint ?? undefined)
+	);
+}
+
+/**
+ * Whether the current review/hold and verdict write identities are still the original decision's ones. A newer
+ * same-fingerprint hold or verdict has a newer monotonic `at` and fails this fence; the original decision must not
+ * adopt fresh identities for a stale review.
+ */
+export function reviewDecisionMatches(
+	a: { readonly review?: ReviewRecord | null; readonly verified?: VerifiedWrite | null },
+	b: { readonly review?: ReviewRecord | null; readonly verified?: VerifiedWrite | null },
+): boolean {
+	return sameReviewWrite(a.review, b.review) && sameVerifiedWrite(a.verified, b.verified);
 }
 
 /** A run's terminal key in a result revision fingerprint. */
