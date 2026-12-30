@@ -39,7 +39,7 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { type ModelRole, ProjectKind } from "../contract.ts";
 import { cheaperModel } from "../src/agents/cheap-model.ts";
-import { CLASSIFY_OTHER, CLASSIFY_QUESTION } from "../src/shared/roles.ts";
+import { CLASSIFY_COMPLEXITY_QUESTION, CLASSIFY_OTHER, CLASSIFY_QUESTION } from "../src/shared/roles.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 const DECISION = fileURLToPath(new URL("../../decision/", import.meta.url));
@@ -78,8 +78,15 @@ async function standIn(input: string | URL | Request, init?: RequestInit): Promi
 	return reply(body ?? {});
 }
 
-/** The provider answers the role question with `choice` at `confidence`, over `probabilities`. */
-function answers(choice: string, confidence: number, probabilities: Record<string, number>): void {
+/** The provider answers the role and complexity questions with `choice` at `confidence` over `probabilities`. */
+function answers(
+	choice: string,
+	confidence: number,
+	probabilities: Record<string, number>,
+	complexity: "minimal" | "standard" | "high" = "standard",
+	complexityConfidence = 0.9,
+	complexityProbabilities: Record<string, number> = { high: 0.05, standard: 0.05, minimal: 0.05, [complexity]: 0.9 },
+): void {
 	reply = () =>
 		new Response(
 			JSON.stringify({
@@ -94,6 +101,16 @@ function answers(choice: string, confidence: number, probabilities: Record<strin
 							probability,
 						})),
 						confidence,
+					},
+					{
+						name: CLASSIFY_COMPLEXITY_QUESTION,
+						type: "choice",
+						choice: complexity,
+						probabilities: Object.entries(complexityProbabilities).map(([value, probability]) => ({
+							value,
+							probability,
+						})),
+						confidence: complexityConfidence,
 					},
 				],
 			}),
@@ -637,5 +654,62 @@ it("falls back to the default role when the classification is unsure, unoffered 
 	const before = sent.length;
 	assert.deepEqual(await spawnWithoutModel("Read", "Read the docs."), strong, "nothing selected: the default role");
 	assert.equal(sent.length, before, "nothing was sent to a provider without a selected model");
+	assert.deepEqual(h.errors, []);
+});
+
+it("routes a classified spawn to its complexity level, applies role floors and falls back to standard when complexity is unsure", async () => {
+	rows = await offered();
+	const strong = pick("faux-thinking");
+	const other = pick("faux-1");
+	const codingHigh: ModelRole = {
+		name: "coding",
+		description: "Deep code",
+		model: strong,
+		level: "high",
+		default: true,
+	};
+	const codingStandard: ModelRole = {
+		name: "coding",
+		description: "Usual code",
+		model: other,
+		level: "standard",
+	};
+	const reviewStandard: ModelRole = {
+		name: "review",
+		description: "Check work",
+		model: strong,
+		level: "standard",
+	};
+	const reviewMinimal: ModelRole = {
+		name: "review",
+		description: "Small check",
+		model: other,
+		level: "minimal",
+	};
+	await setRoles([codingHigh, codingStandard, reviewStandard, reviewMinimal]);
+	await setClassify(true);
+
+	// Confident role and complexity: high runs the high-level role's model.
+	answers("coding", 0.9, { coding: 0.88, review: 0.07, other: 0.05 }, "high");
+	assert.deepEqual(await spawnWithoutModel("Deep", "Design the exporter."), strong);
+	// Standard runs the standard-level role's model.
+	answers("coding", 0.9, { coding: 0.88, review: 0.07, other: 0.05 }, "standard");
+	assert.deepEqual(await spawnWithoutModel("Usual", "Change the label."), other);
+	// The role question asked two questions: role and complexity.
+	const questions = (sent.at(-1)?.body as { questions?: readonly { name: string }[] } | undefined)?.questions ?? [];
+	assert.deepEqual(
+		questions.map((one) => one.name),
+		[CLASSIFY_QUESTION, CLASSIFY_COMPLEXITY_QUESTION],
+	);
+	// A review family floor raises a minimal pick to standard (the standard entry's model runs).
+	answers("review", 0.9, { review: 0.88, coding: 0.07, other: 0.05 }, "minimal");
+	assert.deepEqual(await spawnWithoutModel("Review", "Check the change."), strong);
+	// An unsure complexity answer falls back to standard.
+	answers("coding", 0.9, { coding: 0.88, review: 0.07, other: 0.05 }, "high", 0.4, {
+		high: 0.5,
+		standard: 0.4,
+		minimal: 0.1,
+	});
+	assert.deepEqual(await spawnWithoutModel("Unsure", "Change the label."), other);
 	assert.deepEqual(h.errors, []);
 });

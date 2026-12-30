@@ -71,8 +71,9 @@ The receipt separates what is known from what is not, and provenance from author
 - **Authorization**: the reader's own access (Project edit access for the Review nudge, the session's archive access
   for Resolve/Reopen) and the verification gate, kept apart from who asked; a viewer reads the receipt without the
   edit-only actions.
-- **What the thread was given**: the resolved model role and why it was chosen (role named on spawn, classifier,
-  default role, cheapest offered model, explicit model, or following the orchestrator's model); the model requested
+- **What the thread was given**: the resolved model role (its family name and complexity level) and why it was chosen
+  (role named on spawn, classifier, default role, cheapest offered model, explicit model, or following the
+  orchestrator's model); the model requested
   and the model actually passed (thinking clamped; the offered backup used, with its index, when a fallback ran; or
   the configured model when the session's offered models were unknown); the role's advisory tool allowlist (labelled
   advisory, never an enforced sandbox); the exact skill names delivered as guidance only (never a preload or a change
@@ -91,13 +92,15 @@ The receipt separates what is known from what is not, and provenance from author
 
 Only admitted structured metadata is stored and shown: no task text, playbook text, message text or transcript ever
 reaches the receipt. The receipt is bound to the thread's conversation and read live with the project's read tick;
-the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact version 1 `receipts`
-thing value, bounded to the newest 200 conversations), and the server adds a person's review request (with the actor
-only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to contract
-version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and `recordReceipt`
-method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`, `51a61601724133f4`,
-`d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`; version 7 then evolves
-version 6 with the trace ledger (fingerprint `2fc6536b19a8c35e`), and versions 5 and 6 bind with no mapping.
+the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact `receipts` thing value,
+now version 2 with the role complexity level requested and resolved plus whether a level fallback ran, bounded to
+the newest 200 conversations; version 1 is migrated unchanged), and the server adds a person's review request (with
+the actor only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to
+contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and
+`recordReceipt` method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`,
+`51a61601724133f4`, `d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`), version 7 added the trace ledger
+(fingerprint `2fc6536b19a8c35e`), and version 8 adds role complexity levels and the level fields on receipts and
+traces (`e940ddf0aeee8265`); older holders bind through `accepts` with the level fields mapped out.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
@@ -572,12 +575,15 @@ embeddings, no transcript reads, no automatic full-transcript or file indexing: 
 ## Trace ledger and usage
 
 A project keeps a local, metadata-only trace of what the orchestrator decided and what happened to it: a bounded,
-versioned list of events, stored on the project as the `trace` thing value (version 1; trace event schema version 1,
-carried as `v: 1` on the ledger and every event). Project kind version 7 evolves live version 6 (the review receipts
-shape, fingerprint `12fc65097cbad246`) adding the `trace` state member and the `recordTrace` method (write tick: the
-session's agents and the server; people editors cannot call it); the read tick exposes `trace` read-only with the
-rest of the project. Version 6 keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through
-4 keep their fingerprints; `thingServer` accepts holders 1 through 6 (version 6 with no mapping, `6: {}`). The server stamps each stored event's `project` with the
+versioned list of events, stored on the project as the `trace` thing value (version 2 with the role complexity
+level fields on `spawn_routed` events; trace event schema version 1, carried as `v: 1` on the ledger and every
+event). Project kind version 7 evolves live version 6 (the review receipts shape, fingerprint `12fc65097cbad246`)
+adding the `trace` state member and the `recordTrace` method (write tick: the session's agents and the server; people
+editors cannot call it), and version 8 evolves version 7 (`2fc6536b19a8c35e`) with the role complexity levels and the
+level fields on trace events (`e940ddf0aeee8265`); the read tick exposes `trace` read-only with the rest of the
+project. Version 6 keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through 4 keep their
+fingerprints; `thingServer` accepts holders 1 through 7 (roles, receipts and trace events mapped without the level
+fields). The server stamps each stored event's `project` with the
 project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
 state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
 
@@ -587,7 +593,7 @@ idempotent upsert that replaces the stored event in place):
 | Event | When it is recorded | Fields |
 | --- | --- | --- |
 | `spawn_requested` | The orchestrator's `spawn` call starts, before any gate or routing decides | `task` = the call id; `cause` = the dispatch intent id for a nested spawn `start_intent` launched |
-| `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
+| `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `requestedLevel` and `resolvedLevel` (the role complexity asked for and the one that ran) and `levelFallback` when the same family answered on another level; `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
 | `spawn_settled` | Durable settles the spawn call | `outcome`: `started`, `queued` (blocked as an admission intent), `blocked` (a hook refused it) or `failed`; `subject` = the new thread's conversation when started; `cause` = the `spawn_requested` event |
 | `run_settled` | Durable's `GenerationTask.onRunEnd` reports a run end | `conversation`; `task` and `run` = the generation task id; `outcome`: `answered` or `unanswered`; `reason`: the bounded failure reason (`model_error`, `no_model`, `aborted`, `reset`, `faulted`, `orphaned`, `interrupted`, `restart_limit`, `nothing_to_answer`, `turn_limit`); `responses`; `durationMs`; `usage` |
 | `notice` | One notice delivery attempt: the outbox acknowledgement (`sent`) or failure (`transient_failure`, `permanent_failure`, `dead`), a recorded notice (`notice`, the sent attempt), or a sweep send that threw (`transient_failure`). The attempt number and event id are allocated atomically on the server inside the serialized ledger update: one past the attempts already committed for that notice's canonical task, never from a caller's pass snapshot, so a delayed failure and a faster retry get distinct attempts and neither overwrites the other | `notice` = the notice kind (`report`, `nudge`, `room`, `question`, `verify`, `review`); `attempt` (1-based); `task` = the notice/outbox id's canonical reference; `conversation` = the thread it is about when there is one |
@@ -691,7 +697,7 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction; once admitted the commitment is held (rows empty) until the recipient's busy state is observed in fresh inventory or a bounded grace expires (60 s; PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS), so a lagging reporter cannot let another wake reuse the slot. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
-- **No ProjectKind change.** Intercom adds no ProjectKind state, method or contract version: the project kind remains version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`) with versions 1–6 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
+- **No ProjectKind change.** Intercom adds no ProjectKind state or method: the project kind is version 8 (`ProjectKind`, fingerprint `e940ddf0aeee8265`) with versions 1–7 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
 - **Document upgrades.** The outbox document is version 4; migrations from versions 1–3 keep messages, wake reservations, worker binding and the replay index. A real version 3 empty-row hold (stored as `rows: []` plus `expiresAt`, before `heldUntil` existed) seeds `heldUntil` from its `expiresAt`; a version 1 pending row's exact body hash is recomputed from its stored text when available.
 - **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
   in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
@@ -779,22 +785,30 @@ work, in [`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
 
 Each project can give its threads a role: a name, what the role is for, and the model a thread given that role runs on.
 The roles are set in the Project panel's gear (**Settings**) under **Model roles**: a role's name (lowercase letters,
-digits, `-` and `_`), a one-line description, its model and thinking level (clamped to the nearest level the model
-offers at spawn) and one role marked **Default**. **Use suggested roles** starts from coding → DeepSeek V4.1 Flash 1214
-(OpenCode Go, thinking high, the default), research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and
-testing → Qwen3.8 Flash, built only from the models the session is offered; edit them before saving.
+digits, `-` and `_`), a one-line description, its complexity level (`minimal`, `standard` or `high`, with a level
+picker per role; missing means `standard`), its model and thinking level (clamped to the nearest level the model
+offers at spawn) and one role marked **Default**. Several roles may share a base name when they differ by level
+(unique by `(name, level)`, at most 12 roles and one default overall); the editor groups and sorts rows by family
+then level and offers **Add level** to copy a role's profile to the next unused level. In prompts a role is shown as
+`coding` for standard and `coding/high` or `coding/minimal` otherwise; `model: "coding/high"` names a level explicitly
+and a bare family name picks `standard` when present. **Use suggested roles** starts from coding at high (DeepSeek
+V4.1 Flash 1214, the default), standard and minimal (a free or cheap offered model, falling back to offered models),
+plus research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and testing → Qwen3.8 Flash, built only
+from the models the session is offered; edit them before saving.
 
 ### Pi default roles and a project's own
 
-The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 2 — originally
+The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 3 — originally
 version 1 — named **Project Orchestrator**) at Pi, fixed there, with the default model roles **empty** until a person
 saves roles and the Pi-wide classifier routing default **off** (see "Pi classifier routing default for new projects"
-below). The saved default roles keep their version 1 `default-roles` thing value, so the kind's version 1 → 2
-evolution preserves them (`ProjectSettingsKindV1.evolve(...)`; `thingServer` accepts version 1 holders, and both the
-read and edit ticks stay people-only, `for: "people"`, so a session's agent is refused even when granted Viewer or
-Editor on the seed). A persisted version 1 settings seed reloads under version 2 with its saved roles and classifier
-default off while an open version 1 holder keeps reading and writing its v1 shape (`old-settings-v1-server.ts` in the
-upgrade test). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
+below). The saved default roles are a version 2 `default-roles` thing value (version 1 migrated through
+`migrateSettingsRoles`, each role getting an explicit level); the kind evolved version 1 → 2 for the classifier
+default (`ProjectSettingsKindV2`, fingerprint `0b7e38cb3c485b62`) and version 2 → 3 for the role complexity level
+(`ProjectSettingsKind`, fingerprint `3913c7735f1e1fba`; `thingServer` accepts holders of versions 1 and 2, mapping the
+roles and `setRoles` without the level; both the read and edit ticks stay people-only, `for: "people"`, so a session's
+agent is refused even when granted Viewer or Editor on the seed). A persisted version 1 settings seed reloads under
+version 3 with its saved roles and classifier default off while an open version 1 holder keeps reading and writing its
+v1 shape (`old-settings-v1-server.ts` in the upgrade test). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
 shared roles editor as a project's Settings under the place's real new-session model offer
 (`useSessionModels(workspace, "new")`), plus the classifier routing switch; it has no agent tool. Saving roles there
 affects every project that uses Pi defaults from its next routing decision on (threads already running keep their
@@ -815,8 +829,9 @@ throws from a spawn or bypasses an unreadable project, and retries until healthy
 
 When a project follows Pi (`rolesSource: "pi"`) and Pi's saved default list is empty (and `piRolesState` is
 `ready`), it automatically uses `suggestedRoles` built live from the session's offered models (`resolveEffectiveRoles`
-and `usesAutomaticRoles` in `src/shared/roles.ts`): coding on DeepSeek V4.1 Flash 1214 as the default when offered,
-plus research, review, writing and testing whose models are offered — with no settings visit, button or Save. A
+and `usesAutomaticRoles` in `src/shared/roles.ts`): coding at high on DeepSeek V4.1 Flash 1214 (the default when
+offered), standard and minimal (cheap/free offered model fallback), plus research, review, writing and testing whose
+models are offered — with no settings visit, button or Save. A
 project's own list (including an explicit empty list that disables roles) still wins, and a nonempty Pi saved list
 still takes precedence. When no offered model matches a suggested role, or while Pi's defaults are loading/failed or
 the session's offered models are unknown/unavailable, there are no automatic roles and the existing behaviour stands
@@ -839,23 +854,26 @@ offered-model read fail.)
 Settings previews the automatic roles with `useSessionModels` and says loading, failed, unavailable or
 no-suggested-model honestly: a project's Settings while inheriting says Pi's saved list is empty and automatic roles
 are used, the Pi defaults page says the same and previews them under the new-session offer, and **Edit a project
-copy** starts from the automatic roles when they are active. ProjectKind's contract is unchanged (version 7,
-fingerprint `2fc6536b19a8c35e`): the automatic derivation is worker/page logic over the existing read members.
+copy** starts from the automatic roles when they are active. Automatic derivation is worker/page logic over the
+existing read members; ProjectKind's contract is version 8 (`e940ddf0aeee8265`) for the role complexity levels.
 
 Settings → **Model roles** for a project shows Pi's defaults read-only with the effective roles preview while it
 inherits; **Edit a project copy** stages a draft starting from them (or from the automatic suggested roles when
 active; editable and savable as the project's own list, which may be saved empty) and **Reset to Pi defaults** (with
 confirmation) discards the project's list and follows Pi again (`usePiRoles`, people edit tick). `setRoles` still
-saves the project's list and now selects `project` mode even for `[]`. Stored roles are a version 3 value
-`{ source, roles }`: version 1 or 2 arrays migrate through `migrateRoles` — a nonempty list becomes `project`, an
-empty one follows `pi`; with Pi's saved list empty, an upgrading project that follows Pi now gets the automatic
+saves the project's list and now selects `project` mode even for `[]`. Stored roles are a version 4 value
+`{ source, roles }` with each role's explicit level: versions 1 and 2 arrays and version 3's wrapped value migrate
+through `migrateStoredRoles` / `migrateRoles` (a nonempty v1/v2 list becomes `project`, an empty one follows `pi`, an
+explicit empty v3 project list stays `project`; a missing or invalid level becomes `standard`); with Pi's saved list
+empty, an upgrading project that follows Pi now gets the automatic
 suggested roles from its session's offered models immediately (a project's own list, including an explicit empty one,
 keeps its routing). Each role's
 optional `skills` list (up to 12 exact names, 1–100 characters each after trimming, ordered, case-sensitively
 unique, no line breaks, control or bidi characters, and never a path) joins its name, description, model, default,
 playbook, tools and backups; unknown names are kept because names are matched where each thread runs. Roles are
 validated and normalised by the same `normaliseRoles` and `roleProblem` in `src/shared/roles.ts` for both setters and
-drafts. A nonempty effective list (inherited, automatic or own) refuses a raw model object on the orchestrator's
+drafts: `normaliseRole` writes an explicit `level` (`standard` when missing), `roleProblem` rejects an unknown level
+and duplicate `(name, level)` entries while allowing the same name at different levels. A nonempty effective list (inherited, automatic or own) refuses a raw model object on the orchestrator's
 `spawn`/`update`; `null` still follows the orchestrator's model. The project kind evolved to contract version 4
 (`ProjectKindV3.evolve(...)`, fingerprint `4f1b7d9f1f4fc7d0`): `roles`'s schema is `ModelRole` with skills, the new
 state members are `rolesSource`, `effectiveRoles` and `piRolesState`, and `usePiRoles` is a people-only method;
@@ -865,8 +883,10 @@ version 4 to contract version 5 (`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`
 (`4f1b7d9f1f4fc7d0`), and maps the worktree claim and removal hold out for every holder of versions 1 through 4
 (`accepts` for versions 1 to 3 also carry the version 4 roles mappings). Dispatch/result receipts evolve version 5
 to contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to
-contract version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; versions
-5 and 6 bind with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
+contract version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`), and role complexity evolves version 7 to
+contract version 8 (`ProjectKind`, fingerprint `e940ddf0aeee8265`), keeping every earlier fingerprint; versions 1 to 7
+bind through `accepts` (roles without skills or level for 1–3, roles without level for 4–7, receipts without level
+fields for 6–7, trace events without level fields for 7). The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
 leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups
@@ -920,9 +940,11 @@ Roles saved before profiles existed stay valid as they are.
 
 ### Resolving a role: fallback-aware
 
-The orchestrator's prompt lists the roles by name, description, backup count, skill count and default — never their model ids — and
-tells it to pass the role's name as `model` on `spawn` (a string, e.g. `model: "coding"`); the plugin's worker hook
-swaps the name for the role's model before the subagents tool runs. While the project has roles, the hook also
+The orchestrator's prompt lists the roles by identifier (`coding` for standard, `coding/high` otherwise), description,
+backup count, skill count and default — never their model ids — and tells it to pass the role's name or `name/level`
+as `model` on `spawn` (a string, e.g. `model: "coding"` or `model: "coding/high"`); the plugin's worker hook
+resolves the family and level before the subagents tool runs. Within one role family an exact level wins; otherwise
+the resolver falls back in the deterministic order requested → `standard` → `high` → `minimal`. While the project has roles, the hook also
 **refuses a raw model object** on the orchestrator's `spawn` and `update`: a role's name, no `model`, or `null` (the
 thread follows the orchestrator's own model) pass, but a model object is blocked with the project's role names listed,
 so a model id copied from an earlier message or the shared memory cannot go stale when a person edits a role in
@@ -948,9 +970,10 @@ Agents read the roles; only people change them.
 
 ### `resolve_role`: the exact profile before spawning
 
-The orchestrator can call `resolve_role({ name })` (the project namespace's `resolve_role` tool) to read one role's
-delegation profile as the session offers it now: `{ role, description, default, model, offered, fallbacks, tools,
-prompt, skills }`. `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
+The orchestrator can call `resolve_role({ name, level? })` (the project namespace's `resolve_role` tool; `name` may also be
+`name/level`) to read one role's delegation profile as the session offers it now: `{ role, level, description, default,
+model, offered, fallbacks, tools, prompt, skills }`. `role` is the family name and `level` the level of the entry used
+(exact match or the same requested → standard → high → minimal family fallback). `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
 offered, else its first offered backup, thinking clamped) or `null` with `offered: false` when the session offers none
 of the role's models (a spawn given the role by name would then be refused); `fallbacks` are the role's backups in
 order, each clamped where the session offers it; `tools` is the allowlist, or `null` to inherit all; `prompt` is the
@@ -999,7 +1022,7 @@ offered models are unknown the default role's own model is passed through as con
 
 ### Pi classifier routing default for new projects
 
-Pi's general settings thing (`apo.project-orchestrator.settings`, version 2) also carries a Pi-wide classifier routing
+Pi's general settings thing (`apo.project-orchestrator.settings`, version 3) also carries a Pi-wide classifier routing
 default (`classifierRouting`, a boolean in a version 1 `default-classifier-routing` thing value, default off), read
 and edited by people only (the same people-only read/edit ticks; `setClassifierRouting` on the edit tick) and shown on
 the same Pi settings page as the default roles: **Classification of Worker Roles** with the short hint that
@@ -1010,24 +1033,29 @@ project's own stored `classifier-routing` value. So a project created while the 
 classifier routing on without anyone touching the project's toggle, and one created while it is off starts off;
 changing the Pi default later never flips an existing project's stored setting (projects created before this feature
 keep their stored behavior, default off), and people can still toggle each project on or off with `setClassifierRouting`.
-A missing seed, a failed read or an unreadable value reads off and never fails the make. ProjectKind's contract does
-not change (version 7, fingerprint `2fc6536b19a8c35e`).
+A missing seed, a failed read or an unreadable value reads off and never fails the make. ProjectKind's contract is
+version 8 (fingerprint `e940ddf0aeee8265`).
 
 ### Per-project classifier routing
 
 With **Classify tasks into a model role** ticked in Settings (off by default unless Pi's default turned it on when
 the project was made; see above), the orchestrator's `spawn` calls that leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`apo.decision.classifiers`;
 the plugin's own contract is copied in `src/shared/decision-contract.ts` so this plugin needs no runtime npm
-dependency on `@apoapostolov/pi-roam-decision`) is asked one `choice` question over the project's configured roles plus `other`, with
-the thread's task, its name, the project goal and each role's description as the state, and a 2 second timeout (the
-whole step is bounded at 3 seconds). When the result stops cleanly, names a configured role (in any case), has a
-confidence of at least 0.55 and its probability leads the next option by at least 0.10, the spawn runs on that role's
-model, as if the orchestrator had passed the role's name as `model`. Anything else — `other`, an unknown label, low
-confidence, a small lead, a role whose model the session does not offer, a provider error or timeout, no selected
-model, or no Decision plugin installed — silently falls back to the default role or the cheapest offered model. A
-spawn is never blocked or failed by classification, and an explicit `model` (a role name, `null`, or a model object
-when no roles are set) or
-an `update` is never classified.
+dependency on `@apoapostolov/pi-roam-decision`) is asked two `choice` questions: the `role` family over the project's
+configured role families plus `other`, and the `complexity` (`high`, `standard` or `minimal`), with the thread's task,
+its name, the project goal and each family's description (with its configured levels) as the state, and a 2 second
+timeout (the whole step is bounded at 3 seconds). When the result stops cleanly, names a configured role family (in
+any case), has a confidence of at least 0.55 and its probability leads the next option by at least 0.10, the spawn
+runs on that family at the classified level: the worker resolves the exact `(family, level)` entry, else the same
+family in requested → `standard` → `high` → `minimal` order, recording the requested/resolved levels, whether a
+level fallback ran, and the model's backup fallback. Role families with a floor (`review` and `planning`, never below
+`standard`) are raised to it. Complexity confidence uses the same 0.55/0.10 checks; a missing, unsure, malformed or
+unknown complexity answer falls back to `standard` (so a role-only classifier answer stays backward compatible and
+fail-open). Anything else — `other`, an unknown label, low confidence, a small lead, a role whose model the session
+does not offer, a provider error or timeout, no selected model, or no Decision plugin installed — silently falls
+back to the default role or the cheapest offered model. A spawn is never blocked or failed by classification, and an
+explicit `model` (a role name or `name/level`, `null`, or a model object when no roles are set) or an `update` is
+never classified.
 
 The setting is per project: the read tick gives it (`classifierRouting`) and people edit it
 (`setClassifierRouting`). The orchestrator's prompt says that a spawn without `model` is classified and to pass a
@@ -1071,7 +1099,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `recall_knowledge({ query?, kind?, limit? })` | Read-only search of this project's own knowledge (or the legacy shared memory's lines with `kind: "memory"`), scoped to the project's read access and taking no project argument: deterministic lexical ranking, bounded to 1–20 hits (default 8), each with id, kind, text, evidence, author, `authorKind`, `alwaysInclude`, revision, timestamps, source and score; `omitted` counts every non-hit by reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`) |
-| `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
+| `resolve_role({ name, level? })` | Reads one model role's delegation profile as the session offers it: `{ role, level, description, default, model, offered, fallbacks, tools, prompt, skills }`; `name` may be `name/level` and the same family fallback order applies. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
 | `intercom_list({})` | Read-only safe shareable roster of this session's open sibling threads (role, model and source, sanitized note summary, run/status, review readiness, worktree branch/base, whether messageable); never raw prompts or transcripts, no worktree paths (the thread's own shareable note may mention a path it wrote) |
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Bounded one-way follow-up (≤ 2000 chars, explicit ≤ 8 names, no all/wildcard/main) through Pi's follow-up input path; returns per-recipient admission states (queued/admitted/refused/failed), never read; durable private outbox retried with a stable request id |

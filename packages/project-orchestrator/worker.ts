@@ -64,6 +64,7 @@ import {
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+	Complexity,
 	FILES_AT_ONCE,
 	Intercom,
 	type ModelRole,
@@ -169,7 +170,11 @@ import {
 	classifierRequest,
 	classifierVerdict,
 	offeredRole,
+	parseRoleSpec,
 	resolveEffectiveRoles,
+	resolveRoleEntry,
+	roleIdentifier,
+	roleLevel,
 	roleLine,
 	roleProfile,
 	roleSkillsPrompt,
@@ -657,7 +662,11 @@ export default defineFacet((host) => {
 			args: { readonly task?: unknown; readonly name?: unknown },
 			roles: readonly ModelRole[],
 			context: Context,
-		): Promise<{ readonly role?: string; readonly category: TraceFallback }> => {
+		): Promise<{
+			readonly role?: string;
+			readonly level?: "minimal" | "standard" | "high";
+			readonly category: TraceFallback;
+		}> => {
 			if (roles.length === 0 || typeof args.task !== "string" || args.task.trim() === "")
 				return { category: "none" };
 			const request = classifierRequest({
@@ -845,6 +854,9 @@ export default defineFacet((host) => {
 					readonly outcome: "routed" | "refused" | "none";
 					readonly fallback: TraceFallback;
 					readonly backupIndex?: number;
+					readonly requestedLevel?: "minimal" | "standard" | "high";
+					readonly resolvedLevel?: "minimal" | "standard" | "high";
+					readonly levelFallback?: boolean;
 				}) => {
 					if (!isSpawn || project === undefined) return;
 					traceNow(
@@ -885,8 +897,19 @@ export default defineFacet((host) => {
 				const routeOf = (
 					via: ReceiptRoute["via"],
 					role: ModelRole,
-					resolved: Omit<ReceiptRoute, "via" | "role">,
-				): ReceiptRoute => ({ via, role: role.name, ...resolved });
+					resolved: Omit<ReceiptRoute, "via" | "role" | "level" | "requestedLevel" | "levelFallback">,
+					levels: {
+						readonly requestedLevel?: "minimal" | "standard" | "high";
+						readonly levelFallback?: boolean;
+					} = {},
+				): ReceiptRoute => ({
+					via,
+					role: role.name,
+					level: roleLevel(role),
+					...(levels.requestedLevel === undefined ? {} : { requestedLevel: levels.requestedLevel }),
+					...(levels.levelFallback === true ? { levelFallback: true } : {}),
+					...resolved,
+				});
 				/** The task with the narrow-model note appended, when the chosen model cannot hold the measured spawn. */
 				const withTaskNote = (
 					task: unknown,
@@ -907,14 +930,16 @@ export default defineFacet((host) => {
 				if (typeof args.model === "string") {
 					const given = args.model.trim();
 					const { roles: knownRoles, rows } = await snapshot();
-					const role = knownRoles.find((one) => one.name.toLowerCase() === given.toLowerCase());
-					if (role === undefined) {
-						const names = knownRoles.map((one) => one.name).join(", ");
+					const spec = parseRoleSpec(given);
+					const entry = resolveRoleEntry(knownRoles, spec.name, spec.level ?? "standard");
+					if (entry === undefined) {
+						const names = knownRoles.map(roleIdentifier).join(", ");
 						return await refuseRoute(
 							`projects: no model role "${args.model}" in this project. Its model roles are: ${names || "none yet"}. Leave \`model\` out to use the default role or a cheaper model.`,
 							{ route: "explicit", fallback: "unknown_role" },
 						);
 					}
+					const role = entry.role;
 					const resolved = roleModel(role, rows);
 					if ("block" in resolved)
 						return await refuseRoute(resolved.block, { route: "explicit", fallback: "role_primary_unoffered" });
@@ -924,9 +949,15 @@ export default defineFacet((host) => {
 						outcome: "routed",
 						fallback: resolved.backup === undefined ? "none" : "role_primary_unoffered",
 						...(resolved.backup === undefined ? {} : { backupIndex: resolved.backup }),
+						requestedLevel: entry.requestedLevel,
+						resolvedLevel: roleLevel(role),
+						...(entry.levelFallback ? { levelFallback: true } : {}),
 					});
 					remember({
-						route: routeOf("explicit-role", role, resolved.resolved),
+						route: routeOf("explicit-role", role, resolved.resolved, {
+							requestedLevel: entry.requestedLevel,
+							...(entry.levelFallback ? { levelFallback: true } : {}),
+						}),
 						...roleReceiptFields(role, isSpawn),
 					});
 					const baseArgs = { ...forRole(role), model: resolved.model };
@@ -946,8 +977,8 @@ export default defineFacet((host) => {
 					// model, and a copied model id goes stale when a person edits a role in Settings.
 					const { roles: knownRoles, rows } = await snapshot();
 					if (knownRoles.length > 0) {
-						const example = knownRoles[0]?.name ?? "coding";
-						const names = knownRoles.map((one) => one.name).join(", ");
+						const example = knownRoles[0] === undefined ? "coding" : roleIdentifier(knownRoles[0]);
+						const names = knownRoles.map(roleIdentifier).join(", ");
 						return await refuseRoute(
 							`projects: this project gives threads their models by role, not by a model object — pass \`model\` as a role's name (a string, e.g. \`model: "${example}"\`) or leave it out, or \`null\` to follow your own model. Its model roles are: ${names}. A person can pick another model in a thread's composer.`,
 							{ route: "explicit", fallback: "model_object_refused" },
@@ -973,9 +1004,12 @@ export default defineFacet((host) => {
 				// No model: classified into a role when the project asks for it and one fits with confidence.
 				if (classifyNow()) {
 					const verdict = await classifiedRoleFor(args, knownRoles, context);
-					const role =
-						verdict.role === undefined ? undefined : knownRoles.find((one) => one.name === verdict.role);
-					if (role !== undefined) {
+					const entry =
+						verdict.role === undefined
+							? undefined
+							: resolveRoleEntry(knownRoles, verdict.role, verdict.level ?? "standard");
+					if (entry !== undefined) {
+						const role = entry.role;
 						const resolved = roleModel(role, rows);
 						if ("model" in resolved) {
 							pendingRoles.set(call.id, role.name);
@@ -984,9 +1018,15 @@ export default defineFacet((host) => {
 								outcome: "routed",
 								fallback: resolved.backup === undefined ? "none" : "role_primary_unoffered",
 								...(resolved.backup === undefined ? {} : { backupIndex: resolved.backup }),
+								requestedLevel: entry.requestedLevel,
+								resolvedLevel: roleLevel(role),
+								...(entry.levelFallback ? { levelFallback: true } : {}),
 							});
 							remember({
-								route: routeOf("classified-role", role, resolved.resolved),
+								route: routeOf("classified-role", role, resolved.resolved, {
+									requestedLevel: entry.requestedLevel,
+									...(entry.levelFallback ? { levelFallback: true } : {}),
+								}),
 								...roleReceiptFields(role, isSpawn),
 							});
 							const baseArgs = { ...forRole(role), model: resolved.model };
@@ -1009,9 +1049,11 @@ export default defineFacet((host) => {
 							outcome: "routed",
 							fallback: fallbackBecause ?? (picked.backup === undefined ? "none" : "role_primary_unoffered"),
 							...(picked.backup === undefined ? {} : { backupIndex: picked.backup }),
+							requestedLevel: roleLevel(fallback),
+							resolvedLevel: roleLevel(fallback),
 						});
 						remember({
-							route: routeOf("default-role", fallback, picked.resolved),
+							route: routeOf("default-role", fallback, picked.resolved, { requestedLevel: roleLevel(fallback) }),
 							...roleReceiptFields(fallback, isSpawn),
 						});
 						const baseArgs = { ...forRole(fallback), model: picked.model };
@@ -2135,7 +2177,7 @@ export default defineFacet((host) => {
 							if (assigned === undefined) return undefined;
 							const name = assigned.roles.value[conversationKey(asking)];
 							if (name === undefined) return undefined;
-							const role = rolesNow().find((one) => one.name === name);
+							const role = resolveRoleEntry(rolesNow(), name, "standard")?.role;
 							return role === undefined ? undefined : roleSkillsPrompt(role);
 						},
 					},
@@ -2153,8 +2195,8 @@ export default defineFacet((host) => {
 function unavailableDefaultBlock(role: ModelRole, roles: readonly ModelRole[]): string {
 	const backups = role.fallbacks?.length ?? 0;
 	const nor = backups === 0 ? "" : ` (nor are its ${backups} backup${backups === 1 ? "" : "s"})`;
-	const names = roles.map((one) => one.name).join(", ") || "none yet";
-	return `projects: the default model role "${role.name}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}, and this project refuses spawns without a model while the default role has no model offered. Ask the person to pick an available model for that role in Settings, pass another role's name as \`model\` (its model roles are: ${names}), or pass \`model: null\` to follow your own model.`;
+	const names = roles.map(roleIdentifier).join(", ") || "none yet";
+	return `projects: the default model role "${roleIdentifier(role)}" is set to ${role.model.provider}/${role.model.model}, which is not offered in this session${nor}, and this project refuses spawns without a model while the default role has no model offered. Ask the person to pick an available model for that role in Settings, pass another role's name as \`model\` (its model roles are: ${names}), or pass \`model: null\` to follow your own model.`;
 }
 
 /**
@@ -2854,10 +2896,11 @@ function resolveRoleTool(snapshot: (context: Context) => Promise<RoleSnapshot>) 
 	return defineTool({
 		name: RESOLVE_ROLE,
 		description:
-			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's name. Answers `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`: `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none); `skills` are the exact skill names the role's threads are told to load first (empty: none). The plugin sends a role's playbook and skill instruction with the thread itself: do not copy skill paths into the task. An unknown role is refused with the project's role names listed.",
-		parameters: obj({ name: str({ min: 1, max: 30 }) }),
+			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's family name or `name/level` (for example `coding/high`); `level` (`minimal`, `standard` or `high`) picks a level when the family has several, falling back within the family when that level is not configured. Answers `{ role, level, description, default, model, offered, fallbacks, tools, prompt, skills }`: `role` is the family name and `level` the level of the entry used; `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none); `skills` are the exact skill names the role's threads are told to load first (empty: none). The plugin sends a role's playbook and skill instruction with the thread itself: do not copy skill paths into the task. An unknown role is refused with the project's role identifiers listed.",
+		parameters: obj({ name: str({ min: 1, max: 30 }), level: opt(Complexity) }),
 		structuredOutputSchema: obj({
 			role: str(),
+			level: Complexity,
 			description: str(),
 			default: bool(),
 			model: union([ModelChoice, nul()]),
@@ -2868,19 +2911,21 @@ function resolveRoleTool(snapshot: (context: Context) => Promise<RoleSnapshot>) 
 			skills: arr(str()),
 		}),
 		replay: "safe",
-		execute: async ({ name }, _api, context) => {
+		execute: async ({ name, level }, _api, context) => {
 			const { roles: all, rows } = await snapshot(context);
-			const role = all.find((one) => one.name.toLowerCase() === name.trim().toLowerCase());
-			if (role === undefined) {
-				const names = all.map((one) => one.name).join(", ");
+			const spec = parseRoleSpec(name);
+			const entry = resolveRoleEntry(all, spec.name, level ?? spec.level ?? "standard");
+			if (entry === undefined) {
+				const names = all.map(roleIdentifier).join(", ");
 				throw invalid(
 					"args",
 					`projects: no model role "${name}" in this project. Its model roles are: ${names || "none yet"}.`,
 				);
 			}
-			const profile = roleProfile(role, rows);
+			const profile = roleProfile(entry.role, rows);
 			return answered({
 				role: profile.role,
+				level: profile.level,
 				description: profile.description,
 				default: profile.default,
 				model: profile.model,
