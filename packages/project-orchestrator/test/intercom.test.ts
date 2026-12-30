@@ -83,7 +83,11 @@ function request(
 	text: string,
 	targets: readonly LooseTarget[],
 	batch = "intercom:2:op1",
-	options: { readonly maxExecuting?: number; readonly executingBase?: number } = {},
+	options: {
+		readonly maxExecuting?: number;
+		readonly executingBase?: number;
+		readonly observedBusy?: readonly ConversationKey[];
+	} = {},
 ): IntercomBatchRequest {
 	return {
 		session: "session-1" as never,
@@ -96,6 +100,7 @@ function request(
 		targets: targets.map((target) => ({ ...target, wakes: target.wakes ?? true })),
 		maxExecuting: options.maxExecuting ?? 0,
 		executingBase: options.executingBase ?? 0,
+		...(options.observedBusy === undefined ? {} : { observedBusy: [...options.observedBusy] }),
 	};
 }
 
@@ -828,4 +833,80 @@ it("retains replay identity for refused-only batches across refused floods and a
 	assert.ok(acceptedReplaySame.ok && !acceptedReplaySame.changed);
 	if (!acceptedReplaySame.ok) return;
 	assert.equal(acceptedReplaySame.results[0]?.state, "admitted", "the accepted row replay stays admitted");
+});
+
+it("keeps a shared reservation's post-ack hold after a sibling pending row is dead-lettered", () => {
+	const first = enqueue(
+		[],
+		request("Shared A", [{ to: "Beta", target: B, refusal: null }], "intercom:2:shared-a", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		50_000,
+	);
+	assert.ok(first.ok);
+	if (!first.ok) return;
+	const second = enqueue(
+		first.messages,
+		request("Shared B", [{ to: "Beta", target: B, refusal: null }], "intercom:2:shared-b", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		50_001,
+		undefined,
+		first.wakeReservations,
+		first.replay,
+	);
+	assert.ok(second.ok);
+	if (!second.ok) return;
+	assert.equal(second.wakeReservations.length, 1);
+	assert.equal(second.wakeReservations[0]?.rows.length, 2, "two pending rows share one target reservation");
+	const acked = ackIntercomMessage(
+		second.messages,
+		second.wakeReservations,
+		first.results[0]!.id!,
+		50_002,
+		undefined,
+		60_000,
+	);
+	assert.equal(acked.wakeReservations[0]?.rows.length, 1);
+	assert.equal(acked.wakeReservations[0]?.heldUntil, 110_002);
+	const dead = failIntercomMessage(acked.messages, acked.wakeReservations, second.results[0]!.id!, {
+		now: 50_003,
+		error: "recipient archived",
+		permanent: true,
+	});
+	assert.equal(dead.state, "dead");
+	assert.equal(dead.wakeReservations.length, 1, "the admitted sibling's hold survives the dead pending row");
+	assert.equal(dead.wakeReservations[0]?.rows.length, 0);
+	assert.equal(dead.wakeReservations[0]?.heldUntil, 110_002);
+	const blocked = enqueue(
+		dead.messages,
+		request("Another target", [{ to: "Gamma", target: C, refusal: null }], "intercom:2:shared-c", {
+			maxExecuting: 1,
+			executingBase: 0,
+		}),
+		50_004,
+		undefined,
+		dead.wakeReservations,
+	);
+	assert.ok(blocked.ok);
+	if (!blocked.ok) return;
+	assert.equal(blocked.results[0]?.state, "refused");
+	assert.match(blocked.results[0]?.reason ?? "", /executing limit/);
+	// Busy observation releases the hold once the target is counted in executingBase.
+	const afterBusy = enqueue(
+		dead.messages,
+		request("Another target", [{ to: "Gamma", target: C, refusal: null }], "intercom:2:shared-d", {
+			maxExecuting: 1,
+			executingBase: 0,
+			observedBusy: [B],
+		}),
+		50_005,
+		undefined,
+		dead.wakeReservations,
+	);
+	assert.ok(afterBusy.ok);
+	if (!afterBusy.ok) return;
+	assert.equal(afterBusy.results[0]?.state, "queued");
 });

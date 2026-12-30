@@ -1003,7 +1003,7 @@ it("rechecks retry capacity per item after an ack releases the first wake slot a
 	assert.equal(status.results.find((row) => row.requestId?.includes("sweep-cap-gamma"))?.state, "queued");
 });
 
-it("migrates intercom document v1/v2 to v3 preserving wake reservations, binding and replay identity", async () => {
+it("migrates intercom document v1–v3 to v4 preserving wake reservations, binding, replay identity and hold deadlines", async () => {
 	const { migrateIntercomDoc } = await import("../src/server/intercom.ts");
 	const v2 = migrateIntercomDoc(
 		{
@@ -1019,6 +1019,18 @@ it("migrates intercom document v1/v2 to v3 preserving wake reservations, binding
 	assert.equal(v2.replay["intercom:1:op"]?.sender, "1");
 	assert.equal(v2.wakeReservations.length, 1);
 	assert.equal(v2.worker?.secret, "sec");
+	const v3 = migrateIntercomDoc(
+		{
+			messages: [],
+			wakeReservations: [{ target: "2", rows: [], at: 10, expiresAt: 20, heldUntil: 99 }],
+			replay: { "intercom:1:v3": { sender: "1", bodyHash: "h3", at: 3 } },
+			worker: { incarnation: "inc3", secret: "sec3" },
+		},
+		3,
+	);
+	assert.equal(v3.wakeReservations[0]?.heldUntil, 99);
+	assert.equal(v3.replay["intercom:1:v3"]?.bodyHash, "h3");
+	assert.equal(v3.worker?.secret, "sec3");
 	const v1 = migrateIntercomDoc(
 		{
 			messages: [
@@ -1204,10 +1216,12 @@ it("server sweep with real inventory at maxExecuting 1 never claims both idle ro
 		name: "main",
 		main: true as const,
 	};
+	let betaId = "";
+	let gammaId = "";
 	await t.host.root(
 		async (ctx) => {
 			const store = await ctx.get(IntercomService, {});
-			await store.enqueue(
+			const betaEnqueued = await store.enqueue(
 				{
 					session: h.session,
 					project: projectId as unknown as string,
@@ -1222,7 +1236,8 @@ it("server sweep with real inventory at maxExecuting 1 never claims both idle ro
 				},
 				ctx,
 			);
-			await store.enqueue(
+			betaId = betaEnqueued.results[0]!.id!;
+			const gammaEnqueued = await store.enqueue(
 				{
 					session: h.session,
 					project: projectId as unknown as string,
@@ -1237,19 +1252,56 @@ it("server sweep with real inventory at maxExecuting 1 never claims both idle ro
 				},
 				ctx,
 			);
+			gammaId = gammaEnqueued.results[0]!.id!;
 		},
 		context,
 		{ principal: { kind: "server" } },
 	);
 	await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
-	const status = await peerStatus("1" as ConversationKey);
-	const betaRow = status.results.find((row) => row.requestId?.includes("sweep-real-beta"))!;
-	const gammaRow = status.results.find((row) => row.requestId?.includes("sweep-real-gamma"))!;
+	const beforeAck = await peerStatus("1" as ConversationKey);
+	const betaBefore = beforeAck.results.find((row) => row.requestId?.includes("sweep-real-beta"))!;
+	const gammaBefore = beforeAck.results.find((row) => row.requestId?.includes("sweep-real-gamma"))!;
 	assert.notEqual(
-		betaRow.state,
+		betaBefore.state,
 		"admitted",
 		"the test harness server sweep cannot deliver through its phantom worker",
 	);
-	assert.notEqual(gammaRow.state, "admitted");
-	assert.match(gammaRow.reason ?? "", /executing limit/);
+	assert.match(gammaBefore.reason ?? "", /executing limit/);
+	// A real server-side success acknowledgement now keeps its held capacity commitment even though the busy report
+	// has not arrived: real inventory still shows both threads idle.
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			await store.ack({ session: h.session, sender: "1" as ConversationKey, id: betaId }, ctx);
+			const { readSessionAgents, readServerProjectState, sourceOf } = await import("../src/server/intercom.ts");
+			const { intercomBusyKeys, intercomExecutingBase, intercomWakeFor } = await import("../src/shared/intercom.ts");
+			const agents = await readSessionAgents(h.session, ctx);
+			assert.ok(agents !== undefined);
+			const projectState = await readServerProjectState(h.session, projectId as unknown as string, ctx);
+			const source = sourceOf(agents!, "1" as ConversationKey, projectState, Date.now());
+			assert.deepEqual(intercomBusyKeys(source), [], "the busy report has not arrived yet");
+			const wake = intercomWakeFor(source, gamma.conversation);
+			const retry = await store.claimRetry(
+				{
+					session: h.session,
+					sender: "1" as ConversationKey,
+					id: gammaId,
+					eligible: wake.eligible,
+					reason: wake.reason,
+					wakes: wake.wakes,
+					observedBusy: intercomBusyKeys(source),
+					maxExecuting: source.maxExecuting,
+					executingBase: intercomExecutingBase(source),
+				},
+				ctx,
+			);
+			assert.equal(retry.ok, false, "the held commitment blocks a second idle wake before busy is reported");
+			assert.match(retry.reason ?? "", /executing limit/);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	const status = await peerStatus("1" as ConversationKey);
+	assert.equal(status.results.find((row) => row.requestId?.includes("sweep-real-beta"))?.state, "admitted");
+	assert.notEqual(status.results.find((row) => row.requestId?.includes("sweep-real-gamma"))?.state, "admitted");
 });

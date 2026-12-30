@@ -116,7 +116,7 @@ function wakeGraceMs(): number | undefined {
 
 export function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
 	const empty = { messages: [], wakeReservations: [], replay: {} };
-	if (from > 3 || typeof old !== "object" || old === null || Array.isArray(old)) return empty;
+	if (from > 4 || typeof old !== "object" || old === null || Array.isArray(old)) return empty;
 	const record = old as { readonly [key: string]: unknown };
 	const messages = Array.isArray(record.messages) ? (record.messages as JsonValue[]) : [];
 	const nextMessages = messages.flatMap((raw) => {
@@ -178,7 +178,7 @@ export function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
 
 /** One session's stored peer outbox (a keyed document, server-private). Version 2 adds wake reservations and binding. */
 const IntercomStore = projectsPlugin.document("intercom", {
-	version: 3,
+	version: 4,
 	schema: IntercomDoc,
 	keyed: true,
 	persist: true,
@@ -267,7 +267,10 @@ type SessionAgents = {
 	readonly archivedSubagents: readonly SubagentRow[];
 };
 
-async function readSessionAgents(session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<SessionAgents | undefined> {
+export async function readSessionAgents(
+	session: SessionId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<SessionAgents | undefined> {
 	try {
 		const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
 		try {

@@ -109,6 +109,8 @@ export const WakeReservation = obj({
 	rows: arr(str({ min: 1, max: INTERCOM_ID_MAX }), { max: 100 }),
 	at: int<EpochMs>({ min: 0 }),
 	expiresAt: int<EpochMs>({ min: 0 }),
+	/** Post-ack capacity hold deadline, independent of pending sibling rows. */
+	heldUntil: opt(int<EpochMs>({ min: 0 })),
 });
 export type WakeReservation = Static<typeof WakeReservation>;
 
@@ -495,6 +497,14 @@ export function trimIntercomMessages(
  * Drops expired wake reservations and those whose target is observed busy now, preserving order. A reservation whose
  * rows are all admitted (rows empty) stays as a held capacity commitment until busy is observed or it expires.
  */
+/** Whether a reservation still holds capacity at `now`: live pending rows or an unexpired post-ack hold. */
+function reservationActive(one: WakeReservation, now: number): boolean {
+	const hasRows = one.rows.length > 0 && one.expiresAt > now;
+	const hasHold = one.heldUntil !== undefined && one.heldUntil > now;
+	return hasRows || hasHold;
+}
+
+/** Drops inactive/expired wake reservations and those whose target is observed busy now, preserving order. */
 export function pruneWakeReservations(
 	reservations: readonly WakeReservation[],
 	now: number,
@@ -502,11 +512,14 @@ export function pruneWakeReservations(
 ): WakeReservation[] {
 	const busy = new Set(observedBusy.map(String));
 	return reservations
-		.filter((one) => one.expiresAt > now && !busy.has(String(one.target)))
+		.filter((one) => reservationActive(one, now) && !busy.has(String(one.target)))
 		.map((one) => ({ ...one, rows: [...one.rows] }));
 }
 
-/** Releases one row id from the wake reservations; a reservation with no rows left goes (failure/death path). */
+/**
+ * Releases one row id from its reservation (failure/death path). A sibling admitted row's post-ack hold deadline is
+ * preserved independently, so dropping the last pending row never frees capacity still held for an admitted sibling.
+ */
 export function releaseWakeRow(reservations: readonly WakeReservation[], id: string, now: number): WakeReservation[] {
 	const released: WakeReservation[] = [];
 	for (const one of pruneWakeReservations(reservations, now)) {
@@ -515,14 +528,16 @@ export function releaseWakeRow(reservations: readonly WakeReservation[], id: str
 			continue;
 		}
 		const rows = one.rows.filter((row) => row !== id);
-		if (rows.length > 0) released.push({ ...one, rows });
+		const kept: WakeReservation = { ...one, rows };
+		if (rows.length > 0 || (one.heldUntil !== undefined && one.heldUntil > now)) released.push(kept);
 	}
 	return released;
 }
 
 /**
- * On admission, releases the row from its reservation but keeps the capacity commitment (rows empty) for a bounded
- * grace until the busy state is observed in fresh inventory or the grace expires.
+ * On admission, removes the row from pending but records an independent post-ack hold deadline (heldUntil) for a
+ * bounded grace, kept even if sibling pending rows are later dead-lettered. The hold ends when busy is observed or
+ * the deadline expires.
  */
 export function holdWakeAfterAck(
 	reservations: readonly WakeReservation[],
@@ -531,12 +546,14 @@ export function holdWakeAfterAck(
 	graceMs = INTERCOM_WAKE_GRACE_MS,
 ): WakeReservation[] {
 	let touched = false;
+	const deadline = (now + graceMs) as EpochMs;
 	const out = pruneWakeReservations(reservations, now).map((one) => {
 		if (!one.rows.includes(id)) return one;
 		touched = true;
 		const rows = one.rows.filter((row) => row !== id);
-		if (rows.length > 0) return { ...one, rows };
-		return { ...one, rows: [], expiresAt: (now + graceMs) as EpochMs };
+		const heldUntil = Math.max(one.heldUntil ?? 0, deadline) as EpochMs;
+		const expiresAt = Math.max(one.expiresAt, deadline) as EpochMs;
+		return { ...one, rows, expiresAt, heldUntil };
 	});
 	return touched ? out : reservations.map((one) => ({ ...one, rows: [...one.rows] }));
 }

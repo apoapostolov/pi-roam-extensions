@@ -514,8 +514,10 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
   dead-lettered or expires (10 minutes; `PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS` for tests); after admission it stays a
   held capacity commitment until the recipient is observed busy in fresh inventory or a bounded grace expires
   (`PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS`, default 60 s), so a lagging Pi reporter cannot make stale idle
-  inventory reuse the slot. A concurrent send or retry cannot take the same slot, and fresh inventory that already
-  shows the target busy releases the duplicate commitment because the busy count covers it. Both delivery paths share one effective Durable request id
+  inventory reuse the slot. A reservation can cover several pending rows for one target; each admitted row records an
+  independent post-ack hold deadline (`heldUntil`), so dead-lettering a sibling pending row never frees the capacity
+  still held for an admitted sibling. A concurrent send or retry cannot take the same slot, and fresh inventory that
+  already shows the target busy releases the duplicate commitment because the busy count covers it. Both delivery paths share one effective Durable request id
   (`inputs:<authorKey>:projects:<id>`), so a crash between send and acknowledgement never admits the message twice;
   delivery is an admission, not proof the recipient read it. An archive after the re-check can still win a race and
   the input may sit queued or be withdrawn by the recipient's lifecycle; it is never retargeted.
