@@ -48,6 +48,7 @@ import { MachinesView } from "./machines-view.tsx";
 import { NoThreads } from "./no-threads.tsx";
 import { NotProject } from "./not-project.tsx";
 import { type PanelSpot, PanelTabs } from "./panel-tabs.tsx";
+import { PulseView } from "./pulse-view.tsx";
 import { ReviewReceipt } from "./review-receipt.tsx";
 import { useIsNew, useSee } from "./seen.ts";
 import { SettingsView } from "./settings-view.tsx";
@@ -166,6 +167,8 @@ function Tabbed({
 				<SkillsView session={session} />
 			) : spot.kind === "files" ? (
 				<FilesView agent={agent} session={session} />
+			) : spot.kind === "pulse" ? (
+				<PulseView session={session} />
 			) : spot.kind === "machines" ? (
 				<MachinesView session={session} />
 			) : spot.kind === "settings" ? (

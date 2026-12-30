@@ -342,7 +342,7 @@ files.
 
 ## Files
 
-The panel's **Files** tab, between Context and Machines, holds the project's pinned references and its files &
+The panel's **Files** tab, between Skills and Pulse, holds the project's pinned references and its files &
 artifacts list.
 
 **Pinned Files · N** lists what agents are asked to consult first: files, folders and artifacts (a thing's name is a
@@ -362,8 +362,8 @@ pin button. Removing an added file from the project unlinks it (the file stays o
 
 Adding a file doesn't copy it, and removing it from the project leaves the file where it is.
 
-Artifacts are not pinned as custom-view tabs in the Project panel: the panel's tabs are Threads, Context, Skills, Files
-and Machines plus the Settings gear, with no **+** tab menu or view options. Custom-view tabs, their sheets and the
+Artifacts are not pinned as custom-view tabs in the Project panel: the panel's tabs are Threads, Context, Skills, Files,
+Pulse and Machines plus the Settings gear, with no **+** tab menu or view options. Custom-view tabs, their sheets and the
 agents' `show_artifact` tool were removed. The stored `views` data and its dormant contract methods (`addView`,
 `setView`, `removeView`, `showArtifact`) remain for stored-data and ProjectKind v2 compatibility.
 
@@ -375,6 +375,61 @@ start with the least busy one.
 
 A thread's commands and files are on its machine. The agent itself is part of Pi and stays where Pi runs, so Pi has to
 keep running.
+
+## Pulse
+
+The panel's **Pulse** tab, between Files and Machines, is the project's own gentle check clock: off by default and
+configured per project. Nothing turns it on for a project except a person with edit access on that project.
+
+**What a check is (v1).** One deterministic, read-only summary of the project's own state: open threads and their run
+states (working, failed), review status (ready for review, on hold), open questions waiting on a person, live worktrees,
+and pull request states and failing checks — plus a stable fingerprint of that metadata. The check reads the project's
+read tick and the session's agent thing, nothing else: it never reads a transcript, a task, a file, a secret or the
+network, never writes, never starts a model turn, never sends a message or a notice, and never wakes the orchestrator or
+a thread. A quiet result lives only in this tab's history. The notes field (**What to check**) is stored and shown with
+the project; v1 does not send it to a model.
+
+**When to check.** Two modes in a named IANA time zone:
+
+- **Daily at a local time** (`HH:MM`), for example 09:30 Europe/Sofia.
+- **Every N minutes in active hours** (15–1440 minutes), anchored at the moment it was turned on or last changed, with an
+  optional active window (`HH:MM`–`HH:MM`, inclusive start, exclusive end, overnight windows allowed; both empty means
+  all day). An anchored slot that lands outside the window is deferred to the next opening.
+
+Daylight saving: a daily time skipped by a spring-forward gap runs at the first valid local instant after the gap
+(03:30 during the gap runs at 04:00 local). A time repeated in a fall-back overlap runs once, at its first occurrence.
+Enabling or changing the schedule re-arms from now — the first check is always the next slot in the future, never an
+immediate run. Manual **Check now** runs one check without changing the regular schedule.
+
+**Pause, off, check now.** **Pause** stops scheduling and clears a waiting Check now; a check already running finishes
+and is recorded factually. **Resume** starts fresh from now: no catch-up for the paused time. Turning Pulse off clears
+the next slot and refuses Check now. **Check now** waits as one pending occurrence (a second click coalesces onto it,
+and clicking while a check runs reports the running one); the server records the result as a manual row. A project that
+was never turned on stores nothing and runs nothing.
+
+**Single flight, missed slots, catch-up.** Each project has at most one check in flight, claimed under the project's
+serialized value update: the claim advances the next slot atomically, so a process that stops mid-check can never
+replay that slot. An in-flight claim older than five minutes is stale: the next pass clears it and records one failed
+row. A due slot within a two-hour grace window runs once (on time within five minutes is **Scheduled**, later is a
+**Catch-up**); a slot older than the grace is recorded once as **Missed** and never replayed, and the schedule moves to
+the next future slot. Restarting Pi or turning a machine back on therefore produces at most one catch-up, never a pile
+of old checks.
+
+**History.** The tab keeps the newest 40 rows (in the project's `pulse` value, ProjectKind version 8). Each row carries
+a stable id (the slot key for a scheduled or catch-up row, the caller's operation key for a manual one, the missed slot
+key for a missed row), when it was planned and when it ran, the outcome (**Quiet**, **Changed**, **Missed** or
+**Failed**), the one-line state summary and, for a change, the count deltas since the previous successful observation.
+The first check is a baseline: it is recorded **Quiet** with the current summary rather than raising false "new"
+alarms. A failed read never replaces the previous observation.
+
+**What Pulse v1 does not do.** It does not wake the orchestrator or any thread, run a model, send a notification or chat
+message, post or comment anywhere, read GitHub or the web, call external services, or act on the notes in any way. It
+does not use Automation or Routines, and it does not let an agent change its schedule: the configuration methods
+(`setPulse`, `pausePulse`, `runPulseNow`) are on the project's people-only edit tick; the scheduling methods
+(`claimPulseRun`, `completePulseRun`, `failPulseRun`, `missPulseRun`, `armPulse`) are on the write tick the server and
+the project's agents share, and they refuse a claim that is not due, lacks its pending marker or arrives while a check
+is already in flight. Adaptive cadence, AI-suggested next checks, connectors (pull requests, issues, news), outbound
+notifications, digests and any main-agent wake are deferred.
 
 ## Coordination
 
@@ -1079,6 +1134,11 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 
 ## Known limits
 
+- **Pulse checks are local and deterministic**: a check reports the project metadata this plugin already reads (threads,
+  review status, open questions, worktrees, pull states), never transcripts, task text or external systems. The Pulse
+  clock is the server's in-process timer, so it runs only while Pi runs; a slot missed while Pi was off is recorded once
+  as Missed and at most one catch-up inside the two-hour grace runs — Pulse never wakes a sleeping or stopped machine.
+  A project with no readable agent thing records its check as Failed rather than guessing zero threads.
 - Threads share their session's worker and budget.
 - Worktree placement is cooperative, not a sandbox: Pi does not confine tools to a folder, so a thread that ignores
   `make_worktree`/`bind_worktree` can still work in the shared checkout. The project refuses conflicting provisioning,

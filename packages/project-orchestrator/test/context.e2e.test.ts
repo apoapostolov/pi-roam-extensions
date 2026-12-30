@@ -140,7 +140,7 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.textContent).join('|')",
 		),
-		"Threads|Context|Skills|Files|Machines",
+		"Threads|Context|Skills|Files|Pulse|Machines",
 	);
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-legacy-toggle]').getAttribute('aria-expanded')"),
