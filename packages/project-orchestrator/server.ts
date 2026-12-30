@@ -20,16 +20,15 @@ import {
 	invalid,
 	type JsonValue,
 	keyed,
-	lit,
 	map,
 	method,
 	obj,
-	oneOf,
 	opt,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	reportError,
 	SessionId,
+	type Static,
 	str,
 	type ThingId,
 	ThingsList,
@@ -53,6 +52,7 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type AskedEntry,
+	Complexity,
 	EMPTY_INSTRUCTIONS,
 	FILES_KEPT,
 	GOAL_MAX,
@@ -71,6 +71,7 @@ import {
 	MODEL_ROLES_KEPT,
 	type ModelRole,
 	type ModelRoleV1,
+	type ModelRoleV4,
 	Notes,
 	OUTPUTS_KEPT,
 	Outputs,
@@ -86,9 +87,17 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	REVIEWS_KEPT,
+	type Receipt,
+	type ReceiptDispatch,
+	type ReceiptDispatchV6,
 	Receipts,
+	type ReceiptsV6,
+	type ReceiptV6,
 	type Refusal,
 	Reports,
+	type ReviewRecord,
+	Reviews,
 	RoleDefaultsState,
 	RoleName,
 	Roles,
@@ -96,11 +105,15 @@ import {
 	SessionItems,
 	type SkillDelivery,
 	type StoredRolesValue,
+	ThreadRoleLevelsMap,
 	ThreadRoles,
 	ThreadRolesMap,
 	UnavailableDefault,
 	type VerifiedMap,
+	VerifiedMapV8,
 	type VerifiedRecord,
+	type VerifiedRecordV8,
+	type VerifiedWrite,
 	VIEWS_KEPT,
 	View,
 	Watch,
@@ -116,6 +129,7 @@ import { worktreeClaimTtlMs, worktreeRemovalTtlMs } from "./src/agents/worktrees
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
+import { servePulse } from "./src/pulse.ts";
 import { IntercomService, serveIntercom } from "./src/server/intercom.ts";
 import {
 	type AdmissionInventory,
@@ -149,8 +163,23 @@ import {
 	succeedOutbox,
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
+import {
+	armPulseState,
+	claimPulseState,
+	completePulseState,
+	emptyPulseState,
+	failPulseState,
+	missPulseState,
+	normalisePulseConfig,
+	PulseState,
+	pulseConfigProblem,
+	runPulseNowState,
+	sanitizePulseOp,
+	withPulseConfig,
+	withPulsePaused,
+} from "./src/shared/pulse.ts";
 import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
-import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
+import { complexityOf, normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
 import {
 	allocateNoticeAttempt,
@@ -162,7 +191,9 @@ import {
 	rejectTraceEvent,
 	TRACE_SCHEMA_VERSION,
 	type TraceEvent,
+	type TraceEventLegacy,
 	TraceLedger,
+	type TraceLedgerLegacy,
 	traceEventProblem,
 	traceRef,
 } from "./src/shared/trace.ts";
@@ -184,6 +215,13 @@ const StoredInstructions = projectsPlugin.thingValue(ProjectKind, "instructions"
 });
 
 const StoredNotes = projectsPlugin.thingValue(ProjectKind, "notes", { version: 1, schema: Notes, empty: {} });
+
+/** Explicit review states (person hold, changes requested, settled), by conversation. */
+const StoredReviews = projectsPlugin.thingValue(ProjectKind, "reviews", {
+	version: 1,
+	schema: Reviews,
+	empty: {},
+});
 
 const StoredPlans = projectsPlugin.thingValue(ProjectKind, "plans", { version: 1, schema: Plans, empty: {} });
 
@@ -224,14 +262,21 @@ const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, sc
 const Views = projectsPlugin.thingValue(ProjectKind, "views", { version: 1, schema: arr(View), empty: [] });
 
 /**
- * A stored roles value of an older version as the roles of version 2: every role as it was (version 1 roles carry only
- * name, description, model and default) and its delegation profile — playbook, tools, backup models — when it has
- * one. An entry that is no role at all is dropped.
+ * A stored roles value of an older version as the roles of version 4: every role as it was (version 1 roles carry only
+ * name, description, model and default) and its delegation profile — playbook, tools, backup models, skills — when
+ * it has one, with its complexity level (a missing or invalid level becomes standard). A version 3 value is the
+ * wrapped `{ source, roles }` shape. An entry that is no role at all is dropped.
  */
 export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
-	if (from > 2 || !Array.isArray(old)) return [];
+	if (from > 3) return [];
+	let list: readonly JsonValue[] = [];
+	if (Array.isArray(old)) list = old;
+	else if (typeof old === "object" && old !== null) {
+		const wrapped = old as { readonly [key: string]: unknown };
+		if (Array.isArray(wrapped.roles)) list = wrapped.roles as JsonValue[];
+	}
 	const roles: ModelRole[] = [];
-	for (const entry of old) {
+	for (const entry of list) {
 		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
 		const role = entry as { readonly [key: string]: unknown };
 		if (typeof role.name !== "string" || typeof role.description !== "string" || !isChoice(role.model)) continue;
@@ -247,6 +292,7 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 			name: role.name,
 			description: role.description,
 			model: role.model,
+			level: complexityOf(role.level),
 			...(role.default === true ? { default: true } : {}),
 			...prompt,
 			...(tools.length === 0 ? {} : { tools }),
@@ -258,29 +304,113 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 }
 
 /**
- * A stored roles value of version 1 or 2 (a plain array) as version 3: the roles through `migrateRoles`, wrapped with
- * their source — a nonempty project list stays the project's own (`project`), an empty one follows Pi (`pi`). Junk
- * and anything newer than this code's version becomes empty Pi defaults.
+ * A stored roles value of an older version as version 4: versions 1 and 2 are plain arrays (nonempty becomes the
+ * project's own `project`, empty follows Pi `pi`); version 3 is the wrapped `{ source, roles }` shape, keeping its
+ * source (an explicit empty project list stays `project`). Junk and anything newer than this code's version becomes
+ * empty Pi defaults.
  */
 export function migrateStoredRoles(old: JsonValue, from: number): StoredRolesValue {
-	if (from > 2) return { source: "pi", roles: [] };
+	if (from > 3) return { source: "pi", roles: [] };
+	if (from === 3) {
+		if (typeof old !== "object" || old === null || Array.isArray(old)) return { source: "pi", roles: [] };
+		const wrapped = old as { readonly [key: string]: unknown };
+		const roles = migrateRoles(old, from);
+		const source =
+			wrapped.source === "project"
+				? "project"
+				: wrapped.source === "pi"
+					? "pi"
+					: roles.length === 0
+						? "pi"
+						: "project";
+		return { source, roles };
+	}
 	const roles = migrateRoles(old, from);
 	return { source: roles.length === 0 ? "pi" : "project", roles };
 }
 
-/** Roles as versions 1 through 3 of the project kind carry them: each without its `skills` list (for `accepts`). */
+/** Pi's saved default roles of version 1 as version 2: each role keeps its fields and gets an explicit level (standard when missing). */
+export function migrateSettingsRoles(old: JsonValue, from: number): ModelRole[] {
+	if (from > 1) return [];
+	return migrateRoles(old, 2);
+}
+
+/** Stored dispatch/result receipts of version 1 as version 2: the shapes are unchanged (level fields are optional). */
+export function migrateReceipts(old: JsonValue, from: number): Receipts {
+	if (from > 1 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	return old as Receipts;
+}
+
+/** Stored trace ledger of version 1 as version 2: events keep their fields (the level fields are optional). */
+export function migrateTrace(old: JsonValue, from: number): TraceLedger {
+	if (from > 1 || typeof old !== "object" || old === null || Array.isArray(old)) return EMPTY_TRACE;
+	const ledger = old as { readonly [key: string]: unknown };
+	if (!Array.isArray(ledger.events) || typeof ledger.drops !== "object" || ledger.drops === null) return EMPTY_TRACE;
+	return old as TraceLedger;
+}
+
+/** Roles as versions 1 through 3 of the project kind carry them: each without its `skills` list or level (for `accepts`). */
 function withoutRoleSkills(roles: readonly ModelRole[]): ModelRoleV1[] {
-	return roles.map(({ skills: _skills, ...rest }) => rest);
+	return roles.map(({ skills: _skills, level: _level, ...rest }) => rest);
 }
 
-/** `setRoles`'s arguments as versions 1 through 3 carried them, mapped to version 4's (a role may carry skills). */
-function acceptedSetRoles(old: { readonly roles: readonly ModelRoleV1[] }): { readonly roles: ModelRole[] } {
-	return { roles: old.roles.map((role) => ({ ...role })) };
+/** Roles as versions 4 through 7 of the project kind and versions 1 and 2 of the settings kind carry them: without their level. */
+function withoutRoleLevel(roles: readonly ModelRole[]): ModelRoleV4[] {
+	return roles.map(({ level: _level, ...rest }) => rest);
 }
 
-/** `setRoles`'s result (null) mapped back for versions 1 through 3. */
+/** `setRoles`'s arguments as older versions carried them, mapped to the current shape with an explicit standard level. */
+function acceptedSetRoles(old: { readonly roles: readonly (ModelRoleV1 | ModelRoleV4)[] }): {
+	readonly roles: ModelRole[];
+} {
+	return { roles: old.roles.map((role) => ({ ...role, level: "standard" as const })) };
+}
+
+/** `setRoles`'s result (null) mapped back for versions 1 through 7. */
 function acceptedSetRolesResult(value: null): null {
 	return value;
+}
+
+/** Receipts as versions 6 and 7 of the project kind read them: routes without the level fields. */
+function withoutReceiptLevels(all: Readonly<Record<string, Receipt>>): ReceiptsV6 {
+	const out: Record<string, ReceiptV6> = {};
+	for (const [key, receipt] of Object.entries(all)) {
+		const { route, ...rest } = receipt;
+		if (route === undefined) {
+			out[key] = rest;
+			continue;
+		}
+		const { level: _level, requestedLevel: _requested, levelFallback: _fallback, ...routeRest } = route;
+		out[key] = { ...rest, route: routeRest };
+	}
+	return out;
+}
+
+/** Receipt dispatch arguments written by versions 6 and 7 holders, mapped to the current shape. */
+function acceptedRecordReceipt(old: { readonly conversation: ConversationKey; readonly dispatch: ReceiptDispatchV6 }): {
+	readonly conversation: ConversationKey;
+	readonly dispatch: ReceiptDispatch;
+} {
+	return {
+		conversation: old.conversation,
+		dispatch: old.dispatch as unknown as ReceiptDispatch,
+	};
+}
+
+/** Trace events written by version 7 holders, mapped to the current shape (the level fields stay absent). */
+function acceptedRecordTrace(old: { readonly event: TraceEventLegacy }): { readonly event: TraceEvent } {
+	return { event: old.event as unknown as TraceEvent };
+}
+
+/** Trace ledgers as version 7 of the project kind reads them: events without the level fields. */
+function withoutTraceLevels(ledger: TraceLedger): TraceLedgerLegacy {
+	return {
+		...ledger,
+		events: ledger.events.map((event) => {
+			const { requestedLevel: _requested, resolvedLevel: _resolved, levelFallback: _fallback, ...rest } = event;
+			return rest;
+		}),
+	};
 }
 
 /** Whether `value` has a model choice's shape: a provider, a model and a thinking level, each text. */
@@ -530,6 +660,63 @@ export function migrateVerified(old: JsonValue, from: number): VerifiedMap {
 	return next;
 }
 
+/** The verified map as versions 1 through 7 carry it: the same records without the version 8 work fingerprint. */
+function withoutVerdictWork(map: VerifiedMapV8): VerifiedMap {
+	return Object.fromEntries(
+		Object.entries(map).map(([conversation, record]) => {
+			const { workFingerprint: _workFingerprint, ...rest } = record;
+			return [conversation, rest];
+		}),
+	);
+}
+
+/**
+ * Stored verification verdicts as version 3: versions 1 and 2 migrate through `migrateVerified` and gain no work
+ * fingerprint; version 3 records keep their optional work fingerprint. A record that is no verdict is dropped.
+ */
+export function migrateVerifiedV8(old: JsonValue, from: number): VerifiedMapV8 {
+	if (from > 3 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	if (from <= 2) return migrateVerified(old, from);
+	const next: Record<string, VerifiedRecordV8> = {};
+	for (const [conversation, raw] of Object.entries(old)) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as Record<string, unknown>;
+		const verdict = record.verdict === "passed" || record.verdict === "failed" ? record.verdict : undefined;
+		const evidence =
+			typeof record.evidence === "string" && record.evidence.trim() !== ""
+				? record.evidence.slice(0, 400)
+				: undefined;
+		const by = typeof record.by === "string" ? record.by.slice(0, 200) : undefined;
+		const at =
+			typeof record.at === "number" && Number.isFinite(record.at) && record.at >= 0
+				? (record.at as EpochMs)
+				: undefined;
+		if (verdict === undefined || evidence === undefined || by === undefined || at === undefined) continue;
+		const verifier = typeof record.verifier === "string" && record.verifier !== "" ? record.verifier : undefined;
+		const fingerprint =
+			typeof record.fingerprint === "string" && record.fingerprint !== ""
+				? record.fingerprint.slice(0, 200)
+				: undefined;
+		const workFingerprint =
+			typeof record.workFingerprint === "string" && record.workFingerprint !== ""
+				? record.workFingerprint.slice(0, 200)
+				: undefined;
+		next[conversation] =
+			record.legacy === true || verifier === undefined
+				? { verdict, evidence, by, at, ...(record.legacy === true ? { legacy: true as const } : {}) }
+				: {
+						verdict,
+						evidence,
+						by,
+						at,
+						verifier: verifier as ConversationKey,
+						...(fingerprint === undefined ? {} : { fingerprint }),
+						...(workFingerprint === undefined ? {} : { workFingerprint }),
+					};
+	}
+	return next;
+}
+
 export function migrateKnowledge(old: JsonValue, from: number): KnowledgeEntry[] {
 	if (from > 2 || !Array.isArray(old)) return [];
 	const entries: KnowledgeEntry[] = [];
@@ -641,11 +828,12 @@ function knowledgeAgentSession(principal: PiRoamPrincipal | undefined): AgentAut
 
 /**
  * The model roles a project keeps: version 2 added each role's delegation profile (playbook, tools, backup models);
- * version 3 wraps the list with its source (`pi` or `project`) and allows each role's skills. Versions 1 and 2 stored
- * a plain array: a nonempty list becomes the project's own roles, an empty one follows Pi.
+ * version 3 wraps the list with its source (`pi` or `project`) and allows each role's skills; version 4 adds each
+ * role's complexity level (missing becomes standard). Versions 1 and 2 stored a plain array: a nonempty list becomes
+ * the project's own roles, an empty one follows Pi.
  */
 const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
-	version: 3,
+	version: 4,
 	schema: obj({ source: RolesSource, roles: Roles }),
 	empty: { source: "pi", roles: [] },
 	migrate: migrateStoredRoles,
@@ -707,28 +895,19 @@ const StoredOutbox = projectsPlugin.thingValue(ProjectKind, "outbox", {
 	schema: Outbox,
 	empty: [],
 });
-/** A project's compact dispatch/result receipts by thread conversation: version 1, structured metadata only. */
+/** A project's compact dispatch/result receipts by thread conversation: version 2 adds role complexity levels, structured metadata only. */
 const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
-	version: 1,
+	version: 2,
 	schema: Receipts,
 	empty: {},
+	migrate: migrateReceipts,
 });
-/** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
+/** A project's verification verdicts: version 3 adds the thread work revision to version 2's full result binding. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
-	version: 2,
-	schema: map(
-		obj({
-			verdict: oneOf("passed", "failed"),
-			evidence: str({ min: 1, max: 400 }),
-			by: str({ max: 200 }),
-			verifier: opt(ConversationKey),
-			fingerprint: opt(str({ min: 1, max: 200 })),
-			at: int<EpochMs>({ min: 0 }),
-			legacy: opt(lit(true)),
-		}),
-	),
+	version: 3,
+	schema: VerifiedMapV8,
 	empty: {},
-	migrate: migrateVerified,
+	migrate: migrateVerifiedV8,
 });
 /** A project's knowledge: version 2 adds revisions, edition provenance, archive state and always-included priority. */
 const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
@@ -757,11 +936,12 @@ const StoredSkills = projectsPlugin.thingValue(ProjectKind, "skills", {
 	schema: ProjectSkills,
 	empty: [],
 });
-/** A project's local, metadata-only trace ledger: trace schema version 1, bounded events and drop counters. */
+/** A project's local, metadata-only trace ledger: version 2 adds role complexity levels to spawn_routed events; trace schema version 1, bounded events and drop counters. */
 const StoredTrace = projectsPlugin.thingValue(ProjectKind, "trace", {
-	version: 1,
+	version: 2,
 	schema: TraceLedger,
 	empty: EMPTY_TRACE,
+	migrate: migrateTrace,
 });
 /** Diagnostic/test knobs for the non-blocking trace writes: delay before the write (ms) and forced failure. */
 const traceWriteDelayMs = (): number => {
@@ -791,6 +971,13 @@ function pauseForTrace(ms: number, ctx: { readonly abortSignal?: AbortSignal }):
 	});
 }
 
+/** A project's own Pulse clock, scheduling runtime and bounded ledger of finished and missed checks. */
+const StoredPulse = projectsPlugin.thingValue(ProjectKind, "pulse", {
+	version: 1,
+	schema: PulseState,
+	empty: emptyPulseState(),
+});
+
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
 /** How many opened pull requests a project watches, the newest. */
@@ -814,15 +1001,37 @@ const PULL_LASTS_MS = 60_000;
 
 const ROLES_KEPT = 200;
 
-/** The stored thread-role snapshot of one session. */
-const ThreadRolesDoc = obj({ roles: ThreadRolesMap });
+/** The stored thread-role snapshot of one session: version 2 adds each thread's complexity level. */
+const ThreadRolesDoc = obj({ roles: ThreadRolesMap, levels: ThreadRoleLevelsMap });
+type ThreadRolesDocValue = Static<typeof ThreadRolesDoc>;
+
+/** A version 1 thread-roles document (roles without levels) as version 2: each existing role reads as standard. */
+export function migrateThreadRolesDoc(old: JsonValue, from: number): ThreadRolesDocValue {
+	if (from > 1 || typeof old !== "object" || old === null || Array.isArray(old)) return { roles: {}, levels: {} };
+	const record = old as { readonly [key: string]: unknown };
+	const roles: Record<string, string> = {};
+	if (typeof record.roles === "object" && record.roles !== null && !Array.isArray(record.roles)) {
+		for (const [key, value] of Object.entries(record.roles as Record<string, unknown>)) {
+			if (typeof value === "string") roles[key] = value;
+		}
+	}
+	const levels: Record<string, Complexity> = {};
+	if (typeof record.levels === "object" && record.levels !== null && !Array.isArray(record.levels)) {
+		for (const [key, value] of Object.entries(record.levels as Record<string, unknown>)) {
+			if (typeof value === "string" && complexityOf(value) === value && key in roles)
+				levels[key] = complexityOf(value);
+		}
+	}
+	return { roles, levels };
+}
 
 const ThreadRolesStore = projectsPlugin.document("thread-roles", {
-	version: 1,
+	version: 2,
 	schema: ThreadRolesDoc,
 	keyed: true,
 	persist: true,
-	initial: () => ({ roles: {} }),
+	initial: () => ({ roles: {}, levels: {} }),
+	migrate: migrateThreadRolesDoc,
 	checkpointWhen: () => true,
 });
 
@@ -832,7 +1041,14 @@ const ThreadRolesService = projectsPlugin.local("thread-roles-store", {
 	params: {},
 	members: {
 		snapshots: keyed(ThreadRolesDoc),
-		write: method(obj({ session: SessionId, conversation: ConversationKey, role: opt(RoleName) })),
+		write: method(
+			obj({
+				session: SessionId,
+				conversation: ConversationKey,
+				role: opt(RoleName),
+				level: opt(Complexity),
+			}),
+		),
 		prune: method(obj({ session: SessionId, names: arr(RoleName) })),
 		clear: method(obj({ session: SessionId })),
 	},
@@ -854,14 +1070,23 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 		const snapshots = self.document(ThreadRolesStore);
 		return {
 			snapshots,
-			write: ({ session, conversation, role }, ctx) =>
+			write: ({ session, conversation, role, level }, ctx) =>
 				self.tx(async (tx) => {
 					const value = await tx.draft(snapshots, session);
 					const next = { ...value.roles };
-					if (role === undefined) delete next[conversation];
-					else next[conversation] = role;
+					const nextLevels = { ...value.levels };
+					if (role === undefined) {
+						delete next[conversation];
+						delete nextLevels[conversation];
+					} else {
+						next[conversation] = role;
+						nextLevels[conversation] = level ?? "standard";
+					}
 					const entries = Object.entries(next);
 					value.roles = Object.fromEntries(entries.length <= ROLES_KEPT ? entries : entries.slice(-ROLES_KEPT));
+					value.levels = Object.fromEntries(
+						Object.entries(nextLevels).filter(([key]) => Object.hasOwn(value.roles, key)),
+					);
 					return null;
 				}, ctx),
 			prune: async ({ session, names }, ctx) => {
@@ -869,6 +1094,9 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 				await self.tx(async (tx) => {
 					const value = await tx.draft(snapshots, session);
 					value.roles = Object.fromEntries(Object.entries(value.roles).filter(([, role]) => keep.has(role)));
+					value.levels = Object.fromEntries(
+						Object.entries(value.levels).filter(([key]) => Object.hasOwn(value.roles, key)),
+					);
 					return null;
 				}, ctx);
 				return null;
@@ -881,11 +1109,12 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 	});
 }
 
-/** Pi's default model roles stored value: none until a person saves roles. */
+/** Pi's default model roles stored value: version 2 adds each role's complexity level; none until a person saves roles. */
 const SettingsRoles = projectsPlugin.thingValue(ProjectSettingsKind, "default-roles", {
-	version: 1,
+	version: 2,
 	schema: Roles,
 	empty: [],
+	migrate: migrateSettingsRoles,
 });
 
 /** Pi's default for classifier routing on a new project: off until a person turns it on. */
@@ -1067,6 +1296,7 @@ export default defineFacet((host, facet) => {
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);
 	serveSweep(host);
+	servePulse(host);
 	serveIntercom(host);
 	serveThreadRoles(host);
 	serveProjectRolesDefaults(host);
@@ -1078,10 +1308,11 @@ export default defineFacet((host, facet) => {
 			const snapshot = store.snapshots.at(session);
 			return {
 				roles: () => self.derive([snapshot], ([value]) => value?.roles ?? {}),
-				setRole: async ({ conversation, role }, ctx) => {
+				levels: () => self.derive([snapshot], ([value]) => value?.levels ?? {}),
+				setRole: async ({ conversation, role, level }, ctx) => {
 					if (principal.kind !== "worker" || principal.session !== session)
 						throw forbidden("projects: only this session's agents can set thread roles");
-					await store.write({ session, conversation, role }, ctx);
+					await store.write({ session, conversation, role, level }, ctx);
 					return null;
 				},
 			};
@@ -1093,41 +1324,93 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(IntercomService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 6 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// Versions 1 through 7 holders bind: version 4 changed the `roles` state's role schema (each role may carry
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
 		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
-		// method, and version 7 adds the `trace` state and `recordTrace` method (nothing existing changed in either,
-		// so a version 5 or 6 holder binds with no mapping). Versions 1 to 3 map both roles and worktrees; version 4
-		// maps the worktree members only.
+		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds each role's complexity
+		// level plus the level fields on receipts and spawn-routed traces, the `reviews` metadata state with the
+		// work-fingerprint verdict schema (`verified` mapping strips it for every older holder) and `setReviewState` and
+		// `commitVerdict`, and the `pulse` clock state and methods. Roles are mapped without the level for versions 4 to
+		// 7 and without skills or level for versions 1 to 3; receipts are mapped without the level fields for versions 6
+		// and 7, trace events for version 7; verified verdicts are mapped without the work fingerprint for versions 1 to
+		// 7; versions 1 to 4 also map the worktree records. Version 5 sees neither receipts nor trace, so it needs only
+		// its roles and verified mapping; versions 1 to 7 simply do not see the added reviews or pulse members.
 		accepts: {
 			1: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			2: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			3: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			4: {
-				state: { worktrees: worktreeAccepts.state.worktrees },
-				methods: { ...worktreeAccepts.methods },
+				state: {
+					roles: withoutRoleLevel,
+					effectiveRoles: withoutRoleLevel,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
+				methods: {
+					setRoles: { args: acceptedSetRoles },
+					...worktreeAccepts.methods,
+				},
 			},
-			5: {},
-			// Version 7 only adds the `trace` state and `recordTrace` method, which a version 6 holder does not see.
-			6: {},
+			5: {
+				state: { roles: withoutRoleLevel, effectiveRoles: withoutRoleLevel, verified: withoutVerdictWork },
+				methods: { setRoles: { args: acceptedSetRoles } },
+			},
+			6: {
+				state: {
+					roles: withoutRoleLevel,
+					effectiveRoles: withoutRoleLevel,
+					receipts: withoutReceiptLevels,
+					verified: withoutVerdictWork,
+				},
+				methods: {
+					setRoles: { args: acceptedSetRoles },
+					recordReceipt: { args: acceptedRecordReceipt },
+				},
+			},
+			7: {
+				state: {
+					roles: withoutRoleLevel,
+					effectiveRoles: withoutRoleLevel,
+					receipts: withoutReceiptLevels,
+					trace: withoutTraceLevels,
+					verified: withoutVerdictWork,
+				},
+				methods: {
+					setRoles: { args: acceptedSetRoles },
+					recordReceipt: { args: acceptedRecordReceipt },
+					recordTrace: { args: acceptedRecordTrace },
+				},
+			},
 		},
 		values: [
 			Goal,
@@ -1162,6 +1445,8 @@ export default defineFacet((host, facet) => {
 			Notices,
 			StoredWorktrees,
 			StoredTrace,
+			StoredPulse,
+			StoredReviews,
 		],
 		making: async ({ thing }, ctx) => {
 			// A new project starts with the Pi-wide classifier default as it is at creation: the value is written into
@@ -1204,6 +1489,8 @@ export default defineFacet((host, facet) => {
 			const notices = Notices.at(self, thing);
 			const worktrees = StoredWorktrees.at(self, thing);
 			const trace = StoredTrace.at(self, thing);
+			const pulse = StoredPulse.at(self, thing);
+			const reviews = StoredReviews.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
 			/**
 			 * Appends metadata-only trace events to the project's ledger without delaying the transition that records
@@ -1281,10 +1568,12 @@ export default defineFacet((host, facet) => {
 				outbox: () => outbox.value,
 				receipts: () => receipts.value,
 				verified: () => verified.value,
+				reviews: () => reviews.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
 				worktrees: () => worktrees.value,
 				trace: () => trace.value,
+				pulse: () => pulse.value,
 				goal: () => goal.value,
 				instructions: () => instructions.value,
 				notes: () => notes.value,
@@ -1306,13 +1595,18 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setNote: async ({ conversation, line, status }, ctx) => {
-					const at = Date.now() as EpochMs;
-					await notes.update((before) => newest({ ...before, [conversation]: { line, at } }), ctx);
+					await notes.update((before) => {
+						// Monotonic per conversation: the note timestamp is also the write identity against older settlements.
+						const at = Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs;
+						return newest({ ...before, [conversation]: { line, at } });
+					}, ctx);
 					await change(
 						conversation,
 						({ files, pulls }) => ({ files, pulls, ...(status === undefined ? {} : { status }) }),
 						ctx,
 					);
+					// A new note changes the result revision, ending any earlier review record for the old work.
+					await reviews.update((before) => withoutReview(before, conversation), ctx);
 					return null;
 				},
 				setPlan: async ({ conversation, steps, done }, ctx) => {
@@ -1326,10 +1620,10 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setReport: async ({ conversation, kind, summary }, ctx) => {
-					const at = Date.now() as EpochMs;
 					await reports.update((all) => {
-						// The newest thread last, so the oldest go first.
-						const { [conversation]: _, ...others } = all;
+						// The newest thread last, so the oldest go first; monotonic at is the report's write identity.
+						const { [conversation]: previous, ...others } = all;
+						const at = Math.max(Date.now(), (previous?.at ?? 0) + 1) as EpochMs;
 						return Object.fromEntries(
 							[...Object.entries(others), [conversation, { kind, summary, at }]].slice(-NOTES_KEPT),
 						);
@@ -1901,15 +2195,16 @@ export default defineFacet((host, facet) => {
 						throw forbidden(
 							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
 						);
-					const at = Date.now() as EpochMs;
 					const previous = verified.value.value[conversation];
-					await verified.update(
-						(before) => ({
+					let at = Date.now() as EpochMs;
+					await verified.update((before) => {
+						// Monotonic per conversation: the verdict timestamp is its write identity, not just its fingerprint.
+						at = Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs;
+						return {
 							...before,
 							[conversation]: { verdict, evidence, by, verifier, fingerprint, at },
-						}),
-						ctx,
-					);
+						};
+					}, ctx);
 					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
 					if (
 						previous !== undefined &&
@@ -2506,6 +2801,171 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
+				setPulse: async ({ enabled, config: given }, ctx) => {
+					const problem = pulseConfigProblem(given);
+					if (problem !== undefined) throw invalid("args", problem);
+					const config = normalisePulseConfig(given);
+					const now = Date.now();
+					await pulse.update((before) => withPulseConfig(before, { enabled, config }, now), ctx);
+					return null;
+				},
+				pausePulse: async ({ paused }, ctx) => {
+					const now = Date.now();
+					await pulse.update((before) => withPulsePaused(before, paused, now), ctx);
+					return null;
+				},
+				runPulseNow: async ({ op }, ctx) => {
+					const now = Date.now();
+					const clean =
+						op === undefined ? `now${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}` : sanitizePulseOp(op);
+					if (clean === undefined)
+						throw invalid("args", "projects: the check id must be letters, digits, dashes or underscores");
+					let outcome: ReturnType<typeof runPulseNowState> | undefined;
+					await pulse.update((before) => {
+						const decided = runPulseNowState(before, { runId: `pulse:${thing}:manual:${clean}`, op: clean }, now);
+						outcome = decided;
+						return decided.state;
+					}, ctx);
+					if (outcome === undefined) throw invalid("args", "projects: Pulse is not available");
+					if (!outcome.ok) throw invalid("args", outcome.problem);
+					return outcome.result;
+				},
+				claimPulseRun: async ({ now, runId, trigger, slot, plannedAt }, ctx) => {
+					let claimed = false;
+					await pulse.update((before) => {
+						const outcome = claimPulseState(before, { now, runId, trigger, slot, plannedAt });
+						claimed = outcome.claimed;
+						return outcome.state;
+					}, ctx);
+					return { claimed };
+				},
+				completePulseRun: async ({ now, runId, outcome, summary, changes, fingerprint, counts }, ctx) => {
+					let recorded = false;
+					await pulse.update((before) => {
+						const done = completePulseState(before, {
+							now,
+							runId,
+							outcome,
+							summary,
+							changes: [...changes],
+							...(fingerprint === undefined ? {} : { fingerprint }),
+							...(counts === undefined ? {} : { counts }),
+						});
+						recorded = done.recorded;
+						return done.state;
+					}, ctx);
+					return { recorded };
+				},
+				failPulseRun: async ({ now, runId, reason }, ctx) => {
+					let recorded = false;
+					await pulse.update((before) => {
+						const failed = failPulseState(before, { now, runId, reason });
+						recorded = failed.recorded;
+						return failed.state;
+					}, ctx);
+					return { recorded };
+				},
+				missPulseRun: async ({ now, runId, slot, plannedAt }, ctx) => {
+					await pulse.update((before) => missPulseState(before, { now, runId, slot, plannedAt }), ctx);
+					return null;
+				},
+				armPulse: async ({ now }, ctx) => {
+					await pulse.update((before) => armPulseState(before, now), ctx);
+					return null;
+				},
+				setReviewState: async ({ conversation, expected, state }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent records a thread's review state");
+					let committed = false;
+					const reason = state?.reason?.trim();
+					await reviews.update((before) => {
+						if (!sameReviewRecord(before[conversation], expected)) return before;
+						committed = true;
+						if (state === null) return withoutReview(before, conversation);
+						// Monotonic per conversation: the record's at is its write identity (same-fingerprint holds differ).
+						const record: ReviewRecord = {
+							kind: state.kind,
+							...(reason === undefined || reason === "" ? {} : { reason }),
+							by: state.by.trim().slice(0, 200) || "Orchestrator",
+							fingerprint: state.fingerprint,
+							at: Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs,
+						};
+						return boundedReviews({ ...before, [conversation]: record });
+					}, ctx);
+					return { committed };
+				},
+				/**
+				 * Guarded review commit: checks write-identity preconditions as close as possible to each scoped mutation,
+				 * writes the review record and verdict (and clears a ready output status when asked), rolls back what it wrote
+				 * if a later check fails, and never overwrites a later write. A same-fingerprint newer verdict or hold has a
+				 * newer monotonic `at` identity, so the precondition fails and the later write is preserved.
+				 */
+				/** Writes the current verdict on the one `verified` value after checking expected verdict and review identities. */
+				commitVerdict: async ({ conversation, expected, verdict }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent commits a verdict");
+					if (verdict.verifier === conversation)
+						throw forbidden(
+							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
+						);
+					let reason: "verdict-changed" | "review-changed" | undefined;
+					let priorVerified: VerifiedRecordV8 | undefined;
+					let written: VerifiedRecordV8 | undefined;
+					await verified.update((before) => {
+						if (!sameVerifiedWrite(before[conversation], expected.verified)) {
+							reason = "verdict-changed";
+							return before;
+						}
+						if (!sameReviewRecord(reviews.value.value[conversation], expected.review)) {
+							reason = "review-changed";
+							return before;
+						}
+						priorVerified = before[conversation] === undefined ? undefined : { ...before[conversation] };
+						const at = Math.max(Date.now(), (priorVerified?.at ?? 0) + 1) as EpochMs;
+						const record: VerifiedRecordV8 = {
+							verdict: verdict.verdict,
+							evidence: verdict.evidence,
+							by: verdict.by,
+							verifier: verdict.verifier,
+							fingerprint: verdict.fingerprint,
+							...(verdict.workFingerprint === undefined ? {} : { workFingerprint: verdict.workFingerprint }),
+							at,
+						};
+						written = record;
+						return { ...before, [conversation]: record };
+					}, ctx);
+					if (reason !== undefined || written === undefined)
+						return { committed: false, ...(reason === undefined ? {} : { reason }) };
+					if (
+						priorVerified !== undefined &&
+						priorVerified.verdict === "passed" &&
+						priorVerified.fingerprint !== undefined &&
+						priorVerified.fingerprint !== verdict.fingerprint
+					)
+						appendTrace(
+							[
+								{
+									v: TRACE_SCHEMA_VERSION,
+									id: traceRef(`verify_invalidated:${conversation}:${priorVerified.at}`),
+									at: written.at,
+									kind: "verify_invalidated",
+									conversation: verdict.verifier,
+									subject: conversation,
+									outcome: "stale",
+								},
+							],
+							ctx,
+						);
+					return {
+						committed: true,
+						verified: {
+							at: written.at,
+							verdict: written.verdict,
+							...(written.fingerprint === undefined ? {} : { fingerprint: written.fingerprint }),
+							...(written.workFingerprint === undefined ? {} : { workFingerprint: written.workFingerprint }),
+						},
+					};
+				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;
 					const id = `review:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
@@ -2550,7 +3010,16 @@ export default defineFacet((host, facet) => {
 	});
 	thingServer(host, ProjectSettingsKind, {
 		values: [SettingsRoles, SettingsClassifierRouting],
-		accepts: { 1: {} },
+		accepts: {
+			1: {
+				state: { roles: withoutRoleLevel },
+				methods: { setRoles: { args: acceptedSetRoles } },
+			},
+			2: {
+				state: { roles: withoutRoleLevel },
+				methods: { setRoles: { args: acceptedSetRoles } },
+			},
+		},
 		implement: ({ thing, self }) => {
 			const roles = SettingsRoles.at(self, thing);
 			const classifierRouting = SettingsClassifierRouting.at(self, thing);
@@ -2716,6 +3185,44 @@ function keptWorktrees(all: readonly Worktree[]): Worktree[] {
 	const keptActive = active.slice(-WORKTREES_KEPT);
 	const room = Math.max(0, WORKTREES_KEPT - keptActive.length);
 	return [...keptActive, ...released.slice(0, room)];
+}
+
+/** A review record's write identity: status schema fields exact, null for none. */
+function sameReviewRecord(actual: ReviewRecord | undefined, expected: ReviewRecord | null | undefined): boolean {
+	const a = actual ?? null;
+	const b = expected ?? null;
+	if (a === null || b === null) return a === b;
+	return (
+		a.kind === b.kind && a.reason === b.reason && a.by === b.by && a.fingerprint === b.fingerprint && a.at === b.at
+	);
+}
+
+/** A verification verdict's write identity (at plus verdict and fingerprints), null for none. */
+function sameVerifiedWrite(actual: VerifiedRecordV8 | undefined, expected: VerifiedWrite | null | undefined): boolean {
+	const a = actual ?? null;
+	const b = expected ?? null;
+	if (a === null || b === null) return a === b;
+	return (
+		a.at === b.at &&
+		a.verdict === b.verdict &&
+		(a.fingerprint ?? undefined) === (b.fingerprint ?? undefined) &&
+		(a.workFingerprint ?? undefined) === (b.workFingerprint ?? undefined)
+	);
+}
+
+/** `reviews` without `conversation`'s record (the same object when it had none). */
+function withoutReview(reviews: Reviews, conversation: ConversationKey): Reviews {
+	if (reviews[conversation] === undefined) return reviews;
+	const { [conversation]: _gone, ...rest } = reviews;
+	return rest;
+}
+
+/** `reviews`, only the newest `REVIEWS_KEPT` (by record time). */
+function boundedReviews(reviews: Reviews): Reviews {
+	const entries = Object.entries(reviews);
+	if (entries.length <= REVIEWS_KEPT) return reviews;
+	entries.sort(([, a], [, b]) => a.at - b.at);
+	return Object.fromEntries(entries.slice(-REVIEWS_KEPT));
 }
 
 /** `notes`, only the newest `NOTES_KEPT`. */

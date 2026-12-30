@@ -143,7 +143,7 @@ export function RolesSettings({ held, workspace, readOnly }: ThingSettingsProps<
 							<RowNote>{t("rolesAutoPreviewLabel")}</RowNote>
 							<ul className={styles.rolePreview}>
 								{autoRoles.map((role) => (
-									<li className={styles.rolePreviewRow} key={role.name}>
+									<li className={styles.rolePreviewRow} key={`${role.name}:${role.level ?? "standard"}`}>
 										{roleLine(role)}
 									</li>
 								))}

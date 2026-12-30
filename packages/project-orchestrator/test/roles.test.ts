@@ -13,20 +13,27 @@ import {
 	ROLE_TOOLS_MAX,
 } from "../contract.ts";
 import {
+	applyComplexityFloor,
+	CLASSIFY_COMPLEXITY_QUESTION,
 	CLASSIFY_OTHER,
 	CLASSIFY_QUESTION,
 	CLASSIFY_TIMEOUT_MS,
 	type Classification,
 	classifiedRole,
 	classifierRequest,
+	complexityOf,
 	defaultHealth,
 	defaultModel,
 	nearestThinking,
 	normaliseRoles,
 	offeredChoice,
 	offeredRole,
+	parseRoleSpec,
 	resolveEffectiveRoles,
+	resolveRoleEntry,
 	roleCandidates,
+	roleIdentifier,
+	roleLevel,
 	roleLine,
 	roleProblem,
 	roleProfile,
@@ -81,6 +88,64 @@ it("accepts well-formed roles and refuses bad names, duplicates, empty descripti
 		/default/i,
 	);
 	assert.equal(roleProblem([role("coding", { default: false })]), undefined, "false is not a default");
+});
+
+it("allows several levels of one role family, validates levels and resolves by family and level", () => {
+	const codingHigh = role("coding", { level: "high", model: choice("p", "m-high") });
+	const codingStandard = role("coding", { level: "standard", model: choice("p", "m-standard") });
+	const codingMinimal = role("coding", { level: "minimal", model: choice("p", "m-minimal") });
+	assert.equal(
+		roleProblem([codingHigh, codingStandard, codingMinimal]),
+		undefined,
+		"the same name may carry different levels",
+	);
+	assert.match(
+		roleProblem([codingHigh, role("coding", { level: "high" })]) ?? "",
+		/two model roles are called "coding" at the high level/,
+	);
+	assert.match(roleProblem([role("coding", { level: "extreme" as never })]) ?? "", /unknown level/i);
+	assert.equal(
+		roleProblem([
+			role("coding", { default: true, level: "high" }),
+			role("coding", { default: true, level: "minimal" }),
+		]),
+		"projects: only one model role can be the default",
+	);
+	// Normalisation makes a missing level explicit and keeps a chosen one.
+	assert.equal(normaliseRoles([role("coding")])[0]?.level, "standard");
+	assert.equal(normaliseRoles([codingHigh])[0]?.level, "high");
+	// Identifiers show standard as the bare name and other levels as name/level.
+	assert.equal(roleIdentifier(codingStandard), "coding");
+	assert.equal(roleIdentifier(codingHigh), "coding/high");
+	assert.deepEqual(parseRoleSpec("coding/high"), { name: "coding", level: "high" });
+	assert.deepEqual(parseRoleSpec("coding"), { name: "coding" });
+	assert.deepEqual(parseRoleSpec("coding/unknown"), { name: "coding/unknown" });
+	// Exact match first, then requested -> standard -> high -> minimal within the same family.
+	const all = [codingHigh, codingStandard, codingMinimal];
+	assert.deepEqual(resolveRoleEntry(all, "coding", "high"), {
+		role: codingHigh,
+		requestedLevel: "high",
+		levelFallback: false,
+	});
+	assert.deepEqual(resolveRoleEntry([codingHigh, codingMinimal], "coding", "standard"), {
+		role: codingHigh,
+		requestedLevel: "standard",
+		levelFallback: true,
+	});
+	assert.deepEqual(resolveRoleEntry(all, "coding", "minimal"), {
+		role: codingMinimal,
+		requestedLevel: "minimal",
+		levelFallback: false,
+	});
+	assert.deepEqual(resolveRoleEntry([codingMinimal], "coding", "high"), {
+		role: codingMinimal,
+		requestedLevel: "high",
+		levelFallback: true,
+	});
+	assert.equal(resolveRoleEntry(all, "ghost", "standard"), undefined);
+	assert.equal(roleLine(codingHigh), "coding/high — What coding is for");
+	assert.equal(complexityOf(undefined), "standard");
+	assert.equal(complexityOf("minimal"), "minimal");
 });
 
 it("accepts a delegation profile and refuses one whose playbook, tools or backups are out of bounds", () => {
@@ -245,27 +310,33 @@ it("builds a role's delegation profile: the model it would run on now, its backu
 	assert.deepEqual(unknown.fallbacks, [choice("prov", "not-a-model-2", "off"), choice("prov", "hy4-flash", "low")]);
 });
 
-it("suggests the roles from the offered models: coding on DeepSeek V4.1 Flash 1214 as the default", () => {
+it("suggests the roles from the offered models: coding at high (default), standard and minimal, plus research, review, writing and testing", () => {
 	const suggested = suggestedRoles(rows);
 	assert.deepEqual(
-		suggested.map((one) => [one.name, one.model.model, one.model.thinking, one.default === true]),
+		suggested.map((one) => [one.name, roleLevel(one), one.model.model, one.model.thinking, one.default === true]),
 		[
-			["coding", "deepseek-v4.1-flash", "high", true],
-			["research", "gpt-5.6-luna", "medium", false],
-			["review", "deepseek-v4-pro", "high", false],
-			["writing", "hy4-flash", "off", false],
-			["testing", "qwen3.8-flash", "low", false],
+			["coding", "high", "deepseek-v4.1-flash", "high", true],
+			["coding", "standard", "deepseek-v4.1-flash", "low", false],
+			["coding", "minimal", "qwen3.8-flash", "minimal", false],
+			["research", "standard", "gpt-5.6-luna", "medium", false],
+			["review", "standard", "deepseek-v4-pro", "high", false],
+			["writing", "standard", "hy4-flash", "off", false],
+			["testing", "standard", "qwen3.8-flash", "low", false],
 		],
 	);
 	assert.ok(suggested.every((one) => one.model.provider === "prov"));
 	assert.equal(roleProblem(suggested), undefined, "the suggested roles are valid as they stand");
 });
 
-it("leaves out a suggested role whose model no provider offers", () => {
+it("leaves out a suggested role whose model no provider offers, keeping coding levels on a fallback model", () => {
 	const only = suggestedRoles([{ ...rows[0]!, models: [model("deepseek-v4.1-flash", ["low", "high"])] }]);
 	assert.deepEqual(
-		only.map((one) => one.name),
-		["coding"],
+		only.map((one) => [one.name, roleLevel(one)]),
+		[
+			["coding", "high"],
+			["coding", "standard"],
+			["coding", "minimal"],
+		],
 	);
 });
 
@@ -370,7 +441,7 @@ const classified = (
 
 const roles: readonly ModelRole[] = [role("coding", { default: true }), role("research"), role("writing")];
 
-it("asks the classifier one choice question over the configured roles and other, with a short timeout", () => {
+it("asks the classifier two choice questions (role and complexity) with a short timeout, grouping families", () => {
 	const request = classifierRequest({ task: "Read the docs", name: "Docs", goal: "Ship it", roles });
 	assert.equal(request.timeoutMs, CLASSIFY_TIMEOUT_MS);
 	assert.ok(CLASSIFY_TIMEOUT_MS <= 3_000, "never the full 10 second default");
@@ -378,7 +449,7 @@ it("asks the classifier one choice question over the configured roles and other,
 		task: "Read the docs",
 		threadName: "Docs",
 		projectGoal: "Ship it",
-		roles: roles.map(({ name, description }) => ({ name, description })),
+		roles: roles.map(({ name, description }) => ({ name, description, levels: ["standard"] })),
 	});
 	const question = request.questions[CLASSIFY_QUESTION];
 	assert.equal(question?.type, "choice");
@@ -388,36 +459,113 @@ it("asks the classifier one choice question over the configured roles and other,
 		"writing",
 		CLASSIFY_OTHER,
 	]);
+	const complexity = request.questions[CLASSIFY_COMPLEXITY_QUESTION];
+	assert.equal(complexity?.type, "choice");
+	assert.deepEqual(Object.keys(complexity?.type === "choice" ? complexity.criteria : {}), [
+		"high",
+		"standard",
+		"minimal",
+	]);
+	// Several levels for one family are one classifier choice, with each configured level listed in the state.
+	const leveled = classifierRequest({
+		task: "Fix it",
+		roles: [
+			role("coding", { level: "high", description: "Deep code" }),
+			role("coding", { level: "minimal", description: "Small code" }),
+		],
+	});
+	assert.deepEqual(
+		(leveled.state as { readonly roles: readonly { readonly name: string; readonly levels: readonly string[] }[] })
+			.roles,
+		[{ name: "coding", description: "Deep code", levels: ["high", "minimal"] }],
+	);
 	const sparse = classifierRequest({ task: "Cut it", roles });
 	assert.equal(sparse.timeoutMs, CLASSIFY_TIMEOUT_MS);
 	assert.deepEqual(sparse.state, {
 		task: "Cut it",
 		threadName: "",
 		projectGoal: "",
-		roles: roles.map(({ name, description }) => ({ name, description })),
+		roles: roles.map(({ name, description }) => ({ name, description, levels: ["standard"] })),
 	});
 });
 
-it("maps a confident classification to the configured role it names, in any case", () => {
+it("maps a confident classification to the configured role it names, in any case, with standard when no complexity is answered", () => {
 	const clear = classified("research", 0.85, { coding: 0.1, research: 0.85, other: 0.05 });
-	assert.equal(classifiedRole(clear, roles), "research");
-	assert.equal(classifiedRole(classified("Research", 0.85, { coding: 0.1, Research: 0.85 }), roles), "research");
+	assert.deepEqual(classifiedRole(clear, roles), { role: "research", level: "standard" });
+	assert.deepEqual(classifiedRole(classified("Research", 0.85, { coding: 0.1, Research: 0.85 }), roles), {
+		role: "research",
+		level: "standard",
+	});
 	// Tolerances are the caller's to tighten.
 	assert.equal(classifiedRole(clear, roles, { minConfidence: 0.9 }), undefined);
 	assert.equal(classifiedRole(clear, roles, { minLead: 0.8 }), undefined);
 });
 
+it("reads the complexity answer, applies role floors and falls back to standard when it is unsure or missing", () => {
+	const withLevel = (
+		level: string,
+		confidence = 0.9,
+		probabilities: Record<string, unknown> = { high: 0.05, standard: 0.05, [level]: 0.9 },
+	): Classification => ({
+		stopReason: "stop",
+		answers: {
+			[CLASSIFY_QUESTION]: {
+				type: "choice",
+				choice: "coding",
+				confidence: 0.9,
+				probabilities: { coding: 0.9, other: 0.1 },
+			},
+			[CLASSIFY_COMPLEXITY_QUESTION]: { type: "choice", choice: level, confidence, probabilities },
+		},
+	});
+	assert.deepEqual(classifiedRole(withLevel("high"), roles), { role: "coding", level: "high" });
+	assert.deepEqual(classifiedRole(withLevel("minimal"), roles), { role: "coding", level: "minimal" });
+	// Unsure, malformed or unknown complexity answers fail open to standard.
+	assert.deepEqual(classifiedRole(withLevel("high", 0.4), roles), { role: "coding", level: "standard" });
+	assert.deepEqual(classifiedRole(withLevel("high", 0.9, { high: 0.46, standard: 0.44 }), roles), {
+		role: "coding",
+		level: "standard",
+	});
+	assert.deepEqual(classifiedRole(withLevel("extreme"), roles), { role: "coding", level: "standard" });
+	assert.deepEqual(
+		classifiedRole(
+			{
+				stopReason: "stop",
+				answers: {
+					[CLASSIFY_QUESTION]: {
+						type: "choice",
+						choice: "coding",
+						confidence: 0.9,
+						probabilities: { coding: 0.9, other: 0.1 },
+					},
+					[CLASSIFY_COMPLEXITY_QUESTION]: { type: "bool" },
+				},
+			},
+			roles,
+		),
+		{ role: "coding", level: "standard" },
+	);
+	// Review and planning never route below standard.
+	assert.equal(applyComplexityFloor("review", "minimal"), "standard");
+	assert.equal(applyComplexityFloor("planning", "minimal"), "standard");
+	assert.equal(applyComplexityFloor("coding", "minimal"), "minimal");
+	assert.equal(applyComplexityFloor("review", "high"), "high");
+});
+
 it("ignores a low confidence or a small lead over the next option", () => {
 	assert.equal(classifiedRole(classified("research", 0.5, { research: 0.9, coding: 0.1 }), roles), undefined);
-	assert.equal(classifiedRole(classified("research", 0.55, { research: 0.9, coding: 0.1 }), roles), "research");
+	assert.deepEqual(classifiedRole(classified("research", 0.55, { research: 0.9, coding: 0.1 }), roles), {
+		role: "research",
+		level: "standard",
+	});
 	assert.equal(
 		classifiedRole(classified("research", 0.9, { research: 0.5, coding: 0.45, other: 0.05 }), roles),
 		undefined,
 		"a lead of 0.05 is too small",
 	);
-	assert.equal(
+	assert.deepEqual(
 		classifiedRole(classified("research", 0.9, { research: 0.55, coding: 0.45 }), roles),
-		"research",
+		{ role: "research", level: "standard" },
 		"a lead of 0.10 is enough",
 	);
 });
@@ -477,11 +625,12 @@ it("trims a role's profile on normalisation, drops empty lists and keeps a blank
 			name: "review",
 			description: "Check work",
 			model: choice("p", "m"),
+			level: "standard",
 			tools: ["read", "bash"],
 			fallbacks: [choice("p", "b")],
 			skills: ["requesting-code-review", "systematic-debugging"],
 		},
-		{ name: "empty", description: "None set", model: choice("p", "m"), prompt: "Use  care." },
+		{ name: "empty", description: "None set", model: choice("p", "m"), level: "standard", prompt: "Use  care." },
 	]);
 	// A blank skill name is kept trimmed so roleProblem reports it as a field error, never saved silently.
 	const blank = normaliseRoles([role("coding", { skills: ["  "] })]);

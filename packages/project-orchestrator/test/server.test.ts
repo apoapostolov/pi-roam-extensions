@@ -29,8 +29,10 @@ import {
 	ProjectKindV4,
 	ProjectKindV5,
 	ProjectKindV6,
+	ProjectKindV7,
 	ProjectSettingsKind,
 	ProjectSettingsKindV1,
+	ProjectSettingsKindV2,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
 	type Worktree,
@@ -40,10 +42,15 @@ import server, {
 	migrateAsked,
 	migrateKnowledge,
 	migrateNotices,
+	migrateReceipts,
 	migrateRefusals,
 	migrateRoles,
+	migrateSettingsRoles,
 	migrateStoredRoles,
+	migrateThreadRolesDoc,
+	migrateTrace,
 	migrateVerified,
+	migrateVerifiedV8,
 	migrateWorktrees,
 } from "../server.ts";
 import { GIT_TIMEOUT_SECONDS, worktreeRemovalRenewMs } from "../src/agents/worktrees.ts";
@@ -268,17 +275,35 @@ it("migrates stored roles of version 1 to the profile shape, keeping their field
 			1,
 		),
 		[
-			{ name: "coding", description: "Write code", model, default: true },
-			{ name: "writing", description: "Docs", model },
-			{ name: "design", description: "Design", model, tools: [" read "], fallbacks: [model] },
+			{ name: "coding", description: "Write code", model, level: "standard", default: true },
+			{ name: "writing", description: "Docs", model, level: "standard" },
+			{
+				name: "design",
+				description: "Design",
+				model,
+				level: "standard",
+				tools: [" read "],
+				fallbacks: [model],
+			},
 		],
 	);
 	assert.deepEqual(migrateRoles([], 2), []);
 	assert.deepEqual(migrateRoles("junk", 1), []);
 	assert.deepEqual(
-		migrateRoles([{ name: "coding", description: "Write code", model }], 3),
+		migrateRoles([{ name: "coding", description: "Write code", model }], 4),
 		[],
 		"a value newer than this code's version migrates to none",
+	);
+	// An explicit valid level survives; an invalid one becomes standard (fail-open).
+	assert.deepEqual(
+		migrateRoles(
+			[
+				{ name: "coding", description: "Write code", model, level: "high" },
+				{ name: "coding", description: "Small", model, level: "extreme" },
+			],
+			2,
+		).map((one) => one.level),
+		["high", "standard"],
 	);
 });
 
@@ -525,6 +550,341 @@ it("records compact dispatch receipts on the worker's write tick and merges upda
 	await k.holding(ann, where, project, async (ref) => {
 		assert.equal(ref.receipts!.value[conversation]?.route?.via, "follow-model");
 		assert.equal(ref.recordReceipt, undefined, "a person does not get the worker's receipt writer");
+	});
+});
+
+it("holds a thread's review for the person, guards clears, and refuses people the write", async () => {
+	const session = "01999999-0000-7000-8000-00000000010b";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "29" as never;
+	const ann = await k.person("Ann");
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.setNote!({ conversation, line: "Ready", status: "ready" }, ctx);
+		await until(ref.outputs!, (all) => all[conversation as string]?.status === "ready", within("ready", ctx));
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: { kind: "needs-person", reason: "  Check the design  ", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		const held = await until(
+			ref.reviews!,
+			(all) => all[conversation as string]?.reason === "Check the design",
+			within("the hold", ctx),
+		);
+		assert.equal(held[conversation as string]?.by, "Orchestrator");
+		assert.equal(held[conversation as string]?.fingerprint, "w1:hold");
+		// A new note changes the result revision and ends the hold.
+		await ref.setNote!({ conversation, line: "Edited", status: "ready" }, ctx);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("note cleared", ctx));
+		// An explicit null clears a hold; a verdict also supersedes it.
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: { kind: "needs-person", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string]?.reason === undefined, within("no reason", ctx));
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: null,
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("cleared", ctx));
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: { kind: "needs-person", reason: "Before verdict", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "failed",
+				evidence: "Missing tests.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:after",
+			},
+			ctx,
+		);
+		assert.equal(ref.reviews!.value[conversation as string]?.reason, "Before verdict");
+		assert.equal(ref.verified!.value[conversation as string]?.verdict, "failed");
+		// A direct verdict no longer overwrites a hold; the guarded review commit does that. Clear the hold explicitly.
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: null,
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("hold cleared", ctx));
+		// Settling a review clears a ready status and any hold, keeping files and pulls with no ready leftover.
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: { kind: "needs-person", reason: "Hold to settle", by: "Orchestrator", fingerprint: "w1:after" },
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string] !== undefined, within("held again", ctx));
+		const found = ref.verified!.value[conversation as string];
+		const committed = await ref.commitVerdict!(
+			{
+				conversation,
+				expected: {
+					verified:
+						found === undefined
+							? null
+							: {
+									at: found.at,
+									verdict: found.verdict,
+									...(found.fingerprint === undefined ? {} : { fingerprint: found.fingerprint }),
+								},
+					review: ref.reviews!.value[conversation as string] ?? null,
+				},
+				verdict: {
+					verdict: "passed",
+					evidence: "Green.",
+					by: "Orchestrator",
+					verifier: "1" as never,
+					fingerprint: "v1:settled",
+					workFingerprint: "w1:settled",
+				},
+			},
+			ctx,
+		);
+		assert.equal(committed.committed, true);
+		// Metadata-only: the Ready output status is never cleared, and the hold is only cleared by its guarded method.
+		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready");
+		assert.equal(ref.reviews!.value[conversation as string]?.kind, "needs-person");
+		const cleared = await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: null,
+			},
+			ctx,
+		);
+		assert.equal(cleared.committed, true);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("cleared hold", ctx));
+		assert.equal(ref.verified!.value[conversation as string]?.fingerprint, "v1:settled");
+		assert.equal(ref.verified!.value[conversation as string]?.workFingerprint, "w1:settled");
+	});
+	await k.holding(ann, where, project, async (ref) => {
+		assert.equal(ref.setReviewState, undefined, "holding is the agent's write");
+		assert.equal(ref.commitVerdict, undefined, "committing is the agent's write");
+		assert.ok(ref.reviews !== undefined, "a person reads the holds");
+	});
+});
+
+it("guards verdict commits with write-identity preconditions and leaves Outputs untouched", async () => {
+	const session = "01999999-0000-7000-8000-00000000010c";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "31" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const expectation = () => {
+			const found = ref.verified!.value[conversation as string];
+			return {
+				review: ref.reviews!.value[conversation as string] ?? null,
+				verified:
+					found === undefined
+						? null
+						: {
+								at: found.at,
+								verdict: found.verdict,
+								...(found.fingerprint === undefined ? {} : { fingerprint: found.fingerprint }),
+								...(found.workFingerprint === undefined ? {} : { workFingerprint: found.workFingerprint }),
+							},
+			};
+		};
+		const pass = (expected: ReturnType<typeof expectation>) =>
+			ref.commitVerdict!(
+				{
+					conversation,
+					expected,
+					verdict: {
+						verdict: "passed",
+						evidence: "Checked.",
+						by: "Orchestrator",
+						verifier: "1" as never,
+						fingerprint: "v1:settled",
+						workFingerprint: "w1:settled",
+					},
+				},
+				ctx,
+			);
+		await ref.setNote!({ conversation, line: "Ready", status: "ready" }, ctx);
+		await until(ref.outputs!, (all) => all[conversation as string]?.status === "ready", within("ready", ctx));
+		// A newer Ready note keeps the output Ready status exactly as written; verdict commit never touches Outputs.
+		const beforeNewReady = expectation();
+		const passReady = await pass(beforeNewReady);
+		assert.equal(passReady.committed, true);
+		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready");
+		assert.equal(ref.reviews!.value[conversation as string], undefined, "no review record is provisionally written");
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "failed",
+				evidence: "Older verdict.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:old",
+			},
+			ctx,
+		);
+		// A same-fingerprint newer hold has its own write identity and is preserved over an older snapshot/hold.
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: null,
+				state: { kind: "needs-person", reason: "First hold", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		const firstHold = ref.reviews!.value[conversation as string]!;
+		const beforeNewHold = expectation();
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: firstHold,
+				state: { kind: "needs-person", reason: "Second hold", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		const newerHold = ref.reviews!.value[conversation as string]!;
+		assert.notEqual(newerHold.at, firstHold.at, "same-fingerprint holds have distinct write ids");
+		const refusedHold = await pass(beforeNewHold);
+		assert.equal(refusedHold.committed, false);
+		assert.equal(refusedHold.reason, "review-changed");
+		assert.deepEqual(ref.reviews!.value[conversation as string], newerHold, "the newer hold stays");
+		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready");
+
+		// A same-fingerprint newer verdict is preserved over an older verdict identity.
+		await ref.setReviewState!({ conversation, expected: newerHold, state: null }, ctx);
+		const olderVerdict = expectation().verified;
+		assert.notEqual(olderVerdict, null);
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "failed",
+				evidence: "Newer verdict.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:settled",
+			},
+			ctx,
+		);
+		const newerVerdict = ref.verified!.value[conversation as string]!;
+		assert.notEqual(
+			newerVerdict.at,
+			olderVerdict?.at,
+			"same-fingerprint verdicts have distinct monotonic identities",
+		);
+		const refusedVerdict = await pass({ ...expectation(), verified: olderVerdict });
+		assert.equal(refusedVerdict.committed, false);
+		assert.equal(refusedVerdict.reason, "verdict-changed");
+		assert.deepEqual(ref.verified!.value[conversation as string], newerVerdict);
+		assert.equal(ref.reviews!.value[conversation as string], undefined);
+	});
+});
+
+it("does not prune an unrelated oldest hold when a guarded commit fails on verdict identity at 200 reviews", async () => {
+	const session = "01999999-0000-7000-8000-00000000010e";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const target = "41" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		for (let n = 0; n < 200; n++) {
+			const committed = await ref.setReviewState!(
+				{
+					conversation: `${1_000 + n}` as never,
+					expected: null,
+					state: { kind: "needs-person", reason: `Hold ${n}`, by: "Orchestrator", fingerprint: `w1:${n}` },
+				},
+				ctx,
+			);
+			assert.equal(committed.committed, true);
+		}
+		await until(
+			ref.reviews!,
+			(all) => Object.keys(all).length === 200 && all["1000"]?.reason === "Hold 0",
+			within("200 holds", ctx),
+		);
+		await ref.setNote!({ conversation: target, line: "Ready", status: "ready" }, ctx);
+		await until(ref.outputs!, (all) => all[target as string]?.status === "ready", within("ready", ctx));
+		const expected = {
+			review: ref.reviews!.value[target as string] ?? null,
+			verified: null,
+		};
+		// A newer verdict makes the verdict identity precondition fail after the review write would have happened.
+		await ref.setVerified!(
+			{
+				conversation: target,
+				verdict: "passed",
+				evidence: "Newer verdict.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:newer",
+			},
+			ctx,
+		);
+		const refused = await ref.commitVerdict!(
+			{
+				conversation: target,
+				expected,
+				verdict: {
+					verdict: "passed",
+					evidence: "Stale.",
+					by: "Orchestrator",
+					verifier: "1" as never,
+					fingerprint: "v1:stale",
+					workFingerprint: "w1:target",
+				},
+			},
+			ctx,
+		);
+		assert.equal(refused.committed, false);
+		assert.equal(refused.reason, "verdict-changed");
+		assert.equal(Object.keys(ref.reviews!.value).length, 200, "no unrelated hold was pruned");
+		assert.equal(ref.reviews!.value["1000"]?.reason, "Hold 0", "the oldest hold survived the failed commit");
+		assert.equal(ref.reviews!.value[target as string], undefined);
+		assert.equal(ref.outputs!.value[target as string]?.status, "ready");
+		// A successful verdict commit is a single verified-value write too: it neither writes nor prunes reviews.
+		const other = "42" as never;
+		const ok = await ref.commitVerdict!(
+			{
+				conversation: other,
+				expected: { verified: null, review: null },
+				verdict: {
+					verdict: "passed",
+					evidence: "Others fine.",
+					by: "Orchestrator",
+					verifier: "1" as never,
+					fingerprint: "v1:other",
+					workFingerprint: "w1:other",
+				},
+			},
+			ctx,
+		);
+		assert.equal(ok.committed, true);
+		assert.equal(Object.keys(ref.reviews!.value).length, 200, "the hold cap is untouched by verdict commits");
+		assert.equal(ref.reviews!.value["1000"]?.reason, "Hold 0");
+		assert.equal(ref.verified!.value[other as string]?.workFingerprint, "w1:other");
 	});
 });
 
@@ -1741,6 +2101,30 @@ it("migrates version 1 verification verdicts as legacy unbound records", () => {
 	assert.deepEqual(migrateVerified(bound, 2), bound);
 });
 
+it("migrates verification verdicts to version 8 keeping the work fingerprint and rejecting junk", () => {
+	const bound = {
+		"19": { verdict: "passed", evidence: "Green.", by: "Verifier", verifier: "20", fingerprint: "v1:abc", at: 5 },
+	};
+	assert.deepEqual(migrateVerifiedV8(bound, 2), bound, "version 2 binds without a work fingerprint");
+	assert.deepEqual(migrateVerifiedV8({ "19": { verdict: "passed", evidence: "Green.", by: "O", at: 5 } }, 1), {
+		"19": { verdict: "passed", evidence: "Green.", by: "O", at: 5, legacy: true },
+	});
+	const v3 = {
+		"19": {
+			verdict: "failed",
+			evidence: "Missing.",
+			by: "Orchestrator",
+			verifier: "1",
+			fingerprint: "v1:full",
+			workFingerprint: "w1:work",
+			at: 5,
+		},
+	};
+	assert.deepEqual(migrateVerifiedV8(v3, 3), v3, "version 3 keeps the work fingerprint");
+	assert.deepEqual(migrateVerifiedV8({ "19": { verdict: "bogus" }, "20": null }, 3), {});
+	assert.deepEqual(migrateVerifiedV8(v3, 4), {});
+});
+
 it("migrates version 1 refusals and asked questions with stable ids and rejects junk", () => {
 	assert.deepEqual(migrateRefusals([{ name: "Cut it", at: 5, by: "1" }], 1), [
 		{ id: "legacy:Cut it:5", name: "Cut it", at: 5, by: "1" },
@@ -1852,13 +2236,16 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 7 so versions 1 through 6 holders keep working after reload", async () => {
+it("evolves the project kind to version 8 so versions 1 through 7 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
 	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
-	// (12fc65097cbad246); version 7 evolves live version 6 with the metadata-only trace ledger and never rewrites any
-	// earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
-	// `accepts`, so old members keep their exact shapes; version 6 simply does not see the added trace state/method.
+	// (12fc65097cbad246), version 7 the metadata-only trace ledger (2fc6536b19a8c35e); version 8 evolves live version 7
+	// with role complexity levels, the project's own Pulse clock and ledger, and metadata-only review holds (`reviews`,
+	// `setReviewState`, `commitVerdict`) with the work-fingerprint verdict schema, and never rewrites any earlier
+	// shape. Roles, receipts and trace events are mapped without the level fields for older holders with `accepts`
+	// and verified verdicts without the work fingerprint, so old members keep their exact shapes; versions 1 to 7
+	// simply do not see the added reviews or pulse members.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1871,16 +2258,19 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKindV6.contract.version, 6);
 	assert.equal(ProjectKindV6.contract.fingerprint, "12fc65097cbad246");
-	assert.equal(ProjectKind.contract.version, 7);
-	assert.equal(ProjectKind.contract.fingerprint, "2fc6536b19a8c35e");
-	assert.equal(ProjectKind.info.versions.length, 7);
+	assert.equal(ProjectKindV7.contract.version, 7);
+	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.contract.version, 8);
+	assert.equal(ProjectKind.contract.fingerprint, "e060b851db56edd8");
+	assert.equal(ProjectKind.info.versions.length, 8);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
 	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, "12fc65097cbad246");
-	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.info.versions[7]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1906,6 +2296,28 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 		await ref.setProjectSkill!({ name: "review-checklist", delivery: "worker-start" }, ctx);
 	});
+	// A holder built against version 7 keeps its exact shape: no pulse state or methods, and its writes still work.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v7 as unknown as { readonly pulse?: unknown; readonly setPulse?: unknown };
+				assert.equal(loose.pulse, undefined, "a version 7 holder does not see pulse");
+				assert.equal(loose.setPulse, undefined);
+				await v7.setGoal!({ goal: "v7 goal" }, ctx);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref) => {
+		assert.ok(ref.pulse, "the current holder reads pulse");
+		assert.equal(ref.pulse!.value.enabled, false, "Pulse is off by default");
+		assert.deepEqual(ref.pulse!.value.history, []);
+		assert.equal(ref.goal!.value, "v7 goal");
+	});
 	// Version 4 gives each role skills and adds the roles source and effective roles. A holder built against version 3
 	// keeps reading `roles` without skills and writes roles without them; it has none of the version 4 members.
 	const model = { provider: "prov", model: "deepseek-v4.1-flash", thinking: "high" } as unknown as ModelChoice;
@@ -1930,6 +2342,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 				const seen = v3.roles!.value;
 				assert.equal(seen.length, 1);
 				assert.equal("skills" in (seen[0] ?? {}), false, "a version 3 holder reads roles without skills");
+				assert.equal("level" in (seen[0] ?? {}), false, "a version 3 holder reads roles without level");
 				const loose = v3 as unknown as { readonly effectiveRoles?: unknown; readonly usePiRoles?: unknown };
 				assert.equal(loose.effectiveRoles, undefined, "the version 4 members are not given to an older holder");
 				assert.equal(loose.usePiRoles, undefined);
@@ -1944,6 +2357,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	await k.holding(ann, k.pi, project, async (ref, ctx) => {
 		await until(ref.roles!, (roles) => roles[0]?.name === "writing", within("the version 3 holder's roles", ctx));
 		assert.equal(ref.roles!.value[0]?.skills, undefined);
+		assert.equal(ref.roles!.value[0]?.level, "standard", "a role written without a level reads back standard");
 		assert.equal(ref.rolesSource!.value, "project");
 	});
 	// A holder built against version 2 (skills) reads and writes as before; the version 3 members are live for it too.
@@ -2065,6 +2479,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 			(roles) => roles[0]?.name === "coding" && roles[0]?.skills?.[0] === "requesting-code-review",
 			within("the version 4 holder's role", ctx),
 		);
+		assert.equal(ref.roles!.value[0]?.level, "standard");
 	});
 	const v4Record = {
 		id: "wt-v4",
@@ -2177,7 +2592,34 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 			(roles) => roles[0]?.skills?.[0] === "requesting-code-review",
 			within("the v6 holder's roles", ctx),
 		);
+		assert.equal(ref.roles!.value[0]?.level, "standard");
 		assert.equal(ref.receipts!.value["9"], undefined, "a person reads the receipts map");
+	});
+	// A holder built against version 7 (trace ledger) reads roles without the complexity level and sees its own
+	// receipts and trace shapes; level fields are mapped out for it.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const seen = v7.roles!.value;
+				assert.equal(seen[0]?.name, "coding");
+				assert.equal("level" in (seen[0] ?? {}), false, "a version 7 holder reads roles without level");
+				assert.notEqual(v7.trace, undefined, "a version 7 holder reads its trace state");
+				assert.deepEqual(v7.trace!.value.events, []);
+				await v7.setRoles!(
+					{ roles: [{ name: "writing", description: "Docs", model, skills: ["requesting-code-review"] }] },
+					ctx,
+				);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref) => {
+		await until(ref.roles!, (roles) => roles[0]?.name === "writing", within("the v7 holder's roles", context));
+		assert.equal(ref.roles!.value[0]?.level, "standard");
 	});
 	await k.host.root(
 		async (ctx) => {
@@ -2209,6 +2651,163 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 		await until(ref.receipts!, (all) => all["9"]?.route?.via === "follow-model", within("the v6 receipt", context));
 		assert.deepEqual(ref.trace!.value.events, [], "the v6 holder's project has an empty trace ledger");
 	});
+	// Populate the agent project's trace with a routed event carrying the new complexity fields, then read it through a
+	// version 7 holder: the mapping strips the level fields while keeping the event itself.
+	await k.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const write = withTicks(ref, "write");
+				assert.ok(write !== undefined, "the session's agent writes its project");
+				const recorded = await write.recordTrace!(
+					{
+						event: {
+							v: 1,
+							id: "1",
+							at: Date.now() as EpochMs,
+							kind: "spawn_routed",
+							conversation: "9" as ConversationKey,
+							task: "2",
+							outcome: "routed",
+							route: "explicit",
+							fallback: "none",
+							requestedLevel: "minimal",
+							resolvedLevel: "high",
+							levelFallback: true,
+						},
+					},
+					ctx,
+				);
+				assert.equal(recorded.recorded, true);
+				await until(
+					ref.trace!,
+					(ledger) => ledger.events.some((event) => event.resolvedLevel === "high"),
+					within("the level-aware trace event", ctx),
+				);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
+	// A holder built against live version 7 (trace ledger) keeps its exact shape: it reads and writes the trace and
+	// receipts, writes roles, and sees none of version 8's review-hold state or methods.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v7 as unknown as {
+					readonly reviews?: unknown;
+					readonly setReviewState?: unknown;
+					readonly commitVerdict?: unknown;
+					readonly recordTrace?: unknown;
+				};
+				assert.equal(loose.reviews, undefined, "version 8's reviews is not given to a person holder");
+				assert.equal(loose.setReviewState, undefined, "version 8's setReviewState is not given to a person holder");
+				assert.equal(loose.commitVerdict, undefined, "version 8's commitVerdict is not given to a person holder");
+				await v7.setGoal!({ goal: "v7 holder goal" }, ctx);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const ledger = await until(
+					v7.trace!,
+					(now) => now.events.some((event) => event.kind === "spawn_routed"),
+					within("the v7 trace ledger", ctx),
+				);
+				const event = ledger.events.find((one) => one.kind === "spawn_routed");
+				assert.equal(event?.route, "explicit");
+				assert.equal(
+					"requestedLevel" in (event ?? {}),
+					false,
+					"a version 7 holder reads events without requestedLevel",
+				);
+				assert.equal(
+					"resolvedLevel" in (event ?? {}),
+					false,
+					"a version 7 holder reads events without resolvedLevel",
+				);
+				assert.equal(
+					"levelFallback" in (event ?? {}),
+					false,
+					"a version 7 holder reads events without levelFallback",
+				);
+				const loose = v7 as unknown as {
+					readonly reviews?: unknown;
+					readonly setReviewState?: unknown;
+					readonly commitVerdict?: unknown;
+					readonly recordTrace?: unknown;
+				};
+				assert.equal(loose.reviews, undefined, "version 8's reviews is not given to a v7 holder");
+				assert.equal(loose.setReviewState, undefined, "version 8's setReviewState is not given to a v7 holder");
+				assert.equal(loose.commitVerdict, undefined, "version 8's commitVerdict is not given to a v7 holder");
+				assert.notEqual(v7.recordTrace, undefined, "a version 7 holder keeps its trace writer");
+				assert.notEqual(v7.recordReceipt, undefined, "a version 7 holder keeps its receipt writer");
+				await v7.recordReceipt!(
+					{
+						conversation: "11" as ConversationKey,
+						dispatch: {
+							dispatch: "spawn",
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: { via: "follow-model", inventory: "unknown" },
+						},
+					},
+					ctx,
+				);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
+	await k.holding(agent.principal, agent.where, agentProject, async (ref, ctx) => {
+		await until(ref.receipts!, (all) => all["11"]?.route?.via === "follow-model", within("the v7 receipt", context));
+		assert.deepEqual(ref.reviews!.value, {}, "the current holder reads an empty reviews map");
+		const committed = await ref.commitVerdict!(
+			{
+				conversation: "12" as ConversationKey,
+				expected: { verified: null, review: null },
+				verdict: {
+					verdict: "failed",
+					evidence: "Needs rework.",
+					by: "Orchestrator",
+					verifier: "1" as ConversationKey,
+					fingerprint: "v1:full",
+					workFingerprint: "w1:work",
+				},
+			},
+			ctx,
+		);
+		assert.equal(committed.committed, true);
+		assert.equal(ref.verified!.value["12"]?.workFingerprint, "w1:work");
+	});
+	// A version 7 holder keeps its exact verdict shape: the version 8 work fingerprint is mapped out.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const seen = await until(v7.verified!, (all) => all["12"] !== undefined, within("the v7 verdict", ctx));
+				const record = seen["12"] as
+					| { readonly fingerprint?: string; readonly workFingerprint?: unknown }
+					| undefined;
+				assert.equal(record?.fingerprint, "v1:full");
+				assert.equal(record?.workFingerprint, undefined, "a v7 holder reads no version 8 work fingerprint");
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -2245,7 +2844,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	});
 });
 
-it("upgrades a persisted version 2 server to version 7 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
+it("upgrades a persisted version 2 server to version 8 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -2382,7 +2981,9 @@ it("upgrades a persisted version 2 server to version 7 while a version 2 holder 
 							{ name: "v2-after-upgrade", delivery: "suggested" },
 							{ name: "v2-skill", delivery: "worker-start" },
 						]);
-						assert.deepEqual(ref.roles!.value, [{ name: "coding", description: "Write code", model }]);
+						assert.deepEqual(ref.roles!.value, [
+							{ name: "coding", description: "Write code", model, level: "standard" },
+						]);
 						assert.equal(ref.rolesSource!.value, "project");
 						assert.deepEqual(ref.effectiveRoles!.value, ref.roles!.value);
 						await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults", ctx));
@@ -3100,7 +3701,7 @@ async function withPiSettings<T>(
 const roleModel = (id: string): ModelChoice =>
 	({ provider: "prov", model: id, thinking: "high" }) as unknown as ModelChoice;
 
-it("migrates stored roles of versions 1 and 2 to version 3: a nonempty list stays the project's, an empty one follows Pi", () => {
+it("migrates stored roles of versions 1 through 3 to version 4: a nonempty list stays the project's, an empty one follows Pi, levels become explicit", () => {
 	const model = roleModel("deepseek-v4.1-flash");
 	const coding = { name: "coding", description: "Write code", model, default: true };
 	const review = {
@@ -3111,20 +3712,98 @@ it("migrates stored roles of versions 1 and 2 to version 3: a nonempty list stay
 		tools: ["read"],
 		fallbacks: [model],
 	};
-	assert.deepEqual(migrateStoredRoles([coding, review], 2), { source: "project", roles: [coding, review] });
-	assert.deepEqual(migrateStoredRoles([coding], 1), { source: "project", roles: [coding] });
+	assert.deepEqual(migrateStoredRoles([coding, review], 2), {
+		source: "project",
+		roles: [
+			{ ...coding, level: "standard" },
+			{ ...review, level: "standard" },
+		],
+	});
+	assert.deepEqual(migrateStoredRoles([coding], 1), {
+		source: "project",
+		roles: [{ ...coding, level: "standard" }],
+	});
 	assert.deepEqual(migrateStoredRoles([], 2), { source: "pi", roles: [] });
 	assert.deepEqual(migrateStoredRoles("junk", 1), { source: "pi", roles: [] });
 	assert.deepEqual(migrateStoredRoles([{ name: "", description: "not a role" }, "junk"], 1), {
 		source: "pi",
 		roles: [],
 	});
-	assert.deepEqual(migrateStoredRoles([coding], 3), { source: "pi", roles: [] }, "newer than this code's version");
-	// Skills already present in a stored role survive the role migration.
+	assert.deepEqual(migrateStoredRoles([coding], 4), { source: "pi", roles: [] }, "newer than this code's version");
+	// Version 3 wraps the list with its source and may carry skills; an explicit empty project list stays project mode.
 	const withSkills = { name: "review", description: "Check work", model, skills: ["requesting-code-review", " "] };
+	assert.deepEqual(migrateStoredRoles({ source: "project", roles: [withSkills] }, 3), {
+		source: "project",
+		roles: [
+			{ name: "review", description: "Check work", model, level: "standard", skills: ["requesting-code-review"] },
+		],
+	});
+	assert.deepEqual(migrateStoredRoles({ source: "project", roles: [] }, 3), { source: "project", roles: [] });
+	assert.deepEqual(migrateStoredRoles({ source: "pi", roles: [withSkills] }, 3), {
+		source: "pi",
+		roles: [
+			{ name: "review", description: "Check work", model, level: "standard", skills: ["requesting-code-review"] },
+		],
+	});
+	// Skills and levels already present survive the role migration; the wrapped v3 shape is read too.
 	assert.deepEqual(migrateRoles([withSkills], 2), [
-		{ name: "review", description: "Check work", model, skills: ["requesting-code-review"] },
+		{ name: "review", description: "Check work", model, level: "standard", skills: ["requesting-code-review"] },
 	]);
+	assert.deepEqual(migrateRoles({ source: "project", roles: [{ ...coding, level: "high" }] }, 3), [
+		{ ...coding, level: "high" },
+	]);
+});
+
+it("migrates stored settings roles, receipts and trace ledgers to their level-aware versions", () => {
+	const model = roleModel("deepseek-v4.1-flash");
+	const oldRole = {
+		name: "coding",
+		description: "Write code",
+		model,
+		default: true,
+		skills: ["requesting-code-review"],
+	};
+	assert.deepEqual(migrateSettingsRoles([oldRole], 1), [{ ...oldRole, level: "standard" }]);
+	assert.deepEqual(migrateSettingsRoles([oldRole], 2), [], "newer than this code's version");
+	const route = {
+		via: "explicit-role",
+		role: "coding",
+		requested: model,
+		chosen: model,
+		inventory: "known",
+	};
+	const oldReceipts = {
+		"19": {
+			dispatch: "spawn",
+			requester: { conversation: "1", kind: "orchestrator" },
+			route,
+			at: 100,
+		},
+	};
+	assert.deepEqual(migrateReceipts(oldReceipts, 1), oldReceipts, "version 1 receipts keep their shape");
+	assert.deepEqual(migrateReceipts("junk", 1), {});
+	const event = {
+		v: 1,
+		id: "1",
+		at: 100,
+		kind: "spawn_routed",
+		outcome: "routed",
+		route: "explicit",
+		fallback: "none",
+	};
+	const oldTrace = { v: 1, events: [event], drops: { expired: 0, capped: 0, rejected: 0 } };
+	assert.deepEqual(migrateTrace(oldTrace, 1), oldTrace, "version 1 trace events keep their shape");
+	assert.deepEqual(migrateTrace("junk", 1), { v: 1, events: [], drops: { expired: 0, capped: 0, rejected: 0 } });
+	// Thread-role snapshots of version 1 gain an empty levels map (each existing role reads as standard).
+	assert.deepEqual(migrateThreadRolesDoc({ roles: { "19": "coding" } }, 1), {
+		roles: { "19": "coding" },
+		levels: {},
+	});
+	assert.deepEqual(
+		migrateThreadRolesDoc({ roles: { "19": "coding" }, levels: { "19": "minimal", "20": "high" } }, 1),
+		{ roles: { "19": "coding" }, levels: { "19": "minimal" } },
+	);
+	assert.deepEqual(migrateThreadRolesDoc("junk", 1), { roles: {}, levels: {} });
 });
 
 it("seeds Pi's Project Orchestrator default roles empty, editable by people only and validated like project roles", async () => {
@@ -3152,6 +3831,7 @@ it("seeds Pi's Project Orchestrator default roles empty, editable by people only
 				name: "coding",
 				description: "Write, change and fix code",
 				model: roleModel("deepseek-v4.1-flash"),
+				level: "standard",
 				default: true,
 				prompt: "Run the tests first.",
 				tools: ["read", "bash"],
@@ -3218,11 +3898,22 @@ it("gives a project Pi's default roles live while it follows them, saves its own
 		name: "coding",
 		description: "Write code",
 		model: roleModel("deepseek-v4.1-flash"),
+		level: "standard",
 		default: true,
 		skills: ["requesting-code-review"],
 	};
-	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
-	const writing: ModelRole = { name: "writing", description: "Docs", model: roleModel("hy4-flash") };
+	const review: ModelRole = {
+		name: "review",
+		description: "Check work",
+		model: roleModel("deepseek-v4.1-pro"),
+		level: "standard",
+	};
+	const writing: ModelRole = {
+		name: "writing",
+		description: "Docs",
+		model: roleModel("hy4-flash"),
+		level: "standard",
+	};
 	await withPiSettings(ann, async (ref, ctx) => {
 		await ref.setRoles!({ roles: [coding, review] }, ctx);
 		await until(ref.roles!, (roles) => roles.length === 2, within("Pi's default roles", ctx));
@@ -3274,20 +3965,27 @@ it("gives a project Pi's default roles live while it follows them, saves its own
 	});
 });
 
-it("stores Pi's classifier routing default in settings version 2, preserves saved roles and keeps both people-only", async () => {
+it("stores Pi's classifier routing default in settings version 3, preserves saved roles and keeps both people-only", async () => {
 	const thing = await piSettingsThing();
 	const ann = await k.person("Ann");
 	const vic = await k.person("Vic");
 	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
 	await k.role(k.pi, thing, { kind: "person", person: vic.person }, "viewer");
-	// The kind evolved from its version 1 shape, keeping that version's contract.
+	// The kind evolved from its version 1 shape, keeping that version's contract and version 2's fingerprint.
 	assert.equal(ProjectSettingsKindV1.info.versions.length, 1);
-	assert.equal(ProjectSettingsKind.info.versions.length, 2);
+	assert.equal(ProjectSettingsKindV2.contract.version, 2);
+	assert.equal(ProjectSettingsKindV2.contract.fingerprint, "0b7e38cb3c485b62");
+	assert.equal(ProjectSettingsKind.contract.version, 3);
+	assert.equal(ProjectSettingsKind.contract.fingerprint, "3913c7735f1e1fba");
+	assert.equal(ProjectSettingsKind.info.versions.length, 3);
 	assert.equal(ProjectSettingsKind.info.versions[0]?.contract.fingerprint, ProjectSettingsKindV1.contract.fingerprint);
+	assert.equal(ProjectSettingsKind.info.versions[1]?.contract.fingerprint, ProjectSettingsKindV2.contract.fingerprint);
+	assert.equal(ProjectSettingsKind.info.versions[2]?.contract.fingerprint, ProjectSettingsKind.contract.fingerprint);
 	const coding: ModelRole = {
 		name: "coding",
 		description: "Write code",
 		model: roleModel("deepseek-v4.1-flash"),
+		level: "standard",
 		default: true,
 	};
 	await withPiSettings(ann, async (ref, ctx) => {
@@ -3330,6 +4028,34 @@ it("stores Pi's classifier routing default in settings version 2, preserves save
 	await withPiSettings(ann, async (ref) => {
 		assert.deepEqual(ref.roles!.value, [coding]);
 		assert.equal(ref.classifierRouting!.value, true);
+	});
+	// A version 2 settings holder stays alive against version 3: it reads roles without the level and writes roles
+	// without one, which the current holder reads back with standard.
+	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("hy4-flash") };
+	await k.host.root(
+		async (ctx) => {
+			const v2 = await ctx.get(ProjectSettingsKindV2.contract, { workspace: k.pi, thing });
+			try {
+				const seen = v2.roles!.value;
+				assert.equal(seen.length, 1);
+				assert.equal("level" in (seen[0] ?? {}), false, "a version 2 holder reads roles without level");
+				assert.equal(v2.classifierRouting!.value, true);
+				await v2.setRoles!({ roles: [review] }, ctx);
+				await until(
+					v2.roles!,
+					(roles) => roles.length === 1 && roles[0]?.name === "review",
+					within("the v2 settings holder write", ctx),
+				);
+			} finally {
+				v2.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await withPiSettings(ann, async (ref) => {
+		assert.deepEqual(ref.roles!.value, [{ ...review, level: "standard" }]);
+		assert.equal(ref.classifierRouting!.value, true, "the v2 holder's write keeps the classifier default");
 	});
 });
 
@@ -3493,7 +4219,7 @@ it("reloads a persisted version 1 settings seed into version 2 while an open ver
 					});
 					try {
 						await until(ref.roles!, (roles) => roles.length === 1, within("the migrated settings roles", ctx));
-						assert.deepEqual(ref.roles!.value, [review]);
+						assert.deepEqual(ref.roles!.value, [{ ...review, level: "standard" }]);
 						assert.equal(ref.classifierRouting!.value, false);
 						await ref.setRoles!({ roles: [coding, review] }, ctx);
 						await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
@@ -3540,7 +4266,7 @@ it("reloads a persisted version 1 settings seed into version 2 while an open ver
 						thing: seed as never,
 					});
 					try {
-						assert.deepEqual(ref.roles!.value, [coding]);
+						assert.deepEqual(ref.roles!.value, [{ ...coding, level: "standard" }]);
 						assert.equal(ref.classifierRouting!.value, true, "the v2 classifier default stays");
 					} finally {
 						ref.release();
@@ -3565,10 +4291,16 @@ it("keeps Pi's defaults live across a server reload and refuses removing the fix
 		name: "coding",
 		description: "Write code",
 		model: roleModel("deepseek-v4.1-flash"),
+		level: "standard",
 		default: true,
 		skills: ["requesting-code-review"],
 	};
-	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
+	const review: ModelRole = {
+		name: "review",
+		description: "Check work",
+		model: roleModel("deepseek-v4.1-pro"),
+		level: "standard",
+	};
 	await withPiSettings(ann, async (ref, ctx) => {
 		await ref.setRoles!({ roles: [coding] }, ctx);
 		await until(ref.roles!, (roles) => roles.length === 1, within("Pi's default roles", ctx));

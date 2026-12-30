@@ -12,14 +12,15 @@ import type {
 	PullState,
 	Receipt,
 	ReceiptRouteVia,
-	VerifiedRecord,
+	ReviewRecord,
+	VerifiedRecordV8,
 	Worktree,
 } from "../../contract.ts";
 import { messages } from "../../messages.ts";
 import { verdictState } from "../agents/verify.ts";
 import styles from "../shared/projects.module.css";
 import { type ReceiptAction, receiptAction } from "../shared/receipts.ts";
-import type { Group, ThreadPull } from "../shared/threads.ts";
+import type { Group, ThreadPull, ThreadReview } from "../shared/threads.ts";
 
 const VIA = {
 	"explicit-role": "receiptViaExplicitRole",
@@ -42,6 +43,8 @@ const ACTIONS = {
 	"verify-stale": "receiptActVerifyStale",
 	"review-requested": "receiptActReviewRequested",
 	"needs-review": "receiptActNeedsReview",
+	"needs-person": "receiptActNeedsPerson",
+	"changes-requested": "receiptActChangesRequested",
 	idle: "receiptActIdle",
 } as const satisfies Record<ReceiptAction, string>;
 
@@ -69,11 +72,15 @@ export type ReviewReceiptProps = {
 	/** The stored dispatch receipt, when one was recorded. */
 	readonly receipt: Receipt | undefined;
 	/** The latest verification verdict, when one was recorded. */
-	readonly verified: VerifiedRecord | undefined;
+	readonly verified: VerifiedRecordV8 | undefined;
 	/** The thread's current result revision fingerprint. */
 	readonly revision: string;
 	/** What the thread needs now (its panel group). */
 	readonly group: Group;
+	/** The orchestrator's active hold for the person's attention, when there is one. */
+	readonly hold?: ReviewRecord;
+	/** The thread's review state for its current work revision (pending, needs-you or changes-requested). */
+	readonly review?: ThreadReview;
 	/** What the session's registry reports the thread runs on now. */
 	readonly model: ModelChoice | null;
 	readonly location: Location | null;
@@ -93,6 +100,8 @@ export function ReviewReceipt({
 	verified,
 	revision,
 	group,
+	hold,
+	review,
 	model,
 	location,
 	worktree,
@@ -106,7 +115,19 @@ export function ReviewReceipt({
 	const [open, setOpen] = useState(false);
 	const panelId = useId();
 	const verdict = verdictState(verified, revision);
-	const action = receiptAction({ group, verdict, reviewRequested: receipt?.review !== undefined });
+	const verdictMatches = verified?.fingerprint !== undefined && verified.fingerprint === revision;
+	// The row's Changes requested comes from the work-bound review record, so an external pull request check change
+	// must not drop the receipt action either; the older failed-verdict fallback stays for threads without a record.
+	const changesRequested =
+		review === "changes-requested" ||
+		(review === undefined && group === "idle" && verified?.verdict === "failed" && verdictMatches);
+	const action = receiptAction({
+		group,
+		verdict,
+		reviewRequested: receipt?.review !== undefined,
+		attention: hold !== undefined,
+		changesRequested,
+	});
 	const route = receipt?.route;
 	const requester = receipt?.requester;
 	const reviewer = receipt?.review?.by;
@@ -123,7 +144,6 @@ export function ReviewReceipt({
 			: model !== null
 				? `${modelWords(model)} · ${t("receiptModelLive")}`
 				: t("receiptNoModel");
-	const verdictMatches = verified?.fingerprint !== undefined && verified.fingerprint === revision;
 	const verdictWords =
 		verified === undefined
 			? t("receiptNoVerdict")
@@ -151,11 +171,12 @@ export function ReviewReceipt({
 						? t("receiptShortReview")
 						: t("receiptShortNone");
 	const roleName = route?.role ?? (route === undefined ? undefined : route.role);
+	const roleWords = roleName === undefined || route?.level === undefined ? roleName : `${roleName} · ${route.level}`;
 	const summaryParts = [
 		receipt === undefined && verified === undefined && worktree === undefined
 			? t("receiptSummaryNoRecord")
 			: undefined,
-		roleName ?? (receipt === undefined ? undefined : t("receiptNoRole")),
+		roleWords ?? (receipt === undefined ? undefined : t("receiptNoRole")),
 		chosen === undefined || chosen === null ? undefined : chosen.model,
 		shortVerdict,
 	]
@@ -261,7 +282,7 @@ export function ReviewReceipt({
 						<h4 className={styles.receiptHeading}>{t("receiptDispatch")}</h4>
 						<dl className={styles.receiptGrid}>
 							<dt>{t("receiptRole")}</dt>
-							<dd data-projects-receipt-role="">{roleName ?? t("receiptNoRole")}</dd>
+							<dd data-projects-receipt-role="">{roleWords ?? t("receiptNoRole")}</dd>
 							<dt>{t("receiptReason")}</dt>
 							<dd>{route === undefined ? t("receiptNoReason") : t(VIA[route.via])}</dd>
 							<dt>{t("receiptModelRequested")}</dt>
@@ -409,6 +430,7 @@ export function ReviewReceipt({
 						<h4 className={styles.receiptHeading}>{t("receiptAction")}</h4>
 						<p className={styles.receiptAction} data-projects-receipt-action={action}>
 							{t(ACTIONS[action])}
+							{hold?.reason === undefined ? null : ` — ${hold.reason}`}
 						</p>
 					</section>
 				</section>

@@ -42,8 +42,10 @@ import {
 	type ProjectSkill,
 	type Worktree,
 } from "../contract.ts";
+import { resultFingerprint, revisionOf, workFingerprint } from "../src/agents/verify.ts";
 import { outboxWireRequestId } from "../src/shared/outbox.ts";
 import { nearestThinking } from "../src/shared/roles.ts";
+import { threadStanding } from "../src/shared/threads.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
 
@@ -220,7 +222,13 @@ type ReadKey =
 	| "outbox"
 	| "nudged"
 	| "outputs"
-	| "notes";
+	| "notes"
+	| "trace"
+	| "pulls"
+	| "reports"
+	| "reviews"
+	| "pulse";
+
 type ReadValue<K extends ReadKey> = ProjectRead[K] extends { readonly value: infer T } ? T : never;
 
 /** Runs `work` on the test server as the machine's owner. */
@@ -258,6 +266,60 @@ async function projectValue<K extends ReadKey>(
 			project.release();
 		}
 	});
+}
+
+/** How a thread stands from the live project and agent rows (the panel's own group/review computation). */
+async function standingOf(
+	thing: string,
+	conversation: ConversationKey,
+): Promise<{
+	readonly group: string;
+	readonly review: string | undefined;
+	readonly hold: { readonly reason?: string; readonly fingerprint: string } | undefined;
+	readonly revision: string;
+	readonly work: string;
+	readonly archived: boolean;
+}> {
+	const [notes, outputs, pulls, reports, verified, reviews, rows] = await Promise.all([
+		projectValue(thing, "notes"),
+		projectValue(thing, "outputs"),
+		projectValue(thing, "pulls"),
+		projectValue(thing, "reports"),
+		projectValue(thing, "verified"),
+		projectValue(thing, "reviews"),
+		agentRows(),
+	]);
+	const open = rows.open.find((row) => row.conversation === conversation);
+	const archived = open === undefined ? rows.archived.find((row) => row.conversation === conversation) : undefined;
+	const row = open ?? archived;
+	if (row === undefined) throw new Error("projects: the thread has no row yet");
+	const output = outputs[conversation];
+	const noteAt = notes[conversation]?.at;
+	const reportAt = reports[conversation]?.at;
+	const input = revisionOf({
+		conversation,
+		row,
+		output,
+		pulls,
+		...(noteAt === undefined ? {} : { noteAt }),
+		...(reportAt === undefined ? {} : { reportAt }),
+	});
+	const revision = resultFingerprint(input);
+	const work = workFingerprint(input);
+	const standing = threadStanding(row, output, pulls, {
+		verified: verified[conversation] as never,
+		revision,
+		workRevision: work,
+		record: reviews[conversation] as never,
+	});
+	return {
+		group: standing.group,
+		review: standing.review,
+		hold: standing.hold as never,
+		revision,
+		work,
+		archived: archived !== undefined,
+	};
 }
 
 /** The project's write tick, as the session's worker (agents). */
@@ -627,6 +689,12 @@ it("refuses a thread verifying itself, and an independent pass on a ready thread
 	);
 	assert.ok(after.archived.some((row) => row.conversation === conv));
 	assert.equal((await projectValue(thing, "verified"))[conv]?.verdict, "passed", "the passed verdict stays recorded");
+	// Metadata-only: the Ready output status is never cleared or restored; the fresh pass governs the group.
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the ready status stays untouched");
+	const settled = await standingOf(thing, conv as ConversationKey);
+	const passRecord = (await projectValue(thing, "verified"))[conv] as { readonly fingerprint?: string };
+	assert.equal(passRecord.fingerprint, settled.revision, "the pass binds to the archived result revision");
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no review record is written for a verdict");
 	assert.deepEqual(h.errors, []);
 });
 
@@ -658,6 +726,10 @@ it("keeps a failed verdict's ready thread open, and a failure invalidates an ear
 		"a failed verdict leaves a ready thread open",
 	);
 	assert.ok(!stillOpen.archived.some((row) => row.conversation === readyConv));
+	// A failed review no longer leaves the thread in Ready: it moves to idle rework (changes requested).
+	const sentBack = await standingOf(thing, readyConv);
+	assert.equal(sentBack.group, "idle", "the failed review leaves the Ready group");
+	assert.equal(sentBack.review, "changes-requested");
 	// A non-ready thread: pass then fail; the failure overwrites and the older pass cannot resolve it.
 	h.respond([
 		script('return await tools.pi__subagents__tools__spawn({ name: "Trim it", task: "Start." });'),
@@ -685,6 +757,547 @@ it("keeps a failed verdict's ready thread open, and a failure invalidates an ear
 	assert.match(h.results().at(-1)?.text ?? "", /needs a passed verification first: its last verification failed/);
 	const afterFail = await projectValue(thing, "verified");
 	assert.equal((afterFail[trim.conversation] as { readonly verdict?: string } | undefined)?.verdict, "failed");
+	assert.deepEqual(h.errors, []);
+});
+
+it("returns a failed review's ready thread to ready only after rework, and never leaves it in Ready before", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (await agentRows()).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "failed", evidence: "Tests missing." });',
+		),
+		fauxAssistantMessage([fauxText("Failed.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Check it.", context)).status, "done");
+	const sentBack = await standingOf(thing, conv);
+	assert.deepEqual([sentBack.group, sentBack.review], ["idle", "changes-requested"]);
+	// Rework: a follow-up makes the thread work again, and its new ready result awaits review again.
+	const open = await h.harness(context);
+	h.respond([
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Fixed", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Fixed.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	await open.submit(
+		conv,
+		{
+			text: "Fix the tests.",
+			requestId: "test:rework",
+			author: { kind: "conversation", conversation: "1" as ConversationKey, name: "main" },
+		},
+		context,
+	);
+	await projectValue(thing, "notes", (all) => all[conv]?.line === "Fixed");
+	const afterRework = await eventually(
+		() => standingOf(thing, conv),
+		(standing) => standing.group === "ready" && standing.review === "pending",
+	);
+	assert.deepEqual([afterRework.group, afterRework.review], ["ready", "pending"]);
+	assert.equal(afterRework.hold, undefined);
+	assert.deepEqual(h.errors, []);
+});
+
+it("holds a ready thread for the person only by the orchestrator, keeps it ready marked, and clears it", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script(
+			'const refused = await tools.apo__project_orchestrator__project__hold_for_person({ name: "Cut it", reason: "Self hold" }).then(() => "held", (error) => String(error)); await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" }); return refused;',
+		),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const rows = await eventually(
+		() => agentRows(),
+		(state) => state.open.length === 1,
+	);
+	const conv = rows.open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const open = await h.harness(context);
+	const thread = await open.durable.conversation(conversationId(conv), context);
+	assert.ok(thread !== undefined);
+	const transcript = await eventually(
+		async () => JSON.stringify((await thread.context(context)).messages),
+		(text) => /only the orchestrator can hold/.test(text),
+	);
+	assert.match(transcript, /only the orchestrator can hold/);
+	assert.deepEqual(await projectValue(thing, "reviews"), {}, "a thread's own hold is refused");
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__hold_for_person({ name: "Cut it", reason: "Choose the banner" });',
+		),
+		fauxAssistantMessage([fauxText("Held.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Hold it.", context)).status, "done");
+	const holds = await projectValue(thing, "reviews", (all) => all[conv]?.reason === "Choose the banner");
+	assert.equal(holds[conv]?.by, "Orchestrator");
+	assert.match(holds[conv]?.fingerprint ?? "", /^w1:[0-9a-f]{64}$/);
+	const held = await standingOf(thing, conv);
+	assert.deepEqual([held.group, held.review, held.hold?.reason], ["ready", "needs-you", "Choose the banner"]);
+	// Clearing returns it to awaiting AI review; no leftover hold remains.
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__hold_for_person({ name: "Cut it", clear: true });',
+		),
+		fauxAssistantMessage([fauxText("Cleared.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Clear the hold.", context)).status, "done");
+	await projectValue(thing, "reviews", (all) => all[conv] === undefined);
+	const cleared = await standingOf(thing, conv);
+	assert.deepEqual([cleared.group, cleared.review, cleared.hold], ["ready", "pending", undefined]);
+	// A second hold is superseded by a passed review, which archives and settles the thread.
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__hold_for_person({ name: "Cut it", reason: "Needs a decision" });',
+		),
+		fauxAssistantMessage([fauxText("Held again.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Hold it again.", context)).status, "done");
+	await projectValue(thing, "reviews", (all) => all[conv]?.reason === "Needs a decision");
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+		),
+		fauxAssistantMessage([fauxText("Resolved.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify it.", context)).status, "done");
+	const after = await eventually(
+		() => agentRows(),
+		(state) => state.archived.some((row) => row.conversation === conv),
+	);
+	assert.ok(after.archived.some((row) => row.conversation === conv));
+	await projectValue(thing, "reviews", (all) => all[conv] === undefined);
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "no output was cleared or restored");
+	assert.deepEqual(h.errors, []);
+});
+
+it("keeps a newer same-fingerprint hold authoritative when it lands after the verifier's original decision", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const before = await standingOf(thing, conv);
+	assert.deepEqual([before.group, before.review], ["ready", "pending"]);
+	const holder = globalThis as { __projectOrchestratorVerifyGate?: () => Promise<void> };
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// Deterministic interleaving: a same-fingerprint newer hold lands after the original decision snapshot.
+		await writeProject(thing, async (write, ctx) => {
+			await write.setReviewState!(
+				{
+					conversation: conv,
+					expected: (await projectValue(thing, "reviews"))[conv] ?? null,
+					state: {
+						kind: "needs-person",
+						reason: "Newer hold",
+						by: "Orchestrator",
+						fingerprint: before.work,
+					},
+				},
+				ctx,
+			);
+		});
+		await projectValue(thing, "reviews", (all) => all[conv]?.reason === "Newer hold");
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE;
+		delete holder.__projectOrchestratorVerifyGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the stale pass did not archive the thread",
+	);
+	assert.ok(!rows.archived.some((row) => row.conversation === conv));
+	assert.equal((await projectValue(thing, "verified"))[conv], undefined, "no stale pass overwrote the decision");
+	const review = (await projectValue(thing, "reviews"))[conv];
+	assert.equal(review?.kind, "needs-person");
+	assert.equal(review?.reason, "Newer hold", "the newer hold stays authoritative");
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the original Ready status stays");
+	const held = await standingOf(thing, conv);
+	assert.deepEqual([held.group, held.review, held.hold?.reason], ["ready", "needs-you", "Newer hold"]);
+	assert.deepEqual(h.errors, []);
+});
+
+it("keeps a newer same-fingerprint verdict authoritative when it lands after the verifier's original decision", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const before = await standingOf(thing, conv);
+	const holder = globalThis as { __projectOrchestratorVerifyGate?: () => Promise<void> };
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// Deterministic interleaving: a newer verdict with the same full result fingerprint lands after the snapshot.
+		await writeProject(thing, async (write, ctx) => {
+			await write.setVerified!(
+				{
+					conversation: conv,
+					verdict: "passed",
+					evidence: "Newer verdict.",
+					by: "Orchestrator",
+					verifier: "1" as ConversationKey,
+					fingerprint: before.revision,
+				},
+				ctx,
+			);
+		});
+		await projectValue(thing, "verified", (all) => all[conv]?.evidence === "Newer verdict.");
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE;
+		delete holder.__projectOrchestratorVerifyGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the stale pass did not archive the thread",
+	);
+	const verified = (await projectValue(thing, "verified"))[conv];
+	assert.equal(verified?.evidence, "Newer verdict.", "the newer same-fingerprint verdict stays authoritative");
+	assert.equal(verified?.fingerprint, before.revision);
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no settled record overwrote the review");
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the original Ready status stays");
+	assert.deepEqual(h.errors, []);
+});
+
+it("archives a pull-request-only held thread on a pass through the guarded commit even without an open PR", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		fauxAssistantMessage([fauxText("Cut it finished.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	const pullUrl = "https://github.com/acme/films/pull/7";
+	await writeProject(thing, async (write, ctx) => {
+		await write.addPulls!({ conversation: conv, pulls: [pullUrl] }, ctx);
+	});
+	await projectValue(
+		thing,
+		"outputs",
+		(all) => all[conv]?.pulls.includes(pullUrl) === true && all[conv]?.status === undefined,
+	);
+	const unheld = await standingOf(thing, conv);
+	assert.deepEqual(
+		[unheld.group, unheld.review],
+		["idle", undefined],
+		"no open PR state and no status: not ready by itself",
+	);
+	await writeProject(thing, async (write, ctx) => {
+		await write.setReviewState!(
+			{
+				conversation: conv,
+				expected: (await projectValue(thing, "reviews"))[conv] ?? null,
+				state: { kind: "needs-person", reason: "Approve the design", by: "Orchestrator", fingerprint: unheld.work },
+			},
+			ctx,
+		);
+	});
+	await projectValue(thing, "reviews", (all) => all[conv]?.reason === "Approve the design");
+	const held = await standingOf(thing, conv);
+	assert.deepEqual([held.group, held.review, held.hold?.reason], ["ready", "needs-you", "Approve the design"]);
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+		),
+		fauxAssistantMessage([fauxText("Resolved.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Verify it.", context)).status, "done");
+	const after = await eventually(
+		() => agentRows(),
+		(state) => state.archived.some((row) => row.conversation === conv),
+	);
+	assert.ok(
+		after.archived.some((row) => row.conversation === conv),
+		"the held row archived on a pass",
+	);
+	await projectValue(thing, "reviews", (all) => all[conv] === undefined);
+	const output = (await projectValue(thing, "outputs"))[conv];
+	assert.equal(output?.status, undefined);
+	assert.deepEqual(output?.pulls, [pullUrl], "the verdict leaves the thread's pull request record untouched");
+	const verified = (await projectValue(thing, "verified"))[conv] as {
+		readonly verdict?: string;
+		readonly fingerprint?: string;
+	};
+	assert.equal(verified.verdict, "passed");
+	const settled = await standingOf(thing, conv);
+	assert.equal(verified.fingerprint, settled.revision, "the pass binds to the archived settled revision");
+	assert.deepEqual(h.errors, []);
+});
+
+it("keeps the metadata-only verdict when the archive is restored before the post-settle check", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const holder = globalThis as {
+		__projectOrchestratorVerifyPostSettleGate?: () => Promise<void>;
+	};
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyPostSettleGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// The guarded verdict committed and archived the thread; restore it before the post-settle check.
+		const during = await projectValue(thing, "verified");
+		assert.equal(during[conv]?.verdict, "passed");
+		assert.equal((await projectValue(thing, "reviews"))[conv], undefined);
+		await archiveThread(conv, false);
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.some((row) => row.conversation === conv),
+		);
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE;
+		delete holder.__projectOrchestratorVerifyPostSettleGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the thread stayed open",
+	);
+	assert.ok(!rows.archived.some((row) => row.conversation === conv));
+	assert.equal(
+		(await projectValue(thing, "outputs"))[conv]?.status,
+		"ready",
+		"the Ready status is neither cleared nor restored",
+	);
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no review record is written");
+	assert.equal((await projectValue(thing, "verified"))[conv]?.verdict, "passed", "the verdict is the legacy boundary");
+	const standing = await standingOf(thing, conv);
+	assert.deepEqual([standing.group, standing.review], ["idle", undefined], "the fresh pass settles the reopened row");
+	assert.deepEqual(h.errors, []);
+});
+
+it("does not restore an older pass's Ready status over a newer verifier's no-status failed result", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const holder = globalThis as {
+		__projectOrchestratorVerifyPostSettleGate?: () => Promise<void>;
+	};
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyPostSettleGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Older pass." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// While the older pass waits in its post-settle check, newer work lands with no status and a newer verifier fails it.
+		await writeProject(thing, async (write, ctx) => {
+			await write.setNote!({ conversation: conv, line: "Newer result" }, ctx);
+		});
+		await projectValue(thing, "outputs", (all) => all[conv]?.status === undefined && all[conv] !== undefined);
+		await projectValue(thing, "notes", (all) => all[conv]?.line === "Newer result");
+		const newer = await standingOf(thing, conv);
+		const olderPass = (await projectValue(thing, "verified"))[conv]!;
+		const committed = await writeProject(thing, async (write, ctx) => {
+			return await write.commitVerdict!(
+				{
+					conversation: conv,
+					expected: {
+						verified: {
+							at: olderPass.at,
+							verdict: olderPass.verdict,
+							...(olderPass.fingerprint === undefined ? {} : { fingerprint: olderPass.fingerprint }),
+							...(olderPass.workFingerprint === undefined ? {} : { workFingerprint: olderPass.workFingerprint }),
+						},
+						review: null,
+					},
+					verdict: {
+						verdict: "failed",
+						evidence: "Newer failed.",
+						by: "Orchestrator",
+						verifier: "1" as ConversationKey,
+						fingerprint: newer.revision,
+						workFingerprint: newer.work,
+					},
+				},
+				ctx,
+			);
+		});
+		assert.equal(committed.committed, true);
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE;
+		delete holder.__projectOrchestratorVerifyPostSettleGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the changed work stayed open",
+	);
+	assert.equal(
+		(await projectValue(thing, "outputs"))[conv]?.status,
+		undefined,
+		"the older pass did not restore Ready over the newer no-status result",
+	);
+	const verified = (await projectValue(thing, "verified"))[conv]!;
+	assert.equal(verified.verdict, "failed", "the newer verifier verdict stays authoritative");
+	assert.equal(verified.evidence, "Newer failed.");
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "no review record was restored or written");
+	const standing = await standingOf(thing, conv);
+	assert.deepEqual([standing.group, standing.review], ["idle", "changes-requested"]);
 	assert.deepEqual(h.errors, []);
 });
 
@@ -1560,7 +2173,7 @@ async function placeMachine(thing: string, machine: string, name: string): Promi
 }
 
 /** Archives a spawned thread through the session's agent archive tick, as the person's Resolve does. */
-async function archiveThread(conversation: string): Promise<void> {
+async function archiveThread(conversation: string, archived = true): Promise<void> {
 	await asOwner(async (ctx) => {
 		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: AgentKind.name, from: "" });
 		const row = (await until(list.list, ({ rows }) => rows.length > 0, within("the agent thing", ctx))).rows.at(-1)!;
@@ -1568,7 +2181,7 @@ async function archiveThread(conversation: string): Promise<void> {
 		try {
 			const archive = withTicks(agent, "archive");
 			assert.ok(archive !== undefined, "the session's agents may archive their subagents");
-			await archive.archiveAgent({ conversation: conversation as never, archived: true }, ctx);
+			await archive.archiveAgent({ conversation: conversation as never, archived }, ctx);
 		} finally {
 			agent.release();
 		}
@@ -2720,5 +3333,245 @@ it("bounds the project prompt over many records, recalls a seeded hit with prove
 	);
 	assert.deepEqual(cross.omitted.reasons, { kind: 0, archived: 1, superseded: 0, noMatch: 25, limit: 0 });
 	await other.close(context);
+	assert.deepEqual(h.errors, []);
+});
+
+it("resolves role families by complexity level, falls back within the family and records it in receipts, traces and resolve_role", async () => {
+	const thing = await makeProject();
+	const { provider, strong, plain } = faux(await offeredRows());
+	const highModel: ModelChoice = { provider, model: strong.model, thinking: "high" };
+	const standardModel: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const expectedHigh: ModelChoice = {
+		...highModel,
+		thinking: nearestThinking(strong.thinkingLevels, "high"),
+	};
+	const expectedStandard: ModelChoice = {
+		...standardModel,
+		thinking: nearestThinking(plain.thinkingLevels, "low"),
+	};
+	const codingHigh: ModelRole = {
+		name: "coding",
+		description: "Deep code",
+		model: highModel,
+		level: "high",
+		default: true,
+		prompt: "High code playbook.",
+	};
+	const codingStandard: ModelRole = {
+		name: "coding",
+		description: "Usual code",
+		model: standardModel,
+		level: "standard",
+		prompt: "Standard code playbook.",
+	};
+	await setRoles(thing, [codingHigh, codingStandard]);
+	// Exact level: coding/high runs the high model; the bare family name picks standard.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "High", task: "Deep fix.", model: "coding/high" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start high.", context)).status, "done");
+	const highSpawn = lastOutput<{ readonly conversation: string }>();
+	const highReceipts = await projectValue(
+		thing,
+		"receipts",
+		(all) => all[highSpawn.conversation]?.route?.role === "coding",
+	);
+	const highRoute = highReceipts[highSpawn.conversation]?.route;
+	assert.equal(highRoute?.level, "high");
+	assert.equal(highRoute?.requestedLevel, "high");
+	assert.equal(highRoute?.levelFallback, undefined, "an exact level match is not a fallback");
+	assert.deepEqual(highRoute?.chosen, expectedHigh);
+
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Standard", task: "Normal fix.", model: "coding" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start standard.", context)).status, "done");
+	const standardSpawn = lastOutput<{ readonly conversation: string }>();
+	const standardReceipts = await projectValue(
+		thing,
+		"receipts",
+		(all) => all[standardSpawn.conversation]?.route?.role === "coding",
+	);
+	const standardRoute = standardReceipts[standardSpawn.conversation]?.route;
+	assert.equal(standardRoute?.level, "standard");
+	assert.equal(standardRoute?.requestedLevel, "standard");
+	assert.equal(standardRoute?.levelFallback, undefined);
+	assert.deepEqual(standardRoute?.chosen, expectedStandard);
+
+	// The same family with only high configured: a standard request falls back to high, recorded as a level fallback.
+	await setRoles(thing, [codingHigh]);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Fallback", task: "Deep fix.", model: "coding/standard" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start the fallback one.", context)).status, "done");
+	const fallbackSpawn = lastOutput<{ readonly conversation: string }>();
+	const fallbackReceipts = await projectValue(
+		thing,
+		"receipts",
+		(all) => all[fallbackSpawn.conversation]?.route?.levelFallback === true,
+	);
+	const fallbackRoute = fallbackReceipts[fallbackSpawn.conversation]?.route;
+	assert.equal(fallbackRoute?.role, "coding");
+	assert.equal(fallbackRoute?.level, "high");
+	assert.equal(fallbackRoute?.requestedLevel, "standard");
+	assert.equal(fallbackRoute?.levelFallback, true);
+	assert.deepEqual(fallbackRoute?.chosen, expectedHigh);
+	const trace = await projectValue(thing, "trace", (now) =>
+		now.events.some((event) => event.kind === "spawn_routed" && event.levelFallback === true),
+	);
+	const routed = trace.events.find((event) => event.kind === "spawn_routed" && event.levelFallback === true);
+	assert.equal(routed?.requestedLevel, "standard");
+	assert.equal(routed?.resolvedLevel, "high");
+	assert.equal(routed?.levelFallback, true);
+	// resolve_role reads the level (explicitly or in the name) and falls back within the family when it is missing.
+	h.respond([
+		script(
+			'const resolve = tools.apo__project_orchestrator__project__resolve_role; const high = await resolve({ name: "coding/high" }); const fallback = await resolve({ name: "coding", level: "minimal" }); return { high, fallback };',
+		),
+		fauxAssistantMessage([fauxText("Read.")]),
+	]);
+	assert.equal((await h.ask("What does coding run on?", context)).status, "done");
+	const resolved = lastOutput<{
+		readonly high: { readonly role: string; readonly level: string; readonly model: unknown };
+		readonly fallback: { readonly role: string; readonly level: string; readonly model: unknown };
+	}>();
+	assert.equal(resolved.high.role, "coding");
+	assert.equal(resolved.high.level, "high");
+	assert.deepEqual(resolved.high.model, expectedHigh);
+	assert.equal(resolved.fallback.role, "coding");
+	assert.equal(resolved.fallback.level, "high", "minimal falls back to the configured high level");
+	assert.deepEqual(resolved.fallback.model, resolved.high.model);
+	// An unknown family with a level is refused with the role identifier named.
+	h.respond([
+		script(
+			'const spawn = tools.pi__subagents__tools__spawn; try { await spawn({ name: "Ghost", task: "X.", model: "ghost/high" }); return { started: true }; } catch (error) { return { error: String(error) }; }',
+		),
+		fauxAssistantMessage([fauxText("Refused.")]),
+	]);
+	assert.equal((await h.ask("Try a ghost.", context)).status, "done");
+	assert.match(lastOutput<{ readonly error?: string }>().error ?? "", /no model role "ghost\/high"/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("remembers a non-standard role level on later turns and in the intercom roster", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const model: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const writingStandard: ModelRole = {
+		name: "writing",
+		description: "Docs",
+		model,
+		level: "standard",
+		prompt: "Write clearly.",
+		skills: ["standard-style"],
+	};
+	const writingMinimal: ModelRole = {
+		name: "writing",
+		description: "Small docs",
+		model,
+		level: "minimal",
+		prompt: "Keep it short.",
+		skills: ["docs-style"],
+	};
+	await setRoles(thing, [writingStandard, writingMinimal]);
+	const open = await h.harness(context);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Minimal writer", task: "Write a note.", model: "writing/minimal" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a minimal writer.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	assert.ok(thread !== undefined, "the thread's conversation exists");
+	const transcript = await eventually(
+		() => thread.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: writing/minimal"),
+	);
+	const task = textOfMessages(transcript.messages, "user");
+	assert.match(task, /Your role: writing\/minimal — Small docs/);
+	assert.match(task, /Skills to load first \(JSON array of exact names\): \["docs-style"\]/);
+	assert.doesNotMatch(task, /standard-style/);
+	// A later turn keeps the stored minimal level (not the standard writing entry).
+	h.respond([
+		script('return await tools.pi__subagents__tools__send({ to: "Minimal writer", message: "Shorten it." });'),
+		fauxAssistantMessage([fauxText("Sent.")]),
+		fauxAssistantMessage([fauxText("Done.")]),
+	]);
+	assert.equal((await h.ask("Ask it to shorten.", context)).status, "done");
+	const systemOf = (now: { readonly messages: readonly unknown[] }) => {
+		const systems = now.messages.filter(
+			(message): message is { role: string } => (message as { role?: string }).role === "system",
+		);
+		const last = systems.at(-1) as
+			| { readonly content?: string; readonly sections?: Readonly<Record<string, string>> }
+			| undefined;
+		if (last === undefined) return "";
+		return [last.content ?? "", ...Object.values(last.sections ?? {})].join("\n");
+	};
+	const updated = await eventually(
+		() => thread.context(context),
+		(now) =>
+			systemOf(now).includes('Required skills for this assignment (JSON array of exact names): ["docs-style"]'),
+	);
+	const latestSystem = systemOf(updated);
+	assert.match(latestSystem, /Your assigned role: writing\/minimal — Small docs/);
+	assert.match(latestSystem, /Required skills for this assignment \(JSON array of exact names\): \["docs-style"\]/);
+	assert.doesNotMatch(latestSystem, /standard-style/);
+	// The intercom roster label keeps the level too.
+	h.respond([
+		script("return await tools.apo__project_orchestrator__project__intercom_list({});"),
+		fauxAssistantMessage([fauxText("Roster.")]),
+	]);
+	assert.equal((await h.ask("Who is open?", context)).status, "done");
+	const roster = lastOutput<{
+		readonly threads: readonly { readonly name?: string | null; readonly role?: string | null }[];
+	}>();
+	const listed = roster.threads.find((one) => one.name === "Minimal writer");
+	assert.equal(listed?.role, "writing/minimal");
+	assert.deepEqual(h.errors, []);
+});
+
+it("resolve_role accepts a long role family name with a level in the name or as a parameter", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const longName = "a".repeat(30);
+	await setRoles(thing, [
+		{
+			name: longName,
+			description: "A long family name",
+			model: { provider, model: plain.model, thinking: "low" },
+			level: "standard",
+		},
+	]);
+	h.respond([
+		script(
+			`const resolve = tools.apo__project_orchestrator__project__resolve_role; const byName = await resolve({ name: "${longName}/standard" }); const byLevel = await resolve({ name: "${longName}", level: "standard" }); return { byName, byLevel };`,
+		),
+		fauxAssistantMessage([fauxText("Read.")]),
+	]);
+	assert.equal((await h.ask("What does the long family run on?", context)).status, "done");
+	const answer = lastOutput<{
+		readonly byName: { readonly role: string; readonly level: string };
+		readonly byLevel: { readonly role: string; readonly level: string };
+	}>();
+	assert.equal(answer.byName.role, longName);
+	assert.equal(answer.byName.level, "standard");
+	assert.equal(answer.byLevel.role, longName);
+	assert.equal(answer.byLevel.level, "standard");
 	assert.deepEqual(h.errors, []);
 });

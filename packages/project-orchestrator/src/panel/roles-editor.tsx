@@ -26,6 +26,7 @@ import {
 	useState,
 } from "react";
 import {
+	type Complexity,
 	MODEL_ROLES_KEPT,
 	type ModelRole,
 	ROLE_FALLBACKS_MAX,
@@ -34,7 +35,7 @@ import {
 	type UnavailableDefault,
 } from "../../contract.ts";
 import { messages } from "../../messages.ts";
-import { defaultHealth, roleProblem, suggestedRoles } from "../shared/roles.ts";
+import { defaultHealth, roleIdentifier, roleLevel, roleProblem, suggestedRoles } from "../shared/roles.ts";
 import styles from "./roles-editor.module.css";
 import { Tick } from "./tick.tsx";
 
@@ -50,6 +51,7 @@ type DraftRole = {
 	readonly name: string;
 	readonly description: string;
 	readonly model: ModelChoice | null;
+	readonly level: Complexity;
 	readonly isDefault: boolean;
 	/** Its playbook, as typed. */
 	readonly prompt: string;
@@ -75,11 +77,15 @@ const HOVER_CLOSE_MS = 140;
 /** The next draft row's key. */
 let drafts = 0;
 
+/** The order complexity levels are listed and sorted in. */
+const LEVEL_ORDER: readonly Complexity[] = ["minimal", "standard", "high"];
+
 const toDraft = (role: ModelRole, previous?: DraftRole): DraftRole => ({
 	id: previous?.id ?? ++drafts,
 	name: role.name,
 	description: role.description,
 	model: role.model,
+	level: roleLevel(role),
 	isDefault: role.default === true,
 	prompt: role.prompt ?? "",
 	tools: (role.tools ?? []).join(", "),
@@ -109,7 +115,27 @@ const roleOfDraft = (role: DraftRole): ModelRole => {
 		name: role.name.trim(),
 		description: role.description.trim(),
 		model: role.model as ModelChoice,
+		level: role.level,
 		...(role.isDefault ? { default: true } : {}),
+		...(prompt === "" ? {} : { prompt }),
+		...(tools.length === 0 ? {} : { tools }),
+		...(fallbacks.length === 0 ? {} : { fallbacks }),
+		...(skills.length === 0 ? {} : { skills }),
+	};
+};
+
+/** A saved role in the same normalised shape `roleOfDraft` produces, so a missing level compares as standard. */
+const savedRoleOf = (role: ModelRole): ModelRole => {
+	const prompt = role.prompt?.trim() ?? "";
+	const tools = (role.tools ?? []).map((tool) => tool.trim()).filter((tool) => tool !== "");
+	const skills = (role.skills ?? []).map((skill) => skill.trim());
+	const fallbacks = role.fallbacks ?? [];
+	return {
+		name: role.name.trim(),
+		description: role.description.trim(),
+		model: role.model,
+		level: roleLevel(role),
+		...(role.default === true ? { default: true } : {}),
 		...(prompt === "" ? {} : { prompt }),
 		...(tools.length === 0 ? {} : { tools }),
 		...(fallbacks.length === 0 ? {} : { fallbacks }),
@@ -166,7 +192,7 @@ export function RolesEditor({
 	const { t } = useMessages(messages);
 	const rows = models.kind === "ready" ? models.rows : undefined;
 	const [draft, setDraft] = useState<readonly DraftRole[]>(() => roles.map((role) => toDraft(role)));
-	const savedKey = JSON.stringify(roles);
+	const savedKey = JSON.stringify(roles.map(savedRoleOf));
 	const baseRef = useRef(savedKey);
 	const rolesRef = useRef(roles);
 	rolesRef.current = roles;
@@ -204,17 +230,18 @@ export function RolesEditor({
 		return roleProblem(draft.map(roleOfDraft));
 	}, [draft, t]);
 	const health = defaultHealth(roles, rows);
+	const defaultRoleName = health.state === "none" ? undefined : roleIdentifier(health.role);
 	const healthLine =
 		health.state === "healthy"
-			? t("roleHealthHealthy", health.role.name)
+			? t("roleHealthHealthy", defaultRoleName ?? "")
 			: health.state === "backup"
-				? t("roleHealthBackup", health.role.name, health.backup + 1)
+				? t("roleHealthBackup", defaultRoleName ?? "", health.backup + 1)
 				: health.state === "broken"
 					? unavailableDefault === undefined
-						? t("roleHealthBrokenPi", health.role.name, health.backups)
+						? t("roleHealthBrokenPi", defaultRoleName ?? "", health.backups)
 						: unavailableDefault === "refuse"
-							? t("roleHealthBrokenRefuse", health.role.name, health.backups)
-							: t("roleHealthBrokenContinue", health.role.name, health.backups)
+							? t("roleHealthBrokenRefuse", defaultRoleName ?? "", health.backups)
+							: t("roleHealthBrokenContinue", defaultRoleName ?? "", health.backups)
 					: undefined;
 	const suggested = useMemo(() => (rows === undefined ? [] : suggestedRoles(rows)), [rows]);
 	const canPick = canEdit && rows !== undefined && rows.length > 0;
@@ -266,6 +293,7 @@ export function RolesEditor({
 				name: "",
 				description: "",
 				model: rows === undefined ? null : firstOffered(rows),
+				level: "standard",
 				isDefault: false,
 				prompt: "",
 				tools: "",
@@ -273,6 +301,51 @@ export function RolesEditor({
 				fallbacks: [],
 			},
 		]);
+	/** Adds another level for the same base role name, copying the draft's profile with the next unused level. */
+	const addLevel = (index: number) => {
+		const source = draft[index];
+		if (source === undefined || source.name.trim() === "" || draft.length >= MODEL_ROLES_KEPT) return;
+		const used = new Set(
+			draft
+				.filter((one) => one.name.trim().toLowerCase() === source.name.trim().toLowerCase())
+				.map((one) => one.level),
+		);
+		const next = LEVEL_ORDER.find((level) => !used.has(level));
+		if (next === undefined) return;
+		setDraft((before) => [
+			...before,
+			{
+				...source,
+				id: ++drafts,
+				level: next,
+				isDefault: false,
+				fallbacks: source.fallbacks.map((one) => ({ id: ++drafts, model: one.model })),
+			},
+		]);
+	};
+	const nextLevelFor = (index: number): Complexity | undefined => {
+		const source = draft[index];
+		if (source === undefined || source.name.trim() === "") return undefined;
+		const used = new Set(
+			draft
+				.filter((one) => one.name.trim().toLowerCase() === source.name.trim().toLowerCase())
+				.map((one) => one.level),
+		);
+		return LEVEL_ORDER.find((level) => !used.has(level));
+	};
+	// Grouped by role family then sorted by level, while edits still address the draft's own order.
+	const ordered = useMemo(
+		() =>
+			draft
+				.map((role, index) => ({ role, index }))
+				.sort((a, b) => {
+					const an = a.role.name.trim().toLowerCase();
+					const bn = b.role.name.trim().toLowerCase();
+					if (an !== bn) return an < bn ? -1 : 1;
+					return LEVEL_ORDER.indexOf(a.role.level) - LEVEL_ORDER.indexOf(b.role.level);
+				}),
+		[draft],
+	);
 	const stageSuggested = () => {
 		setDraft(suggested.map((role) => toDraft(role)));
 		setConfirmResetSuggest(false);
@@ -335,8 +408,13 @@ export function RolesEditor({
 				</div>
 			) : null}
 			{draft.length === 0 ? <Text className={styles.note}>{t("roleEmpty")}</Text> : null}
-			{draft.map((role, index) => (
-				<div className={styles.roleRow} data-projects-role={role.name} key={role.id}>
+			{ordered.map(({ role, index }) => (
+				<div
+					className={styles.roleRow}
+					data-projects-role={role.name}
+					data-projects-role-level={role.level}
+					key={role.id}
+				>
 					<div className={styles.roleTop}>
 						<Input
 							aria-label={t("roleName")}
@@ -347,6 +425,18 @@ export function RolesEditor({
 							placeholder={t("roleName")}
 							value={role.name}
 						/>
+						<select
+							aria-label={t("roleLevel")}
+							className={styles.roleLevel}
+							data-projects-role-level-picker=""
+							disabled={!canEdit}
+							onChange={(event) => change(index, { level: event.currentTarget.value as Complexity })}
+							value={role.level}
+						>
+							<option value="minimal">{t("roleLevelMinimal")}</option>
+							<option value="standard">{t("roleLevelStandard")}</option>
+							<option value="high">{t("roleLevelHigh")}</option>
+						</select>
 						<Tick
 							checked={role.isDefault}
 							className={styles.tickFix}
@@ -357,14 +447,26 @@ export function RolesEditor({
 							onChange={(on) => chooseDefault(index, on)}
 						/>
 						{canEdit ? (
-							<IconButton
-								aria-label={t("roleRemove")}
-								density="compact"
-								hierarchy="tertiary"
-								onClick={() => setDraft((before) => before.filter((_, at) => at !== index))}
-							>
-								<DeleteIcon />
-							</IconButton>
+							<>
+								<IconButton
+									aria-label={t("roleAddLevel")}
+									data-projects-role-add-level=""
+									density="compact"
+									disabled={nextLevelFor(index) === undefined || draft.length >= MODEL_ROLES_KEPT}
+									hierarchy="tertiary"
+									onClick={() => addLevel(index)}
+								>
+									<AddIcon />
+								</IconButton>
+								<IconButton
+									aria-label={t("roleRemove")}
+									density="compact"
+									hierarchy="tertiary"
+									onClick={() => setDraft((before) => before.filter((_, at) => at !== index))}
+								>
+									<DeleteIcon />
+								</IconButton>
+							</>
 						) : null}
 					</div>
 					<Input
