@@ -540,6 +540,7 @@ it("holds a thread's review for the person, clears it by note, verdict or settle
 		await ref.setReviewState!(
 			{
 				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
 				state: { kind: "needs-person", reason: "  Check the design  ", by: "Orchestrator", fingerprint: "w1:hold" },
 			},
 			ctx,
@@ -556,15 +557,27 @@ it("holds a thread's review for the person, clears it by note, verdict or settle
 		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("note cleared", ctx));
 		// An explicit null clears a hold; a verdict also supersedes it.
 		await ref.setReviewState!(
-			{ conversation, state: { kind: "needs-person", by: "Orchestrator", fingerprint: "w1:hold" } },
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: { kind: "needs-person", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
 			ctx,
 		);
 		await until(ref.reviews!, (all) => all[conversation as string]?.reason === undefined, within("no reason", ctx));
-		await ref.setReviewState!({ conversation, state: null }, ctx);
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: null,
+			},
+			ctx,
+		);
 		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("cleared", ctx));
 		await ref.setReviewState!(
 			{
 				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
 				state: { kind: "needs-person", reason: "Before verdict", by: "Orchestrator", fingerprint: "w1:hold" },
 			},
 			ctx,
@@ -580,12 +593,23 @@ it("holds a thread's review for the person, clears it by note, verdict or settle
 			},
 			ctx,
 		);
-		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("verdict cleared", ctx));
+		assert.equal(ref.reviews!.value[conversation as string]?.reason, "Before verdict");
 		assert.equal(ref.verified!.value[conversation as string]?.verdict, "failed");
+		// A direct verdict no longer overwrites a hold; the guarded review commit does that. Clear the hold explicitly.
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: null,
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("hold cleared", ctx));
 		// Settling a review clears a ready status and any hold, keeping files and pulls with no ready leftover.
 		await ref.setReviewState!(
 			{
 				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
 				state: { kind: "needs-person", reason: "Hold to settle", by: "Orchestrator", fingerprint: "w1:after" },
 			},
 			ctx,
@@ -718,6 +742,7 @@ it("guards review commits with write-identity preconditions and preserves later 
 		await ref.setReviewState!(
 			{
 				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
 				state: { kind: "needs-person", reason: "First hold", by: "Orchestrator", fingerprint: "w1:hold" },
 			},
 			ctx,
@@ -733,6 +758,7 @@ it("guards review commits with write-identity preconditions and preserves later 
 		await ref.setReviewState!(
 			{
 				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
 				state: { kind: "needs-person", reason: "Second hold", by: "Orchestrator", fingerprint: "w1:hold" },
 			},
 			ctx,
@@ -756,7 +782,14 @@ it("guards review commits with write-identity preconditions and preserves later 
 		assert.equal(ref.verified!.value[conversation as string], undefined);
 
 		// A same-fingerprint newer verdict is preserved and the stale commit's just-written review record rolls back.
-		await ref.setReviewState!({ conversation, state: null }, ctx);
+		await ref.setReviewState!(
+			{
+				conversation,
+				expected: ref.reviews!.value[conversation as string] ?? null,
+				state: null,
+			},
+			ctx,
+		);
 		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("hold cleared", ctx));
 		await ref.setVerified!(
 			{
@@ -803,6 +836,123 @@ it("guards review commits with write-identity preconditions and preserves later 
 		assert.deepEqual(ref.verified!.value[conversation as string], newerVerdict[conversation as string]);
 		assert.equal(ref.reviews!.value[conversation as string], undefined, "the unreliable settle record rolled back");
 		assert.equal(ref.outputs!.value[conversation as string]?.status, "ready");
+	});
+});
+
+it("guards review-state clear/hold writes against replacing a newer record", async () => {
+	const session = "01999999-0000-7000-8000-00000000010d";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "33" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		const first = await ref.setReviewState!(
+			{
+				conversation,
+				expected: null,
+				state: { kind: "needs-person", reason: "First", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		assert.equal(first.committed, true);
+		const firstRecord = ref.reviews!.value[conversation as string]!;
+		const second = await ref.setReviewState!(
+			{
+				conversation,
+				expected: firstRecord,
+				state: { kind: "needs-person", reason: "Second", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		assert.equal(second.committed, true);
+		const secondRecord = ref.reviews!.value[conversation as string]!;
+		assert.notEqual(secondRecord.at, firstRecord.at);
+		// A stale clear or hold cannot overwrite the replacement.
+		const staleClear = await ref.setReviewState!({ conversation, expected: firstRecord, state: null }, ctx);
+		assert.equal(staleClear.committed, false);
+		assert.deepEqual(ref.reviews!.value[conversation as string], secondRecord);
+		const staleHold = await ref.setReviewState!(
+			{
+				conversation,
+				expected: firstRecord,
+				state: { kind: "needs-person", reason: "Stale", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		assert.equal(staleHold.committed, false);
+		assert.deepEqual(ref.reviews!.value[conversation as string], secondRecord);
+	});
+});
+
+it("does not prune an unrelated oldest hold when a guarded commit fails on verdict identity at 200 reviews", async () => {
+	const session = "01999999-0000-7000-8000-00000000010e";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const target = "41" as never;
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		for (let n = 0; n < 200; n++) {
+			const committed = await ref.setReviewState!(
+				{
+					conversation: `${1_000 + n}` as never,
+					expected: null,
+					state: { kind: "needs-person", reason: `Hold ${n}`, by: "Orchestrator", fingerprint: `w1:${n}` },
+				},
+				ctx,
+			);
+			assert.equal(committed.committed, true);
+		}
+		await until(
+			ref.reviews!,
+			(all) => Object.keys(all).length === 200 && all["1000"]?.reason === "Hold 0",
+			within("200 holds", ctx),
+		);
+		await ref.setNote!({ conversation: target, line: "Ready", status: "ready" }, ctx);
+		await until(ref.outputs!, (all) => all[target as string]?.status === "ready", within("ready", ctx));
+		const output = ref.outputs!.value[target as string]!;
+		const expected = {
+			output: {
+				status: output.status,
+				files: output.files,
+				pulls: output.pulls,
+			},
+			noteAt: ref.notes!.value[target as string]?.at ?? null,
+			reportAt: ref.reports!.value[target as string]?.at ?? null,
+			review: ref.reviews!.value[target as string] ?? null,
+			verified: null,
+		};
+		// A newer verdict makes the verdict identity precondition fail after the review write would have happened.
+		await ref.setVerified!(
+			{
+				conversation: target,
+				verdict: "passed",
+				evidence: "Newer verdict.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:newer",
+			},
+			ctx,
+		);
+		const refused = await ref.commitReview!(
+			{
+				conversation: target,
+				expected,
+				verdict: {
+					verdict: "passed",
+					evidence: "Stale.",
+					by: "Orchestrator",
+					verifier: "1" as never,
+					fingerprint: "v1:stale",
+				},
+				review: { kind: "settled", by: "Orchestrator", fingerprint: "w1:target" },
+				clearReady: true,
+			},
+			ctx,
+		);
+		assert.equal(refused.committed, false);
+		assert.equal(refused.reason, "verdict-changed");
+		assert.equal(Object.keys(ref.reviews!.value).length, 200, "no unrelated hold was pruned");
+		assert.equal(ref.reviews!.value["1000"]?.reason, "Hold 0", "the oldest hold survived the failed commit");
+		assert.equal(ref.reviews!.value[target as string], undefined);
+		assert.equal(ref.outputs!.value[target as string]?.status, "ready");
 	});
 });
 
@@ -2154,7 +2304,7 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	assert.equal(ProjectKindV7.contract.version, 7);
 	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
 	assert.equal(ProjectKind.contract.version, 8);
-	assert.equal(ProjectKind.contract.fingerprint, "9ecca88deeb9a58a");
+	assert.equal(ProjectKind.contract.fingerprint, "2d97555b95ad0620");
 	assert.equal(ProjectKind.info.versions.length, 8);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");

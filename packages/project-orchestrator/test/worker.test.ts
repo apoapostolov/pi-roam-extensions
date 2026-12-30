@@ -937,6 +937,7 @@ it("keeps a newer same-fingerprint hold authoritative when it lands after the ve
 			await write.setReviewState!(
 				{
 					conversation: conv,
+					expected: (await projectValue(thing, "reviews"))[conv] ?? null,
 					state: {
 						kind: "needs-person",
 						reason: "Newer hold",
@@ -1082,6 +1083,7 @@ it("archives a pull-request-only held thread on a pass through the guarded commi
 		await write.setReviewState!(
 			{
 				conversation: conv,
+				expected: (await projectValue(thing, "reviews"))[conv] ?? null,
 				state: { kind: "needs-person", reason: "Approve the design", by: "Orchestrator", fingerprint: unheld.work },
 			},
 			ctx,
@@ -1117,6 +1119,77 @@ it("archives a pull-request-only held thread on a pass through the guarded commi
 	assert.equal(verified.verdict, "passed");
 	const settled = await standingOf(thing, conv);
 	assert.equal(verified.fingerprint, settled.revision, "the pass binds to the archived settled revision");
+	assert.deepEqual(h.errors, []);
+});
+
+it("reverts project settlement when the archive is restored before the post-settle check", async () => {
+	const thing = await makeProject();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+		script('return await tools.apo__project_orchestrator__project__note({ line: "Ready", status: "ready" });'),
+		fauxAssistantMessage([fauxText("Ready.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+		fauxAssistantMessage([fauxText("More.")]),
+	]);
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	const conv = (
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.length === 1,
+		)
+	).open[0]!.conversation;
+	await projectValue(thing, "outputs", (all) => all[conv]?.status === "ready");
+	const holder = globalThis as {
+		__projectOrchestratorVerifyPostSettleGate?: () => Promise<void>;
+	};
+	let reach!: () => void;
+	let release!: () => void;
+	const reached = new Promise<void>((resolve) => {
+		reach = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	holder.__projectOrchestratorVerifyPostSettleGate = async () => {
+		reach();
+		await gate;
+	};
+	process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE = "1";
+	try {
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Cut it", verdict: "passed", evidence: "Checked." });',
+			),
+			fauxAssistantMessage([fauxText("Verified.")]),
+			fauxAssistantMessage([fauxText("More.")]),
+		]);
+		const asking = h.ask("Verify it.", context);
+		await reached;
+		// The guarded project settlement committed and archived the thread; restore it before the post-settle check.
+		assert.equal((await projectValue(thing, "reviews"))[conv]?.kind, "settled");
+		await archiveThread(conv, false);
+		await eventually(
+			() => agentRows(),
+			(state) => state.open.some((row) => row.conversation === conv),
+		);
+		release();
+		assert.equal((await asking).status, "done");
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE;
+		delete holder.__projectOrchestratorVerifyPostSettleGate;
+		release?.();
+	}
+	const rows = await agentRows();
+	assert.ok(
+		rows.open.some((row) => row.conversation === conv),
+		"the thread stayed open",
+	);
+	assert.ok(!rows.archived.some((row) => row.conversation === conv));
+	assert.equal((await projectValue(thing, "outputs"))[conv]?.status, "ready", "the ready status was restored");
+	assert.equal((await projectValue(thing, "reviews"))[conv], undefined, "the settled record was reverted");
+	assert.equal((await projectValue(thing, "verified"))[conv], undefined, "the pass verdict was reverted");
+	const standing = await standingOf(thing, conv);
+	assert.deepEqual([standing.group, standing.review], ["ready", "pending"]);
 	assert.deepEqual(h.errors, []);
 });
 
@@ -1992,7 +2065,7 @@ async function placeMachine(thing: string, machine: string, name: string): Promi
 }
 
 /** Archives a spawned thread through the session's agent archive tick, as the person's Resolve does. */
-async function archiveThread(conversation: string): Promise<void> {
+async function archiveThread(conversation: string, archived = true): Promise<void> {
 	await asOwner(async (ctx) => {
 		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: AgentKind.name, from: "" });
 		const row = (await until(list.list, ({ rows }) => rows.length > 0, within("the agent thing", ctx))).rows.at(-1)!;
@@ -2000,7 +2073,7 @@ async function archiveThread(conversation: string): Promise<void> {
 		try {
 			const archive = withTicks(agent, "archive");
 			assert.ok(archive !== undefined, "the session's agents may archive their subagents");
-			await archive.archiveAgent({ conversation: conversation as never, archived: true }, ctx);
+			await archive.archiveAgent({ conversation: conversation as never, archived }, ctx);
 		} finally {
 			agent.release();
 		}

@@ -1880,8 +1880,6 @@ export default defineFacet((host, facet) => {
 							[conversation]: { verdict, evidence, by, verifier, fingerprint, at },
 						};
 					}, ctx);
-					// A verification verdict supersedes any earlier review record: the latest decision wins.
-					await reviews.update((before) => withoutReview(before, conversation), ctx);
 					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
 					if (
 						previous !== undefined &&
@@ -2478,15 +2476,15 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
-				setReviewState: async ({ conversation, state }, ctx) => {
+				setReviewState: async ({ conversation, expected, state }, ctx) => {
 					if (ctx.principal?.kind !== "worker")
 						throw forbidden("projects: only a session's agent records a thread's review state");
-					if (state === null) {
-						await reviews.update((before) => withoutReview(before, conversation), ctx);
-						return null;
-					}
-					const reason = state.reason?.trim();
+					let committed = false;
+					const reason = state?.reason?.trim();
 					await reviews.update((before) => {
+						if (!sameReviewRecord(before[conversation], expected)) return before;
+						committed = true;
+						if (state === null) return withoutReview(before, conversation);
 						// Monotonic per conversation: the record's at is its write identity (same-fingerprint holds differ).
 						const record: ReviewRecord = {
 							kind: state.kind,
@@ -2497,7 +2495,7 @@ export default defineFacet((host, facet) => {
 						};
 						return boundedReviews({ ...before, [conversation]: record });
 					}, ctx);
-					return null;
+					return { committed };
 				},
 				/**
 				 * Guarded review commit: checks write-identity preconditions as close as possible to each scoped mutation,
@@ -2522,9 +2520,8 @@ export default defineFacet((host, facet) => {
 							return before;
 						}
 						const found = before[conversation];
-						const previous = found === undefined ? undefined : { ...found };
 						if (review === null) {
-							if (previous === undefined) {
+							if (found === undefined) {
 								reviewTouched = false;
 								return before;
 							}
@@ -2538,11 +2535,12 @@ export default defineFacet((host, facet) => {
 							...(cleanReason === undefined || cleanReason === "" ? {} : { reason: cleanReason }),
 							by: review.by.trim().slice(0, 200) || "Orchestrator",
 							fingerprint: review.fingerprint,
-							at: Math.max(Date.now(), (previous?.at ?? 0) + 1) as EpochMs,
+							at: Math.max(Date.now(), (found?.at ?? 0) + 1) as EpochMs,
 						};
 						writtenReview = record;
 						reviewTouched = true;
-						return boundedReviews({ ...before, [conversation]: record });
+						// No provisional pruning: a failed guarded commit must not drop an unrelated oldest hold.
+						return { ...before, [conversation]: record };
 					}, ctx);
 					if (reason !== undefined) return { committed: false, reason };
 					const rollbackReview = async () => {
@@ -2555,7 +2553,7 @@ export default defineFacet((host, facet) => {
 							if (!ours) return before;
 							return priorReview === undefined
 								? withoutReview(before, conversation)
-								: boundedReviews({ ...before, [conversation]: priorReview });
+								: { ...before, [conversation]: priorReview };
 						}, ctx);
 					};
 					let priorVerified: VerifiedRecord | undefined;
@@ -2597,25 +2595,27 @@ export default defineFacet((host, facet) => {
 						await rollbackReview();
 						return { committed: false, reason };
 					}
-					let outputTouched = false;
-					let writtenOutput: Outputs[string];
-					const rollbackOutput = async () => {
-						if (!outputTouched) return;
-						outputTouched = false;
-						await outputs.update((all) => {
-							if (!sameOutputSnapshot(all[conversation], writtenOutput)) return all;
-							const restored: NonNullable<Outputs[string]> = {
-								files: expected.output.files,
-								pulls: expected.output.pulls,
-								...(expected.output.status === undefined ? {} : { status: expected.output.status }),
-							};
-							return { ...all, [conversation]: restored };
-						}, ctx);
-					};
+					let publishedOutput: NonNullable<Outputs[string]> | undefined;
 					if (clearReady) {
+						// All other checks run inside the output transaction, as close as possible to the one destructive write.
 						await outputs.update((all) => {
 							const current = all[conversation];
-							if (!sameOutputSnapshot(current, expected.output)) {
+							const noteNow = notes.value.value[conversation]?.at ?? null;
+							const reportNow = reports.value.value[conversation]?.at ?? null;
+							const reviewNow = reviews.value.value[conversation];
+							const reviewOurs =
+								writtenReview === undefined
+									? reviewNow === undefined
+									: sameReviewRecord(reviewNow, writtenReview);
+							const verifiedNow = verified.value.value[conversation];
+							const verifiedOurs = sameVerifiedRecord(verifiedNow, writtenVerified);
+							if (
+								!sameOutputSnapshot(current, expected.output) ||
+								noteNow !== (expected.noteAt ?? null) ||
+								reportNow !== (expected.reportAt ?? null) ||
+								!reviewOurs ||
+								!verifiedOurs
+							) {
 								reason = "state-changed";
 								return all;
 							}
@@ -2631,36 +2631,17 @@ export default defineFacet((host, facet) => {
 											files: base.files.map((file) => ({ machine: file.machine, path: file.path })),
 											pulls: [...base.pulls],
 										};
-							writtenOutput = next;
-							outputTouched = !sameOutputSnapshot(current, next);
-							return outputTouched ? { ...all, [conversation]: next } : all;
+							publishedOutput = next;
+							return sameOutputSnapshot(current, next) ? all : { ...all, [conversation]: next };
 						}, ctx);
 						if (reason !== undefined) {
 							await rollbackVerified();
 							await rollbackReview();
 							return { committed: false, reason };
 						}
-						const noteNow = notes.value.value[conversation]?.at ?? null;
-						const reportNow = reports.value.value[conversation]?.at ?? null;
-						if (noteNow !== (expected.noteAt ?? null) || reportNow !== (expected.reportAt ?? null)) {
-							await rollbackOutput();
-							await rollbackVerified();
-							await rollbackReview();
-							return { committed: false, reason: "state-changed" };
-						}
 					}
-					// Later writes after our review or verdict write are preserved; our still-current partial writes roll back.
-					const reviewNow = reviews.value.value[conversation];
-					const reviewOurs =
-						writtenReview === undefined ? reviewNow === undefined : sameReviewRecord(reviewNow, writtenReview);
-					const verifiedNow = verified.value.value[conversation];
-					const verifiedOurs = sameVerifiedRecord(verifiedNow, writtenVerified);
-					if (!reviewOurs || !verifiedOurs) {
-						await rollbackOutput();
-						await rollbackVerified();
-						await rollbackReview();
-						return { committed: false, reason: reviewOurs ? "verdict-changed" : "review-changed" };
-					}
+					// Cap pruning happens only after every check succeeded (never on a failed guarded commit).
+					if (writtenReview !== undefined) await reviews.update((before) => boundedReviews(before), ctx);
 					if (
 						priorVerified !== undefined &&
 						priorVerified.verdict === "passed" &&
@@ -2682,7 +2663,59 @@ export default defineFacet((host, facet) => {
 							],
 							ctx,
 						);
-					return { committed: true };
+					return {
+						committed: true,
+						...(writtenReview === undefined ? {} : { review: { ...writtenReview } }),
+						...(writtenVerified === undefined
+							? {}
+							: {
+									verified: {
+										at: writtenVerified.at,
+										verdict: writtenVerified.verdict,
+										...(writtenVerified.fingerprint === undefined
+											? {}
+											: { fingerprint: writtenVerified.fingerprint }),
+									},
+								}),
+						...(publishedOutput === undefined ? {} : { output: { ...publishedOutput } }),
+					};
+				},
+				/** Guarded revert of a just-committed settlement, only where its exact written identities are still current. */
+				revertReviewCommit: async ({ conversation, expected, prior }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent reverts a review commit");
+					let reviewOk = false;
+					let verifiedOk = false;
+					let outputOk = false;
+					await reviews.update((before) => {
+						if (!sameReviewRecord(before[conversation], expected.review)) return before;
+						reviewOk = true;
+						if (prior.review === null) return withoutReview(before, conversation);
+						return boundedReviews({ ...before, [conversation]: { ...prior.review } });
+					}, ctx);
+					await verified.update((before) => {
+						if (!sameVerifiedWrite(before[conversation], expected.verified)) return before;
+						verifiedOk = true;
+						if (prior.verified === null) {
+							const { [conversation]: _gone, ...rest } = before;
+							return rest;
+						}
+						return { ...before, [conversation]: { ...prior.verified } };
+					}, ctx);
+					await outputs.update((all) => {
+						if (!sameOutputSnapshot(all[conversation], expected.output)) return all;
+						const noteNow = notes.value.value[conversation]?.at ?? null;
+						const reportNow = reports.value.value[conversation]?.at ?? null;
+						if (noteNow !== (expected.noteAt ?? null) || reportNow !== (expected.reportAt ?? null)) return all;
+						outputOk = true;
+						const restored: NonNullable<Outputs[string]> = {
+							...(prior.output.status === undefined ? {} : { status: prior.output.status }),
+							files: prior.output.files.map((file) => ({ machine: file.machine, path: file.path })),
+							pulls: [...prior.output.pulls],
+						};
+						return { ...all, [conversation]: restored };
+					}, ctx);
+					return { reverted: reviewOk && verifiedOk && outputOk };
 				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;

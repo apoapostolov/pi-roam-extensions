@@ -634,8 +634,36 @@ export type VerdictWrite = Static<typeof VerdictWrite>;
 export const CommitReviewResult = obj({
 	committed: bool(),
 	reason: opt(oneOf("review-changed", "verdict-changed", "state-changed")),
+	/** The exact write identities this commit wrote, when committed (for a guarded revert). */
+	review: opt(ReviewRecord),
+	verified: opt(VerifiedWrite),
+	output: opt(Output),
 });
 export type CommitReviewResult = Static<typeof CommitReviewResult>;
+
+/** The written state a guarded review-commit revert expects to replace. */
+export const ReviewRevertExpected = obj({
+	review: union([ReviewRecord, nul()]),
+	verified: union([VerifiedWrite, nul()]),
+	output: Output,
+	noteAt: union([int<EpochMs>({ min: 0 }), nul()]),
+	reportAt: union([int<EpochMs>({ min: 0 }), nul()]),
+});
+export type ReviewRevertExpected = Static<typeof ReviewRevertExpected>;
+
+/** The prior state a guarded review-commit revert restores, only where the written state is still current. */
+export const ReviewRevertPrior = obj({
+	review: union([ReviewRecord, nul()]),
+	verified: union([VerifiedRecord, nul()]),
+	output: Output,
+});
+export type ReviewRevertPrior = Static<typeof ReviewRevertPrior>;
+
+export const RevertReviewResult = obj({ reverted: bool() });
+export type RevertReviewResult = Static<typeof RevertReviewResult>;
+
+export const SetReviewStateResult = obj({ committed: bool() });
+export type SetReviewStateResult = Static<typeof SetReviewStateResult>;
 
 /** How many dispatch/result receipts a project keeps, the newest: old ones go as threads are forgotten. */
 export const RECEIPTS_KEPT = 200;
@@ -1716,8 +1744,9 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 /**
  * Version 8 adds explicit review states: the `reviews` state member (each thread's needs-person hold, changes-requested
  * or settled record with its reason, author, time and work revision), the agent write-tick `setReviewState` method
- * (null clears it) and `commitReview` (a guarded pass/fail verdict + review record + optional ready-status clear under
- * write-identity preconditions). The read tick exposes `reviews` to the panel and agents. Version 7 keeps its exact fingerprint
+ * (guarded by an expected write identity; null clears it), `commitReview` (a guarded pass/fail verdict + review
+ * record + optional ready-status clear under write-identity preconditions) and `revertReviewCommit` (a guarded revert
+ * of a just-committed settlement, only where its write identities are still current). The read tick exposes `reviews` to the panel and agents. Version 7 keeps its exact fingerprint
  * (`2fc6536b19a8c35e`); versions 1 to 7 holders are accepted (`accepts` in the server) and simply do not see the added
  * members.
  */
@@ -1726,8 +1755,12 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 		.addState("reviews", Reviews)
 		.addMethod(
 			"setReviewState",
-			obj({ conversation: ConversationKey, state: union([ReviewRecordInput, nul()]) }),
-			nul(),
+			obj({
+				conversation: ConversationKey,
+				expected: union([ReviewRecord, nul()]),
+				state: union([ReviewRecordInput, nul()]),
+			}),
+			SetReviewStateResult,
 		)
 		.addMethod(
 			"commitReview",
@@ -1739,6 +1772,15 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				clearReady: bool(),
 			}),
 			CommitReviewResult,
+		)
+		.addMethod(
+			"revertReviewCommit",
+			obj({
+				conversation: ConversationKey,
+				expected: ReviewRevertExpected,
+				prior: ReviewRevertPrior,
+			}),
+			RevertReviewResult,
 		)
 		.changeTick("read", {
 			gives: [
@@ -1827,6 +1869,7 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"recordTrace",
 				"setReviewState",
 				"commitReview",
+				"revertReviewCommit",
 			],
 		}),
 );

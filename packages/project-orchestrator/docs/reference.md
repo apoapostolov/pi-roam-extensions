@@ -116,7 +116,7 @@ version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipt
 method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`, `51a61601724133f4`,
 `d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`; version 7 then evolved
 version 6 with the trace ledger (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and version 8 evolves version 7
-with the review state records (`reviews`, `setReviewState`, `commitReview`; fingerprint `9ecca88deeb9a58a`), with versions
+with the review state records (`reviews`, `setReviewState`, `commitReview`, `revertReviewCommit`; fingerprint `2d97555b95ad0620`), with versions
 5, 6 and 7 binding with no mapping.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
@@ -520,11 +520,17 @@ compare-and-set precondition checked as close as possible to the write: the exac
 (status, files, pull request addresses), its note/report timestamps, the current review/hold record by write
 identity, and the current verification verdict by write identity. Review records and verdicts get monotonic per-
 conversation `at` stamps, so a newer same-fingerprint hold or verdict has a different write identity; a stale
-precondition fails closed, rolls back only the writes this commit made that are still current, and preserves later
-writes (it never clears a newer Ready status or hold, and never overwrites a newer verdict or settled record). Every
-pass/fail commit carries the original decision snapshot taken when the verifier read the thread; fresh identities
-read later (after the archive or a re-read) are never adopted for a stale review, and a mismatch before archiving
-skips the archive while a mismatch after archiving restores it — the newer review, hold or verdict stays authoritative.
+precondition fails closed and preserves later writes. Review-state holds and clears (`setReviewState`) also carry the
+expected record identity and refuse to overwrite a replacement; `setVerified` no longer clears a hold on its own.
+The review write is provisional without cap pruning (a failed guarded commit cannot drop an unrelated oldest hold);
+cap pruning happens only after every check succeeds. The ready-status clear runs only after the review and verdict
+preconditions pass, with all freshness checks inside the output transaction; there is no value-comparison output
+rollback. A successfully committed settlement found mismatched by the worker's post-settle archive/revision check is
+reverted through guarded `revertReviewCommit` (only where its exact written identities are still current), keeping
+the core archive/restore boundary separate. Every pass/fail commit carries the original decision snapshot taken when
+the verifier read the thread; fresh identities read later (after the archive or a re-read) are never adopted for a
+stale review, and a mismatch before archiving skips the archive while a mismatch after archiving restores it — the
+newer review, hold or verdict stays authoritative.
 Before auto-archiving, the verifier requires the fresh live revision fingerprint to equal the exact reviewed revision
 (`shouldAutoArchive`'s reviewed/current fence, passing active user-hold eligibility so a PR-only held thread whose PR
 closed externally can still archive on a pass), only after the archive re-reads the archived row (failing closed and
@@ -536,8 +542,8 @@ a new run starting between the final exact-revision check and the archive flag w
 the post-archive and post-settle checks plus restore attempt are the best available fence, with that narrow boundary
 documented under Known limits.
 Project kind version 8 evolves version 7 with the `reviews` state (a thread's needs-person, changes-requested or
-settled record), `setReviewState` and `commitReview` methods and the read-tick `reviews` member (fingerprint
-`9ecca88deeb9a58a`); versions 1 through 7 keep their exact fingerprints and `thingServer` accepts them (`7: {}` binds
+settled record), `setReviewState`, `commitReview` and `revertReviewCommit` methods and the read-tick `reviews` member
+(fingerprint `2d97555b95ad0620`); versions 1 through 7 keep their exact fingerprints and `thingServer` accepts them (`7: {}` binds
 with no mapping). The panel's own Resolve button is a person's: it bypasses the worker's hook, so a person can resolve
 a thread without a verdict.
 
@@ -632,7 +638,7 @@ carried as `v: 1` on the ledger and every event). Project kind version 7 evolved
 shape, fingerprint `12fc65097cbad246`) adding the `trace` state member and the `recordTrace` method (write tick: the
 session's agents and the server; people editors cannot call it); the read tick exposes `trace` read-only with the
 rest of the project. Version 6 keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through
-4 keep their fingerprints; version 8 later added review holds (fingerprint `9ecca88deeb9a58a`) keeping version 7 at
+4 keep their fingerprints; version 8 later added review holds (fingerprint `2d97555b95ad0620`) keeping version 7 at
 `2fc6536b19a8c35e`, and `thingServer` accepts holders 1 through 7 (versions 5–7 with no mapping). The server stamps each stored event's `project` with the
 project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
 state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
@@ -747,7 +753,7 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction; once admitted the commitment is held (rows empty) until the recipient's busy state is observed in fresh inventory or a bounded grace expires (60 s; PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS), so a lagging reporter cannot let another wake reuse the slot. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
-- **No ProjectKind change of its own.** Intercom adds no ProjectKind state, method or contract version of its own: it arrived on project kind version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and runs unchanged on version 8 (`ProjectKind`, fingerprint `9ecca88deeb9a58a`) with versions 1–7 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
+- **No ProjectKind change of its own.** Intercom adds no ProjectKind state, method or contract version of its own: it arrived on project kind version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and runs unchanged on version 8 (`ProjectKind`, fingerprint `2d97555b95ad0620`) with versions 1–7 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
 - **Document upgrades.** The outbox document is version 4; migrations from versions 1–3 keep messages, wake reservations, worker binding and the replay index. A real version 3 empty-row hold (stored as `rows: []` plus `expiresAt`, before `heldUntil` existed) seeds `heldUntil` from its `expiresAt`; a version 1 pending row's exact body hash is recomputed from its stored text when available.
 - **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
   in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
@@ -881,7 +887,7 @@ worktree claim and removal hold out for every holder of versions 1 through 4 (`a
 carry the version 4 roles mappings). Dispatch/result receipts evolve version 5 to contract version 6
 (`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to contract version 7
 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; version 8 then adds review
-holds (`ProjectKind`, fingerprint `9ecca88deeb9a58a`), keeping version 7 at `2fc6536b19a8c35e`; versions 5–7 bind
+holds (`ProjectKind`, fingerprint `2d97555b95ad0620`), keeping version 7 at `2fc6536b19a8c35e`; versions 5–7 bind
 with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
 plugin leaves it as an unavailable row, like any uninstalled kind.
 
@@ -1111,7 +1117,10 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   the pass bound to the reviewed revision so it is stale for changed work, and writes no settled record). Project-state
   commits use write-identity compare-and-set preconditions (missed by a newer note, hold or verdict) and roll back only
   their own still-current writes; the Pi archive flag itself has no compare-and-swap, so that archive boundary is the
-  documented residual. The gate is checked before the subagents `stop` call and is not atomic with Pi's archive
+  documented residual. Thing values are separate documents, so verdict, review record and output are guarded per value
+  rather than in one multi-value transaction: a write landing after another value's check wins and is preserved, and
+  the post-settle revert checks the output snapshot together with the monotonic note/report identities (outputs carry
+  no separate write id) before restoring anything. The gate is checked before the subagents `stop` call and is not atomic with Pi's archive
   mutation, and the panel's Resolve
   button (a person's) bypasses the worker gate by design. A legacy/unbound version 1 verdict is kept only as history
   and is always stale; re-verify after upgrading. Tests use the harness whose fixture does not run the sessions

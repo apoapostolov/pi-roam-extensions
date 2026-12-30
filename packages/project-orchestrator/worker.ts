@@ -2739,6 +2739,17 @@ async function verifyDecisionGate(): Promise<void> {
 	if (gate !== undefined) await gate();
 }
 
+/** Test-only barrier after a successful settlement commit and before its post-settle archive check. */
+async function verifyPostSettleGate(): Promise<void> {
+	if (process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE !== "1") return;
+	const gate = (
+		globalThis as {
+			readonly __projectOrchestratorVerifyPostSettleGate?: () => Promise<void>;
+		}
+	).__projectOrchestratorVerifyPostSettleGate;
+	if (gate !== undefined) await gate();
+}
+
 function verifyTool(project: ProjectId, settings: () => SessionSettings | undefined | null, deps: VerifyDeps) {
 	return defineTool({
 		name: VERIFY,
@@ -2800,6 +2811,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 				};
 			};
 			const initialExpected = snapshotOf(fresh);
+			const initialVerified = fresh.verified[thread.conversation];
 			await verifyDecisionGate();
 			const commit = async (args: {
 				readonly expected: ReturnType<typeof snapshotOf>;
@@ -2827,6 +2839,28 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 							},
 							review: args.review,
 							clearReady: args.clearReady,
+						},
+						ctx,
+					);
+				}, context);
+			const revertCommit = async (result: Awaited<ReturnType<typeof commit>>) =>
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, project, "write", ctx);
+					return await write.revertReviewCommit(
+						{
+							conversation: thread.conversation,
+							expected: {
+								review: result.review ?? null,
+								verified: result.verified ?? null,
+								output: result.output ?? initialExpected.output,
+								noteAt: initialExpected.noteAt,
+								reportAt: initialExpected.reportAt,
+							},
+							prior: {
+								review: initialExpected.review ?? null,
+								verified: initialVerified ?? null,
+								output: initialExpected.output,
+							},
 						},
 						ctx,
 					);
@@ -2894,6 +2928,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 								clearReady: true,
 							});
 							if (result.committed) {
+								await verifyPostSettleGate();
 								const post = await revisionNow();
 								if (
 									post !== undefined &&
@@ -2906,7 +2941,9 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 									})
 								)
 									return answered({ archived: true });
-								// Fail closed: a later write or restore changed the settled state; preserve it.
+								// Guarded project commitment succeeded but the post-settle archive/revision check failed: revert the
+								// project settlement where its identities are still current, then keep the core archive boundary separate.
+								await revertCommit(result);
 								if (post?.state.archived === true) {
 									try {
 										await deps.restoreThread(thread.conversation, context);
@@ -2945,6 +2982,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 							clearReady: true,
 						});
 						if (result.committed) {
+							await verifyPostSettleGate();
 							const post = await revisionNow();
 							if (
 								post !== undefined &&
@@ -2957,6 +2995,7 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 								})
 							)
 								return answered({ archived: false });
+							await revertCommit(result);
 						}
 						return answered({ archived: false });
 					}
@@ -3015,15 +3054,22 @@ function holdForPersonTool(
 			const by = byOf(now, caller);
 			if (clear === true) {
 				const fresh = await deps.freshProjectState(context);
-				if (fresh.reviews[thread.conversation]?.kind === "needs-person")
-					await chord(
+				const current = fresh.reviews[thread.conversation] ?? null;
+				if (current?.kind === "needs-person") {
+					const result = await chord(
 						async (ctx) =>
-							(await getThingWith(ProjectKind, project, "write", ctx)).setReviewState(
-								{ conversation: thread.conversation, state: null },
+							await (await getThingWith(ProjectKind, project, "write", ctx)).setReviewState(
+								{ conversation: thread.conversation, expected: current, state: null },
 								ctx,
 							),
 						context,
 					);
+					if (!result.committed)
+						throw invalid(
+							"args",
+							"projects: the thread's review state changed while clearing its hold; try again",
+						);
+				}
 				return answered({ held: false });
 			}
 			const [state, fresh] = await Promise.all([
@@ -3062,11 +3108,13 @@ function holdForPersonTool(
 					}); hold only a resting ready-for-review thread`,
 				);
 			const clean = reason?.trim();
-			await chord(
+			const current = fresh.reviews[thread.conversation] ?? null;
+			const result = await chord(
 				async (ctx) =>
-					(await getThingWith(ProjectKind, project, "write", ctx)).setReviewState(
+					await (await getThingWith(ProjectKind, project, "write", ctx)).setReviewState(
 						{
 							conversation: thread.conversation,
+							expected: current,
 							state: {
 								kind: "needs-person",
 								by,
@@ -3078,6 +3126,8 @@ function holdForPersonTool(
 					),
 				context,
 			);
+			if (!result.committed)
+				throw invalid("args", `projects: the thread "${name}"'s review state changed while holding it; try again`);
 			return answered({ held: true });
 		},
 	});
