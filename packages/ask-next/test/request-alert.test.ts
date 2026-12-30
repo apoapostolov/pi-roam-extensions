@@ -19,7 +19,7 @@ import {
 	VoteRequest,
 } from "../contract.ts";
 import { notifyArgs, SOUND } from "../mac-notify.ts";
-import { alertsOf, allWaiting, interactionOf } from "../request-alert.ts";
+import { alertsOf, allWaiting, interactionOf, titleOf } from "../request-alert.ts";
 
 const ALL = [
 	[
@@ -51,11 +51,23 @@ const ALL = [
 ] as const;
 
 describe("Ask & Next interaction alerts", () => {
-	it("alerts for every Ask & Next request type with a useful one-line body", () => {
+	it("alerts for every Ask & Next request type with a specific title and useful one-line body", () => {
 		for (const [type, input, expected] of ALL) {
-			const body = interactionOf({ request: "r", type, input });
-			assert.equal(body, expected, `${type} body`);
+			const request = { request: "r", type, input };
+			assert.equal(interactionOf(request), expected, `${type} body`);
+			const title = titleOf(request);
+			assert.ok(title !== undefined && title !== "Ask & Next Steps", `${type} title`);
 		}
+		assert.equal(
+			titleOf({ request: "r", type: AskRequest.name, input: { prompts: [{ title: "A" }, { title: "B" }] } }),
+			"2 questions for you",
+		);
+		assert.equal(
+			titleOf({ request: "r", type: AskRequest.name, input: { handoff: true, prompts: [] } }),
+			"Action needed",
+		);
+		assert.equal(titleOf({ request: "r", type: ConsentRequest.name, input: {} }), "Approval needed");
+		assert.equal(titleOf({ request: "r", type: "acme.polls.poll", input: {} }), undefined);
 	});
 
 	it("falls back to a clear body for empty inputs and ignores other request types", () => {
@@ -86,8 +98,8 @@ describe("Ask & Next interaction alerts", () => {
 			{ request: "r4", type: VoteRequest.name, input: { title: "Already told", choices: [] } },
 		];
 		assert.deepEqual(alertsOf(rows, new Set(["r4"])), [
-			{ request: "r1", title: "Ask & Next Steps", body: "First?" },
-			{ request: "r3", title: "Ask & Next Steps", body: "Open PR" },
+			{ request: "r1", title: "Question for you", body: "First?" },
+			{ request: "r3", title: "Approve next action", body: "Open PR" },
 		]);
 		assert.deepEqual(alertsOf(rows, new Set(["r1", "r3", "r4"])), []);
 	});

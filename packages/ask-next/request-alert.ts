@@ -31,7 +31,6 @@ export type Alert = {
 	readonly body: string;
 };
 
-const TITLE = "Ask & Next Steps";
 const NO_INPUT = "A session is waiting for your input";
 /** How much of an interaction the banner shows. */
 const BODY_MAX = 160;
@@ -63,6 +62,44 @@ function actionSummary(input: unknown): string {
 	if (fields === undefined) return "";
 	const action = fieldsOf(fields.action);
 	return action === undefined ? "" : firstText(action, ["summary", "details"]);
+}
+
+/** The banner title for an Ask & Next request: the kind of interaction waiting, or none for another request type. */
+export function titleOf(request: WaitingRequest): string | undefined {
+	switch (request.type) {
+		case AskRequest.name: {
+			const fields = fieldsOf(request.input) ?? {};
+			if (fields.handoff === true) return "Action needed";
+			const count = Array.isArray(fields.prompts) ? fields.prompts.length : 0;
+			return count > 1 ? `${count} questions for you` : "Question for you";
+		}
+		case NextStepsRequest.name:
+			return "Choose a next step";
+		case ArtifactsRequest.name:
+			return "Choose an artifact";
+		case VoteRequest.name:
+			return "Vote requested";
+		case SecretRequest.name:
+			return "Secret requested";
+		case ConsentRequest.name:
+			return "Approval needed";
+		case TargetRequest.name:
+			return "Choose a target";
+		case RedlineRequest.name:
+			return "Review requested";
+		case GrillRequest.name:
+			return "Plan interview";
+		case PreferRequest.name:
+			return "Compare options";
+		case PrioritizeRequest.name:
+			return "Set priorities";
+		case PointRequest.name:
+			return "Point at the image";
+		case ProceedRequest.name:
+			return "Approve next action";
+		default:
+			return undefined;
+	}
 }
 
 /** The one-line interaction inside an Ask & Next request, cut at `BODY_MAX`: none for another request type. */
@@ -171,9 +208,10 @@ export function alertsOf(requests: readonly WaitingRequest[], seen: ReadonlySet<
 	const alerts: Alert[] = [];
 	for (const request of requests) {
 		if (seen.has(request.request)) continue;
+		const title = titleOf(request);
 		const interaction = interactionOf(request);
-		if (interaction === undefined) continue;
-		alerts.push({ request: request.request, title: TITLE, body: interaction });
+		if (title === undefined || interaction === undefined) continue;
+		alerts.push({ request: request.request, title, body: interaction });
 	}
 	return alerts;
 }
