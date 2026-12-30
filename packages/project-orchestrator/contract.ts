@@ -584,7 +584,8 @@ export type Worktrees = Static<typeof Worktrees>;
 
 /**
  * One verification verdict of a thread's result. It binds to the exact result revision (`fingerprint`) and records the
- * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded. A migrated
+ * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded (`at`, a
+ * server-stamped monotonic write identity). A migrated
  * version 1 record has `legacy: true` and no verifier or fingerprint: it is kept for history and is always stale.
  */
 export const VerifiedRecord = obj({
@@ -601,6 +602,105 @@ export type VerifiedRecord = Static<typeof VerifiedRecord>;
 /** Each thread's latest verification verdict by its conversation. */
 export const VerifiedMap = map(VerifiedRecord);
 export type VerifiedMap = Static<typeof VerifiedMap>;
+
+/**
+ * Version 8 verification verdict: the same verdict fields plus the thread's work revision fingerprint (ignoring
+ * external pull request check state), so a failed review can derive Changes requested across pull request drift while
+ * the full result fingerprint still binds pass freshness and resolve authority. Versioned kind contracts 1–7 keep the
+ * old `VerifiedRecord` schema and exact fingerprints.
+ */
+export const VerifiedRecordV8 = obj({
+	verdict: oneOf("passed", "failed"),
+	evidence: str({ min: 1, max: 400 }),
+	by: str({ max: 200 }),
+	verifier: opt(ConversationKey),
+	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	at: int<EpochMs>({ min: 0 }),
+	legacy: opt(lit(true)),
+});
+export type VerifiedRecordV8 = Static<typeof VerifiedRecordV8>;
+
+/** Each thread's latest verification verdict by its conversation (version 8 schema). */
+export const VerifiedMapV8 = map(VerifiedRecordV8);
+export type VerifiedMapV8 = Static<typeof VerifiedMapV8>;
+
+/** The longest reason an orchestrator may give for holding a ready thread for the person's attention. */
+export const REVIEW_REASON_MAX = 300;
+
+/** How many review records a project keeps, the newest: old ones go as threads are forgotten. */
+export const REVIEWS_KEPT = 200;
+
+/**
+ * How a thread's review was explicitly settled for its current work: `needs-person` is a deliberate orchestrator hold
+ * for the person's attention (optional reason), `changes-requested` is a failed AI review sent back to idle rework, and
+ * `settled` is a passed review that archived the thread (so a reopened, still-open pull request is not auto-ready). The
+ * record binds to the thread's work revision (`fingerprint`, which ignores external pull request check changes), so new
+ * work, a new note, another verdict, clearing or resolving ends it.
+ */
+export const ReviewKind = oneOf("needs-person", "changes-requested", "settled");
+export type ReviewKind = Static<typeof ReviewKind>;
+
+/** One explicit review state record (see `ReviewKind`); `at` is its server-stamped monotonic write identity. */
+export const ReviewRecord = obj({
+	kind: ReviewKind,
+	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
+	by: str({ max: 200 }),
+	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+	at: int<EpochMs>({ min: 0 }),
+});
+export type ReviewRecord = Static<typeof ReviewRecord>;
+
+/** The input of `setReviewState`: the kind, optional reason, author and work revision (the server stamps its time). */
+export const ReviewRecordInput = obj({
+	kind: ReviewKind,
+	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
+	by: str({ max: 200 }),
+	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+});
+export type ReviewRecordInput = Static<typeof ReviewRecordInput>;
+
+/** Each thread's latest review state record by its conversation. */
+export const Reviews = map(ReviewRecord);
+export type Reviews = Static<typeof Reviews>;
+
+/** The write identity of a verification verdict as a guarded verdict commit expects to find it. */
+export const VerifiedWrite = obj({
+	at: int<EpochMs>({ min: 0 }),
+	verdict: oneOf("passed", "failed"),
+	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+});
+export type VerifiedWrite = Static<typeof VerifiedWrite>;
+
+/** A verdict write carrying the full result revision and the thread's work revision. */
+export const VerdictInput = obj({
+	verdict: oneOf("passed", "failed"),
+	evidence: str({ min: 1, max: 400 }),
+	by: str({ max: 200 }),
+	verifier: ConversationKey,
+	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
+});
+export type VerdictInput = Static<typeof VerdictInput>;
+
+/** The guarded verdict commit's expected identities: current verdict and current review/hold record. */
+export const VerdictCommitExpectation = obj({
+	verified: union([VerifiedWrite, nul()]),
+	review: union([ReviewRecord, nul()]),
+});
+export type VerdictCommitExpectation = Static<typeof VerdictCommitExpectation>;
+
+export const CommitVerdictResult = obj({
+	committed: bool(),
+	reason: opt(oneOf("verdict-changed", "review-changed")),
+	/** The exact verdict write identity, when committed. */
+	verified: opt(VerifiedWrite),
+});
+export type CommitVerdictResult = Static<typeof CommitVerdictResult>;
+
+export const SetReviewStateResult = obj({ committed: bool() });
+export type SetReviewStateResult = Static<typeof SetReviewStateResult>;
 
 /** How many dispatch/result receipts a project keeps, the newest: old ones go as threads are forgotten. */
 export const RECEIPTS_KEPT = 200;
@@ -1727,18 +1827,25 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 );
 
 /**
-/**
- * Version 8 adds complexity levels to model roles (each role may carry a difficulty level (minimal, standard or
- * high; missing still means standard) and the same name may appear at several levels; receipts and spawn-routed traces
- * record the level requested and resolved) and Pulse, the project's own gentle check clock: the pulse state member
- * (whether it is on, whether it is paused, what and when to check, the scheduling runtime and a bounded ledger of
- * finished and missed checks), the people-only methods on the edit tick (setPulse, pausePulse, runPulseNow) and
- * the server's scheduling methods on the write tick (claimPulseRun, completePulseRun, failPulseRun,
- * missPulseRun, armPulse). It evolves live version 7 (the trace ledger, fingerprint 2fc6536b19a8c35e), which keeps
- * its exact contract; versions 1 to 7 holders keep their exact shapes through accepts in the server (roles, receipts
- * and trace events are mapped without the level fields, and versions 1 to 7 simply do not see the added members). A
- * Pulse check in v1 is a deterministic, read-only project-state summary recorded in the project's own history: no model
- * call, no main-agent wake, no outbound message.
+ * Version 8 adds three things to live version 7 (the trace ledger, fingerprint `2fc6536b19a8c35e`), which keeps its
+ * exact contract; versions 1 to 7 holders keep their exact shapes through `accepts` in the server:
+ *
+ * - Complexity levels on model roles: each role may carry a difficulty `level` (minimal, standard or high; missing
+ *   still means standard) and the same name may appear at several levels; receipts and spawn-routed traces record the
+ *   level requested and resolved.
+ * - Pulse, the project's own gentle check clock: the `pulse` state member (whether it is on, whether it is paused,
+ *   what and when to check, the scheduling runtime and a bounded ledger of finished and missed checks), the
+ *   people-only methods on the edit tick (`setPulse`, `pausePulse`, `runPulseNow`) and the server's scheduling methods
+ *   on the write tick (`claimPulseRun`, `completePulseRun`, `failPulseRun`, `missPulseRun`, `armPulse`).
+ * - Metadata-only review states and a version 8 verdict schema: `reviews` holds explicit user-attention records
+ *   (`needs-person`, metadata only, guarded by expected write identity; no output status is cleared or restored),
+ *   `commitVerdict` writes the current verdict on the single `verified` value after checking expected verdict and
+ *   review identities (one logically atomic value write, no provisional writes or cross-value rollback), and
+ *   `setReviewState` guards hold set/clear writes. The read tick exposes `reviews` and the version 8 `verified` map.
+ *
+ * Roles, receipts and trace events are mapped without the level fields for older holders with `accepts`; versions 1
+ * to 7 simply do not see the added members. A Pulse check in v1 is a deterministic, read-only project-state summary
+ * recorded in the project's own history: no model call, no main-agent wake, no outbound message.
  */
 export const ProjectKind = ProjectKindV7.evolve((e) =>
 	e
@@ -1749,6 +1856,26 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 		.args("setRoles", obj({ roles: Roles }))
 		.args("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }))
 		.args("recordTrace", obj({ event: TraceEvent }))
+		.state("verified", VerifiedMapV8)
+		.addState("reviews", Reviews)
+		.addMethod(
+			"setReviewState",
+			obj({
+				conversation: ConversationKey,
+				expected: union([ReviewRecord, nul()]),
+				state: union([ReviewRecordInput, nul()]),
+			}),
+			SetReviewStateResult,
+		)
+		.addMethod(
+			"commitVerdict",
+			obj({
+				conversation: ConversationKey,
+				expected: VerdictCommitExpectation,
+				verdict: VerdictInput,
+			}),
+			CommitVerdictResult,
+		)
 		.addState("pulse", PulseState)
 		.addMethod("setPulse", obj({ enabled: bool(), config: PulseConfig }), nul())
 		.addMethod("pausePulse", obj({ paused: bool() }), nul())
@@ -1835,6 +1962,7 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"receipts",
 				"trace",
 				"pulse",
+				"reviews",
 			],
 		})
 		.changeTick("write", {
@@ -1882,6 +2010,8 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"renewWorktreeRemoval",
 				"recordReceipt",
 				"recordTrace",
+				"setReviewState",
+				"commitVerdict",
 				"claimPulseRun",
 				"completePulseRun",
 				"failPulseRun",
@@ -1921,7 +2051,6 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"runPulseNow",
 			],
 		}),
-
 );
 
 /** A project's id. */

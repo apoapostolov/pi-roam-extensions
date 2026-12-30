@@ -20,11 +20,9 @@ import {
 	invalid,
 	type JsonValue,
 	keyed,
-	lit,
 	map,
 	method,
 	obj,
-	oneOf,
 	opt,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
@@ -89,6 +87,7 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	REVIEWS_KEPT,
 	type Receipt,
 	type ReceiptDispatch,
 	type ReceiptDispatchV6,
@@ -97,6 +96,8 @@ import {
 	type ReceiptV6,
 	type Refusal,
 	Reports,
+	type ReviewRecord,
+	Reviews,
 	RoleDefaultsState,
 	RoleName,
 	Roles,
@@ -109,7 +110,10 @@ import {
 	ThreadRolesMap,
 	UnavailableDefault,
 	type VerifiedMap,
+	VerifiedMapV8,
 	type VerifiedRecord,
+	type VerifiedRecordV8,
+	type VerifiedWrite,
 	VIEWS_KEPT,
 	View,
 	Watch,
@@ -211,6 +215,13 @@ const StoredInstructions = projectsPlugin.thingValue(ProjectKind, "instructions"
 });
 
 const StoredNotes = projectsPlugin.thingValue(ProjectKind, "notes", { version: 1, schema: Notes, empty: {} });
+
+/** Explicit review states (person hold, changes requested, settled), by conversation. */
+const StoredReviews = projectsPlugin.thingValue(ProjectKind, "reviews", {
+	version: 1,
+	schema: Reviews,
+	empty: {},
+});
 
 const StoredPlans = projectsPlugin.thingValue(ProjectKind, "plans", { version: 1, schema: Plans, empty: {} });
 
@@ -649,6 +660,63 @@ export function migrateVerified(old: JsonValue, from: number): VerifiedMap {
 	return next;
 }
 
+/** The verified map as versions 1 through 7 carry it: the same records without the version 8 work fingerprint. */
+function withoutVerdictWork(map: VerifiedMapV8): VerifiedMap {
+	return Object.fromEntries(
+		Object.entries(map).map(([conversation, record]) => {
+			const { workFingerprint: _workFingerprint, ...rest } = record;
+			return [conversation, rest];
+		}),
+	);
+}
+
+/**
+ * Stored verification verdicts as version 3: versions 1 and 2 migrate through `migrateVerified` and gain no work
+ * fingerprint; version 3 records keep their optional work fingerprint. A record that is no verdict is dropped.
+ */
+export function migrateVerifiedV8(old: JsonValue, from: number): VerifiedMapV8 {
+	if (from > 3 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	if (from <= 2) return migrateVerified(old, from);
+	const next: Record<string, VerifiedRecordV8> = {};
+	for (const [conversation, raw] of Object.entries(old)) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+		const record = raw as Record<string, unknown>;
+		const verdict = record.verdict === "passed" || record.verdict === "failed" ? record.verdict : undefined;
+		const evidence =
+			typeof record.evidence === "string" && record.evidence.trim() !== ""
+				? record.evidence.slice(0, 400)
+				: undefined;
+		const by = typeof record.by === "string" ? record.by.slice(0, 200) : undefined;
+		const at =
+			typeof record.at === "number" && Number.isFinite(record.at) && record.at >= 0
+				? (record.at as EpochMs)
+				: undefined;
+		if (verdict === undefined || evidence === undefined || by === undefined || at === undefined) continue;
+		const verifier = typeof record.verifier === "string" && record.verifier !== "" ? record.verifier : undefined;
+		const fingerprint =
+			typeof record.fingerprint === "string" && record.fingerprint !== ""
+				? record.fingerprint.slice(0, 200)
+				: undefined;
+		const workFingerprint =
+			typeof record.workFingerprint === "string" && record.workFingerprint !== ""
+				? record.workFingerprint.slice(0, 200)
+				: undefined;
+		next[conversation] =
+			record.legacy === true || verifier === undefined
+				? { verdict, evidence, by, at, ...(record.legacy === true ? { legacy: true as const } : {}) }
+				: {
+						verdict,
+						evidence,
+						by,
+						at,
+						verifier: verifier as ConversationKey,
+						...(fingerprint === undefined ? {} : { fingerprint }),
+						...(workFingerprint === undefined ? {} : { workFingerprint }),
+					};
+	}
+	return next;
+}
+
 export function migrateKnowledge(old: JsonValue, from: number): KnowledgeEntry[] {
 	if (from > 2 || !Array.isArray(old)) return [];
 	const entries: KnowledgeEntry[] = [];
@@ -834,22 +902,12 @@ const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
 	empty: {},
 	migrate: migrateReceipts,
 });
-/** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
+/** A project's verification verdicts: version 3 adds the thread work revision to version 2's full result binding. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
-	version: 2,
-	schema: map(
-		obj({
-			verdict: oneOf("passed", "failed"),
-			evidence: str({ min: 1, max: 400 }),
-			by: str({ max: 200 }),
-			verifier: opt(ConversationKey),
-			fingerprint: opt(str({ min: 1, max: 200 })),
-			at: int<EpochMs>({ min: 0 }),
-			legacy: opt(lit(true)),
-		}),
-	),
+	version: 3,
+	schema: VerifiedMapV8,
 	empty: {},
-	migrate: migrateVerified,
+	migrate: migrateVerifiedV8,
 });
 /** A project's knowledge: version 2 adds revisions, edition provenance, archive state and always-included priority. */
 const Knowledge = projectsPlugin.thingValue(ProjectKind, "knowledge", {
@@ -1268,29 +1326,44 @@ export default defineFacet((host, facet) => {
 	thingServer(host, ProjectKind, {
 		// Versions 1 through 7 holders bind: version 4 changed the `roles` state's role schema (each role may carry
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
-		// removal hold), their methods' arguments and results, version 6 added the `receipts` state and `recordReceipt`
-		// method, version 7 added the `trace` state and `recordTrace` method, and version 8 added each role's
-		// complexity level plus the level fields on receipts and spawn-routed traces. Roles are mapped without the
-		// level for versions 4 to 7 and without skills or level for versions 1 to 3; receipts are mapped without the
-		// level fields for versions 6 and 7, trace events for version 7; versions 1 to 4 also map the worktree
-		// records. Version 5 sees neither receipts nor trace, so it needs only its roles mapping.
+		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
+		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds each role's complexity
+		// level plus the level fields on receipts and spawn-routed traces, the `reviews` metadata state with the
+		// work-fingerprint verdict schema (`verified` mapping strips it for every older holder) and `setReviewState` and
+		// `commitVerdict`, and the `pulse` clock state and methods. Roles are mapped without the level for versions 4 to
+		// 7 and without skills or level for versions 1 to 3; receipts are mapped without the level fields for versions 6
+		// and 7, trace events for version 7; verified verdicts are mapped without the work fingerprint for versions 1 to
+		// 7; versions 1 to 4 also map the worktree records. Version 5 sees neither receipts nor trace, so it needs only
+		// its roles and verified mapping; versions 1 to 7 simply do not see the added reviews or pulse members.
 		accepts: {
 			1: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			2: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
 				},
 			},
 			3: {
-				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
+				state: {
+					roles: withoutRoleSkills,
+					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
+				},
 				methods: {
 					setRoles: { args: acceptedSetRoles, result: acceptedSetRolesResult },
 					...worktreeAccepts.methods,
@@ -1301,6 +1374,7 @@ export default defineFacet((host, facet) => {
 					roles: withoutRoleLevel,
 					effectiveRoles: withoutRoleLevel,
 					worktrees: worktreeAccepts.state.worktrees,
+					verified: withoutVerdictWork,
 				},
 				methods: {
 					setRoles: { args: acceptedSetRoles },
@@ -1308,7 +1382,7 @@ export default defineFacet((host, facet) => {
 				},
 			},
 			5: {
-				state: { roles: withoutRoleLevel, effectiveRoles: withoutRoleLevel },
+				state: { roles: withoutRoleLevel, effectiveRoles: withoutRoleLevel, verified: withoutVerdictWork },
 				methods: { setRoles: { args: acceptedSetRoles } },
 			},
 			6: {
@@ -1316,6 +1390,7 @@ export default defineFacet((host, facet) => {
 					roles: withoutRoleLevel,
 					effectiveRoles: withoutRoleLevel,
 					receipts: withoutReceiptLevels,
+					verified: withoutVerdictWork,
 				},
 				methods: {
 					setRoles: { args: acceptedSetRoles },
@@ -1328,6 +1403,7 @@ export default defineFacet((host, facet) => {
 					effectiveRoles: withoutRoleLevel,
 					receipts: withoutReceiptLevels,
 					trace: withoutTraceLevels,
+					verified: withoutVerdictWork,
 				},
 				methods: {
 					setRoles: { args: acceptedSetRoles },
@@ -1370,6 +1446,7 @@ export default defineFacet((host, facet) => {
 			StoredWorktrees,
 			StoredTrace,
 			StoredPulse,
+			StoredReviews,
 		],
 		making: async ({ thing }, ctx) => {
 			// A new project starts with the Pi-wide classifier default as it is at creation: the value is written into
@@ -1413,6 +1490,7 @@ export default defineFacet((host, facet) => {
 			const worktrees = StoredWorktrees.at(self, thing);
 			const trace = StoredTrace.at(self, thing);
 			const pulse = StoredPulse.at(self, thing);
+			const reviews = StoredReviews.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
 			/**
 			 * Appends metadata-only trace events to the project's ledger without delaying the transition that records
@@ -1490,6 +1568,7 @@ export default defineFacet((host, facet) => {
 				outbox: () => outbox.value,
 				receipts: () => receipts.value,
 				verified: () => verified.value,
+				reviews: () => reviews.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
 				worktrees: () => worktrees.value,
@@ -1516,13 +1595,18 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setNote: async ({ conversation, line, status }, ctx) => {
-					const at = Date.now() as EpochMs;
-					await notes.update((before) => newest({ ...before, [conversation]: { line, at } }), ctx);
+					await notes.update((before) => {
+						// Monotonic per conversation: the note timestamp is also the write identity against older settlements.
+						const at = Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs;
+						return newest({ ...before, [conversation]: { line, at } });
+					}, ctx);
 					await change(
 						conversation,
 						({ files, pulls }) => ({ files, pulls, ...(status === undefined ? {} : { status }) }),
 						ctx,
 					);
+					// A new note changes the result revision, ending any earlier review record for the old work.
+					await reviews.update((before) => withoutReview(before, conversation), ctx);
 					return null;
 				},
 				setPlan: async ({ conversation, steps, done }, ctx) => {
@@ -1536,10 +1620,10 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				setReport: async ({ conversation, kind, summary }, ctx) => {
-					const at = Date.now() as EpochMs;
 					await reports.update((all) => {
-						// The newest thread last, so the oldest go first.
-						const { [conversation]: _, ...others } = all;
+						// The newest thread last, so the oldest go first; monotonic at is the report's write identity.
+						const { [conversation]: previous, ...others } = all;
+						const at = Math.max(Date.now(), (previous?.at ?? 0) + 1) as EpochMs;
 						return Object.fromEntries(
 							[...Object.entries(others), [conversation, { kind, summary, at }]].slice(-NOTES_KEPT),
 						);
@@ -2111,15 +2195,16 @@ export default defineFacet((host, facet) => {
 						throw forbidden(
 							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
 						);
-					const at = Date.now() as EpochMs;
 					const previous = verified.value.value[conversation];
-					await verified.update(
-						(before) => ({
+					let at = Date.now() as EpochMs;
+					await verified.update((before) => {
+						// Monotonic per conversation: the verdict timestamp is its write identity, not just its fingerprint.
+						at = Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs;
+						return {
 							...before,
 							[conversation]: { verdict, evidence, by, verifier, fingerprint, at },
-						}),
-						ctx,
-					);
+						};
+					}, ctx);
 					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
 					if (
 						previous !== undefined &&
@@ -2788,6 +2873,99 @@ export default defineFacet((host, facet) => {
 					await pulse.update((before) => armPulseState(before, now), ctx);
 					return null;
 				},
+				setReviewState: async ({ conversation, expected, state }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent records a thread's review state");
+					let committed = false;
+					const reason = state?.reason?.trim();
+					await reviews.update((before) => {
+						if (!sameReviewRecord(before[conversation], expected)) return before;
+						committed = true;
+						if (state === null) return withoutReview(before, conversation);
+						// Monotonic per conversation: the record's at is its write identity (same-fingerprint holds differ).
+						const record: ReviewRecord = {
+							kind: state.kind,
+							...(reason === undefined || reason === "" ? {} : { reason }),
+							by: state.by.trim().slice(0, 200) || "Orchestrator",
+							fingerprint: state.fingerprint,
+							at: Math.max(Date.now(), (before[conversation]?.at ?? 0) + 1) as EpochMs,
+						};
+						return boundedReviews({ ...before, [conversation]: record });
+					}, ctx);
+					return { committed };
+				},
+				/**
+				 * Guarded review commit: checks write-identity preconditions as close as possible to each scoped mutation,
+				 * writes the review record and verdict (and clears a ready output status when asked), rolls back what it wrote
+				 * if a later check fails, and never overwrites a later write. A same-fingerprint newer verdict or hold has a
+				 * newer monotonic `at` identity, so the precondition fails and the later write is preserved.
+				 */
+				/** Writes the current verdict on the one `verified` value after checking expected verdict and review identities. */
+				commitVerdict: async ({ conversation, expected, verdict }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent commits a verdict");
+					if (verdict.verifier === conversation)
+						throw forbidden(
+							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
+						);
+					let reason: "verdict-changed" | "review-changed" | undefined;
+					let priorVerified: VerifiedRecordV8 | undefined;
+					let written: VerifiedRecordV8 | undefined;
+					await verified.update((before) => {
+						if (!sameVerifiedWrite(before[conversation], expected.verified)) {
+							reason = "verdict-changed";
+							return before;
+						}
+						if (!sameReviewRecord(reviews.value.value[conversation], expected.review)) {
+							reason = "review-changed";
+							return before;
+						}
+						priorVerified = before[conversation] === undefined ? undefined : { ...before[conversation] };
+						const at = Math.max(Date.now(), (priorVerified?.at ?? 0) + 1) as EpochMs;
+						const record: VerifiedRecordV8 = {
+							verdict: verdict.verdict,
+							evidence: verdict.evidence,
+							by: verdict.by,
+							verifier: verdict.verifier,
+							fingerprint: verdict.fingerprint,
+							...(verdict.workFingerprint === undefined ? {} : { workFingerprint: verdict.workFingerprint }),
+							at,
+						};
+						written = record;
+						return { ...before, [conversation]: record };
+					}, ctx);
+					if (reason !== undefined || written === undefined)
+						return { committed: false, ...(reason === undefined ? {} : { reason }) };
+					if (
+						priorVerified !== undefined &&
+						priorVerified.verdict === "passed" &&
+						priorVerified.fingerprint !== undefined &&
+						priorVerified.fingerprint !== verdict.fingerprint
+					)
+						appendTrace(
+							[
+								{
+									v: TRACE_SCHEMA_VERSION,
+									id: traceRef(`verify_invalidated:${conversation}:${priorVerified.at}`),
+									at: written.at,
+									kind: "verify_invalidated",
+									conversation: verdict.verifier,
+									subject: conversation,
+									outcome: "stale",
+								},
+							],
+							ctx,
+						);
+					return {
+						committed: true,
+						verified: {
+							at: written.at,
+							verdict: written.verdict,
+							...(written.fingerprint === undefined ? {} : { fingerprint: written.fingerprint }),
+							...(written.workFingerprint === undefined ? {} : { workFingerprint: written.workFingerprint }),
+						},
+					};
+				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;
 					const id = `review:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
@@ -3007,6 +3185,44 @@ function keptWorktrees(all: readonly Worktree[]): Worktree[] {
 	const keptActive = active.slice(-WORKTREES_KEPT);
 	const room = Math.max(0, WORKTREES_KEPT - keptActive.length);
 	return [...keptActive, ...released.slice(0, room)];
+}
+
+/** A review record's write identity: status schema fields exact, null for none. */
+function sameReviewRecord(actual: ReviewRecord | undefined, expected: ReviewRecord | null | undefined): boolean {
+	const a = actual ?? null;
+	const b = expected ?? null;
+	if (a === null || b === null) return a === b;
+	return (
+		a.kind === b.kind && a.reason === b.reason && a.by === b.by && a.fingerprint === b.fingerprint && a.at === b.at
+	);
+}
+
+/** A verification verdict's write identity (at plus verdict and fingerprints), null for none. */
+function sameVerifiedWrite(actual: VerifiedRecordV8 | undefined, expected: VerifiedWrite | null | undefined): boolean {
+	const a = actual ?? null;
+	const b = expected ?? null;
+	if (a === null || b === null) return a === b;
+	return (
+		a.at === b.at &&
+		a.verdict === b.verdict &&
+		(a.fingerprint ?? undefined) === (b.fingerprint ?? undefined) &&
+		(a.workFingerprint ?? undefined) === (b.workFingerprint ?? undefined)
+	);
+}
+
+/** `reviews` without `conversation`'s record (the same object when it had none). */
+function withoutReview(reviews: Reviews, conversation: ConversationKey): Reviews {
+	if (reviews[conversation] === undefined) return reviews;
+	const { [conversation]: _gone, ...rest } = reviews;
+	return rest;
+}
+
+/** `reviews`, only the newest `REVIEWS_KEPT` (by record time). */
+function boundedReviews(reviews: Reviews): Reviews {
+	const entries = Object.entries(reviews);
+	if (entries.length <= REVIEWS_KEPT) return reviews;
+	entries.sort(([, a], [, b]) => a.at - b.at);
+	return Object.fromEntries(entries.slice(-REVIEWS_KEPT));
 }
 
 /** `notes`, only the newest `NOTES_KEPT`. */

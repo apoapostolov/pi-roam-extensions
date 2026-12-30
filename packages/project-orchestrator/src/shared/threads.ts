@@ -15,17 +15,26 @@ import type {
 	Receipts,
 	Report,
 	Reports,
-	VerifiedMap,
-	VerifiedRecord,
+	ReviewRecord,
+	Reviews,
+	VerifiedMapV8,
+	VerifiedRecordV8,
 	Worktree,
 } from "../../contract.ts";
-import { resultFingerprint, revisionOf } from "../agents/verify.ts";
+import { failedAtRevision, resultFingerprint, revisionOf, verdictState, workFingerprint } from "../agents/verify.ts";
 import { folderName, isWorktreeFolder, sameFolder, worktreeBranchName } from "./folders.ts";
 
 export type Group = "needs" | "ready" | "failed" | "working" | "waiting" | "idle" | "resolved";
 
 /** The groups in the order the panel shows them. */
 export const GROUPS: readonly Group[] = ["needs", "ready", "failed", "working", "waiting", "idle", "resolved"];
+
+/**
+ * How a resting thread's review stands: `pending` (ready, awaiting the orchestrator's review), `needs-you` (the
+ * orchestrator deliberately held it for the person's attention), or `changes-requested` (a failed review for the
+ * current result sent it out of Ready into idle rework).
+ */
+export type ThreadReview = "pending" | "needs-you" | "changes-requested";
 
 /** One thread as the panel lists it. */
 export type Thread = {
@@ -54,8 +63,13 @@ export type Thread = {
 	/** Its compact dispatch receipt, when one was recorded. */
 	readonly receipt: Receipt | undefined;
 	/** Its latest verification verdict and whether it still matches the current result revision. */
-	readonly verified: VerifiedRecord | undefined;
+	readonly verified: VerifiedRecordV8 | undefined;
+	/** The current result revision fingerprint. */
 	readonly revision: string;
+	/** How its review stands, when it is ready or sent back to rework. */
+	readonly review: ThreadReview | undefined;
+	/** The active review record (the orchestrator's hold) when `review` is `needs-you`. */
+	readonly hold: ReviewRecord | undefined;
 	/** The worktree record bound to it, when one is. */
 	readonly worktreeRecord: Worktree | undefined;
 };
@@ -75,9 +89,10 @@ export type ThreadSource = {
 	readonly reports?: Reports;
 	readonly outputs: Outputs;
 	readonly pulls: Pulls;
-	/** The project's receipts, verification verdicts and worktree records, when read. */
+	/** The project's receipts, verification verdicts, review records and worktree records, when read. */
 	readonly receipts?: Receipts;
-	readonly verified?: VerifiedMap;
+	readonly verified?: VerifiedMapV8;
+	readonly reviews?: Reviews;
 	readonly worktrees?: readonly Worktree[];
 	/** The question each conversation waits on a person for. */
 	readonly questions: ReadonlyMap<string, string>;
@@ -127,7 +142,7 @@ export function worktreeOf(location: Location | null, main: Location | null | un
 
 function threadOf(
 	row: SubagentRow,
-	{ notes, plans, reports, outputs, pulls, receipts, verified, worktrees, questions, main }: ThreadSource,
+	{ notes, plans, reports, outputs, pulls, receipts, verified, reviews, worktrees, questions, main }: ThreadSource,
 	archived: boolean,
 ): Thread {
 	const question = questions.get(row.conversation);
@@ -136,25 +151,33 @@ function threadOf(
 	const owned = (worktrees ?? []).filter((one) => one.owner === row.conversation);
 	const worktreeRecord = owned.find((one) => one.state !== "released") ?? [...owned].sort((a, b) => b.at - a.at)[0];
 	const verdict = verified?.[row.conversation];
-	const revision =
-		verdict === undefined
-			? ""
-			: resultFingerprint(
-					revisionOf({
-						conversation: row.conversation,
-						row,
-						output,
-						pulls,
-						...(notes[row.conversation]?.at === undefined ? {} : { noteAt: notes[row.conversation]!.at }),
-						...(reports?.[row.conversation]?.at === undefined ? {} : { reportAt: reports[row.conversation]!.at }),
-					}),
-				);
+	const noteAt = notes[row.conversation]?.at;
+	const reportAt = reports?.[row.conversation]?.at;
+	const revisionInput = revisionOf({
+		conversation: row.conversation,
+		row,
+		output,
+		pulls,
+		...(noteAt === undefined ? {} : { noteAt }),
+		...(reportAt === undefined ? {} : { reportAt }),
+	});
+	const revision = resultFingerprint(revisionInput);
+	const workRevision = workFingerprint(revisionInput);
+	const standing: ThreadStanding =
+		archived || question !== undefined
+			? { group: archived ? "resolved" : "needs", review: undefined, hold: undefined }
+			: restingStanding(row, output, pulls, {
+					verified: verdict,
+					revision,
+					workRevision,
+					record: reviews?.[row.conversation],
+				});
 	return {
 		files: (output?.files ?? []).toReversed(),
 		pulls: own.toReversed(),
 		conversation: row.conversation,
 		name: row.name,
-		group: archived ? "resolved" : question !== undefined ? "needs" : restGroup(row, output?.status, own),
+		group: standing.group,
 		line: (archived ? undefined : question) ?? notes[row.conversation]?.line,
 		plan: plans?.[row.conversation],
 		report: reports?.[row.conversation],
@@ -167,39 +190,127 @@ function threadOf(
 		receipt: receipts?.[row.conversation],
 		verified: verdict,
 		revision,
+		review: standing.review,
+		hold: standing.hold,
 		worktreeRecord,
 	};
 }
 
-/** A thread's resting group from its row, output and pull requests (resolved and waiting-on-you are the caller's). */
-export function threadStand(row: SubagentRow, output: Outputs[string] | undefined, pulls: Pulls): Group {
-	const own = (output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
-	return restGroup(row, output?.status, own);
+/**
+ * What a resting thread's review facts say: its verdict, its current result revision (for verification freshness), its
+ * current work revision (for review grouping, ignoring external pull request state) and any stored review record.
+ */
+export type ReviewFacts = {
+	readonly verified?: VerifiedRecordV8;
+	readonly revision?: string;
+	readonly workRevision?: string;
+	readonly record?: ReviewRecord;
+};
+
+/** A resting thread's group and how its review stands. */
+export type ThreadStanding = {
+	readonly group: Group;
+	readonly review: ThreadReview | undefined;
+	readonly hold: ReviewRecord | undefined;
+};
+
+/**
+ * The active review record for `workRevision`, when its fingerprint matches the current work revision. A record bound
+ * to earlier work ended when that work changed; external pull request state changes never end it.
+ */
+export function activeReviewRecord(
+	record: ReviewRecord | undefined,
+	workRevision: string | undefined,
+): ReviewRecord | undefined {
+	if (record === undefined || workRevision === undefined || workRevision === "") return undefined;
+	return record.fingerprint === workRevision ? record : undefined;
 }
 
-/** Whether a thread is in the "ready for review" group: resting, its own status ready (or none and an open pull). */
-export function readyForReview(row: SubagentRow, output: Outputs[string] | undefined, pulls: Pulls): boolean {
+/** A thread's resting group from its row, output, pull requests and review facts (resolved/needs are the caller's). */
+export function threadStand(
+	row: SubagentRow,
+	output: Outputs[string] | undefined,
+	pulls: Pulls,
+	review?: ReviewFacts,
+): Group {
+	return restingStanding(row, output, pulls, review ?? {}).group;
+}
+
+/** Whether a thread is in the "ready for review" group: resting, ready by its status or open pull, not in rework. */
+export function readyForReview(
+	row: SubagentRow,
+	output: Outputs[string] | undefined,
+	pulls: Pulls,
+	review?: ReviewFacts,
+): boolean {
+	return restingStanding(row, output, pulls, review ?? {}).group === "ready";
+}
+
+/** A resting thread's group and review state from its row, output, pull requests and review facts. */
+export function threadStanding(
+	row: SubagentRow,
+	output: Outputs[string] | undefined,
+	pulls: Pulls,
+	review: ReviewFacts = {},
+): ThreadStanding {
 	const own = (output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
-	return restGroup(row, output?.status, own) === "ready";
+	return restingStanding(row, output, pulls, review, own);
 }
 
 /**
- * A resting thread's group: what it says, else ready while a pull request of its own is open for review. What its run
- * came to goes first.
+ * A resting thread's group and review state: what its run came to goes first; then a `waiting` status; then the active
+ * review record for the current work revision — a deliberate hold keeps the thread in Ready marked for the person even
+ * if a pull request that auto-readied it closes, changes-requested stays visible in idle, and settled inhibits re-ready
+ * — then a ready claim (status `ready`, or no status with an open pull request) with a failed-verdict fallback; else
+ * idle.
  */
-function restGroup(row: SubagentRow, status: Outputs[string]["status"], pulls: readonly ThreadPull[]): Group {
-	const group = runGroup(row);
-	if (group !== "idle") return group;
-	return status ?? (pulls.some(({ is }) => is?.state === "open") ? "ready" : "idle");
+function restingStanding(
+	row: SubagentRow,
+	output: Outputs[string] | undefined,
+	pulls: Pulls,
+	facts: ReviewFacts,
+	ownPulls?: readonly ThreadPull[],
+): ThreadStanding {
+	// A row reporting no activity yet (0) with no output is only just starting; once it has an output, a resting row
+	// is not at work (fixtures may report zero activity, and a thread's result is still its own).
+	const group = runGroup(row, output !== undefined);
+	if (group !== "idle") return { group, review: undefined, hold: undefined };
+	const status = output?.status;
+	if (status === "waiting") return { group: "waiting", review: undefined, hold: undefined };
+	const own =
+		ownPulls ??
+		(output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
+	const record = activeReviewRecord(facts.record, facts.workRevision);
+	if (record?.kind === "needs-person") return { group: "ready", review: "needs-you", hold: record };
+	if (record?.kind === "changes-requested") return { group: "idle", review: "changes-requested", hold: undefined };
+	if (record?.kind === "settled") return { group: "idle", review: undefined, hold: undefined };
+	// Derived from the one verdict value: a failed verdict for the current work revision (independent of external PR
+	// check drift) is Changes requested; a legacy record only matches its full result fingerprint.
+	const verified = facts.verified;
+	const failedWork =
+		verified?.verdict === "failed" &&
+		verified.workFingerprint !== undefined &&
+		facts.workRevision !== undefined &&
+		facts.workRevision !== "" &&
+		verified.workFingerprint === facts.workRevision;
+	if (failedWork || failedAtRevision(verified, facts.revision))
+		return { group: "idle", review: "changes-requested", hold: undefined };
+	const wantsReady = status === "ready" || (status === undefined && own.some(({ is }) => is?.state === "open"));
+	if (!wantsReady) return { group: "idle", review: undefined, hold: undefined };
+	// A fresh passed verdict derived from the same revision settles the thread: no Ready pile after a passed review,
+	// even when it is reopened (metadata-only; the output status is never cleared or restored).
+	if (verdictState(verified, facts.revision) === "fresh-pass")
+		return { group: "idle", review: undefined, hold: undefined };
+	return { group: "ready", review: "pending", hold: undefined };
 }
 
 /** Whether a thread is at work now. */
 export const isWorking = (row: SubagentRow) => runGroup(row) === "working";
 
-/** A thread its worker has not reported yet is starting: it works. */
-function runGroup(row: SubagentRow): Group {
+/** A thread its worker has not reported yet is starting: it works (unless it already has an output and rests). */
+function runGroup(row: SubagentRow, hasOutput = false): Group {
 	if (row.run.kind === "failed") return "failed";
-	return row.run.kind === "busy" || row.lastActivityAt === 0 ? "working" : "idle";
+	return row.run.kind === "busy" || (row.lastActivityAt === 0 && !hasOutput) ? "working" : "idle";
 }
 
 /** A thread's pull requests of one state. */

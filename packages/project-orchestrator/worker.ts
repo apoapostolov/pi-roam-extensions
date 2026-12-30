@@ -80,6 +80,7 @@ import {
 	PullUrl,
 	REPORT_DETAILS_MAX,
 	REPORT_SUMMARY_MAX,
+	REVIEW_REASON_MAX,
 	type ReceiptDispatch,
 	type ReceiptLocation,
 	type ReceiptRequester,
@@ -88,9 +89,11 @@ import {
 	type ReceiptTools,
 	ReportKind,
 	type Reports,
+	type Reviews,
 	STEPS_MAX,
 	Steps,
 	ThreadRoles,
+	type VerifiedRecordV8,
 	WORKTREE_CLAIM_MAX,
 	WORKTREE_REMOVAL_TOKEN_MAX,
 	type Worktree,
@@ -119,12 +122,15 @@ import {
 	needsVerification,
 	type RevisionInput,
 	resultFingerprint,
+	reviewDecisionMatches,
 	revisionOf,
 	SELF_VERIFY,
+	settledRevisionCurrent,
 	shouldAutoArchive,
 	threadNamed,
 	type Verdict,
 	verdictState,
+	workFingerprint,
 } from "./src/agents/verify.ts";
 import {
 	applyWorktree,
@@ -181,6 +187,7 @@ import {
 	roleSkillsPrompt,
 	withRoleTask,
 } from "./src/shared/roles.ts";
+import { threadStanding } from "./src/shared/threads.ts";
 import {
 	aggregateRunUsage,
 	runSettledEvent,
@@ -209,6 +216,7 @@ const UNLEARN = agentTool(ProjectKind.name, "unlearn");
 const RECALL = agentTool(ProjectKind.name, "recall-knowledge");
 const RESOLVE_ROLE = agentTool(ProjectKind.name, "resolve-role");
 const START_INTENT = agentTool(ProjectKind.name, "start-intent");
+const HOLD_FOR_PERSON = agentTool(ProjectKind.name, "hold-for-person");
 
 const UPDATE_TOOL = agentTool(SubagentToolsKind.name, "update");
 const NAMES: ToolNames = {
@@ -225,6 +233,7 @@ const NAMES: ToolNames = {
 	bindWorktree: BIND_WORKTREE,
 	removeWorktree: REMOVE_WORKTREE,
 	verify: VERIFY,
+	holdForPerson: HOLD_FOR_PERSON,
 	learn: LEARN,
 	unlearn: UNLEARN,
 	recallKnowledge: RECALL,
@@ -1754,7 +1763,9 @@ export default defineFacet((host) => {
 			return { open, names, busy, conversations };
 		};
 		/** Archives a thread through the session's agent archive tick. */
-		let archiveThreadNow: ((conversation: ConversationKey, context: Context) => Promise<void>) | undefined;
+		let archiveThreadNow:
+			| ((conversation: ConversationKey, context: Context, archived?: boolean) => Promise<void>)
+			| undefined;
 		/** The thread's live registry row and whether it is archived; `undefined` before the session reports it. */
 		const readThreadState = async (
 			conversation: ConversationKey,
@@ -1775,22 +1786,23 @@ export default defineFacet((host) => {
 			pulls: Pulls,
 			noteAt?: number,
 			reportAt?: number,
-		): { readonly fingerprint: string; readonly input: RevisionInput } => {
+		): { readonly fingerprint: string; readonly work: string; readonly input: RevisionInput } => {
 			const input = revisionOf({ conversation, row, output, pulls, noteAt, reportAt });
-			return { fingerprint: resultFingerprint(input), input };
+			return { fingerprint: resultFingerprint(input), work: workFingerprint(input), input };
 		};
 		/** Fresh project read state for the verification tool and gate (never a cached pass). */
 		const freshProjectState = async (project: ProjectId, context: Context) =>
 			chord(async (ctx) => {
 				const ref = await getThingWith(ProjectKind, project, "read", ctx);
-				const [verified, outputs, pulls, notes, reports] = await Promise.all([
+				const [verified, outputs, pulls, notes, reports, reviews] = await Promise.all([
 					until(ref.verified, (value) => value !== undefined, ctx),
 					until(ref.outputs, (value) => value !== undefined, ctx),
 					until(ref.pulls, (value) => value !== undefined, ctx),
 					until(ref.notes, (value) => value !== undefined, ctx),
 					until(ref.reports, (value) => value !== undefined, ctx),
+					until(ref.reviews, (value) => value !== undefined, ctx),
 				]);
-				return { verified, outputs, pulls, notes, reports } as const;
+				return { verified, outputs, pulls, notes, reports, reviews } as const;
 			}, context);
 		/** A machine `given` names, by its id or by the name the person gave it in the project's places. */
 		const namedMachine = (given: string): string | undefined => {
@@ -1849,10 +1861,10 @@ export default defineFacet((host) => {
 					conversations: conversations.rows,
 				};
 			};
-			archiveThreadNow = async (conversation, context) => {
+			archiveThreadNow = async (conversation, context, archived = true) => {
 				const archive = withTicks(agent, "archive");
 				if (archive === undefined) throw forbidden("projects: the session's agents may not archive a thread here");
-				await archive.archiveAgent({ conversation, archived: true }, context);
+				await archive.archiveAgent({ conversation, archived }, context);
 			};
 			workspaceNow = () => here.info.value.workspace;
 			sessionNow = () => here.info.value.workspace as SessionId;
@@ -2086,10 +2098,19 @@ export default defineFacet((host) => {
 						archiveThread: (conversation, context) =>
 							archiveThreadNow === undefined
 								? Promise.reject(new Error("projects: the session's agent archive tick is not held"))
-								: archiveThreadNow(conversation, context),
+								: archiveThreadNow(conversation, context, true),
+						restoreThread: (conversation, context) =>
+							archiveThreadNow === undefined
+								? Promise.reject(new Error("projects: the session's agent archive tick is not held"))
+								: archiveThreadNow(conversation, context, false),
 						freshProjectState: (context) => freshProjectState(project.thing, context),
 						fingerprintOf,
 						shouldArchive: shouldAutoArchive,
+					}),
+					holdForPersonTool(project.thing, () => settings.value, {
+						readThreadState,
+						freshProjectState: (context) => freshProjectState(project.thing, context),
+						fingerprintOf,
 					}),
 					...knowledgeTools(project.thing, () => settings.value),
 					resolveRoleTool(roleSnapshotFor),
@@ -2267,7 +2288,7 @@ function withinDeadline<T>(ms: number, work: Promise<T>): Promise<DeadlineOutcom
 function noteTool(project: ProjectId) {
 	return defineTool({
 		name: NOTE,
-		description: `Sets the line your thread shows in the person's list of threads: one plain sentence, at most ${NOTE_MAX} characters. \`status\` when your work rests: \`ready\` once there is a result for the person to look at, \`waiting\` while it waits for another thread or something outside; left out, none. \`pull_request\` is the GitHub address of one you opened or work on. The line and status replace those before. \`steps\` is your plan, in order, a few words each; \`done\` how many of them, from the first, are finished. Either stays until given again, so \`{ done: 2 }\` alone is a whole call.`,
+		description: `Sets the line your thread shows in the person's list of threads: one plain sentence, at most ${NOTE_MAX} characters. \`status\` when your work rests: \`ready\` once there is a result ready for review (a passed review resolves the thread; a failed review sends it back to rework and out of Ready for review until you set it ready again), \`waiting\` while it waits for another thread or something outside; left out, none. \`pull_request\` is the GitHub address of one you opened or work on. The line and status replace those before. \`steps\` is your plan, in order, a few words each; \`done\` how many of them, from the first, are finished. Either stays until given again, so \`{ done: 2 }\` alone is a whole call.`,
 		parameters: obj({
 			line: opt(str({ min: 1, max: NOTE_MAX })),
 			status: opt(oneOf("ready", "waiting")),
@@ -2793,12 +2814,14 @@ type VerifyDeps = {
 		context: Context,
 	) => Promise<{ readonly row: SubagentRow; readonly archived: boolean } | undefined>;
 	readonly archiveThread: (conversation: ConversationKey, context: Context) => Promise<void>;
+	readonly restoreThread: (conversation: ConversationKey, context: Context) => Promise<void>;
 	readonly freshProjectState: (context: Context) => Promise<{
-		readonly verified: Readonly<Record<string, Verdict>>;
+		readonly verified: Readonly<Record<string, VerifiedRecordV8>>;
 		readonly outputs: Outputs;
 		readonly pulls: Pulls;
 		readonly notes: Notes;
 		readonly reports: Reports;
+		readonly reviews: Reviews;
 	}>;
 	readonly fingerprintOf: (
 		row: SubagentRow,
@@ -2807,27 +2830,50 @@ type VerifyDeps = {
 		pulls: Pulls,
 		noteAt?: number,
 		reportAt?: number,
-	) => { readonly fingerprint: string };
+	) => { readonly fingerprint: string; readonly work: string; readonly input: RevisionInput };
 	readonly shouldArchive: (args: {
 		readonly verdict: "passed" | "failed";
 		readonly archived: boolean;
 		readonly row: SubagentRow;
 		readonly output: Outputs[string] | undefined;
 		readonly pulls: Pulls;
+		readonly reviewedFingerprint?: string;
+		readonly currentFingerprint?: string;
+		readonly held?: boolean;
 	}) => boolean;
 };
 
 /**
  * Records an independent, revision-bound verification verdict of a thread's work, by its name as the person sees it.
  * Refuses a thread verifying itself; records the trusted calling conversation and the target's current result
- * fingerprint. A passed verdict on a resting thread in the panel's ready-for-review group archives it, leaving the
- * verdict recorded; a busy thread and a failed verdict leave it open.
+ * fingerprint and work revision on the single verified value; a passed verdict on a resting ready-for-review thread
+ * archives it and clears its hold through a guarded review-state write (Outputs are never cleared or restored), while
+ * a failed verdict leaves the thread open and moves it out of Ready for review through the derived work revision.
  */
+/** Test-only barrier after the original decision snapshot is taken; inert unless the test env/global sets it. */
+async function verifyDecisionGate(): Promise<void> {
+	if (process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_GATE !== "1") return;
+	const gate = (globalThis as { readonly __projectOrchestratorVerifyGate?: () => Promise<void> })
+		.__projectOrchestratorVerifyGate;
+	if (gate !== undefined) await gate();
+}
+
+/** Test-only barrier after a successful settlement commit and before its post-settle archive check. */
+async function verifyPostSettleGate(): Promise<void> {
+	if (process.env.PROJECT_ORCHESTRATOR_TEST_VERIFY_POST_SETTLE_GATE !== "1") return;
+	const gate = (
+		globalThis as {
+			readonly __projectOrchestratorVerifyPostSettleGate?: () => Promise<void>;
+		}
+	).__projectOrchestratorVerifyPostSettleGate;
+	if (gate !== undefined) await gate();
+}
+
 function verifyTool(project: ProjectId, settings: () => SessionSettings | undefined | null, deps: VerifyDeps) {
 	return defineTool({
 		name: VERIFY,
 		description:
-			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. A thread cannot verify itself; the call records the calling conversation and the thread's current result revision, so new work makes an earlier pass stale. A passed verdict on a resting thread that is ready for review resolves (archives) it automatically. The orchestrator resolves other resting threads (archive: true) only while a passed verdict matches their current result.",
+			"Records the verdict of an independent check of a thread's work: `passed`, or `failed` with what is wrong. `name` is the thread's name as the person sees it; `evidence` is what was checked and how. A thread cannot verify itself; the call records the calling conversation and the thread's current result revision, so new work makes an earlier pass stale. A passed verdict on a resting thread ready for review resolves (archives) it automatically (Outputs stay untouched; the fresh pass settles the row); a failed verdict moves a ready thread out of Ready for review into idle rework (it does not stay ready), and any review hold is cleared through its guarded state write. The orchestrator resolves other resting threads (archive: true) only while a passed verdict matches their current result. Use hold_for_person when the review needs the person's attention instead of the AI settling it.",
 		parameters: obj({
 			name: str({ min: 1, max: 200 }),
 			verdict: oneOf("passed", "failed"),
@@ -2861,40 +2907,314 @@ function verifyTool(project: ProjectId, settings: () => SessionSettings | undefi
 				fresh.notes[thread.conversation]?.at,
 				fresh.reports[thread.conversation]?.at,
 			);
-			await chord(
-				async (ctx) =>
-					(await getThingWith(ProjectKind, project, "write", ctx)).setVerified(
+			const snapshotOf = (freshNow: Awaited<ReturnType<VerifyDeps["freshProjectState"]>>) => {
+				const output = freshNow.outputs[thread.conversation];
+				const verified = freshNow.verified[thread.conversation];
+				return {
+					output: {
+						...(output?.status === undefined ? {} : { status: output.status }),
+						files: output?.files ?? [],
+						pulls: output?.pulls ?? [],
+					},
+					noteAt: freshNow.notes[thread.conversation]?.at ?? null,
+					reportAt: freshNow.reports[thread.conversation]?.at ?? null,
+					review: freshNow.reviews[thread.conversation] ?? null,
+					verified:
+						verified === undefined
+							? null
+							: {
+									at: verified.at,
+									verdict: verified.verdict,
+									...(verified.fingerprint === undefined ? {} : { fingerprint: verified.fingerprint }),
+									...(verified.workFingerprint === undefined
+										? {}
+										: { workFingerprint: verified.workFingerprint }),
+								},
+				};
+			};
+			const initialExpected = snapshotOf(fresh);
+			await verifyDecisionGate();
+			const commit = async (args: {
+				readonly expected: ReturnType<typeof snapshotOf>;
+				readonly verdict: "passed" | "failed";
+				readonly fingerprint: string;
+				readonly workFingerprint: string;
+			}) =>
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, project, "write", ctx);
+					return await write.commitVerdict(
 						{
 							conversation: thread.conversation,
+							expected: { verified: args.expected.verified, review: args.expected.review },
+							verdict: {
+								verdict: args.verdict,
+								evidence,
+								by,
+								verifier: caller,
+								fingerprint: args.fingerprint,
+								workFingerprint: args.workFingerprint,
+							},
+						},
+						ctx,
+					);
+				}, context);
+			const clearInitialHold = async () => {
+				const hold = initialExpected.review;
+				if (hold?.kind !== "needs-person") return;
+				await chord(async (ctx) => {
+					const write = await getThingWith(ProjectKind, project, "write", ctx);
+					await write.setReviewState({ conversation: thread.conversation, expected: hold, state: null }, ctx);
+				}, context);
+			};
+			const revisionNow = async () => {
+				const current = await deps.readThreadState(thread.conversation, context);
+				const freshNow = await deps.freshProjectState(context);
+				if (current === undefined) return undefined;
+				return {
+					state: current,
+					fresh: freshNow,
+					revision: deps.fingerprintOf(
+						current.row,
+						thread.conversation,
+						freshNow.outputs[thread.conversation],
+						freshNow.pulls,
+						freshNow.notes[thread.conversation]?.at,
+						freshNow.reports[thread.conversation]?.at,
+					),
+				};
+			};
+			if (verdict === "passed") {
+				if (!state.archived && thread.archived !== true) {
+					const latest = await revisionNow();
+					const latestStanding =
+						latest === undefined
+							? undefined
+							: threadStanding(latest.state.row, latest.fresh.outputs[thread.conversation], latest.fresh.pulls, {
+									verified: latest.fresh.verified[thread.conversation],
+									revision: latest.revision.fingerprint,
+									workRevision: latest.revision.work,
+									record: latest.fresh.reviews[thread.conversation],
+								});
+					if (
+						latest !== undefined &&
+						reviewDecisionMatches(initialExpected, snapshotOf(latest.fresh)) &&
+						deps.shouldArchive({
 							verdict,
-							evidence,
-							by,
-							verifier: caller,
+							archived: latest.state.archived,
+							row: latest.state.row,
+							output: latest.fresh.outputs[thread.conversation],
+							pulls: latest.fresh.pulls,
+							reviewedFingerprint: target.fingerprint,
+							currentFingerprint: latest.revision.fingerprint,
+							held: latestStanding?.review === "needs-you",
+						})
+					) {
+						await deps.archiveThread(thread.conversation, context);
+						const after = await revisionNow();
+						if (
+							after?.state.archived === true &&
+							after.revision.fingerprint === target.fingerprint &&
+							reviewDecisionMatches(initialExpected, snapshotOf(after.fresh))
+						) {
+							const result = await commit({
+								expected: initialExpected,
+								verdict: "passed",
+								fingerprint: target.fingerprint,
+								workFingerprint: target.work,
+							});
+							if (result.committed) {
+								await clearInitialHold();
+								await verifyPostSettleGate();
+								const post = await revisionNow();
+								if (
+									post !== undefined &&
+									settledRevisionCurrent({
+										archived: post.state.archived,
+										fingerprint: post.revision.fingerprint,
+										work: post.revision.work,
+										expectedFingerprint: target.fingerprint,
+										expectedWork: target.work,
+									})
+								)
+									return answered({ archived: true });
+								if (post?.state.archived === true) {
+									try {
+										await deps.restoreThread(thread.conversation, context);
+									} catch {}
+								}
+								return answered({ archived: false });
+							}
+							try {
+								await deps.restoreThread(thread.conversation, context);
+							} catch {}
+							return answered({ archived: false });
+						}
+						if (after?.state.archived === true) {
+							try {
+								await deps.restoreThread(thread.conversation, context);
+							} catch {}
+						}
+					}
+				} else {
+					const latest = await revisionNow();
+					if (
+						latest?.state.archived === true &&
+						latest.revision.fingerprint === target.fingerprint &&
+						reviewDecisionMatches(initialExpected, snapshotOf(latest.fresh))
+					) {
+						const result = await commit({
+							expected: initialExpected,
+							verdict: "passed",
 							fingerprint: target.fingerprint,
+							workFingerprint: target.work,
+						});
+						if (result.committed) {
+							await clearInitialHold();
+							await verifyPostSettleGate();
+							const post = await revisionNow();
+							if (
+								post !== undefined &&
+								settledRevisionCurrent({
+									archived: post.state.archived,
+									fingerprint: post.revision.fingerprint,
+									work: post.revision.work,
+									expectedFingerprint: target.fingerprint,
+									expectedWork: target.work,
+								})
+							)
+								return answered({ archived: false });
+						}
+						return answered({ archived: false });
+					}
+				}
+				const committed = await commit({
+					expected: initialExpected,
+					verdict: "passed",
+					fingerprint: target.fingerprint,
+					workFingerprint: target.work,
+				});
+				if (committed.committed) await clearInitialHold();
+				return answered({ archived: false });
+			}
+			const committed = await commit({
+				expected: initialExpected,
+				verdict: "failed",
+				fingerprint: target.fingerprint,
+				workFingerprint: target.work,
+			});
+			if (committed.committed) await clearInitialHold();
+			return answered({ archived: false });
+		},
+	});
+}
+
+/**
+ * Deliberately holds a ready-for-review thread for the person's attention (or clears that hold): only the orchestrator
+ * may call it, and only a resting thread in the ready-for-review group may be held. The hold binds to the thread's
+ * current result revision, so new work, another verdict or resolving ends it.
+ */
+function holdForPersonTool(
+	project: ProjectId,
+	settings: () => SessionSettings | undefined | null,
+	deps: Pick<VerifyDeps, "readThreadState" | "freshProjectState" | "fingerprintOf">,
+) {
+	return defineTool({
+		name: HOLD_FOR_PERSON,
+		description: `Holds a ready-for-review thread for the person's attention instead of resolving or sending it back: it stays in Ready for review marked Needs your review, with an optional short reason (at most ${REVIEW_REASON_MAX} characters) the person sees in the panel. Only the orchestrator may call it, and only a resting ready-for-review thread; \`clear: true\` removes the hold, returning the thread to awaiting review if it is still ready. A hold ends by itself when the thread's result changes, when it is verified again, or when it is resolved. Use verify when the AI review can settle the work; do not hold work the AI can decide itself.`,
+		parameters: obj({
+			name: str({ min: 1, max: 200 }),
+			reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
+			clear: opt(bool()),
+		}),
+		structuredOutputSchema: obj({ held: bool() }),
+		execute: async ({ name, reason, clear }, api, context) => {
+			const now = settings();
+			if (now?.known !== true)
+				throw invalid("args", "projects: this session's settings aren't known yet: try again in a moment");
+			const thread = threadNamed(now, name);
+			if (thread === undefined)
+				throw invalid("args", `projects: there is no thread named "${name}" in this session`);
+			const caller = conversationKey(api.conversationId);
+			if (caller !== now.main)
+				throw forbidden("projects: only the orchestrator can hold a thread for the person's attention");
+			const by = byOf(now, caller);
+			if (clear === true) {
+				const fresh = await deps.freshProjectState(context);
+				const current = fresh.reviews[thread.conversation] ?? null;
+				if (current?.kind === "needs-person") {
+					const result = await chord(
+						async (ctx) =>
+							await (await getThingWith(ProjectKind, project, "write", ctx)).setReviewState(
+								{ conversation: thread.conversation, expected: current, state: null },
+								ctx,
+							),
+						context,
+					);
+					if (!result.committed)
+						throw invalid(
+							"args",
+							"projects: the thread's review state changed while clearing its hold; try again",
+						);
+				}
+				return answered({ held: false });
+			}
+			const [state, fresh] = await Promise.all([
+				deps.readThreadState(thread.conversation, context),
+				deps.freshProjectState(context),
+			]);
+			if (state === undefined)
+				throw invalid(
+					"args",
+					`projects: the thread "${name}" has no recorded run state yet: try again in a moment`,
+				);
+			if (state.archived || thread.archived === true)
+				throw invalid(
+					"args",
+					`projects: the thread "${name}" is archived: a review hold applies only to a ready-for-review thread`,
+				);
+			const target = deps.fingerprintOf(
+				state.row,
+				thread.conversation,
+				fresh.outputs[thread.conversation],
+				fresh.pulls,
+				fresh.notes[thread.conversation]?.at,
+				fresh.reports[thread.conversation]?.at,
+			);
+			const standing = threadStanding(state.row, fresh.outputs[thread.conversation], fresh.pulls, {
+				verified: fresh.verified[thread.conversation],
+				revision: target.fingerprint,
+				workRevision: target.work,
+				record: fresh.reviews[thread.conversation],
+			});
+			if (standing.group !== "ready")
+				throw invalid(
+					"args",
+					`projects: the thread "${name}" is not ready for review (${
+						standing.review === "changes-requested" ? "changes requested; rework it first" : standing.group
+					}); hold only a resting ready-for-review thread`,
+				);
+			const clean = reason?.trim();
+			const current = fresh.reviews[thread.conversation] ?? null;
+			const result = await chord(
+				async (ctx) =>
+					await (await getThingWith(ProjectKind, project, "write", ctx)).setReviewState(
+						{
+							conversation: thread.conversation,
+							expected: current,
+							state: {
+								kind: "needs-person",
+								by,
+								fingerprint: target.work,
+								...(clean === undefined || clean === "" ? {} : { reason: clean }),
+							},
 						},
 						ctx,
 					),
 				context,
 			);
-			let archived = false;
-			if (verdict === "passed" && !state.archived && thread.archived !== true) {
-				// Re-read the row just before archiving: new work that started meanwhile is busy and stays open.
-				const latest = (await deps.readThreadState(thread.conversation, context)) ?? state;
-				const output = (await deps.freshProjectState(context)).outputs[thread.conversation];
-				if (
-					deps.shouldArchive({
-						verdict,
-						archived: latest.archived,
-						row: latest.row,
-						output,
-						pulls: fresh.pulls,
-					})
-				) {
-					await deps.archiveThread(thread.conversation, context);
-					archived = true;
-				}
-			}
-			return answered({ archived });
+			if (!result.committed)
+				throw invalid("args", `projects: the thread "${name}"'s review state changed while holding it; try again`);
+			return answered({ held: true });
 		},
 	});
 }

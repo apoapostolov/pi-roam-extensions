@@ -87,6 +87,26 @@
 	block-size: 100%;
 }
 
+.threadReviewHead {
+	display: inline-flex;
+	min-inline-size: 0;
+	align-items: center;
+	gap: 0.25rem;
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.threadReviewHead[data-projects-review-state="needs-you"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.threadReviewHead[data-projects-review-state="changes-requested"] {
+	color: var(--semantic-color-text-negative);
+}
+
 .panelHead {
 	display: flex;
 	flex: none;
@@ -367,6 +387,25 @@
 	overflow-wrap: anywhere;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
+}
+
+/* How a ready or reworked thread's review stands: awaiting the orchestrator, held for the person's review, or sent
+   back to idle by a failed review. */
+.threadReview {
+	display: flex;
+	grid-column: 2 / -1;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.threadReview[data-projects-review-state="needs-you"] {
+	color: var(--semantic-color-text-warning);
+}
+
+.threadReview[data-projects-review-state="changes-requested"] {
+	color: var(--semantic-color-text-negative);
 }
 
 /* The session's tasks done of all, quiet beside the thread: no border, the todo plugin's own glyph and count over a

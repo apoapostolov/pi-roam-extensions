@@ -16,8 +16,8 @@ import { useWaiting } from "../shared/waiting.ts";
 import styles from "./thread-lines.module.css";
 
 const AGENT_READ = ["subagents", "archivedSubagents"] as const;
-const READ = ["notes", "plans", "outputs", "pulls"] as const;
-const NOTHING = { notes: {}, plans: {}, outputs: {}, pulls: {} };
+const READ = ["notes", "plans", "outputs", "pulls", "reports", "verified", "reviews"] as const;
+const NOTHING = { notes: {}, plans: {}, outputs: {}, pulls: {}, reports: {}, verified: {}, reviews: {} };
 const NO_THREADS = { subagents: { rows: [] }, archivedSubagents: { rows: [] } };
 const NO_QUESTIONS: ReadonlyMap<string, string> = new Map();
 
@@ -30,14 +30,26 @@ export function useThreadSource(
 	const { waiting, known } = useWaiting();
 	// Each taken as soon as it is there: Pi reports what a part reads and never uses, also one gone while it loads.
 	const { subagents, archivedSubagents } = agent.kind === "ready" ? agent.held.data : NO_THREADS;
-	const { notes, plans, outputs, pulls } = project.kind === "ready" ? project.held.data : NOTHING;
+	const { notes, plans, outputs, pulls, reports, verified, reviews } =
+		project.kind === "ready" ? project.held.data : NOTHING;
 	if (agent.kind === "failed") return { instead: <ErrorLine text={agent.error} /> };
 	if (agent.kind === "unavailable") return { instead: <NotAvailable /> };
 	if (agent.kind === "loading" || project.kind === "loading" || !known)
 		return { instead: <span className={styles.wait} /> };
 	const questions = waiting.get(session) ?? NO_QUESTIONS;
 	return {
-		source: { open: subagents.rows, archived: archivedSubagents.rows, notes, plans, outputs, pulls, questions },
+		source: {
+			open: subagents.rows,
+			archived: archivedSubagents.rows,
+			notes,
+			plans,
+			outputs,
+			pulls,
+			reports,
+			verified,
+			reviews,
+			questions,
+		},
 	};
 }
 
@@ -55,11 +67,11 @@ export function ThreadCard({
 }
 
 /** How a thread stands, as a mark. */
-export function GroupMark({ group }: { readonly group: Group }) {
+export function GroupMark({ group, attention }: { readonly group: Group; readonly attention?: boolean }) {
 	return group === "working" || group === "failed" ? (
 		<SessionMark status={group} />
 	) : (
-		<StandMark stand={group === "idle" ? "resolved" : group} />
+		<StandMark stand={attention === true && group === "ready" ? "needs" : group === "idle" ? "resolved" : group} />
 	);
 }
 
@@ -73,9 +85,23 @@ export const STANDS = {
 	resolved: "standResolved",
 } as const satisfies Record<Group, string>;
 
+const REVIEW_STANDS = {
+	pending: "standAwaitingReview",
+	"needs-you": "standNeedsYourReview",
+	"changes-requested": "standChangesRequested",
+} as const;
+
+/** The words for a thread's stand: how its review stands when it has a review state, else its group's words. */
+export function standWords(
+	group: Group,
+	review: keyof typeof REVIEW_STANDS | undefined,
+): (typeof STANDS)[Group] | (typeof REVIEW_STANDS)[keyof typeof REVIEW_STANDS] {
+	return review === undefined ? STANDS[group] : REVIEW_STANDS[review];
+}
+
 const STEPS = { done: "stepDone", now: "stepNow", next: "stepNext" } as const;
 
-function Standing({ thread: { name, group, plan, line, reason, at } }: { readonly thread: Thread }) {
+function Standing({ thread: { name, group, plan, line, reason, at, review } }: { readonly thread: Thread }) {
 	const { t } = useMessages(messages);
 	const failure = useFailureWords(reason === undefined ? undefined : { reason });
 	const words = group === "failed" ? (failure ?? line) : line;
@@ -98,9 +124,9 @@ function Standing({ thread: { name, group, plan, line, reason, at } }: { readonl
 			)}
 			{words !== undefined && saysLine(plan, group) ? <span className={styles.says}>{words}</span> : null}
 			<span className={styles.foot} data-projects-stand={group}>
-				<GroupMark group={group} />
+				<GroupMark attention={review === "needs-you"} group={group} />
 				<span>
-					{t(STANDS[group])}
+					{t(standWords(group, review))}
 					{plan === undefined ? null : ` · ${t("stepsDone", plan.done, plan.steps.length)}`}
 				</span>
 				{at === 0 ? (

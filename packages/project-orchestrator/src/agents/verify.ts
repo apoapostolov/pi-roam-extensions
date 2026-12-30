@@ -3,7 +3,7 @@
 
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
-import type { Outputs, Pulls } from "../../contract.ts";
+import type { Outputs, Pulls, ReviewRecord, VerifiedWrite } from "../../contract.ts";
 import { sha256Hex } from "../shared/sha256.ts";
 
 /** A session's known settings, as far as identity needs them. */
@@ -69,6 +69,66 @@ export function resultFingerprint(input: RevisionInput): string {
 	return `v1:${sha256Hex(canonical)}`;
 }
 
+/**
+ * A stable fingerprint of a thread's own work revision for review grouping: the conversation key, run state, last
+ * activity, output status, files, pull request addresses and note/report times — never the external pull request state
+ * or checks, so GitHub changing while a thread is held or sent back does not end the hold or a failed review. New work,
+ * a new note, a new pull request, files or status change it.
+ */
+export function workFingerprint(input: RevisionInput): string {
+	const canonical = JSON.stringify({
+		v: 1,
+		conversation: input.conversation,
+		run: input.run,
+		at: input.lastActivityAt,
+		status: input.status ?? null,
+		noteAt: input.noteAt ?? null,
+		reportAt: input.reportAt ?? null,
+		files: input.files.map((file) => [file.machine, file.path]),
+		pulls: input.pulls,
+	});
+	return `w1:${sha256Hex(canonical)}`;
+}
+
+/** Whether two review records are the same write identity (at plus fields), both absent/null counting equal. */
+export function sameReviewWrite(a: ReviewRecord | null | undefined, b: ReviewRecord | null | undefined): boolean {
+	const left = a ?? null;
+	const right = b ?? null;
+	if (left === null || right === null) return left === right;
+	return (
+		left.kind === right.kind &&
+		left.reason === right.reason &&
+		left.by === right.by &&
+		left.fingerprint === right.fingerprint &&
+		left.at === right.at
+	);
+}
+
+/** Whether two verification verdicts are the same write identity (at plus verdict/fingerprint), null counting none. */
+export function sameVerifiedWrite(a: VerifiedWrite | null | undefined, b: VerifiedWrite | null | undefined): boolean {
+	const left = a ?? null;
+	const right = b ?? null;
+	if (left === null || right === null) return left === right;
+	return (
+		left.at === right.at &&
+		left.verdict === right.verdict &&
+		(left.fingerprint ?? undefined) === (right.fingerprint ?? undefined) &&
+		(left.workFingerprint ?? undefined) === (right.workFingerprint ?? undefined)
+	);
+}
+
+/**
+ * Whether the current review/hold and verdict write identities are still the original decision's ones. A newer
+ * same-fingerprint hold or verdict has a newer monotonic `at` and fails this fence; the original decision must not
+ * adopt fresh identities for a stale review.
+ */
+export function reviewDecisionMatches(
+	a: { readonly review?: ReviewRecord | null; readonly verified?: VerifiedWrite | null },
+	b: { readonly review?: ReviewRecord | null; readonly verified?: VerifiedWrite | null },
+): boolean {
+	return sameReviewWrite(a.review, b.review) && sameVerifiedWrite(a.verified, b.verified);
+}
+
 /** A run's terminal key in a result revision fingerprint. */
 export function runKeyOf(run: { readonly kind: string; readonly reason?: string }): string {
 	if (run.kind === "failed") return `failed:${run.reason ?? ""}`;
@@ -113,6 +173,7 @@ export type Verdict = {
 	readonly at: number;
 	readonly verifier?: ConversationKey;
 	readonly fingerprint?: string;
+	readonly workFingerprint?: string;
 	readonly legacy?: true;
 };
 
@@ -138,9 +199,40 @@ export function canResolveThread(record: Verdict | undefined, currentFingerprint
 }
 
 /**
- * Whether a passed verdict on a thread archives it now: only a thread that rests (its run is neither busy nor just
- * started), is not archived yet, and is in the panel's ready-for-review group (status `ready` or an open pull request).
- * A busy thread (new work started) and a failed verdict leave it open.
+ * Whether a failed verdict applies to the thread's current result revision: only a failed verdict bound to the exact
+ * current fingerprint moves a ready thread out of Ready into idle rework. A failed verdict for an earlier result (new
+ * work since) or a legacy unbound one does not suppress a fresh ready claim.
+ */
+export function failedAtRevision(record: Verdict | undefined, currentFingerprint: string | undefined): boolean {
+	return (
+		record?.verdict === "failed" &&
+		record.fingerprint !== undefined &&
+		currentFingerprint !== undefined &&
+		currentFingerprint !== "" &&
+		record.fingerprint === currentFingerprint
+	);
+}
+
+/**
+ * Whether a settled revision is still the exact one this verification produced: the thread must still be archived
+ * and its current full and work fingerprints must equal the expected settled ones. A restored thread (`archived:
+ * false`) or any later write fails this post-settle check closed.
+ */
+export function settledRevisionCurrent(args: {
+	readonly archived: boolean;
+	readonly fingerprint: string;
+	readonly work: string;
+	readonly expectedFingerprint: string;
+	readonly expectedWork: string;
+}): boolean {
+	return args.archived === true && args.fingerprint === args.expectedFingerprint && args.work === args.expectedWork;
+}
+
+/**
+ * Whether a passed verdict on a thread archives it now: only a thread that rests (its run is neither busy nor failed),
+ * is not archived yet, and is in the panel's ready-for-review group (status `ready`, or no status with an open pull
+ * request). A waiting thread with an open pull request is on hold, not ready; a busy thread (new work started), a failed
+ * run and a failed verdict leave it open.
  */
 export function shouldAutoArchive(args: {
 	readonly verdict: "passed" | "failed";
@@ -148,11 +240,32 @@ export function shouldAutoArchive(args: {
 	readonly row: Pick<SubagentRow, "run">;
 	readonly output: Outputs[string] | undefined;
 	readonly pulls: Pulls;
+	/** The exact result fingerprint that was reviewed; when given with `currentFingerprint`, they must match. */
+	readonly reviewedFingerprint?: string;
+	readonly currentFingerprint?: string;
+	/** An explicit user hold keeps a pull-request-only thread in Ready even after its PR closes externally. */
+	readonly held?: boolean;
 }): boolean {
 	if (args.verdict !== "passed" || args.archived) return false;
-	if (args.row.run.kind === "busy") return false;
-	const openPull = (args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open");
-	return args.output?.status === "ready" || openPull;
+	// The archive fence: only the exact reviewed revision may auto-archive; any changed work fails closed.
+	if (args.reviewedFingerprint !== undefined || args.currentFingerprint !== undefined) {
+		if (
+			args.reviewedFingerprint === undefined ||
+			args.reviewedFingerprint === "" ||
+			args.currentFingerprint === undefined ||
+			args.currentFingerprint === "" ||
+			args.reviewedFingerprint !== args.currentFingerprint
+		)
+			return false;
+	}
+	// A row reporting no activity yet (0) is unknown in fixtures, not a reason to skip a verified ready claim.
+	if (args.row.run.kind === "failed" || args.row.run.kind === "busy") return false;
+	const status = args.output?.status;
+	if (status === "waiting") return false;
+	if (status === "ready") return true;
+	if (status !== undefined) return false;
+	if ((args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open")) return true;
+	return args.held === true;
 }
 
 /** The refusal of resolving a thread that has no fresh passed verification for its current result. */
