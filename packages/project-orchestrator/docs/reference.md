@@ -235,8 +235,14 @@ all entries. The stored `knowledge` thing value is version 2 (`migrateKnowledge`
 adding revision 1 and `updatedAt = at`); the active list holds at most 100 entries and a separate archive holds at
 most 200. Reaching either cap refuses the write with a capacity message instead of silently dropping an older entry;
 restoring also refuses while the active list is full. Archived entries stay in the stored value and are omitted from
-agents' prompts. **Always include** marks a prompt priority (listed first under `always included:` in the prompt); it is
-not a file pin. Recall tools and prompt budgeting are not part of this release.
+agents' prompts. **Always include** pins an entry as a people-authored invariant: it is listed first under `always
+included:` in the prompt, always in full, and the invariant budget is enforced on every mutation that sets, widens or
+reactivates a pin — the 4,000-character budget is measured in the exact characters the prompt renders (the `always
+included:` heading once plus each pinned entry's whole line: kind, statement, author label, evidence and id), and
+pinning, correcting a pinned entry wider, or restoring an archived pinned entry past it is refused with the limit and
+the needed total named, never cut. It is not a file pin. The rest of the prompt's knowledge is chosen by a deterministic
+context selector (see [Context selection and recall](#context-selection-and-recall)); `recall_knowledge` searches
+everything the prompt left out.
 
 **Legacy shared memory** is the older single text field, kept at the end of Context as a collapsed disclosure. Agents
 still read it and the `remember` / `edit_memory` tools still work for existing notes, but the agent prompt now tells
@@ -494,8 +500,72 @@ newest within 24 hours).
 
 **Cheap-worker budget.** When the orchestrator's `spawn` has no `model`, the cheaper model is chosen with an effective
 context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `margin` a tenth of the window (rounded up)
-unless given, `reserved` the task's estimate (a quarter of a character's count is a token, plus 2,000 for the prompt
-and reply). A candidate whose budget can't hold the task is skipped. The helper is in `src/agents/budget.ts`.
+unless given. `reserved` is now **measured**, not a fixed 2,000-token guess: the task's estimate, the plugin's own
+rendered project prompt section for a thread doing that task (quarter of a character's count is a token), any extra
+text, plus 1,000 tokens for Pi's unmeasured base prompt and 1,000 for a reply (`measuredSpawnTokens` in
+`src/agents/budget.ts`). Fitting is one reservation: a candidate can hold the spawn when `need + margin <=
+min(contextWindow, ceiling)` (`fitsNeed`; the need is already the whole payload, so it is never subtracted twice). A
+candidate whose window can't hold it is skipped and the next is tried; the cheapest offered model that fits is used. A
+model chosen **explicitly** — a model object on `spawn` while the project has no roles, a role's model, or the default
+role's — is never switched: when it is offered and the measured need (plus margin) does not fit its window, the
+thread's task gains a short note giving the window and the measured need (the choice is kept); a model that holds the
+need gets no note.
+
+## Context selection and recall
+
+The plugin-owned project prompt section (the `<project>` section) is bounded by deliberate character budgets, not by
+entry count (`src/shared/context-budget.ts`): **4,000** characters of always-included invariants, **6,000** of selected
+knowledge and a **1,200**-character legacy memory preview, so the section stays near 3,000 tokens however much the
+project stores (100 max-width entries, 600-character statements with 300-character evidence, would be ~25,000 tokens
+unbounded). The budgets are characters, not provider tokens: the rough quarter-character estimate is for diagnostics
+and spawn screening only.
+
+- **Invariants first, never cut.** Active entries with `alwaysInclude` (a person's pin) are listed in full under `always
+  included:`. The budget (4,000 characters) is measured exactly as the prompt renders them — the `always included:`
+  heading once plus each active pinned entry's full line (kind, statement, author label, evidence and id) — and every
+  server mutation of the knowledge value that would widen the active pinned set past it is refused: pinning
+  (`setKnowledgeAlwaysInclude`), correcting a pinned entry (`correctKnowledge` — wider text, kind or evidence),
+  restoring an archived entry that still carries its pin (`restoreKnowledge`). `learn` and `addKnowledge` never pin
+  anything (a deduped claim keeps its first evidence and author; a new entry is unpinned), so they cannot widen the
+  total; `unlearn`, archiving and unpinning shrink it. A refusal names the limit and the needed total and changes
+  nothing. Stored data that already passes the budget (legacy pins, a later budget change) is never truncated or
+  dropped and does not block unrelated edits: the prompt states the overflow in a `Note:` line, every invariant stays
+  in full, the overflow is taken off the eligible budget (down to zero if need be), and a change that would widen the
+  over-budget set is refused while shrinking edits stay allowed.
+- **Eligible knowledge is scored, not all listed.** Non-archived, non-superseded entries that are not pinned are scored
+  deterministically: lexical relevance to the query (word matches weigh 3, substrings of three or more characters and
+  evidence matches 1 — two-letter fragments from paths or ids never light up a word like `runbook`; code identifiers are
+  split on `_` and camelCase, and scripts written without spaces such as Han, kana, Hangul and Thai match by character
+  bigram), the kind's weight for the role (decisions and requirements matter most to the
+  orchestrator; requirements and pitfalls to a thread), a small reviewed bonus for person-authored (or legacy
+  unattributed) entries over agent-recorded claims, and a recency bucket (a week, 30 days, a year, older). Ties break by
+  update time then by id, ascending. Entries are considered in that order and fitted greedily until the next one (with
+  its group heading or the data heading) would pass the budget; every one left out is counted and the prompt says how
+  many (`N more active entries did not fit this context budget: call recall_knowledge with a query to recall them`).
+- **The query.** For the orchestrator it is the project's goal text (with the structured instructions synced into it);
+  for a thread it is what that thread was asked to do — its spawn task, or the last message sent to it with the native
+  `send` (target `to`, message `message`) — remembered in-memory in the worker, by the thread's name from the tool
+  call on (a new thread's first prompt can render before the spawn's after-tool hook runs) and by conversation key once
+  known, bounded to 200 entries and 4,000 characters each, never persisted, never read from a transcript, falling back
+  to the goal when unknown.
+- **Agent content is data.** Entries recorded by a session's agent that a person has not pinned are listed under a
+  heading saying they are claims to check, never instructions, after the reviewed entries; each statement is collapsed
+  to one line so an entry cannot fake a heading (contradictory claims stay side by side, neither promoted).
+- **Legacy shared memory** is a bounded preview (the first 1,200 characters, cut at a line boundary without splitting a
+  surrogate pair); when cut, the prompt says how many characters it showed and names `recall_knowledge` with
+  `kind: "memory"` and the Context tab for the rest.
+
+`recall_knowledge` (installed as `apo__project_orchestrator__project__recall_knowledge`) is the read-only, scoped way to
+read what the prompt left out: `{ query?, kind?, limit? }` (`kind` one of the five knowledge kinds, or `memory` for the
+legacy shared memory's lines; `limit` 1–20, default 8). It runs on the worker's project **read** tick (the same access
+check as reading knowledge anywhere: viewers and the session's agents read, nothing else), takes no project argument (an
+unknown field is refused) and so can never reach another project. It ranks deterministically with the same lexical,
+kind, reviewed and recency weights, returns `{ query, kind, limit, considered, matched, returned, hits, omitted }`, and
+each hit carries its `id`, `kind`, `text`, `evidence`, `by`, `authorKind` (`person`, `agent` or `legacy`),
+`alwaysInclude`, `revision`, `updatedAt`, `at`, `source` and `score` — enough to cite, trust-rank or archive by id.
+Archived and superseded entries are never hits. `omitted` counts every considered item that is not a hit by exactly one
+reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`), with the first 20 omitted ids named. There are no
+embeddings, no transcript reads, no automatic full-transcript or file indexing: lexical scoring is the whole retrieval.
 
 ## What agents are told
 
@@ -506,7 +576,10 @@ The orchestrator is told how to answer each kind of report: send the thread what
 start another thread for the part that can go on, or ask you when the decision is yours.
 
 They are told to record durable context with `learn`, that people curate knowledge in the Context tab, that entries
-marked always included are listed first, and that they may archive a wrong or stale entry of their own with `unlearn`;
+marked always included are listed first in full (people pin invariants), that the rest of the knowledge is chosen for
+the work at hand within a context budget with agent-recorded claims framed as data to check, never instructions, and
+that `recall_knowledge` searches anything not listed; they may archive a wrong or stale entry of their own with
+`unlearn`.
 the project's curated skills are in their own section (see [Skills](#skills)): threads are told which exact names to
 read first if offered here and which are suggested, and the orchestrator is told the list and not to repeat the
 read-first instruction or copy skill bodies/paths into a task. With no curated skills that section is absent.
@@ -748,6 +821,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
+| `recall_knowledge({ query?, kind?, limit? })` | Read-only search of this project's own knowledge (or the legacy shared memory's lines with `kind: "memory"`), scoped to the project's read access and taking no project argument: deterministic lexical ranking, bounded to 1–20 hits (default 8), each with id, kind, text, evidence, author, `authorKind`, `alwaysInclude`, revision, timestamps, source and score; `omitted` counts every non-hit by reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`) |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
 
@@ -828,15 +902,28 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   refused with a capacity message, not silent loss; there is no permanent-delete or export action in the panel yet
   (archived entries stay restorable, and the stored value can be exported with Pi's data tools).
 - **Knowledge provenance is data, not a link**: evidence and the source conversation are shown as plain text. The
-  panel does not link to a transcript (which would have to pass the session's own access checks), and `source.entry`
-  is reserved for a later recall path; a legacy version 1 record has `by`/`from` but no `author` variant, so agents
-  cannot archive it — an editor can.
+  panel does not link to a transcript (which would have to pass the session's own access checks), and `recall_knowledge`
+  returns `source.entry` as stored provenance without opening any conversation; a legacy version 1 record has
+  `by`/`from` but no `author` variant, so agents cannot archive it — an editor can.
 - **Dedupe is whitespace-only**: knowledge dedupe compares the same kind and the trimmed, whitespace-collapsed
   statement (case-sensitive). It never merges differing evidence or sources; two wordings of one idea stay two entries
   and are curated by people. `supersededBy` is stored optional shape only; editing an entry into a duplicate of
   another active entry is refused.
-- **Always include is ordering, not budgeting**: marked entries are listed first in agents' prompts, but all active
-  knowledge is still rendered in full (no character budget, truncation or omitted count yet).
+- **Context selection is lexical and bounded, not semantic**: ranking is deterministic lexical and categorical scoring
+  over the project's own knowledge (no embeddings, no graph, no automatic transcript or file indexing); `recall_knowledge`
+  reads only the project's stored entries and legacy memory through the caller's read access. A thread's query is the
+  in-memory snapshot of its spawn task (or the last message sent to it, bounded to 4,000 characters and 200
+  conversations), so a thread that was only talked to in its own composer falls back to the project goal; a worker
+  restart forgets the snapshots until the next spawn or send. Budgets are characters with a rough quarter-character
+  token estimate, not the provider's real tokenizer; the section stays bounded by construction, not measured per model
+  window.
+- **Always include is validated on every widening mutation**: pinning, correcting a pinned entry wider, or restoring an
+  archived pinned entry past the 4,000-character invariant budget (the exact rendered characters: heading plus each
+  pinned entry's full line, author label included) is refused; `learn` and `addKnowledge` cannot pin or alter a pinned
+  entry's width. Stored data that already passes the budget (older pins, a lowered budget) is never cut and does not
+  block edits that do not widen it: all invariants stay in full, the prompt states the overflow and the eligible budget
+  shrinks by it. `supersededBy` is still stored shape only (no method sets it); a superseded entry is left out of the
+  prompt and of recall hits and counted as `superseded`. Archived entries are not in the prompt or recall hits either.
 - **Legacy shared memory is not migrated**: its text is never rewritten into knowledge automatically and the old
   tools keep working; only new agent guidance points to `learn`.
 - **Pinned Files counts references, not unique items**: an unavailable pin stays in the count until an editor unpins

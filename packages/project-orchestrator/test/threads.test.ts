@@ -54,6 +54,7 @@ const tools = {
 	verify: "verify",
 	learn: "learn",
 	unlearn: "unlearn",
+	recallKnowledge: "recall-knowledge",
 	resolveRole: "resolve-role",
 	startIntent: "start-intent",
 };

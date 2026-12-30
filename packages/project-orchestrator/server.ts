@@ -135,6 +135,7 @@ import {
 	reconcile as reconcileAdmissionState,
 	releaseReservation,
 } from "./src/shared/admission.ts";
+import { CONTEXT_BUDGET, invariantsChars } from "./src/shared/context-budget.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
@@ -1720,7 +1721,7 @@ export default defineFacet((host, facet) => {
 						if (before.filter((entry) => entry.archivedAt === undefined).length >= KNOWLEDGE_ACTIVE_KEPT)
 							throw invalid("args", KNOWLEDGE_FULL);
 						const label = by.trim().slice(0, KNOWLEDGE_BY_MAX) || "Agent";
-						const entry = {
+						const entry: KnowledgeEntry = {
 							id: fresh,
 							kind,
 							text: clean,
@@ -1733,7 +1734,7 @@ export default defineFacet((host, facet) => {
 							author,
 							source: { conversation: from },
 						};
-						return [...before, entry];
+						return changedKnowledge(before, [...before, entry]);
 					}, ctx);
 					return { id: answer };
 				},
@@ -1749,12 +1750,15 @@ export default defineFacet((host, facet) => {
 						if (entry.archivedAt !== undefined) return before;
 						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
 							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
-						return before.with(at_index, {
-							...entry,
-							archivedAt: at,
-							revision: entry.revision + 1,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...entry,
+								archivedAt: at,
+								revision: entry.revision + 1,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return null;
 				},
@@ -1788,7 +1792,7 @@ export default defineFacet((host, facet) => {
 							updatedAt: at,
 							author,
 						};
-						return [...before, entry];
+						return changedKnowledge(before, [...before, entry]);
 					}, ctx);
 					return answer;
 				},
@@ -1819,15 +1823,18 @@ export default defineFacet((host, facet) => {
 							throw invalid("args", KNOWLEDGE_DUPLICATE);
 						const { evidence: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							kind: nextKind,
-							text: nextText,
-							...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
-							revision: nextRevision,
-							updatedAt: at,
-							editedBy: author,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								kind: nextKind,
+								text: nextText,
+								...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
+								revision: nextRevision,
+								updatedAt: at,
+								editedBy: author,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1846,12 +1853,15 @@ export default defineFacet((host, facet) => {
 						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
 							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...entry,
-							archivedAt: at,
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...entry,
+								archivedAt: at,
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1871,11 +1881,14 @@ export default defineFacet((host, facet) => {
 							throw invalid("args", KNOWLEDGE_FULL);
 						const { archivedAt: _archived, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1889,12 +1902,15 @@ export default defineFacet((host, facet) => {
 						if (entry.revision !== revision) throw knowledgeChanged();
 						const { alwaysInclude: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							...(alwaysInclude ? { alwaysInclude: true as const } : {}),
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								...(alwaysInclude ? { alwaysInclude: true as const } : {}),
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -2341,6 +2357,26 @@ function knowledgeChanged() {
 	return forbidden("projects: the knowledge entry changed meanwhile", {
 		message: messages.message("knowledgeChanged"),
 	});
+}
+
+/**
+ * The next knowledge list after a mutation, refused when the change would push the active always-included invariants
+ * past their character budget. Every mutation that writes the knowledge value goes through here, so no path — pinning,
+ * correcting an active pin's text, evidence or kind, restoring an archived pin, or any future edit — can widen the
+ * rendered invariants past the budget by another route. The characters are the same ones the prompt selector accounts:
+ * the `always included:` heading once plus each active pinned entry's whole rendered line (kind, statement, author
+ * label, evidence and id). A change that does not widen the pinned set stays allowed even when older stored data
+ * already passes the budget, so an overflow can still be unpinned, shortened or archived back into shape.
+ */
+function changedKnowledge(before: readonly KnowledgeEntry[], next: readonly KnowledgeEntry[]): KnowledgeEntry[] {
+	const was = invariantsChars(before);
+	const now = invariantsChars(next);
+	if (now > CONTEXT_BUDGET.invariantsChars && now > was)
+		throw invalid(
+			"args",
+			`projects: always-included knowledge is limited to ${CONTEXT_BUDGET.invariantsChars} characters as the prompt renders it (this change would need ${now}): unpin or shorten a pinned entry first`,
+		);
+	return next as KnowledgeEntry[];
 }
 
 /** A new custom view's id. */

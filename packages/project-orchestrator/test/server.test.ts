@@ -46,6 +46,7 @@ import server, {
 } from "../server.ts";
 import { GIT_TIMEOUT_SECONDS, worktreeRemovalRenewMs } from "../src/agents/worktrees.ts";
 import { counts as countsOf } from "../src/shared/admission.ts";
+import { invariantsChars, knowledgeLineText } from "../src/shared/context-budget.ts";
 import oldV2Server from "./old-v2-server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -996,6 +997,298 @@ it("separately caps active and archived knowledge with capacity refusals and no 
 		assert.ok(
 			ref.knowledge!.value.some((one: KnowledgeEntry) => one.id === overflow.id && one.archivedAt === undefined),
 		);
+	});
+});
+
+const invariantText = (tag: string, width = 600): string =>
+	`${tag} ${"x".repeat(Math.max(0, width - tag.length - 1))}`.slice(0, width);
+
+it("measures the always-included invariant budget as the prompt renders it, author label included", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	const session = "01999999-0000-7000-8000-000000000131";
+	const principal = { kind: "worker" as const, session: session as SessionId };
+	await k.role(k.pi, project, { kind: "agent", session: session as SessionId }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const ids: string[] = [];
+		for (let at = 0; at < 7; at++)
+			ids.push((await ref.addKnowledge!({ kind: "requirement", text: invariantText(`Rule ${at}`) }, ctx)).id);
+		await until(ref.knowledge!, (all) => all.length === 7, within("the entries", ctx));
+		const lineOf = (id: string): number => {
+			const one = ref.knowledge!.value.find((entry) => entry.id === id)!;
+			return knowledgeLineText(one).length + 1;
+		};
+		// "always included:" (16) + newline = 17; one line: "- [requirement] " (16) + statement (600) + " — by " (6) + "Ann" (3) + " [" + id (8) + "]" + newline = 637.
+		assert.equal(lineOf(ids[0]!), 637);
+		assert.equal(lineOf(ids[6]!), 637);
+		const heading = "always included:".length + 1;
+		// Six pinned 600-character rules cost 6 × 637 + 18 = 3,840 of the 4,000-character budget: all fit.
+		for (const id of ids.slice(0, 6))
+			await ref.setKnowledgeAlwaysInclude!({ id, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.alwaysInclude === true).length === 6,
+			within("six pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), heading + 6 * 637);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		// The seventh would need 4,477 characters: refused with the limit and the needed total named, nothing cut.
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx),
+			/always-included knowledge is limited to 4000 characters as the prompt renders it \(this change would need 4476\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("the seventh stays unpinned", ctx),
+		);
+		// Unpinning one frees its characters: the seventh pin now fits.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[0]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.alwaysInclude === undefined,
+			within("unpinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + 5 * 637);
+		const pinned = await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx);
+		assert.equal(pinned.revision, 2);
+
+		// The author label is part of the rendered width: a 600-character rule learned with a 200-character label
+		// renders 834 characters wide and no longer fits beside five pinned rules, while the short-author rule does.
+		let wide = "";
+		await k.holding(principal, k.pi, project, async (workerRef, workerCtx) => {
+			wide = (
+				await workerRef.learn!(
+					{
+						kind: "requirement",
+						text: invariantText("Wide author rule"),
+						by: "W".repeat(200),
+						from: "19" as never,
+					},
+					workerCtx,
+				)
+			).id;
+		});
+		await until(ref.knowledge!, (all) => all.some((one) => one.id === wide), within("the wide-authored rule", ctx));
+		const wideEntry = ref.knowledge!.value.find((one) => one.id === wide)!;
+		assert.equal(wideEntry.by, "W".repeat(200));
+		assert.equal(lineOf(wide), 16 + 600 + 6 + 200 + 2 + 8 + 1 + 1);
+		assert.equal(lineOf(wide), 834);
+		// Unpin a sixth short-author rule: five pinned rules (3,203 characters) leave 797 characters, not 834.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("five pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + 5 * 637);
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: wide, revision: 1, alwaysInclude: true }, ctx),
+			/limited to 4000 characters as the prompt renders it \(this change would need 4036\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === wide)?.alwaysInclude === undefined,
+			within("the wide rule stays unpinned", ctx),
+		);
+		// The same statement width with a 3-character author label (637 characters) still fits beside the five.
+		const narrow = await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 3, alwaysInclude: true }, ctx);
+		assert.equal(narrow.revision, 4);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === true,
+			within("the short-author rule pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+	});
+});
+
+it("refuses widening an active pin or reactivating an archived pin past the invariant budget", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const ids: string[] = [];
+		for (let at = 0; at < 7; at++)
+			ids.push((await ref.addKnowledge!({ kind: "requirement", text: invariantText(`Rule ${at}`) }, ctx)).id);
+		const loose = (await ref.addKnowledge!({ kind: "fact", text: "A short loose note" }, ctx)).id;
+		await until(ref.knowledge!, (all) => all.length === 8, within("the entries", ctx));
+		for (const id of ids.slice(0, 6))
+			await ref.setKnowledgeAlwaysInclude!({ id, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.alwaysInclude === true).length === 6,
+			within("six pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+
+		// 1. Expanding an active pin with 300 characters of evidence: 3,840 + 313 = 4,153, refused, entry unchanged.
+		await assert.rejects(
+			ref.correctKnowledge!({ id: ids[0]!, revision: 2, evidence: "e".repeat(300) }, ctx),
+			/always-included knowledge is limited to 4000 characters as the prompt renders it \(this change would need 4152\)/,
+		);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[0])?.revision, 2);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[0])?.evidence, undefined);
+		// Shrinking a pin is allowed; growing it back to the budget fits; adding evidence past it does not.
+		await ref.correctKnowledge!({ id: ids[0]!, revision: 2, text: invariantText("Short", 300) }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.revision === 3,
+			within("the pin shortened", ctx),
+		);
+		const shortened = ref.knowledge!.value.find((one) => one.id === ids[0])!;
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + 5 * 637 + knowledgeLineText(shortened).length + 1);
+		await ref.correctKnowledge!({ id: ids[0]!, revision: 3, text: invariantText("Rule 0") }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.revision === 4,
+			within("the pin grown back", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		await assert.rejects(
+			ref.correctKnowledge!({ id: ids[0]!, revision: 4, evidence: "e".repeat(300) }, ctx),
+			/limited to 4000 characters as the prompt renders it \(this change would need 4152\)/,
+		);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[0])?.revision, 4);
+		// Correcting an entry that is not pinned never touches the invariant budget, however much it grows.
+		await ref.correctKnowledge!(
+			{ id: loose, revision: 1, text: invariantText("Loose", 600), evidence: "e".repeat(300) },
+			ctx,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === loose)?.revision === 2,
+			within("the loose note grown", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+
+		// 2. Reactivating an archived pin: archiving frees its characters, so a seventh pin fits meanwhile...
+		await ref.archiveKnowledge!({ id: ids[1]!, revision: 2 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.archivedAt !== undefined,
+			within("the pinned entry archived", ctx),
+		);
+		assert.equal(
+			ref.knowledge!.value.find((one) => one.id === ids[1])?.alwaysInclude,
+			true,
+			"the pin stays on the archived entry",
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_202);
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === true,
+			within("the seventh pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		// ...and restoring the archived pinned entry would add 637 more (4,477): refused, it stays archived.
+		await assert.rejects(
+			ref.restoreKnowledge!({ id: ids[1]!, revision: 3 }, ctx),
+			/always-included knowledge is limited to 4000 characters as the prompt renders it \(this change would need 4476\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.archivedAt !== undefined,
+			within("the pin stays archived", ctx),
+		);
+		// Unpinning the seventh frees room: the restore now fits and keeps its pin.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("the seventh unpinned", ctx),
+		);
+		const restored = await ref.restoreKnowledge!({ id: ids[1]!, revision: 3 }, ctx);
+		assert.equal(restored.revision, 4);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.archivedAt === undefined,
+			within("the pinned entry restored", ctx),
+		);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[1])?.alwaysInclude, true);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		// Restoring an archived entry that is not pinned never touches the invariant budget.
+		await ref.archiveKnowledge!({ id: loose, revision: 2 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === loose)?.archivedAt !== undefined,
+			within("the loose note archived", ctx),
+		);
+		await ref.restoreKnowledge!({ id: loose, revision: 3 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === loose)?.archivedAt === undefined,
+			within("the loose note restored", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+	});
+});
+
+it("keeps learn and addKnowledge from widening a pinned invariant, while agent claims stay unpinned", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	const session = "01999999-0000-7000-8000-000000000132";
+	const principal = { kind: "worker" as const, session: session as SessionId };
+	await k.role(k.pi, project, { kind: "agent", session: session as SessionId }, "editor");
+	let pinned = "";
+	let pinnedText = "";
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		pinnedText = invariantText("Rule");
+		pinned = (await ref.addKnowledge!({ kind: "requirement", text: pinnedText }, ctx)).id;
+		await until(ref.knowledge!, (all) => all.length === 1, within("the rule", ctx));
+		await ref.setKnowledgeAlwaysInclude!({ id: pinned, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === pinned)?.alwaysInclude === true,
+			within("the pinned rule", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + knowledgeLineText(ref.knowledge!.value[0]!).length + 1);
+	});
+	await k.holding(principal, k.pi, project, async (ref, ctx) => {
+		// The same kind and statement again is deduped: long evidence and a long label change nothing.
+		const again = await ref.learn!(
+			{
+				kind: "requirement",
+				text: pinnedText,
+				evidence: "e".repeat(300),
+				by: "W".repeat(200),
+				from: "19" as never,
+			},
+			ctx,
+		);
+		assert.equal(again.id, pinned);
+		await until(ref.knowledge!, (all) => all.length === 1, within("still one entry", ctx));
+		const kept = ref.knowledge!.value[0]!;
+		assert.equal(kept.evidence, undefined, "the deduped claim adds no evidence");
+		assert.equal(kept.by, "Ann", "and changes no author label");
+		assert.equal(kept.alwaysInclude, true);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + knowledgeLineText(kept).length + 1);
+		// A new agent claim is allowed, but nothing pins it: the invariant total does not move.
+		const learned = await ref.learn!(
+			{ kind: "requirement", text: invariantText("Agent rule"), by: "W".repeat(200), from: "19" as never },
+			ctx,
+		);
+		await until(ref.knowledge!, (all) => all.some((one) => one.id === learned.id), within("the agent claim", ctx));
+		assert.equal(ref.knowledge!.value.find((one) => one.id === learned.id)?.alwaysInclude, undefined);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + knowledgeLineText(kept).length + 1);
+	});
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.knowledge!, (all) => all.length === 2, within("both entries", ctx));
+		const pinnedTotal = invariantsChars(ref.knowledge!.value);
+		const pinnedEntry = ref.knowledge!.value.find((one) => one.id === pinned)!;
+		assert.equal(
+			pinnedTotal,
+			17 + knowledgeLineText(pinnedEntry).length + 1,
+			"the agent's long-labelled claim is not in the invariant total",
+		);
+		// A person's addKnowledge deduping the pinned claim with long evidence changes nothing either.
+		await ref.addKnowledge!({ kind: "requirement", text: pinnedEntry.text, evidence: "e".repeat(300) }, ctx);
+		await until(ref.knowledge!, (all) => all.length === 2, within("no duplicate", ctx));
+		assert.equal(ref.knowledge!.value.find((one) => one.id === pinned)?.evidence, undefined);
+		assert.equal(invariantsChars(ref.knowledge!.value), pinnedTotal);
 	});
 });
 
