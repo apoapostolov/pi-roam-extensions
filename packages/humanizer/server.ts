@@ -5,32 +5,45 @@ import {
 	allow,
 	arr,
 	bool,
+	type Ctx,
 	constant,
 	defineFacet,
 	deny,
+	int,
+	invalid,
 	method,
+	nul,
+	num,
 	obj,
 	oneOf,
 	PI_WORKSPACE,
+	type PiRoamPrincipal,
+	query,
 	str,
 	type ThingId,
 } from "@earendil-works/pi-roam/v1";
-import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { OneThing, ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
+import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import {
 	CONTEXTS,
 	DEFAULT_CONTEXT,
 	DEFAULT_PROFILE,
 	DEFAULT_PROSE_EM_DASH,
 	ExceptionRow,
+	HemmingwayRewrite,
+	HemmingwaySettingsKind,
+	type HemmingwayThinking,
 	HumanizerConfig,
 	type HumanizerProfile,
 	type HumanizerSettingsId,
 	HumanizerSettingsKind,
 	HumanizerToolsKind,
+	type RewriteAnswer,
 	SWITCHES,
 } from "./contract.ts";
+import { DEFAULT_THINKING, HEMMINGWAY_MODEL, listModels, rewrite, type ThinkingLevel } from "./hemmingway.ts";
 import { humanizerPlugin } from "./plugin.ts";
 
 /** What the settings store, version 2: the three fields of version 1 and the two the version adds. */
@@ -104,8 +117,97 @@ export function migrateSettings(old: unknown, from: number): HumanizerSettingsVa
 	};
 }
 
-/** The switches of the seeded tools thing. */
-const Switches = humanizerPlugin.thingValue(HumanizerToolsKind, "switches", switchesValue(SWITCHES));
+/** The switches a versioned value keeps: the names the tools kind still knows, each once. */
+export function migrateSwitches(old: unknown): string[] {
+	if (!Array.isArray(old)) return [];
+	const known = new Set<string>([...SWITCHES, MANAGE]);
+	return [...new Set(old.filter((name): name is string => typeof name === "string" && known.has(name)))];
+}
+
+/** The switches of the seeded tools thing, version 2: the rewrite switch joins the two reading tools. */
+const Switches = humanizerPlugin.thingValue(HumanizerToolsKind, "switches", {
+	...switchesValue(SWITCHES),
+	version: 2,
+	migrate: migrateSwitches,
+});
+
+/** One row of the Hemmingway key table: the vault token bound to the settings thing, its hint and the spending switch. */
+const HemmingwayKeys = humanizerPlugin.table("hemmingway-key", {
+	version: 1,
+	columns: { id: str(), token: str(), hint: str(), thing: str(), enabled: bool() },
+	key: ["id"],
+});
+
+/** One row of the Hemmingway choice table: the model, the thinking level and the model ids last listed for the key. */
+const HemmingwayChoice = humanizerPlugin.table("hemmingway-choice", {
+	version: 1,
+	columns: { id: str(), model: str(), thinking: str(), models: str() },
+	key: ["id"],
+});
+
+/** One row of the spend table: when a rewrite ran and what it cost, estimated from the usage Hemmingway reported. */
+const HemmingwaySpend = humanizerPlugin.table("hemmingway-spend", {
+	version: 1,
+	columns: { id: str(), at: int(), nano: int() },
+	key: ["id"],
+});
+
+/** The row's id: one Hemmingway key per Pi, on its seeded settings thing. */
+const HEMMINGWAY_ROW = "key";
+
+/** How many recent rewrites the spend windows are summed over, and how long the two windows are. */
+const SPEND_ROWS = 500;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MONTH_MS = 30 * DAY_MS;
+
+/** The model ids kept as JSON text, never throwing on a malformed value. */
+export function modelListOf(value: unknown): string[] {
+	try {
+		const parsed = typeof value === "string" ? JSON.parse(value) : value;
+		return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string" && id !== "") : [];
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * The Hemmingway key, choice and spending as the server keeps them: the vault token (never the key) with its hint
+ * and spending switch, the chosen model and thinking level with the listed models, and the spend windows. Served to
+ * the settings kind and to the rewrite remote.
+ */
+const HemmingwayStore = humanizerPlugin.local("hemmingway-store", {
+	version: 2,
+	params: {},
+	members: {
+		enabled: bool(),
+		keySet: bool(),
+		keyHint: str(),
+		model: str(),
+		thinking: str(),
+		models: arr(str()),
+		spend24h: num(),
+		spend30d: num(),
+		rewrites24h: int(),
+		setKey: method(obj({ token: str(), hint: str(), thing: str() }), nul()),
+		clear: method(obj({}), nul()),
+		setEnabled: method(obj({ on: bool() }), bool()),
+		setModel: method(obj({ model: str() }), str()),
+		setThinking: method(obj({ thinking: str() }), str()),
+		setModels: method(obj({ models: arr(str()) }), arr(str())),
+		record: method(obj({ id: str(), at: int(), nano: int() }), nul()),
+		row: method(
+			obj({}),
+			obj({
+				token: str(),
+				hint: str(),
+				thing: str(),
+				enabled: bool(),
+				model: str(),
+				thinking: str(),
+			}),
+		),
+	},
+});
 
 /**
  * The writing settings as one stored value, version 2: the register, the em dash rule, the owner's own words, the
@@ -147,6 +249,276 @@ const WORKER_ONLY = "A session's own agent only";
 
 export default defineFacet((host, _self) => {
 	serveToolSwitches(host, HumanizerToolsKind, SWITCHES, Switches);
+
+	host.serve(HemmingwayStore, (_params, self) => {
+		const rows = self.table(HemmingwayKeys);
+		const all = self.query(
+			rows,
+			query(HemmingwayKeys).orderBy((row) => row.id, "asc"),
+			1,
+		);
+		const one = self.derive([all], ([found]) => found[0]);
+		const choices = self.table(HemmingwayChoice);
+		const allChoices = self.query(
+			choices,
+			query(HemmingwayChoice).orderBy((row) => row.id, "asc"),
+			1,
+		);
+		const choice = self.derive([allChoices], ([found]) => found[0]);
+		const spends = self.table(HemmingwaySpend);
+		const recent = self.query(
+			spends,
+			query(HemmingwaySpend).orderBy((row) => row.at, "desc"),
+			SPEND_ROWS,
+		);
+		/** The stored key row, or nothing while none is written. */
+		const currentRow = async (ctx: Ctx<PiRoamPrincipal>) =>
+			(await self.tx((tx) => tx.get(rows, { id: HEMMINGWAY_ROW }), ctx)) as
+				| { token?: string; hint?: string; thing?: string; enabled?: boolean }
+				| null
+				| undefined;
+		/** The stored choice row, or nothing while none is written. */
+		const currentChoice = async (ctx: Ctx<PiRoamPrincipal>) =>
+			(await self.tx((tx) => tx.get(choices, { id: HEMMINGWAY_ROW }), ctx)) as
+				| { model?: string; thinking?: string; models?: string }
+				| null
+				| undefined;
+		/** Writes the key row, keeping whether spending is switched on. */
+		const write = async (next: { token: string; hint: string; thing: string }, ctx: Ctx<PiRoamPrincipal>) => {
+			const current = await currentRow(ctx);
+			await self.tx(async (tx) => {
+				tx.put(rows, { id: HEMMINGWAY_ROW, ...next, enabled: current?.enabled === true });
+			}, ctx);
+			return null;
+		};
+		/** Writes the choice row, keeping the fields `next` leaves out. */
+		const writeChoice = async (
+			next: { model?: string; thinking?: string; models?: string },
+			ctx: Ctx<PiRoamPrincipal>,
+		) => {
+			const current = await currentChoice(ctx);
+			await self.tx(async (tx) => {
+				tx.put(choices, {
+					id: HEMMINGWAY_ROW,
+					model: next.model ?? current?.model ?? HEMMINGWAY_MODEL,
+					thinking: next.thinking ?? current?.thinking ?? DEFAULT_THINKING,
+					models: next.models ?? current?.models ?? "[]",
+				});
+			}, ctx);
+			return null;
+		};
+		/** What the rewrites within `window` milliseconds of now cost (nanodollars added up), and how many they were. */
+		const spent = (list: readonly { at?: number; nano?: number }[], window: number) => {
+			const since = Date.now() - window;
+			let nano = 0;
+			let count = 0;
+			for (const row of list) {
+				if ((row.at ?? 0) < since) continue;
+				nano += row.nano ?? 0;
+				count++;
+			}
+			return { costUsd: nano / 1e9, count };
+		};
+		return {
+			enabled: self.derive([one], ([row]) => row?.enabled === true),
+			keySet: self.derive([one], ([row]) => row !== undefined && row.token !== ""),
+			keyHint: self.derive([one], ([row]) => row?.hint ?? ""),
+			model: self.derive([choice], ([row]) => (row?.model ?? "") || HEMMINGWAY_MODEL),
+			thinking: self.derive([choice], ([row]) => (row?.thinking ?? "") || DEFAULT_THINKING),
+			models: self.derive([choice], ([row]) => modelListOf(row?.models)),
+			spend24h: self.derive([recent], ([list]) => spent(list, DAY_MS).costUsd),
+			spend30d: self.derive([recent], ([list]) => spent(list, MONTH_MS).costUsd),
+			rewrites24h: self.derive([recent], ([list]) => spent(list, DAY_MS).count),
+			setKey: ({ token, hint, thing }, ctx) => write({ token, hint, thing }, ctx),
+			clear: (_args, ctx) => write({ token: "", hint: "", thing: "" }, ctx),
+			setEnabled: async ({ on }, ctx) => {
+				const current = await currentRow(ctx);
+				await self.tx(async (tx) => {
+					tx.put(rows, {
+						id: HEMMINGWAY_ROW,
+						token: current?.token ?? "",
+						hint: current?.hint ?? "",
+						thing: current?.thing ?? "",
+						enabled: on,
+					});
+				}, ctx);
+				return on;
+			},
+			setModel: async ({ model }, ctx) => {
+				const clean = model.trim() === "" ? HEMMINGWAY_MODEL : model.trim();
+				await writeChoice({ model: clean }, ctx);
+				return clean;
+			},
+			setThinking: async ({ thinking }, ctx) => {
+				const clean: HemmingwayThinking =
+					thinking === "low" || thinking === "medium" || thinking === "xhigh" ? thinking : "off";
+				await writeChoice({ thinking: clean }, ctx);
+				return clean;
+			},
+			setModels: async ({ models }, ctx) => {
+				const clean = [...new Set(models.map((id) => id.trim()).filter((id) => id !== ""))];
+				await writeChoice({ models: JSON.stringify(clean) }, ctx);
+				return clean;
+			},
+			record: async ({ id, at, nano }, ctx) => {
+				await self.tx(async (tx) => {
+					tx.put(spends, { id, at, nano });
+				}, ctx);
+				return null;
+			},
+			row: async (_args, ctx) => {
+				const found = await currentRow(ctx);
+				const picked = await currentChoice(ctx);
+				return {
+					token: found?.token ?? "",
+					hint: found?.hint ?? "",
+					thing: found?.thing ?? "",
+					enabled: found?.enabled === true,
+					model: (picked?.model ?? "") || HEMMINGWAY_MODEL,
+					thinking: (picked?.thinking ?? "") || DEFAULT_THINKING,
+				};
+			},
+		};
+	});
+
+	thingServer(host, HemmingwaySettingsKind, {
+		implement: ({ thing, self }) => {
+			const store = self.get(HemmingwayStore, {});
+			const id = String(thing);
+			/** The key from Pi's vault, or "" when none is saved or the vault cannot be read here. */
+			const keyNow = async (ctx: Ctx<PiRoamPrincipal>): Promise<string> => {
+				const row = await store.row({}, ctx);
+				if (row.token === "" || row.thing === "") return "";
+				try {
+					const secrets = await ctx.get(Secrets, {});
+					return await withSecret(
+						secrets,
+						{ thing: row.thing as ThingId, token: row.token },
+						(bytes) => new TextDecoder().decode(bytes),
+						ctx,
+					);
+				} catch {
+					return "";
+				}
+			};
+			return {
+				enabled: () => store.enabled,
+				keySet: () => store.keySet,
+				keyHint: () => store.keyHint,
+				model: () => store.model,
+				thinking: () => store.thinking,
+				models: () => store.models,
+				spend24h: () => store.spend24h,
+				spend30d: () => store.spend30d,
+				rewrites24h: () => store.rewrites24h,
+				setKey: async ({ key }, ctx) => {
+					const clean = key.trim();
+					if (clean === "") throw invalid("args", "humanizer: the Hemmingway key is empty");
+					if (clean.length < 8) throw invalid("args", "humanizer: the Hemmingway key is too short");
+					const secrets = await ctx.get(Secrets, {});
+					const bytes = new TextEncoder().encode(clean);
+					let token: string;
+					try {
+						token = await secrets.put({ thing, value: bytes }, ctx);
+					} finally {
+						bytes.fill(0);
+					}
+					await store.setKey({ token, hint: clean.slice(-4), thing: id }, ctx);
+					await secrets.keepOnly({ thing, tokens: [token] }, ctx);
+					// List the models the key may use; a failed listing leaves the list as it was.
+					const listed = await listModels({ key: clean });
+					if (listed.ok) await store.setModels({ models: listed.models }, ctx);
+					return true;
+				},
+				removeKey: async (_args, ctx) => {
+					await store.clear({}, ctx);
+					await (await ctx.get(Secrets, {})).keepOnly({ thing, tokens: [] }, ctx);
+					await store.setEnabled({ on: false }, ctx);
+					return null;
+				},
+				setEnabled: ({ on }, ctx) => store.setEnabled({ on }, ctx),
+				setModel: ({ model }, ctx) => store.setModel({ model }, ctx),
+				setThinking: async ({ thinking }, ctx) => {
+					await store.setThinking({ thinking }, ctx);
+					return thinking;
+				},
+				refreshModels: async (_args, ctx) => {
+					const key = await keyNow(ctx);
+					if (key === "") throw invalid("args", "humanizer: save a Hemmingway API key before listing its models");
+					const listed = await listModels({ key });
+					if (!listed.ok) throw invalid("args", listed.error);
+					return store.setModels({ models: listed.models }, ctx);
+				},
+			};
+		},
+	});
+
+	host.serve(
+		HemmingwayRewrite,
+		(_params, _principal, _admitted, object) => {
+			const store = object.get(HemmingwayStore, {});
+			const miss = (error: string): RewriteAnswer => ({
+				ok: false,
+				text: "",
+				model: "",
+				promptTokens: 0,
+				cachedTokens: 0,
+				completionTokens: 0,
+				costUsd: 0,
+				error,
+			});
+			return {
+				rewrite: async ({ text }, ctx) => {
+					const row = await store.row({}, ctx);
+					if (!row.enabled) {
+						return miss("Hemmingway rewriting is off: turn it on in Settings, Plugins, Humanizer, Hemmingway.");
+					}
+					if (row.token === "" || row.thing === "") {
+						return miss("No Hemmingway API key is saved: add it in Settings, Plugins, Humanizer, Hemmingway.");
+					}
+					let key = "";
+					try {
+						const secrets = await ctx.get(Secrets, {});
+						key = await withSecret(
+							secrets,
+							{ thing: row.thing as ThingId, token: row.token },
+							(bytes) => new TextDecoder().decode(bytes),
+							ctx,
+						);
+					} catch {
+						return miss("Pi's vault could not be read for the Hemmingway key.");
+					}
+					const outcome = await rewrite({
+						text,
+						key,
+						model: row.model,
+						thinking: row.thinking as ThinkingLevel,
+					});
+					if (!outcome.ok) return miss(outcome.error);
+					await store.record(
+						{
+							id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+							at: Date.now(),
+							nano: Math.round(outcome.costUsd * 1e9),
+						},
+						ctx,
+					);
+					return {
+						ok: true,
+						text: outcome.text,
+						model: outcome.model,
+						promptTokens: outcome.usage.promptTokens,
+						cachedTokens: outcome.usage.cachedTokens,
+						completionTokens: outcome.usage.completionTokens,
+						costUsd: outcome.costUsd,
+					};
+				},
+			};
+		},
+		{
+			admit: (_params, principal) => constant(principal.kind === "worker" ? allow({}) : deny(WORKER_ONLY)),
+		},
+	);
 
 	thingServer(host, HumanizerSettingsKind, {
 		values: [SettingsValues],

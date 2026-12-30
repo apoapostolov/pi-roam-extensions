@@ -1,7 +1,7 @@
 {
 	"name": "@apoapostolov/pi-roam-humanizer",
-	"version": "0.2.0",
-	"description": "Checks prose the agent writes for people (READMEs, CHANGELOGs, docs) for stock phrases, inflated claims and leftover template text. A tool the agent calls, not a gate on replies.",
+	"version": "0.3.0",
+	"description": "Checks prose the agent writes for people (READMEs, CHANGELOGs, docs) for stock phrases, inflated claims and leftover template text, and rewrites a passage through the Hemmingway writing model when you allow it. Tools the agent calls, not a gate on replies.",
 	"keywords": [
 		"pi-roam-plugin",
 		"humanizer",

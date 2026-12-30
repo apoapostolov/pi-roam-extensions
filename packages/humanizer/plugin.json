@@ -1,9 +1,9 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "apo.humanizer",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"title": "Humanizer",
-	"description": "Checks prose the agent writes for people (READMEs, CHANGELOGs, docs) for stock phrases, inflated claims and leftover template text. A tool the agent calls, not a gate on replies.",
+	"description": "Checks prose the agent writes for people (READMEs, CHANGELOGs, docs) for stock phrases, inflated claims and leftover template text, and rewrites a passage through the Hemmingway writing model when you allow it. Tools the agent calls, not a gate on replies.",
 	"icon": "draft",
 	"requires": ["pi.harness"]
 }

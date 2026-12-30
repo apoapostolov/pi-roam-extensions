@@ -6,7 +6,10 @@ import {
 	bool,
 	editor,
 	type IdOf,
+	int,
 	method,
+	nul,
+	num,
 	obj,
 	oneOf,
 	opt,
@@ -15,15 +18,30 @@ import {
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
-import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { switchSchemas, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
 import { humanizerPlugin } from "./plugin.ts";
 
-/** The tools, in the order Settings lists them: each name is the last part of its tool's name. */
-export const SWITCHES = ["check", "plan"] as const;
+/** The first tools kind: the two reading tools, check and plan (frozen: it is version 1's schema). */
+export const SWITCHES_V1 = ["check", "plan"] as const;
+export const HumanizerToolsKindV1 = humanizerPlugin.thing("tools", toolSwitches(SWITCHES_V1, "Humanizer"));
 
-/** The Humanizer tools: one switch per tool; Use gives the agents those switched on. */
-export const HumanizerToolsKind = humanizerPlugin.thing("tools", toolSwitches(SWITCHES, "Humanizer"));
+/** The tools, in the order Settings lists them: each name is the last part of its tool's name. */
+export const SWITCHES = [...SWITCHES_V1, "rewrite"] as const;
+
+const { Tool: HumanizerSwitch, Disabled: HumanizerDisabled } = switchSchemas(SWITCHES);
+
+/**
+ * The Humanizer tools, version 2: one switch per tool; Use gives the agents those switched on. Version 2 adds the
+ * rewrite switch; a version 1 thing keeps its stored switches and the new switch starts on.
+ */
+export const HumanizerToolsKind = HumanizerToolsKindV1.evolve(
+	(e) =>
+		e
+			.state("disabled", HumanizerDisabled)
+			.method("switchTool", obj({ tool: HumanizerSwitch, on: bool() }), HumanizerDisabled),
+	{ input: obj({ disabled: HumanizerDisabled }) },
+);
 
 /** The registers the settings offer: `auto` reads the file name, the rest are named registers of the rule engine. */
 export const CONTEXTS = ["auto", "docs", "technical-blog", "blog", "casual", "linkedin", "investor-email"] as const;
@@ -132,4 +150,118 @@ export const HumanizerConfig = humanizerPlugin.remote("config", {
 	admission: obj({}),
 	state: {},
 	methods: { read: method(obj({}), HumanizerProfile) },
+});
+
+/**
+ * Hemmingway's settings (`apo.humanizer.hemmingway`), one seeded configuration thing in Pi: whether the rewrite tool
+ * may spend on the Hemmingway writing model (`enabled`, off until a person turns it on), whether an API key is saved,
+ * and its last four characters as a hint. The key itself is in Pi's vault, bound to this thing, never in a value or a
+ * page. Read by people; edited with Edit (people only).
+ */
+export const HemmingwaySettingsKindV1 = humanizerPlugin.thing("hemmingway", {
+	version: 1,
+	state: {
+		enabled: bool(),
+		keySet: bool(),
+		keyHint: str(),
+	},
+	methods: {
+		/** Puts the key in Pi's vault for this thing, keeping only its last four characters as a hint; answers whether one is set. */
+		setKey: method(obj({ key: str({ min: 1, max: 400 }) }), bool()),
+		/** Forgets the key: its vault value removed and rewriting turned off; answers null. */
+		removeKey: method(obj({}), nul()),
+		/** Turns the rewrite tool's spending on or off; answers the value now. */
+		setEnabled: method(obj({ on: bool() }), bool()),
+	},
+	ticks: {
+		read: {
+			label: messages.message("hemmingwayTickRead"),
+			gives: ["enabled", "keySet", "keyHint"],
+			atLeast: viewer,
+		},
+		edit: {
+			label: messages.message("hemmingwayTickEdit"),
+			for: "people",
+			gives: ["read", "setKey", "removeKey", "setEnabled"],
+			atLeast: editor,
+		},
+	},
+	input: obj({ enabled: opt(bool()) }),
+	seed: { name: "Hemmingway", input: {} },
+});
+
+/** The thinking levels the API takes: off (`enable_thinking: false`), or `reasoning_effort` low, medium or xhigh. */
+export const HEMMINGWAY_THINKING = ["off", "low", "medium", "xhigh"] as const;
+export type HemmingwayThinking = (typeof HEMMINGWAY_THINKING)[number];
+const ThinkingChoice = oneOf(...HEMMINGWAY_THINKING);
+
+/**
+ * Hemmingway's settings at version 2: the model (chosen from the list `GET /v1/models` gives for the key, or typed
+ * for a model newer than the list), the thinking level, and what rewriting spent in the last day and the last
+ * thirty days. Older things keep their stored values; the new fields start at the defaults.
+ */
+export const HemmingwaySettingsKind = HemmingwaySettingsKindV1.evolve(
+	(e) =>
+		e
+			.addState("model", str())
+			.addState("thinking", str())
+			.addState("models", arr(str()))
+			.addState("spend24h", num())
+			.addState("spend30d", num())
+			.addState("rewrites24h", int())
+			.addMethod("setModel", obj({ model: str({ min: 1, max: 80 }) }), str())
+			.addMethod("setThinking", obj({ thinking: ThinkingChoice }), ThinkingChoice)
+			.addMethod("refreshModels", obj({}), arr(str()))
+			.changeTick("read", {
+				gives: [
+					"enabled",
+					"keySet",
+					"keyHint",
+					"model",
+					"thinking",
+					"models",
+					"spend24h",
+					"spend30d",
+					"rewrites24h",
+				],
+			})
+			.changeTick("edit", {
+				gives: ["read", "setKey", "removeKey", "setEnabled", "setModel", "setThinking", "refreshModels"],
+			}),
+	{
+		input: obj({
+			enabled: opt(bool()),
+			model: opt(str({ min: 1, max: 80 })),
+			thinking: opt(ThinkingChoice),
+		}),
+	},
+);
+
+/** A Hemmingway settings thing's id. */
+export type HemmingwaySettingsId = IdOf<typeof HemmingwaySettingsKind>;
+
+/** What one rewrite answers the rewrite tool: the text, the model and what it cost, or why it did not run. */
+export const RewriteAnswer = obj({
+	ok: bool(),
+	text: str(),
+	model: str(),
+	promptTokens: int(),
+	cachedTokens: int(),
+	completionTokens: int(),
+	costUsd: num(),
+	error: opt(str()),
+});
+export type RewriteAnswer = Static<typeof RewriteAnswer>;
+
+/**
+ * One rewrite through the Hemmingway writing model, on the server (the session's worker holds it for one call): the
+ * key stays in Pi's vault and the request leaves from the server, never from a worker with the key in hand.
+ */
+export const HemmingwayRewrite = humanizerPlugin.remote("hemmingway-rewrite", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {},
+	methods: { rewrite: method(obj({ text: str({ min: 1, max: 100_000 }) }), RewriteAnswer) },
 });

@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { DEFAULT_SETTINGS_VALUE, migrateSettings } from "../server.ts";
+import { DEFAULT_SETTINGS_VALUE, migrateSettings, migrateSwitches } from "../server.ts";
 
 const DEFAULTS = { context: "auto", proseEmDash: false, bannedWords: [], off: [], exceptions: [] };
 
@@ -55,4 +55,14 @@ it("keeps a version 2 value's own settings, normalising what is written", () => 
 			exceptions: [{ rule: "bold_lead_bullets", globs: ["changelog.md"] }],
 		},
 	);
+});
+
+it("migrates the tools' stored switches: known names kept once, unknown ones dropped, the new switch left on", () => {
+	assert.deepEqual(migrateSwitches(["plan", "check"]), ["plan", "check"]);
+	assert.deepEqual(migrateSwitches(["plan", "nonsense", "plan"]), ["plan"]);
+	assert.deepEqual(migrateSwitches("check"), []);
+	assert.deepEqual(migrateSwitches(null), []);
+	const kept = migrateSwitches(["check"]);
+	assert.ok(kept.includes("check"));
+	assert.ok(!kept.includes("rewrite"), "a version 1 value leaves the new switch on");
 });

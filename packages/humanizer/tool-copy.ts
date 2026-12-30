@@ -38,3 +38,10 @@ export const PATHS = "Files to check instead of text, read from the machine this
 export const CONTEXT =
 	"The register to read it in instead of the one the file name gives: auto (the file name), docs, technical-blog, blog, casual, linkedin, investor-email.";
 export const IDS = "Catalog pattern numbers, 1 to 110. With none, every pattern's number and title.";
+
+/** The rewrite tool's own description. */
+export const REWRITE =
+	"Rewrites one piece of prose once with the Hemmingway writing model (hemmingway-1, thinking off) and answers the rewritten text with the model it came from and what it cost in dollars. Only works when the owner saved a Hemmingway API key and turned rewriting on in Settings, Plugins, Humanizer, Hemmingway; each call spends money.";
+
+export const REWRITE_TEXT =
+	"The prose to rewrite: one passage, not a whole document. Keep the facts of the rewrite it answers; the model preserves them.";

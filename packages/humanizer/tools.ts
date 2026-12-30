@@ -1,14 +1,34 @@
 // The tools the agent calls: check (run the editorial rules over text or files) and plan (the reader checks and the
 // catalog patterns). Both are reads: replay is safe, nothing is written anywhere.
 
-import { agentTool, arr, bool, type Context, described, int, obj, oneOf, opt, str } from "@earendil-works/pi-roam/v1";
+import {
+	agentTool,
+	arr,
+	bool,
+	type Context,
+	described,
+	int,
+	num,
+	obj,
+	oneOf,
+	opt,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, type CodeModeTool, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { CATALOG } from "./catalog.ts";
-import { CONTEXTS, DEFAULT_PROFILE, HumanizerConfig, type HumanizerProfile, HumanizerToolsKind } from "./contract.ts";
+import {
+	CONTEXTS,
+	DEFAULT_PROFILE,
+	HemmingwayRewrite,
+	HumanizerConfig,
+	type HumanizerProfile,
+	HumanizerToolsKind,
+	type RewriteAnswer,
+} from "./contract.ts";
 import { PLAN_INSTRUCTION, REVIEW_CHECKS } from "./editorial.ts";
 import { type Finding, filePolicy, findings, lint, type Profile } from "./rules.ts";
-import { CHECK, CONTEXT, IDS, NAME, NOTE, PATHS, PLAN, TEXT } from "./tool-copy.ts";
+import { CHECK, CONTEXT, IDS, NAME, NOTE, PATHS, PLAN, REWRITE, REWRITE_TEXT, TEXT } from "./tool-copy.ts";
 
 const MAX_FILE_BYTES = 400_000;
 const MAX_PATHS = 24;
@@ -16,6 +36,7 @@ const MAX_PATHS = 24;
 /** Where the check tool's name comes from, as `agentTool` spells it: `apo__humanizer__tools__check`. */
 export const CHECK_TOOL = agentTool(HumanizerToolsKind.name, "check");
 export const PLAN_TOOL = agentTool(HumanizerToolsKind.name, "plan");
+export const REWRITE_TOOL = agentTool(HumanizerToolsKind.name, "rewrite");
 
 const PositionOut = obj({ line: int(), column: int(), match: str() });
 
@@ -252,7 +273,50 @@ export function planTool(): CodeModeTool {
 	});
 }
 
-/** Both tools, as `switchedTools` takes them. */
+/** What the rewrite tool answers: the text, the model and what it cost, or why it did not run. */
+const RewriteOut = obj({
+	ok: bool(),
+	text: str(),
+	model: str(),
+	promptTokens: int(),
+	cachedTokens: int(),
+	completionTokens: int(),
+	costUsd: num(),
+	error: opt(str()),
+});
+
+/** The rewrite tool: `apo__humanizer__tools__rewrite`. Not replay-safe: a rerun would spend again. */
+export function rewriteTool(): CodeModeTool {
+	return defineTool({
+		name: REWRITE_TOOL,
+		description: REWRITE,
+		parameters: obj({ text: described(str({ min: 1, max: 100_000 }), REWRITE_TEXT) }),
+		structuredOutputSchema: RewriteOut,
+		execute: async ({ text }, _api, call) => {
+			try {
+				const answer = await chord(
+					async (ctx) => (await ctx.get(HemmingwayRewrite, {})).rewrite({ text }, ctx),
+					call,
+				);
+				return answered(answer);
+			} catch (error) {
+				const why: RewriteAnswer = {
+					ok: false,
+					text: "",
+					model: "",
+					promptTokens: 0,
+					cachedTokens: 0,
+					completionTokens: 0,
+					costUsd: 0,
+					error: `The Hemmingway rewrite did not run: ${error instanceof Error ? error.message : String(error)}`,
+				};
+				return answered(why);
+			}
+		},
+	});
+}
+
+/** Every tool, as `switchedTools` takes them. */
 export function humanizerTools(): readonly CodeModeTool[] {
-	return [checkTool(), planTool()];
+	return [checkTool(), planTool(), rewriteTool()];
 }
