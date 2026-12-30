@@ -1881,8 +1881,10 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
 	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
 	// (12fc65097cbad246), version 7 the metadata-only trace ledger (2fc6536b19a8c35e); version 8 evolves live version 7
-	// with role complexity levels and never rewrites any earlier shape. Roles, receipts and trace events are mapped
-	// without the level fields for older holders with `accepts`, so old members keep their exact shapes.
+	// with role complexity levels and the project's own Pulse clock and ledger, and never rewrites any earlier shape.
+	// Roles, receipts and trace events are mapped without the level fields for older holders with accepts, so old
+	// members keep their exact shapes; versions 1 to 7 simply do not see the added pulse state or methods.
+
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1898,7 +1900,8 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	assert.equal(ProjectKindV7.contract.version, 7);
 	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
 	assert.equal(ProjectKind.contract.version, 8);
-	assert.equal(ProjectKind.contract.fingerprint, "e940ddf0aeee8265");
+	assert.equal(ProjectKind.contract.fingerprint, "PENDING_FINGERPRINT");
+
 	assert.equal(ProjectKind.info.versions.length, 8);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
@@ -1932,6 +1935,28 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 		assert.equal(ref.maxExecuting!.value, 0, "a project with no executing limit reads unlimited");
 		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
 		await ref.setProjectSkill!({ name: "review-checklist", delivery: "worker-start" }, ctx);
+	});
+	// A holder built against version 7 keeps its exact shape: no pulse state or methods, and its writes still work.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v7 as unknown as { readonly pulse?: unknown; readonly setPulse?: unknown };
+				assert.equal(loose.pulse, undefined, "a version 7 holder does not see pulse");
+				assert.equal(loose.setPulse, undefined);
+				await v7.setGoal!({ goal: "v7 goal" }, ctx);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref) => {
+		assert.ok(ref.pulse, "the current holder reads pulse");
+		assert.equal(ref.pulse!.value.enabled, false, "Pulse is off by default");
+		assert.deepEqual(ref.pulse!.value.history, []);
+		assert.equal(ref.goal!.value, "v7 goal");
 	});
 	// Version 4 gives each role skills and adds the roles source and effective roles. A holder built against version 3
 	// keeps reading `roles` without skills and writes roles without them; it has none of the version 4 members.

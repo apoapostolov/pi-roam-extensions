@@ -125,6 +125,7 @@ import { worktreeClaimTtlMs, worktreeRemovalTtlMs } from "./src/agents/worktrees
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
+import { servePulse } from "./src/pulse.ts";
 import { IntercomService, serveIntercom } from "./src/server/intercom.ts";
 import {
 	type AdmissionInventory,
@@ -158,6 +159,21 @@ import {
 	succeedOutbox,
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
+import {
+	armPulseState,
+	claimPulseState,
+	completePulseState,
+	emptyPulseState,
+	failPulseState,
+	missPulseState,
+	normalisePulseConfig,
+	PulseState,
+	pulseConfigProblem,
+	runPulseNowState,
+	sanitizePulseOp,
+	withPulseConfig,
+	withPulsePaused,
+} from "./src/shared/pulse.ts";
 import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
 import { complexityOf, normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
@@ -897,6 +913,13 @@ function pauseForTrace(ms: number, ctx: { readonly abortSignal?: AbortSignal }):
 	});
 }
 
+/** A project's own Pulse clock, scheduling runtime and bounded ledger of finished and missed checks. */
+const StoredPulse = projectsPlugin.thingValue(ProjectKind, "pulse", {
+	version: 1,
+	schema: PulseState,
+	empty: emptyPulseState(),
+});
+
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
 /** How many opened pull requests a project watches, the newest. */
@@ -1215,6 +1238,7 @@ export default defineFacet((host, facet) => {
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);
 	serveSweep(host);
+	servePulse(host);
 	serveIntercom(host);
 	serveThreadRoles(host);
 	serveProjectRolesDefaults(host);
@@ -1345,6 +1369,7 @@ export default defineFacet((host, facet) => {
 			Notices,
 			StoredWorktrees,
 			StoredTrace,
+			StoredPulse,
 		],
 		making: async ({ thing }, ctx) => {
 			// A new project starts with the Pi-wide classifier default as it is at creation: the value is written into
@@ -1387,6 +1412,7 @@ export default defineFacet((host, facet) => {
 			const notices = Notices.at(self, thing);
 			const worktrees = StoredWorktrees.at(self, thing);
 			const trace = StoredTrace.at(self, thing);
+			const pulse = StoredPulse.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
 			/**
 			 * Appends metadata-only trace events to the project's ledger without delaying the transition that records
@@ -1468,6 +1494,7 @@ export default defineFacet((host, facet) => {
 				notices: () => notices.value,
 				worktrees: () => worktrees.value,
 				trace: () => trace.value,
+				pulse: () => pulse.value,
 				goal: () => goal.value,
 				instructions: () => instructions.value,
 				notes: () => notes.value,
@@ -2687,6 +2714,78 @@ export default defineFacet((host, facet) => {
 						delete next.removal;
 						return before.with(at, next);
 					}, ctx);
+					return null;
+				},
+				setPulse: async ({ enabled, config: given }, ctx) => {
+					const problem = pulseConfigProblem(given);
+					if (problem !== undefined) throw invalid("args", problem);
+					const config = normalisePulseConfig(given);
+					const now = Date.now();
+					await pulse.update((before) => withPulseConfig(before, { enabled, config }, now), ctx);
+					return null;
+				},
+				pausePulse: async ({ paused }, ctx) => {
+					const now = Date.now();
+					await pulse.update((before) => withPulsePaused(before, paused, now), ctx);
+					return null;
+				},
+				runPulseNow: async ({ op }, ctx) => {
+					const now = Date.now();
+					const clean =
+						op === undefined ? `now${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}` : sanitizePulseOp(op);
+					if (clean === undefined)
+						throw invalid("args", "projects: the check id must be letters, digits, dashes or underscores");
+					let outcome: ReturnType<typeof runPulseNowState> | undefined;
+					await pulse.update((before) => {
+						const decided = runPulseNowState(before, { runId: `pulse:${thing}:manual:${clean}`, op: clean }, now);
+						outcome = decided;
+						return decided.state;
+					}, ctx);
+					if (outcome === undefined) throw invalid("args", "projects: Pulse is not available");
+					if (!outcome.ok) throw invalid("args", outcome.problem);
+					return outcome.result;
+				},
+				claimPulseRun: async ({ now, runId, trigger, slot, plannedAt }, ctx) => {
+					let claimed = false;
+					await pulse.update((before) => {
+						const outcome = claimPulseState(before, { now, runId, trigger, slot, plannedAt });
+						claimed = outcome.claimed;
+						return outcome.state;
+					}, ctx);
+					return { claimed };
+				},
+				completePulseRun: async ({ now, runId, outcome, summary, changes, fingerprint, counts }, ctx) => {
+					let recorded = false;
+					await pulse.update((before) => {
+						const done = completePulseState(before, {
+							now,
+							runId,
+							outcome,
+							summary,
+							changes: [...changes],
+							...(fingerprint === undefined ? {} : { fingerprint }),
+							...(counts === undefined ? {} : { counts }),
+						});
+						recorded = done.recorded;
+						return done.state;
+					}, ctx);
+					return { recorded };
+				},
+				failPulseRun: async ({ now, runId, reason }, ctx) => {
+					let recorded = false;
+					await pulse.update((before) => {
+						const failed = failPulseState(before, { now, runId, reason });
+						recorded = failed.recorded;
+						return failed.state;
+					}, ctx);
+					return { recorded };
+				},
+				missPulseRun: async ({ now, runId, slot, plannedAt }, ctx) => {
+					await pulse.update((before) => missPulseState(before, { now, runId, slot, plannedAt }), ctx);
+					return null;
+				},
+				armPulse: async ({ now }, ctx) => {
+					await pulse.update((before) => armPulseState(before, now), ctx);
 					return null;
 				},
 				reviewThread: async ({ conversation, name }, ctx) => {

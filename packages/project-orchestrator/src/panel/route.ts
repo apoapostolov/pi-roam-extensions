@@ -1,4 +1,4 @@
-// The panel's piece of the address: none, `context`, `skills`, `files`, `machines`, `settings` or
+// The panel's piece of the address: none, `context`, `skills`, `files`, `pulse`, `machines`, `settings` or
 // `thread/<conversation>`, checked. A removed custom-view piece (`view/<id>`) is refused as malformed, so the host
 // lands the panel on its start, the threads.
 
@@ -14,6 +14,7 @@ export const threadsRoute: RouteShape<ThreadsSpot> = {
 			(first === "context" ||
 				first === "skills" ||
 				first === "files" ||
+				first === "pulse" ||
 				first === "machines" ||
 				first === "settings") &&
 			key === undefined

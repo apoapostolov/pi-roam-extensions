@@ -67,6 +67,22 @@ import {
 } from "./src/shared/intercom.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
+import {
+	PULSE_CHANGE_MAX,
+	PULSE_CHANGES_MAX,
+	PULSE_FINGERPRINT_MAX,
+	PULSE_OP_MAX,
+	PULSE_RUN_ID_MAX,
+	PULSE_SLOT_MAX,
+	PULSE_SUMMARY_MAX,
+	PulseClaimResult,
+	PulseConfig,
+	PulseCountsSchema,
+	PulseNowResult,
+	PulseRecordResult,
+	PulseRunTrigger,
+	PulseState,
+} from "./src/shared/pulse.ts";
 import { TraceEvent, TraceEventLegacy, TraceLedger, TraceLedgerLegacy } from "./src/shared/trace.ts";
 
 export { messages } from "./messages.ts";
@@ -1711,11 +1727,18 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 );
 
 /**
- * Version 8 adds complexity levels to model roles: each role may carry a difficulty `level` (minimal, standard or
+/**
+ * Version 8 adds complexity levels to model roles (each role may carry a difficulty level (minimal, standard or
  * high; missing still means standard) and the same name may appear at several levels; receipts and spawn-routed traces
- * record the level requested and resolved. It evolves live version 7 (the trace ledger, fingerprint
- * `2fc6536b19a8c35e`), which keeps its exact contract; versions 1 to 7 holders keep their exact shapes through
- * `accepts` in the server (roles, receipts and trace events are mapped without the level fields).
+ * record the level requested and resolved) and Pulse, the project's own gentle check clock: the pulse state member
+ * (whether it is on, whether it is paused, what and when to check, the scheduling runtime and a bounded ledger of
+ * finished and missed checks), the people-only methods on the edit tick (setPulse, pausePulse, runPulseNow) and
+ * the server's scheduling methods on the write tick (claimPulseRun, completePulseRun, failPulseRun,
+ * missPulseRun, armPulse). It evolves live version 7 (the trace ledger, fingerprint 2fc6536b19a8c35e), which keeps
+ * its exact contract; versions 1 to 7 holders keep their exact shapes through accepts in the server (roles, receipts
+ * and trace events are mapped without the level fields, and versions 1 to 7 simply do not see the added members). A
+ * Pulse check in v1 is a deterministic, read-only project-state summary recorded in the project's own history: no model
+ * call, no main-agent wake, no outbound message.
  */
 export const ProjectKind = ProjectKindV7.evolve((e) =>
 	e
@@ -1725,7 +1748,180 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 		.state("trace", TraceLedger)
 		.args("setRoles", obj({ roles: Roles }))
 		.args("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }))
-		.args("recordTrace", obj({ event: TraceEvent })),
+		.args("recordTrace", obj({ event: TraceEvent }))
+		.addState("pulse", PulseState)
+		.addMethod("setPulse", obj({ enabled: bool(), config: PulseConfig }), nul())
+		.addMethod("pausePulse", obj({ paused: bool() }), nul())
+		.addMethod("runPulseNow", obj({ op: opt(str({ min: 1, max: PULSE_OP_MAX })) }), PulseNowResult)
+		.addMethod(
+			"claimPulseRun",
+			obj({
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				trigger: PulseRunTrigger,
+				slot: str({ max: PULSE_SLOT_MAX }),
+				plannedAt: int({ min: 0 }),
+			}),
+			PulseClaimResult,
+		)
+		.addMethod(
+			"completePulseRun",
+			obj({
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				outcome: oneOf("quiet", "changed", "failed"),
+				summary: str({ max: PULSE_SUMMARY_MAX }),
+				changes: arr(str({ max: PULSE_CHANGE_MAX }), { max: PULSE_CHANGES_MAX }),
+				fingerprint: opt(str({ max: PULSE_FINGERPRINT_MAX })),
+				counts: opt(PulseCountsSchema),
+			}),
+			PulseRecordResult,
+		)
+		.addMethod(
+			"failPulseRun",
+			obj({
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				reason: str({ max: PULSE_SUMMARY_MAX }),
+			}),
+			PulseRecordResult,
+		)
+		.addMethod(
+			"missPulseRun",
+			obj({
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				slot: str({ max: PULSE_SLOT_MAX }),
+				plannedAt: int({ min: 0 }),
+			}),
+			nul(),
+		)
+		.addMethod("armPulse", obj({ now: int({ min: 0 }) }), nul())
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"rolesSource",
+				"effectiveRoles",
+				"piRolesState",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"maxExecuting",
+				"admissions",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+				"receipts",
+				"trace",
+				"pulse",
+			],
+		})
+		.changeTick("write", {
+			gives: [
+				"read",
+				"setNote",
+				"setPlan",
+				"setReport",
+				"addFiles",
+				"addPulls",
+				"remember",
+				"editMemory",
+				"pullNews",
+				"newsTold",
+				"showArtifact",
+				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
+				"nudgeTold",
+				"admitSpawn",
+				"attachAdmission",
+				"failAdmission",
+				"releaseAdmission",
+				"cancelIntent",
+				"promoteQueued",
+				"reconcileAdmission",
+				"claimStart",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
+				"claimWorktree",
+				"releaseWorktreeClaim",
+				"beginWorktreeRemoval",
+				"cancelWorktreeRemoval",
+				"renewWorktreeRemoval",
+				"recordReceipt",
+				"recordTrace",
+				"claimPulseRun",
+				"completePulseRun",
+				"failPulseRun",
+				"missPulseRun",
+				"armPulse",
+			],
+		})
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"setGoal",
+				"setInstructions",
+				"addFiles",
+				"removeFile",
+				"setPin",
+				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
+				"setReacts",
+				"setClassifierRouting",
+				"setUnavailableDefault",
+				"setPlace",
+				"addView",
+				"setView",
+				"removeView",
+				"setRoles",
+				"usePiRoles",
+				"setThreadLimit",
+				"setExecutingLimit",
+				"reviewThread",
+				"setProjectSkill",
+				"setPulse",
+				"pausePulse",
+				"runPulseNow",
+			],
+		}),
+
 );
 
 /** A project's id. */
