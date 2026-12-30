@@ -789,6 +789,56 @@ it("clears hover state when the field blurs within the hover-close grace", async
 	assert.equal(document.querySelector("[data-projects-role-skill-suggestions]"), null);
 });
 
+it("keeps a keyboard highlight selected when hover closes after the pointer leaves", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	page.render(
+		<div>
+			<button data-outside="" type="button">
+				Outside
+			</button>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={[
+					{ name: "review", description: "Review a change" },
+					{ name: "requesting-code-review", description: "Request a review" },
+				]}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const outside = document.querySelector<HTMLButtonElement>("[data-outside]")!;
+	await page.user.click(entry);
+	await page.user.type(entry, "rev");
+	await page.loaded();
+	const options = () =>
+		[...document.querySelectorAll("[data-projects-role-skill-option]")].map((option) =>
+			option.getAttribute("data-projects-role-skill-option"),
+		);
+	assert.deepEqual(options(), ["review", "requesting-code-review"]);
+	const outsideRect = outside.getBoundingClientRect();
+	// Pointer leaves (grace starts), then ArrowDown within the grace highlights review while focus remains.
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	await page.user.keyboard("{ArrowDown}");
+	await pause(220);
+	assert.equal(document.activeElement, entry, "the field remains focused");
+	const review = document.querySelector<HTMLElement>('[data-projects-role-skill-option="review"]');
+	assert.equal(review?.getAttribute("aria-selected"), "true", "the keyboard highlight survives the hover timeout");
+	assert.equal(entry.getAttribute("aria-activedescendant"), review?.id);
+	await page.user.keyboard("{Enter}");
+	await waitFor(() => assert.ok(document.querySelector('[data-projects-role-skill="review"]') !== null));
+	assert.equal(entry.value, "", "Enter adds the highlighted option, not the raw typed prefix");
+	assert.equal(document.querySelector('[data-projects-role-skill="rev"]'), null);
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "focus keeps the remaining suggestions open");
+});
+
 it("scrolls the highlighted option into view in an overflowing list without moving the document", async () => {
 	const page = await componentPage({
 		as: "owner",

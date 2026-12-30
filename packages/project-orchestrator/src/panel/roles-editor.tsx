@@ -639,6 +639,11 @@ function SkillEntry({
 		setActiveIndex((at) => (at >= matches.length ? -1 : at));
 	}, [matches.length]);
 
+	// Losing hover alone never clears a keyboard highlight while the field still has focus.
+	useEffect(() => {
+		if (!focused && !hovered) setActiveIndex(-1);
+	}, [focused, hovered]);
+
 	useEffect(
 		() => () => {
 			if (closeTimer.current !== undefined) clearTimeout(closeTimer.current);
@@ -675,7 +680,6 @@ function SkillEntry({
 		closeTimer.current = setTimeout(() => {
 			closeTimer.current = undefined;
 			setHovered(false);
-			setActiveIndex(-1);
 		}, HOVER_CLOSE_MS);
 	};
 	const reset = () => {
