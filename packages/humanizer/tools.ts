@@ -1,0 +1,237 @@
+// The tools the agent calls: check (run the editorial rules over text or files) and plan (the reader checks and the
+// catalog patterns). Both are reads: replay is safe, nothing is written anywhere.
+
+import { agentTool, arr, bool, type Context, described, int, obj, oneOf, opt, str } from "@earendil-works/pi-roam/v1";
+import { chord } from "@earendil-works/pi-roam/v1/worker";
+import { answered, type CodeModeTool, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
+import { CATALOG } from "./catalog.ts";
+import { CONTEXTS, DEFAULT_PROFILE, HumanizerConfig, type HumanizerProfile, HumanizerToolsKind } from "./contract.ts";
+import { PLAN_INSTRUCTION, REVIEW_CHECKS } from "./editorial.ts";
+import { type Finding, filePolicy, findings, lint, type Profile } from "./rules.ts";
+import { CHECK, CONTEXT, IDS, NAME, NOTE, PATHS, PLAN, TEXT } from "./tool-copy.ts";
+
+const MAX_FILE_BYTES = 400_000;
+const MAX_PATHS = 24;
+
+/** Where the check tool's name comes from, as `agentTool` spells it: `apo__humanizer__tools__check`. */
+export const CHECK_TOOL = agentTool(HumanizerToolsKind.name, "check");
+export const PLAN_TOOL = agentTool(HumanizerToolsKind.name, "plan");
+
+const PositionOut = obj({ line: int(), column: int(), match: str() });
+
+const FindingOut = obj({
+	rule: str(),
+	severity: str(),
+	band: str(),
+	count: int(),
+	message: str(),
+	samples: arr(str()),
+	positions: arr(PositionOut),
+	requiresReview: bool(),
+	repair: opt(str()),
+});
+
+const SourceOut = obj({
+	source: str(),
+	words: int(),
+	register: str(),
+	relaxed: arr(str()),
+	findings: arr(FindingOut),
+});
+
+const CheckOut = obj({
+	ok: bool(),
+	sources: arr(SourceOut),
+	note: str(),
+	error: opt(str()),
+});
+
+const PlanOut = obj({
+	ok: bool(),
+	checks: arr(obj({ key: str(), text: str() })),
+	patterns: arr(obj({ id: int(), title: str(), guidance: opt(str()) })),
+	note: str(),
+});
+
+/** The settings the check tool reads, from the server; the defaults while they cannot be read. */
+async function readProfile(context: Context): Promise<HumanizerProfile> {
+	try {
+		return await chord(async (ctx) => (await ctx.get(HumanizerConfig, {})).read({}, ctx), context);
+	} catch {
+		return DEFAULT_PROFILE;
+	}
+}
+
+/** The rule engine's profile from the settings, with the call's own register when it names one. */
+function profileOf(settings: HumanizerProfile, override: string | undefined): Profile {
+	const chosen = override !== undefined && override !== "auto" ? override : settings.context;
+	return {
+		context: chosen === "auto" ? "" : chosen.trim().toLowerCase(),
+		rules: { banned_words: settings.bannedWords },
+		preferences: { no_em_dash: settings.proseEmDash },
+	};
+}
+
+function findingOut(found: Finding): {
+	rule: string;
+	severity: string;
+	band: string;
+	count: number;
+	message: string;
+	samples: string[];
+	positions: { line: number; column: number; match: string }[];
+	requiresReview: boolean;
+	repair?: string;
+} {
+	return {
+		rule: found.rule,
+		severity: found.severity,
+		band: found.band,
+		count: found.count,
+		message: found.message,
+		samples: [...found.samples],
+		positions: found.positions.map((at) => ({ line: at.line, column: at.column, match: at.match })),
+		requiresReview: found.requiresReview,
+		...(found.repair === undefined ? {} : { repair: found.repair }),
+	};
+}
+
+/** Runs the rules over one source and answers what the agent reads. */
+function checkOne(
+	text: string,
+	path: string | null,
+	profile: Profile,
+): {
+	source: string;
+	words: number;
+	register: string;
+	relaxed: string[];
+	findings: ReturnType<typeof findingOut>[];
+} {
+	const result = lint(text, profile, path);
+	const policy = filePolicy(profile, path);
+	return {
+		source: path ?? "text",
+		words: result.words,
+		register: policy.register === "" ? "strict" : policy.register,
+		relaxed: [...policy.relaxed],
+		findings: findings(result, profile, path).map(findingOut),
+	};
+}
+
+/** The check tool: `apo__humanizer__tools__check`. */
+export function checkTool(): CodeModeTool {
+	return defineTool({
+		name: CHECK_TOOL,
+		description: CHECK,
+		parameters: obj({
+			text: opt(described(str({ max: 400_000 }), TEXT)),
+			name: opt(described(str({ max: 300 }), NAME)),
+			paths: opt(described(arr(str({ min: 1, max: 500 }), { max: MAX_PATHS }), PATHS)),
+			context: opt(described(oneOf(...CONTEXTS), CONTEXT)),
+		}),
+		structuredOutputSchema: CheckOut,
+		replay: "safe",
+		execute: async (args, api, call) => {
+			const settings = await readProfile(call);
+			const profile = profileOf(settings, typeof args.context === "string" ? args.context : undefined);
+			const sources: {
+				source: string;
+				words: number;
+				register: string;
+				relaxed: string[];
+				findings: ReturnType<typeof findingOut>[];
+			}[] = [];
+			const failures: string[] = [];
+
+			if (typeof args.text === "string" && args.text.trim() !== "") {
+				const named = typeof args.name === "string" && args.name.trim() !== "" ? args.name.trim() : null;
+				sources.push(checkOne(args.text, named, profile));
+			}
+
+			const paths = args.paths ?? [];
+			if (paths.length > 0) {
+				const env = api.env;
+				if (env === undefined) {
+					failures.push(
+						"this session has no machine attached to read files from: pass `text` with its `name` instead",
+					);
+				} else {
+					for (const raw of paths.slice(0, MAX_PATHS)) {
+						const info = await env.fileInfo(raw, call);
+						if (!info.ok) {
+							failures.push(`${raw}: ${info.error.message}`);
+							continue;
+						}
+						if (info.value.kind !== "file") {
+							failures.push(`${raw}: not a file`);
+							continue;
+						}
+						if (info.value.size > MAX_FILE_BYTES) {
+							failures.push(`${raw}: larger than ${MAX_FILE_BYTES} bytes`);
+							continue;
+						}
+						const read = await env.readTextFile(raw, call);
+						if (!read.ok) {
+							failures.push(`${raw}: ${read.error.message}`);
+							continue;
+						}
+						sources.push(checkOne(read.value, raw, profile));
+					}
+				}
+			}
+
+			if (sources.length === 0 && failures.length === 0) {
+				return answered({
+					ok: false,
+					sources: [],
+					note: NOTE,
+					error: "nothing to check: pass `text` (with its `name`) or `paths`",
+				});
+			}
+			if (failures.length > 0 && sources.length === 0) {
+				return answered({ ok: false, sources: [], note: NOTE, error: failures.join("; ") });
+			}
+			return answered({
+				ok: failures.length === 0,
+				sources,
+				note: NOTE,
+				...(failures.length === 0 ? {} : { error: failures.join("; ") }),
+			});
+		},
+	});
+}
+
+/** The plan tool: `apo__humanizer__tools__plan`. */
+export function planTool(): CodeModeTool {
+	return defineTool({
+		name: PLAN_TOOL,
+		description: PLAN,
+		parameters: obj({ ids: opt(described(arr(int({ min: 1, max: 110 }), { max: 24 }), IDS)) }),
+		structuredOutputSchema: PlanOut,
+		replay: "safe",
+		execute: async (args) => {
+			const asked = [...new Set(args.ids ?? [])];
+			const chosen = asked.length === 0 ? CATALOG : CATALOG.filter((pattern) => asked.includes(pattern.id));
+			const patterns: { id: number; title: string; guidance?: string }[] = [];
+			for (const pattern of chosen) {
+				patterns.push(
+					asked.length === 0
+						? { id: pattern.id, title: pattern.title }
+						: { id: pattern.id, title: pattern.title, guidance: pattern.guidance },
+				);
+			}
+			return answered({
+				ok: true,
+				checks: Object.entries(REVIEW_CHECKS).map(([key, text]) => ({ key, text })),
+				patterns,
+				note: PLAN_INSTRUCTION,
+			});
+		},
+	});
+}
+
+/** Both tools, as `switchedTools` takes them. */
+export function humanizerTools(): readonly CodeModeTool[] {
+	return [checkTool(), planTool()];
+}
