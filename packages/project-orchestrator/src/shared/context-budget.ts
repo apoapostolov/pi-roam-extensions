@@ -12,7 +12,7 @@ export type PromptRole = "orchestrator" | "thread";
 
 /** The deliberate character budgets of the plugin-owned project prompt section (characters, not provider tokens). */
 export type ContextBudget = {
-	/** Always-included (people-pinned) invariants: validated when a person pins one; never truncated when stored. */
+	/** Always-included (people-pinned) invariants: validated on every mutation that widens or reactivates a pin as the prompt renders it; never truncated when stored. */
 	readonly invariantsChars: number;
 	/** Eligible curated knowledge (and unreviewed agent claims), scored and fitted for the work at hand. */
 	readonly knowledgeChars: number;
@@ -30,9 +30,6 @@ export const CONTEXT_BUDGET: ContextBudget = {
 	knowledgeChars: 6_000,
 	memoryPreviewChars: 1_200,
 };
-
-/** The fixed framing one rendered knowledge line costs against a budget (kind bracket, author, evidence, id, newline). */
-export const KNOWLEDGE_LINE_OVERHEAD = 64;
 
 /** The heading people-pinned invariants are listed under (prompt.ts renders it; the budget counts its characters). */
 export const ALWAYS_HEADING = "always included:";
@@ -212,8 +209,10 @@ function lexicalScore(text: string, evidence: string, terms: readonly string[]):
 	let score = 0;
 	for (const term of terms) {
 		if (textTokens.has(term)) score += 3;
-		else if (lowerText.includes(term)) score += 1;
-		else if (evidenceTokens.has(term) || lowerEvidence.includes(term)) score += 1;
+		// A substring match inside a longer word only counts for real words (3+ characters): two-letter fragments
+		// (from a path, an id or a hash) would otherwise light up unrelated entries.
+		else if (term.length >= 3 && lowerText.includes(term)) score += 1;
+		else if (evidenceTokens.has(term) || (term.length >= 3 && lowerEvidence.includes(term))) score += 1;
 	}
 	return score;
 }
@@ -257,42 +256,65 @@ export function scoreKnowledge(
 	};
 }
 
-/** The characters one always-included invariant costs against the invariant budget: statement, evidence and framing. */
-export function invariantChars(entry: Pick<SelectableKnowledge, "text" | "evidence">): number {
-	return (
-		normalizeKnowledgeText(entry.text).length +
-		(entry.evidence === undefined ? 0 : normalizeKnowledgeText(entry.evidence).length) +
-		KNOWLEDGE_LINE_OVERHEAD
-	);
-}
-
-/** The characters all active always-included invariants cost together. */
-export function invariantsChars(entries: readonly SelectableKnowledge[]): number {
-	let total = 0;
-	for (const entry of entries) {
-		if (entry.archivedAt === undefined && entry.alwaysInclude === true) total += invariantChars(entry);
-	}
-	return total;
+/**
+ * The characters one always-included invariant costs against the invariant budget: its whole rendered prompt line plus
+ * its newline — kind, statement, author label, evidence and id — the exact characters the prompt selector accounts.
+ */
+export function invariantChars(entry: Pick<SelectableKnowledge, "id" | "kind" | "text" | "by" | "evidence">): number {
+	return knowledgeLineText(entry).length + 1;
 }
 
 /**
- * Whether another active entry could be pinned as an always-included invariant without passing the invariant budget.
- * `entries` are the project's knowledge as stored; `candidate` is the entry about to be pinned (revision already
- * current; an entry already always-included is not counted twice).
+ * The characters all active always-included invariants cost together as the prompt renders them: the `always
+ * included:` heading once (when there is at least one) plus each full line. The selector's diagnostics, the server's
+ * mutation checks and the prompt's rendered text all use this one number.
+ */
+export function invariantsChars(entries: readonly SelectableKnowledge[]): number {
+	let total = 0;
+	let pinned = 0;
+	for (const entry of entries) {
+		if (entry.archivedAt !== undefined || entry.alwaysInclude !== true) continue;
+		total += invariantChars(entry);
+		pinned++;
+	}
+	return pinned === 0 ? 0 : ALWAYS_HEADING.length + 1 + total;
+}
+
+/** The invariant budget's verdict for a knowledge list (as stored, or a candidate change's next state). */
+export type InvariantBudgetVerdict = {
+	/** Whether the active pinned entries' rendered characters fit the budget. */
+	readonly ok: boolean;
+	/** The rendered characters the active pinned entries need (heading included; 0 when none are pinned). */
+	readonly chars: number;
+	readonly budget: number;
+};
+
+/** Whether `entries`' active always-included invariants fit the deliberate invariant budget. */
+export function invariantBudget(
+	entries: readonly SelectableKnowledge[],
+	budget: ContextBudget = CONTEXT_BUDGET,
+): InvariantBudgetVerdict {
+	const chars = invariantsChars(entries);
+	return { ok: chars <= budget.invariantsChars, chars, budget: budget.invariantsChars };
+}
+
+/**
+ * Whether `candidate` could be pinned as an always-included invariant (or kept pinned as it now stands) without passing
+ * the invariant budget: `entries` is the project's knowledge as stored, with `candidate` replacing the entry of the same
+ * id when there is one (so an edit to a pinned entry is measured as it will render) or joining it when there is not.
  */
 export function canPinInvariant(
 	entries: readonly SelectableKnowledge[],
-	candidate: Pick<SelectableKnowledge, "id" | "text" | "evidence">,
+	candidate: Pick<SelectableKnowledge, "id" | "kind" | "text" | "by" | "evidence">,
 	budget: ContextBudget = CONTEXT_BUDGET,
-): { readonly ok: boolean; readonly chars: number; readonly budget: number } {
-	let total = 0;
-	for (const entry of entries) {
-		if (entry.archivedAt !== undefined || entry.alwaysInclude !== true) continue;
-		total += entry.id === candidate.id ? invariantChars(candidate) : invariantChars(entry);
-	}
-	const already = entries.some((entry) => entry.id === candidate.id && entry.alwaysInclude === true);
-	if (!already) total += invariantChars(candidate);
-	return { ok: total <= budget.invariantsChars, chars: total, budget: budget.invariantsChars };
+): InvariantBudgetVerdict {
+	const exists = entries.some((entry) => entry.id === candidate.id);
+	const next: readonly SelectableKnowledge[] = exists
+		? entries.map((entry) =>
+				entry.id === candidate.id ? { ...entry, ...candidate, alwaysInclude: true as const } : entry,
+			)
+		: [...entries, { ...candidate, alwaysInclude: true as const }];
+	return invariantBudget(next, budget);
 }
 
 /** The deterministic reason an entry is not part of a result (prompt selection or recall). */
@@ -387,8 +409,7 @@ export function selectPromptKnowledge(input: PromptSelectionInput): PromptKnowle
 	};
 	invariants.sort(order);
 	eligible.sort(order);
-	let invariantsTotal = invariants.length === 0 ? 0 : ALWAYS_HEADING.length + 1;
-	for (const entry of invariants) invariantsTotal += knowledgeLineText(entry).length + 1;
+	const invariantsTotal = invariantsChars(invariants);
 	const overflowChars = Math.max(0, invariantsTotal - budget.invariantsChars);
 	const notes: string[] = [];
 	let eligibleBudget = budget.knowledgeChars;

@@ -7,6 +7,7 @@ import {
 	BASE_SYSTEM_TOKENS,
 	effectiveBudget,
 	estimateTokens,
+	fitsNeed,
 	fitsTask,
 	measuredSpawnTokens,
 	REPLY_TOKENS,
@@ -25,8 +26,12 @@ it("takes the window, a ceiling, the reserve and a tenth margin, never below zer
 	assert.equal(effectiveBudget(model(100_000), { reserved: -50 }), 90_000, "a negative reserve adds nothing");
 	assert.equal(effectiveBudget(model(10), { reserved: 0 }), 9, "the margin rounds up");
 	assert.equal(fitsTask(model(100_000), 40_000), true);
-	assert.equal(fitsTask(model(100_000), 50_000), false, "the margin is kept");
-	assert.equal(fitsTask(model(100_000), 95_000), false);
+	assert.equal(fitsTask(model(100_000), 50_000), true, "the need is reserved once: 50k + 10k margin fits 100k");
+	assert.equal(fitsTask(model(100_000), 90_000), true, "exactly the window with the margin taken still fits");
+	assert.equal(fitsTask(model(100_000), 90_001), false, "one token past the margin does not");
+	assert.equal(fitsTask(model(100_000), 95_000), false, "the margin is kept");
+	assert.equal(fitsNeed(model(6_000), 3_002), true);
+	assert.equal(fitsNeed(model(3_000), 3_002), false);
 	assert.equal(estimateTokens("12345"), 2);
 	assert.equal(spawnTokens("abcd"), 1 + SYSTEM_TOKENS);
 });
@@ -40,24 +45,44 @@ it("measures a spawn from its task, the rendered project section and any extra t
 	assert.equal(bigger - small, 1_000);
 	const playbook = measuredSpawnTokens({ task: "Cut it", section: "s".repeat(4_000), extra: "p".repeat(2_000) });
 	assert.equal(playbook - small, 500);
-	// The measurement is what cheap-worker routing screens with: a 6,000-token window cannot hold a ~3,000-token spawn.
-	assert.ok(effectiveBudget(model(6_000), { reserved: small }) < small);
-	assert.ok(effectiveBudget(model(64_000), { reserved: small }) >= small);
-	// The old fixed 2,000-token estimate would have sent the spawn to the narrow model; the measured one skips it.
-	const rows: ProviderRows[] = [
+	// The measurement is what cheap-worker routing screens with, reserved once: the 3,002-token spawn plus the
+	// 10% margin (600) fits a 6,000-token window (3,602 <= 6,000), and does not fit a 3,000-token one (3,302 > 3,000).
+	assert.equal(small, 3_002);
+	assert.equal(fitsNeed(model(6_000), small), true, "no double subtraction: a 6,000-token model can hold it");
+	assert.equal(fitsNeed(model(3_000), small), false, "a 3,000-token model cannot");
+	// The old fixed 2,000-token estimate would have sent the spawn to the 3,000-token model; the measured one skips it
+	// and the 6,000-token model beside it is chosen (no false skip).
+	const narrowRows: ProviderRows[] = [
 		{
 			provider: "p" as ProviderRows["provider"],
 			name: "p",
 			providerName: "p",
-			models: [info("flagship", [15, 75], 128_000), info("narrow", [0.2, 0.8], 6_000)],
+			models: [info("flagship", [15, 75], 128_000), info("narrow", [0.2, 0.8], 3_000)],
 		},
 	];
 	const flagship = choice("p", "flagship");
 	assert.ok(
-		cheaperModel(rows, flagship, spawnTokens("Cut it")) !== undefined,
-		"the fixed estimate chose the narrow model",
+		cheaperModel(narrowRows, flagship, spawnTokens("Cut it")) !== undefined,
+		"the fixed estimate chose the 3,000-token model",
 	);
-	assert.equal(cheaperModel(rows, flagship, small), undefined, "the measured spawn skips it: nothing cheaper fits");
+	assert.equal(
+		cheaperModel(narrowRows, flagship, small),
+		undefined,
+		"the measured spawn skips it: nothing cheaper fits",
+	);
+	const fitRows: ProviderRows[] = [
+		{
+			provider: "p" as ProviderRows["provider"],
+			name: "p",
+			providerName: "p",
+			models: [info("flagship", [15, 75], 128_000), info("six-thousand", [0.5, 1], 6_000)],
+		},
+	];
+	assert.deepEqual(
+		cheaperModel(fitRows, flagship, small),
+		choice("p", "six-thousand"),
+		"a 6,000-token model holds the measured spawn: the need is not subtracted twice",
+	);
 });
 
 /** One model in a provider's row, as `SessionModels.list` gives it. */

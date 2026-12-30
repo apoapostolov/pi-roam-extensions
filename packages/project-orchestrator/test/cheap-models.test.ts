@@ -534,7 +534,7 @@ it("refuses a spawn without a model on a broken default role when the project as
 });
 
 it("screens a cheap spawn against the measured project section and warns on an explicitly chosen narrow model, keeping it", async () => {
-	// A model provider of its own where the cheap model's window (6,000 tokens) cannot hold a spawn's measured need.
+	// A model provider of its own where the cheap model's window (3,000 tokens) cannot hold a spawn's measured need.
 	const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-projects-narrow-")));
 	let narrowT: TestServer | undefined;
 	let narrowH: TestHarness | undefined;
@@ -559,7 +559,7 @@ it("screens a cheap spawn against the measured project section and warns on an e
 		await patchFile(
 			"contract.ts",
 			"contextWindow: 128_000,",
-			"contextWindow: id === 'faux-thinking' ? 128_000 : 6_000,",
+			"contextWindow: id === 'faux-thinking' ? 128_000 : 3_000,",
 		);
 		const echo = join(dir, "echo");
 		await mkdir(echo, { recursive: true });
@@ -625,7 +625,7 @@ it("screens a cheap spawn against the measured project section and warns on an e
 			};
 		};
 
-		// The offered rows: the narrow provider's two models only, the 6,000-token one cheaper than the orchestrator's.
+		// The offered rows: the narrow provider's two models, the 3,000-token one cheaper than the orchestrator's (and the harness's own 128,000-token cheap model beside them).
 		narrowH.respond([script("return await tools.benv__test_spawn_echo__models({});"), said("Offered.")]);
 		assert.equal((await narrowH.ask("Which models?", context)).status, "done");
 		const rows = answer().rows!;
@@ -635,15 +635,15 @@ it("screens a cheap spawn against the measured project section and warns on an e
 			`the narrow provider is offered beside the harness's: ${JSON.stringify(rows.map((row) => row.provider))}`,
 		);
 		const cheap = narrowRow.models.find((info) => info.model === "faux-1")!;
-		assert.equal(cheap.contextWindow, 6_000);
+		assert.equal(cheap.contextWindow, 3_000);
 		assert.ok(
 			cheaperModel(rows, strong) !== undefined,
 			"cheaper offered models exist, so only the measured screening skips the narrow one",
 		);
 
-		// No model on spawn: the measured reserve (~3,000 tokens for the ~4,100-character project section, Pi's base and
-		// a reply) cannot fit the 6,000-token window's effective budget, so the narrow cheap model is skipped and the
-		// other offered cheap model (128,000 tokens) is chosen instead.
+		// No model on spawn: the measured need (the project section, the task, Pi's base and a reply, around 3,000
+		// tokens — plus the margin, ordered once, never subtracted twice) cannot fit the 3,000-token window, so the
+		// narrow cheap model is skipped and the other offered cheap model (128,000 tokens) is chosen instead.
 		narrowH.respond([
 			script('return await tools.pi__subagents__tools__spawn({ name: "Measured", task: "Cut it" });'),
 			said("Started."),
@@ -651,7 +651,7 @@ it("screens a cheap spawn against the measured project section and warns on an e
 		assert.equal((await narrowH.ask("Start a thread.", context)).status, "done");
 		const picked = answer().model;
 		assert.ok(picked !== null && picked !== undefined, "a cheaper offered model that fits is chosen");
-		assert.notEqual(picked.provider, provider, "the 6,000-token narrow model is skipped by the measured screening");
+		assert.notEqual(picked.provider, provider, "the 3,000-token narrow model is skipped by the measured screening");
 
 		// An explicitly chosen narrow model is kept — never silently switched — and the thread's task says why.
 		narrowH.respond([
@@ -663,9 +663,23 @@ it("screens a cheap spawn against the measured project section and warns on an e
 		assert.equal((await narrowH.ask("Start a narrow thread.", context)).status, "done");
 		const narrowSpawn = answer();
 		assert.deepEqual(narrowSpawn.model, narrowChoice, "an explicitly chosen model is never switched");
-		assert.match(narrowSpawn.task ?? "", /context window of 6000 tokens/);
+		assert.match(narrowSpawn.task ?? "", /context window of 3000 tokens/);
 		assert.match(narrowSpawn.task ?? "", /it was kept as chosen/);
 		assert.match(narrowSpawn.task ?? "", /^Cut it/, "the task itself stays as given");
+
+		// A chosen model that fits the measured need gets no warning note (no false positive from subtracting the need
+		// twice), and its explicit choice is kept too.
+		narrowH.respond([
+			script(
+				`return await tools.pi__subagents__tools__spawn({ name: "Room", task: "Cut it", model: ${JSON.stringify(strong)} });`,
+			),
+			said("Started roomy."),
+		]);
+		assert.equal((await narrowH.ask("Start a roomy thread.", context)).status, "done");
+		const roomySpawn = answer();
+		assert.deepEqual(roomySpawn.model, strong, "the chosen model is kept");
+		assert.equal(roomySpawn.task, "Cut it", "a model that holds the measured need gets no warning note");
+		assert.doesNotMatch(roomySpawn.task ?? "", /Note from the project/);
 		assert.deepEqual(narrowH.errors, []);
 	} finally {
 		try {

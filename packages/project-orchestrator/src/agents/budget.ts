@@ -21,9 +21,21 @@ export function effectiveBudget(model: Pick<ModelInfo, "contextWindow">, parts: 
 	return Math.max(0, Math.min(window, ceiling) - Math.max(0, parts.reserved) - margin);
 }
 
-/** Whether `model` can hold a task of `tokens`: the tokens are reserved, and the rest of the window must still fit them. */
+/**
+ * Whether `model`'s context window can hold `need` tokens (the whole payload) plus the margin: one reservation,
+ * `max(0, need) + margin <= window`. The payload is not subtracted twice: `need` already counts everything the spawn
+ * needs (task, rendered project section, base prompt, reply), so the leftover room is the model's slack, not another
+ * copy of the same need.
+ */
+export function fitsNeed(model: Pick<ModelInfo, "contextWindow">, need: number, margin?: number): boolean {
+	const window = model.contextWindow;
+	const keep = margin ?? Math.ceil(window * 0.1);
+	return Math.max(0, need) + keep <= window;
+}
+
+/** Whether `model` can hold a task needing `tokens` in all (the same single reservation as `fitsNeed`). */
 export function fitsTask(model: Pick<ModelInfo, "contextWindow">, tokens: number, margin?: number): boolean {
-	return effectiveBudget(model, { reserved: tokens, ...(margin === undefined ? {} : { margin }) }) >= tokens;
+	return fitsNeed(model, tokens, margin);
 }
 
 /** A rough token count of `text`: a character is a quarter of a token, rounded up. */

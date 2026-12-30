@@ -191,11 +191,13 @@ adding revision 1 and `updatedAt = at`); the active list holds at most 100 entri
 most 200. Reaching either cap refuses the write with a capacity message instead of silently dropping an older entry;
 restoring also refuses while the active list is full. Archived entries stay in the stored value and are omitted from
 agents' prompts. **Always include** pins an entry as a people-authored invariant: it is listed first under `always
-included:` in the prompt, always in full, and pinning is validated against a deliberate invariant budget (4,000
-characters of rendered statements and evidence; a pin that would pass it is refused with the current total named, not
-cut). It is not a file pin. The rest of the prompt's knowledge is chosen by a deterministic context selector (see
-[Context selection and recall](#context-selection-and-recall)); `recall_knowledge` searches everything the prompt left
-out.
+included:` in the prompt, always in full, and the invariant budget is enforced on every mutation that sets, widens or
+reactivates a pin — the 4,000-character budget is measured in the exact characters the prompt renders (the `always
+included:` heading once plus each pinned entry's whole line: kind, statement, author label, evidence and id), and
+pinning, correcting a pinned entry wider, or restoring an archived pinned entry past it is refused with the limit and
+the needed total named, never cut. It is not a file pin. The rest of the prompt's knowledge is chosen by a deterministic
+context selector (see [Context selection and recall](#context-selection-and-recall)); `recall_knowledge` searches
+everything the prompt left out.
 
 **Legacy shared memory** is the older single text field, kept at the end of Context as a collapsed disclosure. Agents
 still read it and the `remember` / `edit_memory` tools still work for existing notes, but the agent prompt now tells
@@ -456,10 +458,13 @@ context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `marg
 unless given. `reserved` is now **measured**, not a fixed 2,000-token guess: the task's estimate, the plugin's own
 rendered project prompt section for a thread doing that task (quarter of a character's count is a token), any extra
 text, plus 1,000 tokens for Pi's unmeasured base prompt and 1,000 for a reply (`measuredSpawnTokens` in
-`src/agents/budget.ts`). A candidate whose budget can't hold the measured spawn is skipped and the next is tried; the
-cheapest offered model that fits is used. A model chosen **explicitly** — a model object on `spawn` while the project
-has no roles, a role's model, or the default role's — is never switched: when it is offered and the measured spawn does
-not fit its window, the thread's task gains a short note giving the window and the measured need (the choice is kept).
+`src/agents/budget.ts`). Fitting is one reservation: a candidate can hold the spawn when `need + margin <=
+min(contextWindow, ceiling)` (`fitsNeed`; the need is already the whole payload, so it is never subtracted twice). A
+candidate whose window can't hold it is skipped and the next is tried; the cheapest offered model that fits is used. A
+model chosen **explicitly** — a model object on `spawn` while the project has no roles, a role's model, or the default
+role's — is never switched: when it is offered and the measured need (plus margin) does not fit its window, the
+thread's task gains a short note giving the window and the measured need (the choice is kept); a model that holds the
+need gets no note.
 
 ## Context selection and recall
 
@@ -471,23 +476,33 @@ unbounded). The budgets are characters, not provider tokens: the rough quarter-c
 and spawn screening only.
 
 - **Invariants first, never cut.** Active entries with `alwaysInclude` (a person's pin) are listed in full under `always
-  included:`. Pinning is validated on the server (`setKnowledgeAlwaysInclude`) against the invariant budget and refused
-  with the limit and the needed total when it would pass it. Stored data that already passes it (legacy pins, a later
-  budget change) is never truncated or dropped: the prompt states the overflow in a `Note:` line, every invariant stays
-  in full, and the overflow is taken off the eligible budget (down to zero if need be).
+  included:`. The budget (4,000 characters) is measured exactly as the prompt renders them — the `always included:`
+  heading once plus each active pinned entry's full line (kind, statement, author label, evidence and id) — and every
+  server mutation of the knowledge value that would widen the active pinned set past it is refused: pinning
+  (`setKnowledgeAlwaysInclude`), correcting a pinned entry (`correctKnowledge` — wider text, kind or evidence),
+  restoring an archived entry that still carries its pin (`restoreKnowledge`). `learn` and `addKnowledge` never pin
+  anything (a deduped claim keeps its first evidence and author; a new entry is unpinned), so they cannot widen the
+  total; `unlearn`, archiving and unpinning shrink it. A refusal names the limit and the needed total and changes
+  nothing. Stored data that already passes the budget (legacy pins, a later budget change) is never truncated or
+  dropped and does not block unrelated edits: the prompt states the overflow in a `Note:` line, every invariant stays
+  in full, the overflow is taken off the eligible budget (down to zero if need be), and a change that would widen the
+  over-budget set is refused while shrinking edits stay allowed.
 - **Eligible knowledge is scored, not all listed.** Non-archived, non-superseded entries that are not pinned are scored
-  deterministically: lexical relevance to the query (word matches weigh 3, substrings and evidence matches 1; code
-  identifiers are split on `_` and camelCase, and scripts written without spaces such as Han, kana, Hangul and Thai
-  match by character bigram), the kind's weight for the role (decisions and requirements matter most to the
+  deterministically: lexical relevance to the query (word matches weigh 3, substrings of three or more characters and
+  evidence matches 1 — two-letter fragments from paths or ids never light up a word like `runbook`; code identifiers are
+  split on `_` and camelCase, and scripts written without spaces such as Han, kana, Hangul and Thai match by character
+  bigram), the kind's weight for the role (decisions and requirements matter most to the
   orchestrator; requirements and pitfalls to a thread), a small reviewed bonus for person-authored (or legacy
   unattributed) entries over agent-recorded claims, and a recency bucket (a week, 30 days, a year, older). Ties break by
   update time then by id, ascending. Entries are considered in that order and fitted greedily until the next one (with
   its group heading or the data heading) would pass the budget; every one left out is counted and the prompt says how
   many (`N more active entries did not fit this context budget: call recall_knowledge with a query to recall them`).
 - **The query.** For the orchestrator it is the project's goal text (with the structured instructions synced into it);
-  for a thread it is what that thread was asked to do — its spawn task, or the last message sent to it, remembered
-  in-memory in the worker (bounded to 200 conversations and 4,000 characters each, never persisted, never read from a
-  transcript) and falling back to the goal when unknown.
+  for a thread it is what that thread was asked to do — its spawn task, or the last message sent to it with the native
+  `send` (target `to`, message `message`) — remembered in-memory in the worker, by the thread's name from the tool
+  call on (a new thread's first prompt can render before the spawn's after-tool hook runs) and by conversation key once
+  known, bounded to 200 entries and 4,000 characters each, never persisted, never read from a transcript, falling back
+  to the goal when unknown.
 - **Agent content is data.** Entries recorded by a session's agent that a person has not pinned are listed under a
   heading saying they are claims to check, never instructions, after the reviewed entries; each statement is collapsed
   to one line so an entry cannot fake a heading (contradictory claims stay side by side, neither promoted).
@@ -857,11 +872,13 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   restart forgets the snapshots until the next spawn or send. Budgets are characters with a rough quarter-character
   token estimate, not the provider's real tokenizer; the section stays bounded by construction, not measured per model
   window.
-- **Always include is validated when pinned**: pinning an entry past the 4,000-character invariant budget is refused
-  (`setKnowledgeAlwaysInclude`), but stored data that already passes it (older pins, a lowered budget) is never cut: all
-  invariants stay in full, the prompt states the overflow and the eligible budget shrinks by it. `supersededBy` is still
-  stored shape only (no method sets it); a superseded entry is left out of the prompt and of recall hits and counted as
-  `superseded`. Archived entries are not in the prompt or recall hits either.
+- **Always include is validated on every widening mutation**: pinning, correcting a pinned entry wider, or restoring an
+  archived pinned entry past the 4,000-character invariant budget (the exact rendered characters: heading plus each
+  pinned entry's full line, author label included) is refused; `learn` and `addKnowledge` cannot pin or alter a pinned
+  entry's width. Stored data that already passes the budget (older pins, a lowered budget) is never cut and does not
+  block edits that do not widen it: all invariants stay in full, the prompt states the overflow and the eligible budget
+  shrinks by it. `supersededBy` is still stored shape only (no method sets it); a superseded entry is left out of the
+  prompt and of recall hits and counted as `superseded`. Archived entries are not in the prompt or recall hits either.
 - **Legacy shared memory is not migrated**: its text is never rewritten into knowledge automatically and the old
   tools keep working; only new agent guidance points to `learn`.
 - **Pinned Files counts references, not unique items**: an unavailable pin stays in the count until an editor unpins

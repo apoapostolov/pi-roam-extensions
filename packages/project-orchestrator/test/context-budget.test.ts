@@ -10,8 +10,10 @@ import {
 	type ContextBudget,
 	canPinInvariant,
 	DATA_HEADING,
+	invariantBudget,
 	invariantChars,
 	invariantsChars,
+	knowledgeLineText,
 	previewMemory,
 	queryTerms,
 	RECALL_LIMIT_MAX,
@@ -142,6 +144,11 @@ it("scores relevance above kind and recency, and breaks ties deterministically",
 	assert.equal(recencyBucket(NOW - 200 * DAY, NOW), 1);
 	assert.equal(recencyBucket(NOW - 500 * DAY, NOW), 0);
 	assert.equal(recencyBucket(0, NOW), 0);
+	// Two-letter fragments (a hash, a path piece) never match inside a longer word as substrings; real words still do.
+	const runbook = entry({ text: "runbook entry", updatedAt: NOW });
+	assert.equal(scoreKnowledge(runbook, ["nb"], "thread", NOW).lexical, 0, "'nb' does not light up 'runbook'");
+	assert.equal(scoreKnowledge(runbook, ["book"], "thread", NOW).lexical, 1, "a three-letter substring still scores");
+	assert.equal(scoreKnowledge(runbook, ["runbook"], "thread", NOW).lexical, 3, "a whole word weighs 3");
 	// Equal scores and timestamps break by id, ascending.
 	const a = entry({ id: "aaaaaaaa", text: "tie", updatedAt: NOW });
 	const b = entry({ id: "bbbbbbbb", text: "tie", updatedAt: NOW });
@@ -227,41 +234,59 @@ it("keeps every pinned invariant in full and surfaces the overflow instead of tr
 	assert.match(prompt, /every one of them is kept above in full/);
 	assert.ok(prompt.indexOf(ALWAYS_HEADING) < prompt.indexOf(DATA_HEADING) || !prompt.includes(DATA_HEADING));
 
-	// A pin that would push the invariants past their deliberate budget is refused, and the check is pure.
-	const pinnedFive = Array.from({ length: 5 }, (_, at) =>
-		entry({ id: `p000000${at}`, text: maxText("rule"), alwaysInclude: true }),
-	);
-	assert.equal(invariantChars({ text: "abc", evidence: "de" }), 3 + 2 + 64);
-	assert.equal(invariantsChars(pinnedFive), 5 * (600 + 64));
+	// Pinning is measured in the exact characters the prompt renders: the heading once plus each pinned entry's
+	// whole line (kind, statement, author label, evidence and id) — never a shorter estimate that omits the author.
+	const rule = (over: Partial<SelectableKnowledge> & { readonly id: string }): SelectableKnowledge =>
+		entry({ kind: "requirement", text: maxText("rule"), by: "Ann", alwaysInclude: true, ...over });
+	const heading = ALWAYS_HEADING.length + 1;
+	const lineOf = (one: SelectableKnowledge): number => knowledgeLineText(one).length + 1;
+	const pinnedSix = Array.from({ length: 6 }, (_, at) => rule({ id: `p000000${at}` }));
+	const line = lineOf(pinnedSix[0]!);
+	assert.equal(line, 2 + 1 + "requirement".length + 2 + 600 + 6 + "Ann".length + 2 + 8 + 1 + 1);
+	assert.equal(invariantChars(pinnedSix[0]!), line, "one invariant costs its whole rendered line and newline");
+	assert.equal(invariantsChars(pinnedSix), heading + 6 * line);
+	assert.equal(invariantsChars([]), 0, "no pins, no heading");
+	// The selector's diagnostics use the same number: the budget, the server's check and the prompt agree.
+	const sixSelection = selectPromptKnowledge({ entries: pinnedSix, role: "thread", now: NOW });
+	assert.equal(sixSelection.diagnostics.chars.invariants, invariantsChars(pinnedSix));
+	assert.ok(invariantsChars(pinnedSix) <= CONTEXT_BUDGET.invariantsChars, "six 600-character rules fit 4,000");
+	const seven = canPinInvariant(pinnedSix, rule({ id: "p0000009" }));
+	assert.equal(seven.ok, false, "a seventh 600-character rule passes the 4,000-character budget");
+	assert.equal(seven.chars, heading + 7 * line);
+	assert.equal(seven.budget, CONTEXT_BUDGET.invariantsChars);
+	assert.equal(invariantBudget(pinnedSix).ok, true);
+	assert.equal(invariantBudget([...pinnedSix, rule({ id: "p0000009" })]).ok, false);
+	// Five fit, and pinning a sixth fits only because the author is short: the author label is part of the width.
+	const five = pinnedSix.slice(0, 5);
+	assert.equal(canPinInvariant(five, rule({ id: "p0000009" })).ok, true);
+	const longAuthor = "A".repeat(200);
+	const wide = five.map((one) => ({ ...one, by: longAuthor }));
+	assert.ok(invariantChars(wide[0]!) - invariantChars(five[0]!) === longAuthor.length - 3, "the author label counts");
 	assert.equal(
-		canPinInvariant(pinnedFive, { id: "p0000009", text: maxText("rule") }).ok,
-		true,
-		"six pinned entries at 6 × 664 = 3,984 fit the 4,000 budget",
-	);
-	assert.equal(
-		canPinInvariant(pinnedFive, { id: "p0000009", text: maxText("rule") }).chars,
-		6 * 664,
-		"the entry being pinned is counted once",
-	);
-	const six = [...pinnedFive, entry({ id: "p0000009", text: maxText("rule"), alwaysInclude: true })];
-	const seventh = canPinInvariant(six, { id: "p0000008", text: maxText("rule") });
-	assert.equal(seventh.ok, false, "a seventh 600-character rule would need 4,648 characters");
-	assert.equal(seventh.chars, 7 * 664);
-	assert.equal(seventh.budget, CONTEXT_BUDGET.invariantsChars);
-	assert.equal(
-		canPinInvariant(pinnedFive, { id: "p0000008", text: maxText("rule"), evidence: maxEvidence("proof") }).ok,
+		canPinInvariant(five, rule({ id: "p0000009", by: longAuthor })).ok,
 		false,
-		"evidence counts: 5 × 664 + 964 = 4,284 is over the budget",
+		"the same rule with a 200-character author label passes the budget",
+	);
+	// An edit to an already-pinned entry is measured as it will render: wider evidence breaches, the same width stays.
+	assert.equal(
+		canPinInvariant([...pinnedSix], rule({ id: pinnedSix[0]!.id, evidence: maxEvidence("proof") })).ok,
+		false,
+		"evidence counts on a pinned entry's edit",
 	);
 	assert.equal(
-		canPinInvariant(six, { id: "p0000009", text: maxText("rule") }).ok,
+		canPinInvariant([...pinnedSix], rule({ id: pinnedSix[0]!.id })).ok,
 		true,
-		"an entry already pinned is not counted twice",
+		"an unchanged pin still fits",
 	);
 	assert.equal(
-		invariantsChars([...six, entry({ text: maxText("old"), alwaysInclude: true, archivedAt: 1 })]),
-		six.length * 664,
+		invariantsChars([...pinnedSix, rule({ id: "p00000aa", archivedAt: 1 })]),
+		invariantsChars(pinnedSix),
 		"archived invariants do not count",
+	);
+	assert.equal(
+		invariantsChars(pinnedSix.map((one) => ({ ...one, alwaysInclude: false }))),
+		0,
+		"unpinned entries do not count",
 	);
 });
 

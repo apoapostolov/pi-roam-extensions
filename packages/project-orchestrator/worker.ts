@@ -75,7 +75,7 @@ import {
 } from "./contract.ts";
 import { projectsPlugin } from "./plugin.ts";
 import { openThreadKeys, openThreadNames, openThreads, queuedBlock, refusedBlock } from "./src/agents/backpressure.ts";
-import { effectiveBudget, measuredSpawnTokens } from "./src/agents/budget.ts";
+import { fitsNeed, measuredSpawnTokens } from "./src/agents/budget.ts";
 import { cheaperModel } from "./src/agents/cheap-model.ts";
 import { notHere, placeLine } from "./src/agents/places.ts";
 import { NO_WAITING, type ProjectContext, projectPrompt, type ToolNames, waitsForThread } from "./src/agents/prompt.ts";
@@ -231,11 +231,13 @@ export default defineFacet((host) => {
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
 		const pendingRoles = new Map<string, string | undefined>();
 		/**
-		 * What each thread was last asked to do (its spawn task, or a later message sent to it), bounded: it only scores
-		 * which of the project's knowledge entries the thread's prompt section lists. Never persisted, never read back
-		 * from a transcript, and never sent anywhere but into the prompt section it scores.
+		 * What each thread was last asked to do (its spawn task, or a later message sent to it): by conversation key once
+		 * known, and by the thread's name from the moment the tool is called, because a new thread's first prompt can render
+		 * before the spawn's after-tool hook runs. Bounded and in memory only: it scores which of the project's knowledge
+		 * entries the thread's prompt section lists. Never persisted, never read from a transcript.
 		 */
 		const taskSnapshots = new Map<ConversationKey, string>();
+		const taskNames = new Map<string, string>();
 		const TASK_SNAPSHOTS_KEPT = 200;
 		const TASK_SNAPSHOT_CHARS = 4_000;
 		const rememberTask = (conversation: ConversationKey, text: string) => {
@@ -249,8 +251,21 @@ export default defineFacet((host) => {
 				taskSnapshots.delete(oldest);
 			}
 		};
+		const rememberNamedTask = (name: string, text: string) => {
+			const trimmed = text.trim().slice(0, TASK_SNAPSHOT_CHARS);
+			if (trimmed === "" || name === "") return;
+			taskNames.delete(name);
+			taskNames.set(name, trimmed);
+			while (taskNames.size > TASK_SNAPSHOTS_KEPT) {
+				const oldest = taskNames.keys().next().value;
+				if (oldest === undefined) break;
+				taskNames.delete(oldest);
+			}
+		};
 		/** A spawn's task seen before the thread's conversation exists, by the spawn call's id. */
 		const pendingSpawnTasks = new Map<string, string>();
+		/** A send's message, by the send call's id, to key it once the result names the conversation it reached. */
+		const pendingSends = new Map<string, string>();
 		/**
 		 * The rendered plugin-owned project prompt section for `role`, with `query` scoring its knowledge: handed in by the
 		 * project part below so a spawn is screened against the section it will really get, not a fixed guess.
@@ -433,7 +448,8 @@ export default defineFacet((host) => {
 				?.models.find((one) => one.model === choice.model);
 			if (info === undefined) return undefined;
 			const needed = measuredSpawnTokens({ task, section: sectionFor("thread", task) });
-			if (effectiveBudget(info, { reserved: needed }) >= needed) return undefined;
+			// One reservation: the measured need plus the margin against the window (never the need twice).
+			if (fitsNeed(info, needed)) return undefined;
 			return `\n\nNote from the project: the model chosen for this thread (${choice.provider}/${choice.model}) has a context window of ${info.contextWindow} tokens, and this task with the project's context needs about ${needed} tokens; it was kept as chosen. Keep the work narrow, or tell the orchestrator to split it across threads.`;
 		};
 		const threadModel = hook(ToolTask, {
@@ -577,44 +593,59 @@ export default defineFacet((host) => {
 		});
 		// Remembers what each thread was asked to do (its spawn task, and later a message sent to it), bounded and in
 		// memory only: it scores which knowledge entries that thread's project prompt section lists. Never persisted or
-		// read from any transcript.
+		// read from any transcript. Both are remembered by the thread's name from the tool call on — a new thread's first
+		// prompt can render before the tool's after-tool hook runs — and by conversation key once a result names it.
+		const prunePending = (pending: Map<string, string>) => {
+			while (pending.size > 64) {
+				const oldest = pending.keys().next().value;
+				if (oldest === undefined) break;
+				pending.delete(oldest);
+			}
+		};
 		const taskSnapshot = hook(ToolTask, {
 			beforeTool: async (call) => {
 				if (call.name === NAMES.spawn) {
-					const task = (call.arguments as { readonly task?: unknown }).task;
-					if (typeof task === "string" && task.trim() !== "") {
-						pendingSpawnTasks.set(call.id, task);
-						while (pendingSpawnTasks.size > 64) {
-							const oldest = pendingSpawnTasks.keys().next().value;
-							if (oldest === undefined) break;
-							pendingSpawnTasks.delete(oldest);
-						}
+					const args = call.arguments as { readonly name?: unknown; readonly task?: unknown };
+					if (typeof args.task === "string" && args.task.trim() !== "") {
+						pendingSpawnTasks.set(call.id, args.task);
+						prunePending(pendingSpawnTasks);
+						if (typeof args.name === "string") rememberNamedTask(args.name, args.task);
 					}
 					return undefined;
 				}
 				if (call.name !== NAMES.send) return undefined;
+				// The native subagents `send` names its target `to` (a thread's name, or `main`) and its text `message`;
+				// `name` and `text` are accepted as fallbacks for older callers.
 				const args = call.arguments as {
+					readonly to?: unknown;
 					readonly name?: unknown;
 					readonly message?: unknown;
 					readonly text?: unknown;
 				};
 				const message =
 					typeof args.message === "string" ? args.message : typeof args.text === "string" ? args.text : undefined;
-				const name = typeof args.name === "string" ? args.name : undefined;
+				const target =
+					typeof args.to === "string" ? args.to : typeof args.name === "string" ? args.name : undefined;
+				if (message === undefined || target === undefined) return undefined;
+				pendingSends.set(call.id, message);
+				prunePending(pendingSends);
+				// `main` is the orchestrator, not a thread: only a thread's name updates the ranking snapshot.
+				if (target !== "main") rememberNamedTask(target, message);
 				const now = settings.value;
-				if (message === undefined || name === undefined || now?.known !== true) return undefined;
-				for (const [key, row] of now.conversations) {
-					if (row.name !== name || row.archived === true) continue;
-					rememberTask(key, message);
-					break;
+				if (now?.known === true) {
+					for (const [key, row] of now.conversations) {
+						if (row.name !== target || row.archived === true) continue;
+						rememberTask(key, message);
+						break;
+					}
 				}
 				return undefined;
 			},
 			afterTool: async (call, result) => {
-				const task = pendingSpawnTasks.get(call.id);
-				if (task === undefined) return undefined;
+				const task = pendingSpawnTasks.get(call.id) ?? pendingSends.get(call.id);
 				pendingSpawnTasks.delete(call.id);
-				if (result.isError === true) return undefined;
+				pendingSends.delete(call.id);
+				if (task === undefined || result.isError === true) return undefined;
 				const conversation = spawnConversation(result);
 				if (conversation !== undefined) rememberTask(conversation, task);
 				return undefined;
@@ -1251,10 +1282,20 @@ export default defineFacet((host) => {
 						render: ({ conversationId: asking }) => {
 							const main = orchestrates(asking);
 							if (main === undefined) return undefined;
-							// What the work at hand is about: the goal for the orchestrator, the thread's latest task for a thread.
+							// What the work at hand is about: the goal for the orchestrator; for a thread, the latest task or message
+							// remembered for its conversation, else for its name (a new thread's first prompt can render before the
+							// spawn's after-tool hook keyed the conversation), else the goal.
+							const key = conversationKey(asking);
+							const named = main
+								? undefined
+								: taskNames.get(
+										(settings.value?.known === true
+											? settings.value.conversations.get(key)?.name
+											: undefined) ?? "",
+									);
 							const query = main
 								? (read?.goal.value ?? "")
-								: (taskSnapshots.get(conversationKey(asking)) ?? read?.goal.value ?? "");
+								: (taskSnapshots.get(key) ?? named ?? read?.goal.value ?? "");
 							return projectPrompt(
 								main ? "orchestrator" : "thread",
 								projectContextFor(query, Date.now()),
