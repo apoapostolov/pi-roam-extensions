@@ -16,6 +16,7 @@ import {
 	oneOf,
 	opt,
 	participant,
+	Server,
 	type Static,
 	str,
 	union,
@@ -1248,4 +1249,21 @@ export const ProceedRequest = askNextPlugin.request("proceed", {
 		}, ProceedResult),
 	validateAnswer: (input, answer) => validateProceedAnswer(input, answer),
 	describe: ({ action }) => action,
+});
+
+// ── Alerts: macOS banner and sound when an Ask & Next card needs the person ────────────────────────────────────
+
+/**
+ * The page asks the server to show a macOS banner and system alert sound when a new Ask & Next request is waiting
+ * in the Inbox. Owners only: it runs a program on the machine Pi Roam runs on.
+ */
+export const AskNextAlerts = askNextPlugin.remote("alerts", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		/** A banner and the system alert sound on the machine Pi Roam runs on. */
+		notify: method(obj({ title: str(), body: str() }), nul()),
+	},
 });

@@ -1,10 +1,21 @@
 // The plugin on the page: the tools kind's Settings page (its switches and the cards' settings), every asking card
 // (including the proceed approval card), its texts, and the tools' lines in the transcript.
 
-import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { ForumIcon, type RequestFormProps, requestForm } from "@earendil-works/pi-roam/v1/web";
+import { defineFacet, type RequestId, RequestInbox, Translations } from "@earendil-works/pi-roam/v1";
+import {
+	ForumIcon,
+	PageConnection,
+	pageHold,
+	type RequestFormProps,
+	requestForm,
+	useAction,
+	useHeld,
+	useMe,
+	useRegistry,
+} from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { type CardCall, type Label, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { ArtifactsForm } from "./artifacts-form.tsx";
 import { AskForm } from "./ask-form.tsx";
 import { ConsentForm } from "./consent-form.tsx";
@@ -13,6 +24,7 @@ import {
 	ASK_NEXT_SWITCHES,
 	type AskAnswer,
 	type AskInput,
+	AskNextAlerts,
 	AskNextToolsKind,
 	AskRequest,
 	ConsentRequest,
@@ -51,6 +63,7 @@ import { PreferForm } from "./prefer-form.tsx";
 import { PrioritizeForm } from "./prioritize-form.tsx";
 import { ProceedForm } from "./proceed-form.tsx";
 import { RedlineForm } from "./redline-form.tsx";
+import { alertsOf, allWaiting } from "./request-alert.ts";
 import { SecretForm } from "./secret-form.tsx";
 import { AskNextToolsSettings } from "./settings.tsx";
 import { NextStepsForm } from "./steps-form.tsx";
@@ -84,8 +97,80 @@ function askLabel(running: boolean, call: CardCall): Label {
 	};
 }
 
+const NO_READ = [] as const;
+/** How many waiting requests one Inbox read asks for. */
+const PAGE = 50;
+
+/** Every Ask & Next interaction told in this page's life, so the Inbox's next read tells nobody twice. */
+const told = new Set<string>();
+
+/** Watches the Inbox for pending Ask & Next requests and asks the server for a macOS banner and sound. */
+function AskNextAlertWatch(): null {
+	const me = useMe();
+	const owner = me?.kind === "person" && me.owner;
+	const inbox = useHeld(RequestInbox, owner ? {} : undefined, ["revision"]);
+	const held = inbox.kind === "ready" ? inbox.held : undefined;
+	const revision = held?.data.revision;
+	const connection = useRegistry(PageConnection);
+	const connected = connection === undefined || connection === "connected";
+	const alerts = useHeld(AskNextAlerts, owner ? {} : undefined, NO_READ);
+	const notify = alerts.kind === "ready" ? alerts.held.plain : undefined;
+	const read = useAction(held).overlap;
+	const send = useAction(alerts.kind === "ready" ? alerts.held : undefined).overlap;
+	const generation = useRef(0);
+
+	const look = useEffectEvent(async () => {
+		if (held === undefined || notify === undefined || !connected) return;
+		const mine = ++generation.current;
+		if (quiet()) return;
+		const rows = await allWaiting<RequestId>((after) =>
+			read((ctx) => held.plain.actionablePage({ limit: PAGE, ...(after === undefined ? {} : { after }) }, ctx)).then(
+				(reply) => (reply.kind === "done" ? reply.value : undefined),
+			),
+		);
+		// A newer read supersedes this one, and a failed page tells nothing.
+		if (rows === undefined || mine !== generation.current) return;
+		// A request the Inbox no longer holds is forgotten: it is answered or gone.
+		const pending = new Set(rows.map((row) => row.request));
+		for (const request of told) if (!pending.has(request)) told.delete(request);
+		for (const alert of alertsOf(rows, told)) {
+			// The page had the focus back, or the Inbox moved on: the ones left are theirs to tell.
+			if (quiet() || mine !== generation.current) return;
+			if (told.has(alert.request)) continue;
+			told.add(alert.request);
+			const sent = await send((ctx) => notify.notify({ title: alert.title, body: alert.body }, ctx));
+			// A banner that did not show is not told: the next read tries again.
+			if (sent.kind !== "done") told.delete(alert.request);
+		}
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the Inbox's revision says it moved: read again.
+	useEffect(() => {
+		void look();
+	}, [held, revision, connected, notify]);
+	// A request that arrived while the page had the focus is told when the person leaves it: nothing else moves then.
+	useEffect(() => {
+		const wake = () => void look();
+		window.addEventListener("blur", wake);
+		window.addEventListener("focus", wake);
+		document.addEventListener("visibilitychange", wake);
+		return () => {
+			window.removeEventListener("blur", wake);
+			window.removeEventListener("focus", wake);
+			document.removeEventListener("visibilitychange", wake);
+		};
+	}, []);
+	return null;
+}
+
+/** Whether the person is looking at Pi Roam now, where the card is already visible. */
+function quiet(): boolean {
+	return document.hasFocus() && !document.hidden;
+}
+
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	pageHold(self, AskNextAlertWatch);
 	// The tools kind's one Settings page: the two tool switches, then the next-steps and ask card settings.
 	switchesPage(self, AskNextToolsKind, {
 		title: messages.message("kindTitle"),

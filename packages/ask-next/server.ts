@@ -3,6 +3,7 @@
 // cards' and the reply's settings, seeded in Pi): the switches live in the kind's switches value, the settings in its
 // settings value, and its state and methods read and write both.
 
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	type Ctx,
@@ -19,13 +20,21 @@ import {
 	type ThingId,
 } from "@earendil-works/pi-roam/v1";
 import { MANAGE, switchesValue } from "@earendil-works/pi-roam/v1/harness";
-import { Http, type HttpResponse, serveRequestTypes, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+	admitOwner,
+	Http,
+	type HttpResponse,
+	serveRequestTypes,
+	Things,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { consentActionKey, grantAllows, grantId, PLACE_GRANT_MS, validateConsentAnswer } from "./consent.ts";
 import {
 	ArtifactsRequest,
 	ASK_NEXT_SETTINGS_DEFAULTS,
 	ASK_NEXT_SWITCHES,
+	AskNextAlerts,
 	AskNextConsent,
 	AskNextSecrets,
 	type AskNextSettingName,
@@ -50,6 +59,7 @@ import {
 	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
+import { notifyArgs } from "./mac-notify.ts";
 import { askNextPlugin } from "./plugin.ts";
 
 /** A stored value of an older version as the switches: known names kept, unknown ones dropped. */
@@ -628,6 +638,27 @@ function serveConsent(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
+/** How long the macOS banner program may run before it is stopped. */
+const NOTIFY_TIMEOUT_MS = 10_000;
+
+/** Serves the owner-only alert API: a macOS banner and the system alert sound on this machine. */
+function serveAlerts(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(
+		AskNextAlerts,
+		() => ({
+			notify: async ({ title, body }) => {
+				await new Promise<void>((resolve, reject) => {
+					execFile("osascript", notifyArgs(title, body), { timeout: NOTIFY_TIMEOUT_MS }, (error) =>
+						error === null ? resolve() : reject(error),
+					);
+				});
+				return null;
+			},
+		}),
+		{ admit: admitOwner },
+	);
+}
+
 export default defineFacet((host, self) => {
 	serveRequestTypes(self, [
 		AskRequest,
@@ -647,4 +678,5 @@ export default defineFacet((host, self) => {
 	serveTools(host);
 	serveSecrets(host);
 	serveConsent(host);
+	serveAlerts(host);
 });
