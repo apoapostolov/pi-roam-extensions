@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0]
 
 ### Added
 
@@ -9,10 +9,13 @@
 
 ### Changed
 
+- **Polished Global Settings**: the defaults page now uses larger H2 section headings (**Roles (Default Models)** and **Classification of Worker Roles**) and shorter hints. The exact-skill field suggests existing visible skills on hover/focus/type, completes the first match with **Tab**, adds with **Enter** or click, keeps normal tab navigation after a completion, and preserves exact manual entry, dedupe and the 12-skill limit; classifier routing still needs a configured Decision API plugin and selected classifier model.
 - **Shorter Settings hints**: the project Settings and roles editor hints and notes (`messages.ts`: reacts, classifier routing, model roles, unavailable default, concurrency limits and admission counts, role health, project/Pi role notes, copy/reset/preview/model loading/conflict, skills/suggested/backup copy) were shortened to concise one-line hints keeping the essential meaning and warnings (for example that classifier routing needs a configured Decision API classifier and sends task text/context to its provider and may cost money, otherwise routing is normal, and that 0 limits mean unlimited); tests and e2e assertions updated to the new copy. The reference docs were also corrected: upgrading with Pi's saved list empty now gives eligible inheriting projects the automatic suggested roles immediately (no Pi roles save needed).
 
 ### Fixed
 
+- **Thread line wrapper remount loop**: `SenderLine` and `SubagentsBar` replacements now use stable component identities and `Sent` only resolves the session for subagent report rows with a no-op-safe state update, preventing remount/state churn that could trigger React `#185` during worker creation or worker wake in long sessions.
+- **Global Settings form width**: the Global Settings editor now stretches to the available panel width.
 - **One model inventory snapshot per routing decision**: the worker no longer reads `SessionModels` more than once within a spawn/update decision or a `resolve_role` call. A single fresh offered-model snapshot (missing or failed read = unknown, never the stale prompt cache) is carried through automatic-role derivation, role model/backup resolution, the narrow-model note and the cheap fallback; a project's own or Pi's saved manual roles keep their configured-model behavior while inventory is unknown. The prompt cache is only for synchronous prompt rendering, refreshed on a successful read and cleared on failure. Added regression tests in `test/auto-roles.test.ts` for changed inventory after the prompt cache (spawn, update and `resolve_role` use the fresh rows) and unreadable inventory (`PROJECT_ORCHESTRATOR_MODELS_FAIL=1`, automatic roles absent while manual roles resolve as configured with `inventory: "unknown"`), and `test/server.test.ts` / `test/old-settings-v1-server.ts` for a persisted version 1 settings seed reloading into version 2 with an open v1 holder still reading and writing its v1 shape.
 
 
