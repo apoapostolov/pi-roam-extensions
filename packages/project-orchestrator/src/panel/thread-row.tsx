@@ -23,6 +23,7 @@ import { PullMark, StandMark } from "../shared/marks.tsx";
 import styles from "../shared/projects.module.css";
 import { flagsRow } from "../shared/report.ts";
 import { type PullGroup, pullGroups, type Thread, type ThreadPull } from "../shared/threads.ts";
+import { ReviewReceipt } from "./review-receipt.tsx";
 import { isPicture, Thumbnail } from "./thumbnail.tsx";
 import { TodoChip, useTodoTally } from "./todo-chip.tsx";
 
@@ -234,6 +235,23 @@ export function ThreadRow({
 						</div>
 					) : null}
 				</div>
+			) : null}
+			{thread.group === "ready" ? (
+				<ReviewReceipt
+					canArchive={onCircle !== undefined}
+					canEdit={onReview !== undefined}
+					conversation={thread.conversation}
+					files={thread.files}
+					group={thread.group}
+					location={thread.location}
+					model={thread.model}
+					onFile={onFile}
+					pulls={thread.pulls}
+					receipt={thread.receipt}
+					revision={thread.revision}
+					verified={thread.verified}
+					worktree={thread.worktreeRecord}
+				/>
 			) : null}
 		</div>
 	);

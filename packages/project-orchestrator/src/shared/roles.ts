@@ -15,6 +15,7 @@ import {
 } from "../../contract.ts";
 import type { ClassifyInput } from "./decision-contract.ts";
 import { canonicalSkillName, skillNameProblem } from "./skills.ts";
+import type { TraceFallback } from "./trace.ts";
 
 /** Thinking levels, cheapest first: what a model's offered levels and a role's asked one are compared in. */
 const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -348,6 +349,41 @@ export function classifiedRole(
 	}
 	if (winner === undefined || winner - runnerUp < minLead) return undefined;
 	return role.name;
+}
+
+/**
+ * The classifier's verdict for a spawn as one bounded fallback category, and the configured role it picked when it
+ * picked one: `none` when a role was chosen, the reason otherwise (`classifier_other`, `classifier_unknown_role`,
+ * `classifier_uncertain`), or a failure category when the call did not answer (`classifier_timeout`,
+ * `classifier_unconfigured`, `classifier_error`). Pure: the worker's routing and the tests share it.
+ */
+export function classifierVerdict(
+	result: (Classification & { readonly errorKind?: unknown }) | undefined,
+	roles: readonly { readonly name: string }[],
+	tolerance: ClassifyTolerance = {},
+): { readonly role?: string; readonly category: TraceFallback } {
+	if (result === undefined) return { category: "classifier_timeout" };
+	if (result.stopReason !== "stop") {
+		if (result.stopReason === "aborted") return { category: "classifier_timeout" };
+		const kind = result.errorKind;
+		if (kind === "timeout" || kind === "aborted") return { category: "classifier_timeout" };
+		if (
+			kind === "no-model-selected" ||
+			kind === "selection-invalid" ||
+			kind === "unknown-model" ||
+			kind === "provider-not-ready"
+		)
+			return { category: "classifier_unconfigured" };
+		return { category: "classifier_error" };
+	}
+	const picked = classifiedRole(result, roles as never, tolerance);
+	if (picked !== undefined) return { role: picked, category: "none" };
+	const answer = result.answers?.[CLASSIFY_QUESTION];
+	const choice = answer?.type === "choice" && typeof answer.choice === "string" ? answer.choice.trim() : "";
+	if (choice === "" || choice.toLowerCase() === CLASSIFY_OTHER) return { category: "classifier_other" };
+	if (!roles.some((one) => one.name.toLowerCase() === choice.toLowerCase()))
+		return { category: "classifier_unknown_role" };
+	return { category: "classifier_uncertain" };
 }
 
 /** A role as the prompt lists it: its name, what it is for, its backups, skills, and whether it is the default. */

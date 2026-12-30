@@ -231,6 +231,14 @@ export function outboxWireRequestId(id: string): string {
 }
 
 /**
+ * The request id the server sweep's retry passes to `SessionControl.send` for row `id` (the server adds the author key
+ * prefix). The worker's direct send uses `outboxSubmissionRequestId`, which must be the same effective id.
+ */
+export function outboxRetryRequestId(id: string): string {
+	return outboxWireRequestId(id);
+}
+
+/**
  * The effective Durable request id a worker's direct conversation submit must use so that it dedupes with a later
  * server SessionControl retry of the same row (SessionControl builds `inputs:<authorKey>:<requestId>`).
  */

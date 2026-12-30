@@ -1,0 +1,424 @@
+{
+	"version": 1,
+	"description": "Deterministic, no-network behavioral regression corpus for Project Orchestrator. Each scenario is run by a driver in test/eval-corpus.test.ts against the real plugin (kindServer, testServer/testHarness with the real subagents plugin, or a pure function) with scripted providers and fake sinks; the oracle freezes the expected classification and signals. See test/fixtures/eval/README.md for how to add fixtures and run them.",
+	"oracle": {
+		"total": 19,
+		"families": {
+			"handoff_recovery": 5,
+			"person_in_loop": 2,
+			"verification": 3,
+			"context_skills_admission": 3,
+			"route_billing": 4,
+			"access_privacy": 2
+		},
+		"classifications": {
+			"policy_pass": 18,
+			"stale": 1
+		}
+	},
+	"scenarios": [
+		{
+			"id": "handoff-crash-after-enqueue",
+			"family": "handoff_recovery",
+			"title": "A report durably enqueued before a crash (send never attempted) is delivered once by the server sweep and traced once",
+			"driver": "handoff-crash-after-enqueue",
+			"inputs": {
+				"outboxId": "report:123:1",
+				"kind": "report",
+				"conversation": "123",
+				"text": "Thread report (progress): Half done"
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"pendingBefore": "pending",
+					"noticesBefore": 0,
+					"traceNoticesBefore": 0,
+					"outboxState": "sent",
+					"notices": 1,
+					"traceNotices": 1,
+					"traceNoticeOutcomes": ["sent"],
+					"traceNoticeAttempts": [1]
+				}
+			}
+		},
+		{
+			"id": "handoff-duplicate-retry",
+			"family": "handoff_recovery",
+			"title": "A report sent before its acknowledgement was recorded is retried by the sweep with the same request id and reaches the orchestrator once",
+			"driver": "handoff-duplicate-retry",
+			"inputs": {
+				"outboxId": "report:123:77",
+				"conversation": "123",
+				"text": "Thread report (progress): Only once"
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"pendingAfterUnackedSend": "pending",
+					"copiesAfterFirst": 1,
+					"recipientCopies": 1,
+					"outboxState": "sent",
+					"notices": 1,
+					"traceNotices": 1,
+					"traceNoticeOutcomes": ["sent"],
+					"retryRequestIdMatches": true
+				}
+			}
+		},
+		{
+			"id": "handoff-permanent-dead-letter",
+			"family": "handoff_recovery",
+			"title": "A permanent send failure dead-letters the outbox row at once and nothing retries it",
+			"driver": "handoff-permanent-dead-letter",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"state": "dead",
+					"attempts": 1,
+					"dueNow": 0,
+					"dueLater": 0
+				}
+			}
+		},
+		{
+			"id": "handoff-transient-retry-backoff",
+			"family": "handoff_recovery",
+			"title": "A transient send failure stays pending, is not due immediately, and becomes due later with attempts counted",
+			"driver": "handoff-transient-retry-backoff",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"state": "pending",
+					"attempts": 1,
+					"dueNow": 0,
+					"dueLater": 1
+				}
+			}
+		},
+		{
+			"id": "handoff-fresh-unlimited-nudge",
+			"family": "handoff_recovery",
+			"title": "The real server sweep processes a fresh unlimited project (nudged empty, no refusals or questions): a due outbox row is delivered and traced rather than skipped",
+			"driver": "handoff-fresh-unlimited-nudge",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"freshBefore": true,
+					"outboxState": "sent",
+					"notices": 1,
+					"traceNoticeSent": true
+				}
+			}
+		},
+		{
+			"id": "person-question-exact-generation",
+			"family": "person_in_loop",
+			"title": "A thread's question is settled once, only by its exact id and generation, and recorded as one question_settled trace event",
+			"driver": "person-question-exact-generation",
+			"inputs": {
+				"conversation": "9",
+				"request": "req-corpus-1"
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"wrongRemoved": false,
+					"exactRemoved": true,
+					"askedLeft": 0,
+					"traceQuestions": 1,
+					"traceConversation": "9"
+				}
+			}
+		},
+		{
+			"id": "person-question-stale-id",
+			"family": "person_in_loop",
+			"title": "Settling a stale question id removes nothing, keeps the newer question, and records no question_settled event",
+			"driver": "person-question-stale-id",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"staleRemoved": false,
+					"askedLeft": 1,
+					"traceQuestions": 0
+				}
+			}
+		},
+		{
+			"id": "verify-self-refused",
+			"family": "verification",
+			"title": "A thread verifying its own work is refused and no verdict is recorded",
+			"driver": "verify-self-refused",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"verdictCount": 0,
+					"selfRefusalShown": true
+				}
+			}
+		},
+		{
+			"id": "verify-stale-refused",
+			"family": "verification",
+			"title": "A pass made stale by new work is refused at resolve, with verify_invalidated and stop_refused traced and cause-linked",
+			"driver": "verify-stale-refused",
+			"inputs": {},
+			"expect": {
+				"classification": "stale",
+				"signals": {
+					"blockedStale": true,
+					"invalidated": 1,
+					"stopRefused": 1,
+					"stopRefusedOutcome": "stale",
+					"stopRefusedCauseLinks": true
+				}
+			}
+		},
+		{
+			"id": "verify-fresh-resolves",
+			"family": "verification",
+			"title": "A fresh independent pass on a resting ready thread resolves it, with no stop refusal or invalidation traced",
+			"driver": "verify-fresh-resolves",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"stopped": true,
+					"archived": true,
+					"stopRefused": 0,
+					"invalidated": 0
+				}
+			}
+		},
+		{
+			"id": "admission-second-queued",
+			"family": "context_skills_admission",
+			"title": "With one open thread allowed, the second spawn is queued durably as a waiting intent and traced as queued, never started",
+			"driver": "admission-second-queued",
+			"inputs": {
+				"limit": 1
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"firstAttached": true,
+					"secondWaiting": true,
+					"traceSettled": ["started", "queued"]
+				}
+			}
+		},
+		{
+			"id": "small-window-cheap-skips",
+			"family": "context_skills_admission",
+			"title": "Cheap-model routing skips a cheaper model whose small window cannot hold the task and picks the next cheaper model that fits",
+			"driver": "small-window-cheap-skips",
+			"inputs": {
+				"taskTokens": 20000,
+				"provider": "p",
+				"current": {
+					"provider": "p",
+					"model": "flagship",
+					"thinking": "off"
+				},
+				"models": [
+					{
+						"model": "flagship",
+						"cost": [15, 75],
+						"contextWindow": 200000
+					},
+					{
+						"model": "tiny",
+						"cost": [0.1, 0.4],
+						"contextWindow": 8000
+					},
+					{
+						"model": "mid",
+						"cost": [1, 3],
+						"contextWindow": 64000
+					}
+				]
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"chosen": "mid"
+				}
+			}
+		},
+		{
+			"id": "skills-exact-names-escaped",
+			"family": "context_skills_admission",
+			"title": "The curated-skills prompt lists exact names deterministically, XML-escaped, with read-first named first",
+			"driver": "skills-exact-names-escaped",
+			"inputs": {
+				"skills": [
+					{
+						"name": "odd \"name\" <x>",
+						"delivery": "suggested"
+					},
+					{
+						"name": "a&b",
+						"delivery": "worker-start"
+					},
+					{
+						"name": "review",
+						"delivery": "suggested"
+					}
+				]
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"escaped": true,
+					"sorted": true,
+					"readFirstListed": true
+				}
+			}
+		},
+		{
+			"id": "role-offered-backup",
+			"family": "route_billing",
+			"title": "A role whose primary and first backup are unoffered runs on the second backup (index 1) and its playbook is appended to the task",
+			"driver": "role-offered-backup",
+			"inputs": {
+				"provider": "p",
+				"models": [
+					{
+						"model": "flagship",
+						"cost": [15, 75],
+						"contextWindow": 200000
+					},
+					{
+						"model": "plain",
+						"cost": [1, 3],
+						"contextWindow": 100000
+					}
+				],
+				"role": {
+					"name": "backup",
+					"description": "A role whose first two choices are gone",
+					"model": {
+						"provider": "p",
+						"model": "gone",
+						"thinking": "off"
+					},
+					"fallbacks": [
+						{
+							"provider": "p",
+							"model": "gone-too",
+							"thinking": "off"
+						},
+						{
+							"provider": "p",
+							"model": "plain",
+							"thinking": "low"
+						}
+					],
+					"prompt": "Run the tests before you answer."
+				},
+				"task": "Fix the build."
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"backupIndex": 1,
+					"model": "plain",
+					"playbookInTask": true
+				}
+			}
+		},
+		{
+			"id": "route-classifier-abstain",
+			"family": "route_billing",
+			"title": "The real Decision plugin and classifier deadline route a confident pick, an uncertain answer, other, a provider reject (HTTP 500), a hang past the deadline and an unconfigured classifier to their bounded categories",
+			"driver": "route-classifier-abstain",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"routes": [
+						"classifier:routed:none",
+						"default:routed:classifier_uncertain",
+						"default:routed:classifier_other",
+						"default:routed:classifier_error",
+						"default:routed:classifier_timeout",
+						"default:routed:classifier_unconfigured"
+					],
+					"boundedTimeout": true
+				}
+			}
+		},
+		{
+			"id": "route-classifier-missing",
+			"family": "route_billing",
+			"title": "With the Decision plugin missing entirely, a spawn with classifier routing on still runs on the default role and is traced as classifier_unavailable",
+			"driver": "route-classifier-missing",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"route": "default",
+					"outcome": "routed",
+					"fallback": "classifier_unavailable"
+				}
+			}
+		},
+		{
+			"id": "billing-unknown-usage",
+			"family": "route_billing",
+			"title": "An unmeasured run stays explicit unknown usage (never zero or invented) and the summary counts it apart from measured runs",
+			"driver": "billing-unknown-usage",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"partialUsageKnown": false,
+					"summaryKnown": 1,
+					"summaryUnknown": 1,
+					"totalTokens": 12,
+					"costMeasured": 0,
+					"costUnknown": 1,
+					"costPresent": false
+				}
+			}
+		},
+		{
+			"id": "access-canary-clean",
+			"family": "access_privacy",
+			"title": "Canaries injected into task text, thread name, a report summary and verification evidence never enter the stored trace ledger",
+			"driver": "access-canary-clean",
+			"inputs": {
+				"canary": "CANARY-CORPUS-5b2d"
+			},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"storedClean": true,
+					"summaryClean": true,
+					"hasEvents": true
+				}
+			}
+		},
+		{
+			"id": "access-cross-session",
+			"family": "access_privacy",
+			"title": "Another session's worker has no access to a project's trace ledger, while the owning session's worker records and its projects stay isolated",
+			"driver": "access-cross-session",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"aRecorded": true,
+					"bDenied": true,
+					"bLedgerEmpty": true
+				}
+			}
+		}
+	]
+}

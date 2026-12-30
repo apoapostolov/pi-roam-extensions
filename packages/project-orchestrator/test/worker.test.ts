@@ -208,6 +208,7 @@ type ProjectRead = WithTicks<(typeof ProjectKind)["contract"], ["read"]>;
 type ReadKey =
 	| "noticed"
 	| "notices"
+	| "receipts"
 	| "admissions"
 	| "maxExecuting"
 	| "refusals"
@@ -1341,6 +1342,107 @@ it("runs a spawn on a role's first offered backup, blocks when none is offered, 
 	assert.deepEqual(h.errors, []);
 });
 
+it("records a compact dispatch receipt for a role spawn and update, keeping the review request apart", async () => {
+	const thing = await makeProject();
+	const { provider, plain, stale } = faux(await offeredRows());
+	const fallback: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const expected: ModelChoice = {
+		provider,
+		model: plain.model,
+		thinking: nearestThinking(plain.thinkingLevels, "low"),
+	};
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write, change and fix code",
+		model: stale(),
+		default: true,
+		prompt: "Run the tests before you answer.",
+		tools: ["read", "bash"],
+		skills: ["requesting-code-review", "systematic-debugging"],
+		fallbacks: [stale("also-gone"), fallback],
+	};
+	const writing: ModelRole = {
+		name: "writing",
+		description: "Docs and summaries",
+		model: fallback,
+		prompt: "Write clearly.",
+		tools: ["read"],
+		skills: ["docs-style"],
+	};
+	await setRoles(thing, [coding, writing]);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Coder", task: "Fix the build.", model: "coding" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a coder.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const receipts = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.route?.role === "coding");
+	const receipt = receipts[spawned.conversation]!;
+	assert.equal(
+		receipt.requester?.kind,
+		"orchestrator",
+		"the calling conversation is recorded, not invented as a person",
+	);
+	assert.equal(receipt.dispatch, "spawn", "the receipt says it came from a spawn");
+	assert.equal(receipt.route?.via, "explicit-role");
+	assert.equal(receipt.route?.role, "coding");
+	assert.equal(receipt.route?.fallback, 1, "the first offered backup is named by its index");
+	assert.deepEqual(receipt.route?.requested, stale());
+	assert.deepEqual(receipt.route?.chosen, expected);
+	assert.equal(receipt.route?.inventory, "known");
+	assert.deepEqual(receipt.tools, { names: ["read", "bash"], policy: "advisory" });
+	assert.deepEqual(receipt.skills, {
+		names: ["requesting-code-review", "systematic-debugging"],
+		delivery: "guidance-only",
+	});
+	assert.equal(receipt.playbook, true, "only that a playbook was appended is recorded, never its text");
+	assert.equal(JSON.stringify(receipt).includes("Run the tests"), false, "no playbook text reaches the receipt");
+	assert.ok(receipt.location !== undefined, "where the spawn started is recorded");
+	assert.equal(receipt.review, undefined);
+
+	// Updating the thread's role records the update truthfully: the new role/model route, but no spawn-only playbook,
+	// advisory tools or skill guidance (an update leaves the task history untouched and sends none of that on the call).
+	h.respond([
+		script('return await tools.pi__subagents__tools__update({ name: "Coder", model: "writing" });'),
+		fauxAssistantMessage([fauxText("Updated.")]),
+	]);
+	assert.equal((await h.ask("Switch it to writing.", context)).status, "done");
+	const updated = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.dispatch === "update");
+	const afterUpdate = updated[spawned.conversation]!;
+	assert.equal(afterUpdate.route?.role, "writing");
+	assert.deepEqual(afterUpdate.route?.chosen, expected);
+	assert.equal(afterUpdate.route?.requested?.model, plain.model);
+	assert.equal(afterUpdate.route?.fallback, undefined, "the new role's own model is offered");
+	assert.equal(afterUpdate.tools, undefined, "an update does not reuse the spawn's advisory tools");
+	assert.equal(afterUpdate.skills, undefined, "an update does not reuse the spawn's skill guidance");
+	assert.equal(afterUpdate.playbook, undefined, "an update does not append a playbook");
+	assert.deepEqual(afterUpdate.location, receipt.location, "the spawn location stays");
+	assert.deepEqual(afterUpdate.requester, receipt.requester, "the original spawn requester stays");
+
+	// A person's Review click records the reviewer (server-proved) apart from the dispatch and keeps the update receipt.
+	h.respond([fauxAssistantMessage([fauxText("I will review it.")])]);
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			const edit = withTicks(project, "edit");
+			assert.ok(edit?.reviewThread !== undefined, "a person may request a review");
+			await edit.reviewThread({ conversation: spawned.conversation as never, name: "Coder" }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	const after = await projectValue(thing, "receipts", (all) => all[spawned.conversation]?.review !== undefined);
+	const reviewed = after[spawned.conversation]!;
+	assert.equal(reviewed.review?.by?.kind, "person");
+	assert.equal(reviewed.dispatch, "update", "the dispatch is kept beside the review request");
+	assert.equal(reviewed.route?.role, "writing", "the updated role is kept beside the review request");
+	assert.equal(reviewed.tools, undefined);
+	assert.deepEqual(h.errors, []);
+});
+
 it("refuses a spawn without a model on a broken default role when the project asks, and keeps backups and explicit choices", async () => {
 	const thing = await makeProject();
 	const { provider, plain, stale } = faux(await offeredRows());
@@ -2304,5 +2406,319 @@ it("uses Pi's default roles live for a project that follows them, and stops once
 			((ref as { effectiveRoles?: { value: readonly ModelRole[] } }).effectiveRoles?.value?.length ?? -1) === 0,
 		context,
 	);
+	assert.deepEqual(h.errors, []);
+});
+
+it("bounds the project prompt over many records, recalls a seeded hit with provenance, and keeps recall inside its project", async () => {
+	const thing = await makeProject();
+	const targetText = `Deploy uses the release channel zebramarker ${"q".repeat(520)}`.slice(0, 600);
+	let target = "";
+	await editProject(thing, async (edit, ctx) => {
+		// The target is a preference, the lowest-weighted kind for both roles: with no lexical match the orchestrator's
+		// prompt (a goal-less query) and an unrelated thread task rank the 24 requirement entries above it and leave it
+		// out, deterministically whatever the clock or the ids say.
+		target = (await edit.addKnowledge!({ kind: "preference", text: targetText, evidence: "runbook section 4" }, ctx))
+			.id;
+		for (let at = 0; at < 24; at++) {
+			const prefix = `Entry ${at} statement `;
+			const text = `${prefix}${"x".repeat(600 - prefix.length)}`.slice(0, 600);
+			await edit.addKnowledge!({ kind: "requirement", text, evidence: "e".repeat(299) }, ctx);
+		}
+		const old = await edit.addKnowledge!({ kind: "preference", text: "Deploy used to use zebramarker" }, ctx);
+		await edit.archiveKnowledge!({ id: old.id, revision: old.revision }, ctx);
+		const memory = [
+			"- legacy memorymarker note about deploys",
+			...Array.from({ length: 120 }, (_, at) => `- old note ${at} with plenty of words to exceed the preview limit`),
+		].join("\n");
+		await edit.setMemory!({ memory: memory.slice(0, 12_000), was: "" }, ctx);
+	});
+	await workerKnowledge(
+		thing,
+		(all) => all.length === 26 && all.filter((one) => one.archivedAt === undefined).length === 25,
+	);
+	await h.held(
+		thing as never,
+		({ ref }) => ((ref as { memory?: { value: string } }).memory?.value ?? "").includes("legacy memorymarker note"),
+		context,
+	);
+	const open = await h.harness(context);
+	let other: TestHarness | undefined;
+
+	// The orchestrator's prompt stays bounded, states what did not fit, and previews the legacy memory with recall named.
+	h.respond([fauxAssistantMessage([fauxText("Ready.")])]);
+	assert.equal((await h.ask("Hello.", context)).status, "done");
+	const section = h.sections().get("project") ?? "";
+	assert.ok(section.length < 14_500, `25 max-width entries and the memory stay bounded (${section.length})`);
+	assert.doesNotMatch(section, /zebramarker/, "the oldest entry did not fit the orchestrator's prompt");
+	assert.match(section, /more active entries did not fit this context budget/);
+	assert.match(section, /call apo__project_orchestrator__project__recall_knowledge with a query to recall them/);
+	assert.match(section, /legacy memorymarker note about deploys/, "the memory preview shows its start");
+	assert.doesNotMatch(section, /old note 110/, "the memory preview is bounded");
+	assert.match(section, /characters shown: this is a bounded preview/);
+	assert.match(section, /kind: "memory"/);
+
+	// Recall finds the entry the prompt left out, with its provenance, and counts every omission by reason.
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__recall_knowledge({ query: "zebramarker release channel" });',
+		),
+		fauxAssistantMessage([fauxText("Recalled.")]),
+	]);
+	assert.equal((await h.ask("Recall it.", context)).status, "done");
+	type Recalled = {
+		readonly query: string;
+		readonly kind: string;
+		readonly limit: number;
+		readonly considered: number;
+		readonly matched: number;
+		readonly returned: number;
+		readonly hits: readonly {
+			readonly id: string;
+			readonly kind: string;
+			readonly text: string;
+			readonly evidence?: string;
+			readonly by: string;
+			readonly authorKind: string;
+			readonly revision?: number;
+			readonly updatedAt?: number;
+			readonly score: number;
+		}[];
+		readonly omitted: {
+			readonly total: number;
+			readonly reasons: Record<string, number>;
+			readonly entries: readonly { readonly id: string; readonly reason: string }[];
+		};
+	};
+	const recalled = lastOutput<Recalled>();
+	assert.equal(recalled.returned, 1);
+	assert.equal(recalled.hits[0]?.id, target);
+	assert.equal(recalled.hits[0]?.text, targetText);
+	assert.equal(recalled.hits[0]?.evidence, "runbook section 4");
+	assert.equal(recalled.hits[0]?.kind, "preference");
+	assert.equal(recalled.hits[0]?.authorKind, "person");
+	assert.equal(recalled.hits[0]?.revision, 1);
+	assert.equal(typeof recalled.hits[0]?.updatedAt, "number");
+	assert.ok((recalled.hits[0]?.score ?? 0) > 0);
+	assert.equal(recalled.considered, 26);
+	assert.equal(recalled.omitted.total, 25);
+	assert.deepEqual(recalled.omitted.reasons, { kind: 0, archived: 1, superseded: 0, noMatch: 24, limit: 0 });
+	assert.equal(
+		Object.values(recalled.omitted.reasons).reduce((total, count) => total + count, 0),
+		recalled.omitted.total,
+		"every omitted entry is counted by exactly one reason",
+	);
+	assert.equal(
+		recalled.omitted.entries.length,
+		20,
+		"the per-id omitted list is bounded; the counts cover every omitted entry",
+	);
+	assert.ok(recalled.omitted.entries.every((one) => one.reason === "no-match" || one.reason === "archived"));
+
+	// A bounded limit and a kind filter each explain what they left out.
+	h.respond([
+		script(
+			"const recall = tools.apo__project_orchestrator__project__recall_knowledge;\n" +
+				'const kinds = await recall({ query: "zebramarker", kind: "preference", limit: 1 });\n' +
+				'const none = await recall({ query: "nothing matches this phrase" });\n' +
+				"return JSON.stringify({ kinds, none });",
+		),
+		fauxAssistantMessage([fauxText("Filtered.")]),
+	]);
+	assert.equal((await h.ask("Filter it.", context)).status, "done");
+	const filtered = lastOutput<{ readonly kinds: Recalled; readonly none: Recalled }>();
+	assert.equal(filtered.kinds.returned, 1);
+	assert.equal(filtered.kinds.hits[0]?.id, target);
+	assert.equal(filtered.kinds.limit, 1);
+	assert.deepEqual(filtered.kinds.omitted.reasons, { kind: 24, archived: 1, superseded: 0, noMatch: 0, limit: 0 });
+	assert.equal(filtered.none.returned, 0);
+	assert.equal(
+		filtered.none.omitted.reasons.noMatch,
+		25,
+		"every active entry matched nothing; the archived one stays archived",
+	);
+
+	// The legacy memory is searched only with kind memory, and its lines are named apart from knowledge.
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__recall_knowledge({ query: "legacy memorymarker", kind: "memory" });',
+		),
+		fauxAssistantMessage([fauxText("Memory recalled.")]),
+	]);
+	assert.equal((await h.ask("Recall memory.", context)).status, "done");
+	const memoryRecall = lastOutput<Recalled>();
+	assert.equal(memoryRecall.returned, 1);
+	assert.equal(memoryRecall.hits[0]?.id, "memory:1");
+	assert.equal(memoryRecall.hits[0]?.kind, "memory");
+	assert.equal(memoryRecall.hits[0]?.authorKind, "legacy");
+	assert.equal(memoryRecall.hits[0]?.text, "- legacy memorymarker note about deploys");
+	assert.equal(memoryRecall.omitted.reasons.kind, 26, "every knowledge entry is out of scope for a memory recall");
+	assert.ok(memoryRecall.omitted.reasons.noMatch >= 100, "the other memory lines did not match");
+
+	// Recall has no project argument: an attempt to point it at another project is refused, never followed.
+	h.respond([
+		script(
+			'let out; try { await tools.apo__project_orchestrator__project__recall_knowledge({ query: "zebramarker", project: "ffffffff" }); out = { accepted: true }; } catch (error) { out = { accepted: false, error: String(error) }; } return JSON.stringify(out);',
+		),
+		fauxAssistantMessage([fauxText("Refused.")]),
+	]);
+	assert.equal((await h.ask("Try another project.", context)).status, "done");
+	const scoped = lastOutput<{ readonly accepted: boolean; readonly error?: string }>();
+	assert.equal(scoped.accepted, false, "a project argument is refused, never followed");
+	assert.match(scoped.error ?? "", /invalid|unknown|unexpected|argument/i);
+
+	// A thread's own prompt scores the knowledge for its task: the entry the orchestrator did not see is listed in the
+	// thread told to work on it.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Deployer", task: "Deploy uses the release channel zebramarker", model: null });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a deployer.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	const transcript = await eventually(
+		() => thread!.context(context),
+		(now) => JSON.stringify(now.messages).includes("[preference] Deploy uses"),
+	);
+	assert.match(JSON.stringify(transcript.messages), /zebramarker/);
+	assert.doesNotMatch(
+		textOfMessages(transcript.messages, "user"),
+		/project's knowledge/,
+		"the knowledge is in the prompt, not the task",
+	);
+
+	// A follow-up message sent with the native `send` (its target is `to`, not `name`) re-scores the thread's next
+	// prompt: a thread started on unrelated work did not list the zebramarker entry until the message named it.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Painter", task: "Paint the fence", model: null });',
+		),
+		fauxAssistantMessage([fauxText("Painting.")]),
+		fauxAssistantMessage([fauxText("Started painting.")]),
+	]);
+	assert.equal((await h.ask("Start a painter.", context)).status, "done");
+	const painterSpawn = lastOutput<{ readonly conversation: string }>();
+	const painter = await open.durable.conversation(
+		conversationId(painterSpawn.conversation as ConversationKey),
+		context,
+	);
+	const painted = await eventually(
+		() => painter!.context(context),
+		(now) => JSON.stringify(now.messages).includes("Paint the fence"),
+	);
+	assert.doesNotMatch(
+		JSON.stringify(painted.messages),
+		/\[preference\] Deploy uses/,
+		"the painter's prompt scores for its own task, so the zebramarker entry is not listed yet",
+	);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__send({ to: "Painter", message: "Deploy uses the release channel zebramarker" });',
+		),
+		fauxAssistantMessage([fauxText("Noted.")]),
+		fauxAssistantMessage([fauxText("Sent.")]),
+	]);
+	assert.equal((await h.ask("Tell the painter.", context)).status, "done");
+	const resent = await eventually(
+		() => painter!.context(context),
+		(now) => JSON.stringify(now.messages).includes("[preference] Deploy uses"),
+	);
+	assert.match(JSON.stringify(resent.messages), /zebramarker/);
+
+	// A second project in another session's own workspace: its knowledge is real for its own worker and can never be
+	// returned by this project's recall, and this session's worker has no read tick on it.
+	other = await testHarness(t, { plugins: [copy.dir, SUBAGENTS], settings: "agent thing" }, context);
+	const otherOwner = await owner(t, context);
+	const otherProject = await t.host.root(
+		async (ctx) => {
+			const here = await ctx.get(Workspace, { workspace: other!.workspace });
+			return (await here.makeThing!({ kind: ProjectKind.name, name: "Other films", input: {} }, ctx)).thing;
+		},
+		context,
+		{ principal: otherOwner },
+	);
+	const secretText = `Other project secret leak-token-zz ${"y".repeat(560)}`.slice(0, 600);
+	const secretId = await t.host.root(
+		async (ctx) => {
+			const contract = await ctx.get(ProjectKind.contract, {
+				workspace: other!.workspace,
+				thing: otherProject as never,
+			});
+			try {
+				return (
+					await withTicks(contract, "edit")!.addKnowledge!(
+						{ kind: "fact", text: secretText, evidence: "secret runbook" },
+						ctx,
+					)
+				).id;
+			} finally {
+				contract.release();
+			}
+		},
+		context,
+		{ principal: otherOwner },
+	);
+	// The other project's own worker recalls its entry: the second project is real, not empty.
+	other.respond([
+		script('return await tools.apo__project_orchestrator__project__recall_knowledge({ query: "leak-token-zz" });'),
+		fauxAssistantMessage([fauxText("Found.")]),
+	]);
+	assert.equal((await other.ask("Recall it.", context)).status, "done");
+	const otherResult = other.results().at(-1);
+	assert.equal(otherResult?.isError, false, otherResult?.text);
+	const otherRecall = JSON.parse(otherResult!.text.split("Output:\n").at(-1)!) as Recalled;
+	assert.equal(otherRecall.returned, 1);
+	assert.equal(otherRecall.hits[0]?.id, secretId);
+	assert.equal(otherRecall.hits[0]?.text, secretText);
+	// This session's worker has no read tick on the other project: a read through the server is refused or absent.
+	const denied = await t.host.root(
+		async (ctx) => {
+			try {
+				const contract = await ctx.get(ProjectKind.contract, {
+					workspace: other!.workspace,
+					thing: otherProject as never,
+				});
+				try {
+					const read = withTicks(contract, "read");
+					return {
+						refused: false as const,
+						read: read !== undefined,
+						entries: read?.knowledge.value.length ?? -1,
+					};
+				} finally {
+					contract.release();
+				}
+			} catch (error) {
+				return { refused: true as const, message: String(error) };
+			}
+		},
+		context,
+		{ principal: { kind: "worker", session: h.session } },
+	);
+	assert.ok(
+		denied.refused || (!denied.read && denied.entries === -1),
+		`this worker's read tick is denied on the other project: ${JSON.stringify(denied)}`,
+	);
+	// And this project's recall cannot return the other project's entry, however it is queried.
+	h.respond([
+		script(
+			'return await tools.apo__project_orchestrator__project__recall_knowledge({ query: "leak-token-zz secret" });',
+		),
+		fauxAssistantMessage([fauxText("Nothing.")]),
+	]);
+	assert.equal((await h.ask("Search for the other project's secret.", context)).status, "done");
+	const cross = lastOutput<Recalled>();
+	assert.equal(cross.returned, 0, "no entry of the other project is returned");
+	assert.equal(cross.hits.length, 0);
+	assert.equal(cross.query, "leak-token-zz secret");
+	assert.doesNotMatch(
+		JSON.stringify(cross.hits) + JSON.stringify(cross.omitted),
+		/leak-token-zz|secret runbook/,
+		"not even the other project's text leaks into the answer",
+	);
+	assert.deepEqual(cross.omitted.reasons, { kind: 0, archived: 1, superseded: 0, noMatch: 25, limit: 0 });
+	await other.close(context);
 	assert.deepEqual(h.errors, []);
 });

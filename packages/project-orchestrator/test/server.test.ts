@@ -27,6 +27,8 @@ import {
 	ProjectKindV2,
 	ProjectKindV3,
 	ProjectKindV4,
+	ProjectKindV5,
+	ProjectKindV6,
 	ProjectSettingsKind,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
@@ -45,6 +47,7 @@ import server, {
 } from "../server.ts";
 import { GIT_TIMEOUT_SECONDS, worktreeRemovalRenewMs } from "../src/agents/worktrees.ts";
 import { counts as countsOf } from "../src/shared/admission.ts";
+import { invariantsChars, knowledgeLineText } from "../src/shared/context-budget.ts";
 import oldV2Server from "./old-v2-server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -432,6 +435,94 @@ it("remembers nudges and asked questions, and forgets a settled question", async
 			removed: true,
 		});
 		await until(ref.asked!, (all) => Object.keys(all).length === 0, within("the question settled", ctx));
+	});
+});
+
+it("records compact dispatch receipts on the worker's write tick and merges updates without losing provenance", async () => {
+	const ann = await k.person("Ann");
+	const session = "01999999-0000-7000-8000-000000000105";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	const conversation = "42" as ConversationKey;
+	const model = { provider: "prov", model: "m-one", thinking: "high" } as unknown as ModelChoice;
+	const fallbackModel = { provider: "prov", model: "m-two", thinking: "low" } as unknown as ModelChoice;
+	await k.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: where, thing: project as never });
+			try {
+				await ref.recordReceipt!(
+					{
+						conversation,
+						dispatch: {
+							dispatch: "spawn",
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: {
+								via: "explicit-role",
+								role: "coding",
+								requested: model,
+								chosen: fallbackModel,
+								fallback: 1,
+								inventory: "known",
+							},
+							tools: { names: ["read", "bash"], policy: "advisory" },
+							skills: { names: ["requesting-code-review"], delivery: "guidance-only" },
+							playbook: true,
+							location: { machine: "m" as never, folder: "/w/cut" as never },
+						},
+					},
+					ctx,
+				);
+				await until(
+					ref.receipts!,
+					(all) => all[conversation]?.route?.role === "coding",
+					within("the dispatch receipt", ctx),
+				);
+				const first = ref.receipts!.value[conversation]!;
+				assert.equal(first.dispatch, "spawn");
+				assert.equal(first.requester?.kind, "orchestrator");
+				assert.equal(first.route?.requested?.model, "m-one");
+				assert.equal(first.route?.chosen?.model, "m-two");
+				assert.equal(first.route?.fallback, 1);
+				assert.deepEqual(first.tools, { names: ["read", "bash"], policy: "advisory" });
+				assert.deepEqual(first.skills, { names: ["requesting-code-review"], delivery: "guidance-only" });
+				assert.equal(first.playbook, true);
+				assert.equal(first.location?.folder, "/w/cut");
+				assert.equal(first.review, undefined);
+				// A later resolution replaces the route and clears an old profile, but keeps the spawn's provenance.
+				await ref.recordReceipt!(
+					{
+						conversation,
+						dispatch: {
+							dispatch: "update",
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: { via: "follow-model", inventory: "unknown" },
+						},
+					},
+					ctx,
+				);
+				await until(
+					ref.receipts!,
+					(all) => all[conversation]?.route?.via === "follow-model",
+					within("the updated receipt", ctx),
+				);
+				const second = ref.receipts!.value[conversation]!;
+				assert.equal(second.dispatch, "update", "the receipt says it came from an update");
+				assert.equal(second.tools, undefined, "an update clears the old advisory tools");
+				assert.equal(second.skills, undefined, "an update clears the old skill guidance");
+				assert.equal(second.playbook, undefined);
+				assert.equal(second.location?.folder, "/w/cut", "the spawn location stays on an update");
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal },
+	);
+	// Receipts are readable with the project's read tick by a viewer, and the write tick is the agents' only.
+	await k.holding(ann, where, project, async (ref) => {
+		assert.equal(ref.receipts!.value[conversation]?.route?.via, "follow-model");
+		assert.equal(ref.recordReceipt, undefined, "a person does not get the worker's receipt writer");
 	});
 });
 
@@ -907,6 +998,298 @@ it("separately caps active and archived knowledge with capacity refusals and no 
 		assert.ok(
 			ref.knowledge!.value.some((one: KnowledgeEntry) => one.id === overflow.id && one.archivedAt === undefined),
 		);
+	});
+});
+
+const invariantText = (tag: string, width = 600): string =>
+	`${tag} ${"x".repeat(Math.max(0, width - tag.length - 1))}`.slice(0, width);
+
+it("measures the always-included invariant budget as the prompt renders it, author label included", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	const session = "01999999-0000-7000-8000-000000000131";
+	const principal = { kind: "worker" as const, session: session as SessionId };
+	await k.role(k.pi, project, { kind: "agent", session: session as SessionId }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const ids: string[] = [];
+		for (let at = 0; at < 7; at++)
+			ids.push((await ref.addKnowledge!({ kind: "requirement", text: invariantText(`Rule ${at}`) }, ctx)).id);
+		await until(ref.knowledge!, (all) => all.length === 7, within("the entries", ctx));
+		const lineOf = (id: string): number => {
+			const one = ref.knowledge!.value.find((entry) => entry.id === id)!;
+			return knowledgeLineText(one).length + 1;
+		};
+		// "always included:" (16) + newline = 17; one line: "- [requirement] " (16) + statement (600) + " — by " (6) + "Ann" (3) + " [" + id (8) + "]" + newline = 637.
+		assert.equal(lineOf(ids[0]!), 637);
+		assert.equal(lineOf(ids[6]!), 637);
+		const heading = "always included:".length + 1;
+		// Six pinned 600-character rules cost 6 × 637 + 18 = 3,840 of the 4,000-character budget: all fit.
+		for (const id of ids.slice(0, 6))
+			await ref.setKnowledgeAlwaysInclude!({ id, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.alwaysInclude === true).length === 6,
+			within("six pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), heading + 6 * 637);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		// The seventh would need 4,477 characters: refused with the limit and the needed total named, nothing cut.
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx),
+			/always-included knowledge is limited to 4000 characters as the prompt renders it \(this change would need 4476\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("the seventh stays unpinned", ctx),
+		);
+		// Unpinning one frees its characters: the seventh pin now fits.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[0]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.alwaysInclude === undefined,
+			within("unpinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + 5 * 637);
+		const pinned = await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx);
+		assert.equal(pinned.revision, 2);
+
+		// The author label is part of the rendered width: a 600-character rule learned with a 200-character label
+		// renders 834 characters wide and no longer fits beside five pinned rules, while the short-author rule does.
+		let wide = "";
+		await k.holding(principal, k.pi, project, async (workerRef, workerCtx) => {
+			wide = (
+				await workerRef.learn!(
+					{
+						kind: "requirement",
+						text: invariantText("Wide author rule"),
+						by: "W".repeat(200),
+						from: "19" as never,
+					},
+					workerCtx,
+				)
+			).id;
+		});
+		await until(ref.knowledge!, (all) => all.some((one) => one.id === wide), within("the wide-authored rule", ctx));
+		const wideEntry = ref.knowledge!.value.find((one) => one.id === wide)!;
+		assert.equal(wideEntry.by, "W".repeat(200));
+		assert.equal(lineOf(wide), 16 + 600 + 6 + 200 + 2 + 8 + 1 + 1);
+		assert.equal(lineOf(wide), 834);
+		// Unpin a sixth short-author rule: five pinned rules (3,203 characters) leave 797 characters, not 834.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("five pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + 5 * 637);
+		await assert.rejects(
+			ref.setKnowledgeAlwaysInclude!({ id: wide, revision: 1, alwaysInclude: true }, ctx),
+			/limited to 4000 characters as the prompt renders it \(this change would need 4036\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === wide)?.alwaysInclude === undefined,
+			within("the wide rule stays unpinned", ctx),
+		);
+		// The same statement width with a 3-character author label (637 characters) still fits beside the five.
+		const narrow = await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 3, alwaysInclude: true }, ctx);
+		assert.equal(narrow.revision, 4);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === true,
+			within("the short-author rule pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+	});
+});
+
+it("refuses widening an active pin or reactivating an archived pin past the invariant budget", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		const ids: string[] = [];
+		for (let at = 0; at < 7; at++)
+			ids.push((await ref.addKnowledge!({ kind: "requirement", text: invariantText(`Rule ${at}`) }, ctx)).id);
+		const loose = (await ref.addKnowledge!({ kind: "fact", text: "A short loose note" }, ctx)).id;
+		await until(ref.knowledge!, (all) => all.length === 8, within("the entries", ctx));
+		for (const id of ids.slice(0, 6))
+			await ref.setKnowledgeAlwaysInclude!({ id, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.filter((one) => one.alwaysInclude === true).length === 6,
+			within("six pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+
+		// 1. Expanding an active pin with 300 characters of evidence: 3,840 + 313 = 4,153, refused, entry unchanged.
+		await assert.rejects(
+			ref.correctKnowledge!({ id: ids[0]!, revision: 2, evidence: "e".repeat(300) }, ctx),
+			/always-included knowledge is limited to 4000 characters as the prompt renders it \(this change would need 4152\)/,
+		);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[0])?.revision, 2);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[0])?.evidence, undefined);
+		// Shrinking a pin is allowed; growing it back to the budget fits; adding evidence past it does not.
+		await ref.correctKnowledge!({ id: ids[0]!, revision: 2, text: invariantText("Short", 300) }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.revision === 3,
+			within("the pin shortened", ctx),
+		);
+		const shortened = ref.knowledge!.value.find((one) => one.id === ids[0])!;
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + 5 * 637 + knowledgeLineText(shortened).length + 1);
+		await ref.correctKnowledge!({ id: ids[0]!, revision: 3, text: invariantText("Rule 0") }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[0])?.revision === 4,
+			within("the pin grown back", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		await assert.rejects(
+			ref.correctKnowledge!({ id: ids[0]!, revision: 4, evidence: "e".repeat(300) }, ctx),
+			/limited to 4000 characters as the prompt renders it \(this change would need 4152\)/,
+		);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[0])?.revision, 4);
+		// Correcting an entry that is not pinned never touches the invariant budget, however much it grows.
+		await ref.correctKnowledge!(
+			{ id: loose, revision: 1, text: invariantText("Loose", 600), evidence: "e".repeat(300) },
+			ctx,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === loose)?.revision === 2,
+			within("the loose note grown", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+
+		// 2. Reactivating an archived pin: archiving frees its characters, so a seventh pin fits meanwhile...
+		await ref.archiveKnowledge!({ id: ids[1]!, revision: 2 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.archivedAt !== undefined,
+			within("the pinned entry archived", ctx),
+		);
+		assert.equal(
+			ref.knowledge!.value.find((one) => one.id === ids[1])?.alwaysInclude,
+			true,
+			"the pin stays on the archived entry",
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_202);
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === true,
+			within("the seventh pinned", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		// ...and restoring the archived pinned entry would add 637 more (4,477): refused, it stays archived.
+		await assert.rejects(
+			ref.restoreKnowledge!({ id: ids[1]!, revision: 3 }, ctx),
+			/always-included knowledge is limited to 4000 characters as the prompt renders it \(this change would need 4476\)/,
+		);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.archivedAt !== undefined,
+			within("the pin stays archived", ctx),
+		);
+		// Unpinning the seventh frees room: the restore now fits and keeps its pin.
+		await ref.setKnowledgeAlwaysInclude!({ id: ids[6]!, revision: 2, alwaysInclude: false }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[6])?.alwaysInclude === undefined,
+			within("the seventh unpinned", ctx),
+		);
+		const restored = await ref.restoreKnowledge!({ id: ids[1]!, revision: 3 }, ctx);
+		assert.equal(restored.revision, 4);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === ids[1])?.archivedAt === undefined,
+			within("the pinned entry restored", ctx),
+		);
+		assert.equal(ref.knowledge!.value.find((one) => one.id === ids[1])?.alwaysInclude, true);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+		// Restoring an archived entry that is not pinned never touches the invariant budget.
+		await ref.archiveKnowledge!({ id: loose, revision: 2 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === loose)?.archivedAt !== undefined,
+			within("the loose note archived", ctx),
+		);
+		await ref.restoreKnowledge!({ id: loose, revision: 3 }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === loose)?.archivedAt === undefined,
+			within("the loose note restored", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 3_839);
+	});
+});
+
+it("keeps learn and addKnowledge from widening a pinned invariant, while agent claims stay unpinned", async () => {
+	const ann = await k.person("Ann");
+	const project = await k.thingIn(k.pi);
+	await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+	const session = "01999999-0000-7000-8000-000000000132";
+	const principal = { kind: "worker" as const, session: session as SessionId };
+	await k.role(k.pi, project, { kind: "agent", session: session as SessionId }, "editor");
+	let pinned = "";
+	let pinnedText = "";
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		pinnedText = invariantText("Rule");
+		pinned = (await ref.addKnowledge!({ kind: "requirement", text: pinnedText }, ctx)).id;
+		await until(ref.knowledge!, (all) => all.length === 1, within("the rule", ctx));
+		await ref.setKnowledgeAlwaysInclude!({ id: pinned, revision: 1, alwaysInclude: true }, ctx);
+		await until(
+			ref.knowledge!,
+			(all) => all.find((one) => one.id === pinned)?.alwaysInclude === true,
+			within("the pinned rule", ctx),
+		);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + knowledgeLineText(ref.knowledge!.value[0]!).length + 1);
+	});
+	await k.holding(principal, k.pi, project, async (ref, ctx) => {
+		// The same kind and statement again is deduped: long evidence and a long label change nothing.
+		const again = await ref.learn!(
+			{
+				kind: "requirement",
+				text: pinnedText,
+				evidence: "e".repeat(300),
+				by: "W".repeat(200),
+				from: "19" as never,
+			},
+			ctx,
+		);
+		assert.equal(again.id, pinned);
+		await until(ref.knowledge!, (all) => all.length === 1, within("still one entry", ctx));
+		const kept = ref.knowledge!.value[0]!;
+		assert.equal(kept.evidence, undefined, "the deduped claim adds no evidence");
+		assert.equal(kept.by, "Ann", "and changes no author label");
+		assert.equal(kept.alwaysInclude, true);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + knowledgeLineText(kept).length + 1);
+		// A new agent claim is allowed, but nothing pins it: the invariant total does not move.
+		const learned = await ref.learn!(
+			{ kind: "requirement", text: invariantText("Agent rule"), by: "W".repeat(200), from: "19" as never },
+			ctx,
+		);
+		await until(ref.knowledge!, (all) => all.some((one) => one.id === learned.id), within("the agent claim", ctx));
+		assert.equal(ref.knowledge!.value.find((one) => one.id === learned.id)?.alwaysInclude, undefined);
+		assert.equal(invariantsChars(ref.knowledge!.value), 17 + knowledgeLineText(kept).length + 1);
+	});
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.knowledge!, (all) => all.length === 2, within("both entries", ctx));
+		const pinnedTotal = invariantsChars(ref.knowledge!.value);
+		const pinnedEntry = ref.knowledge!.value.find((one) => one.id === pinned)!;
+		assert.equal(
+			pinnedTotal,
+			17 + knowledgeLineText(pinnedEntry).length + 1,
+			"the agent's long-labelled claim is not in the invariant total",
+		);
+		// A person's addKnowledge deduping the pinned claim with long evidence changes nothing either.
+		await ref.addKnowledge!({ kind: "requirement", text: pinnedEntry.text, evidence: "e".repeat(300) }, ctx);
+		await until(ref.knowledge!, (all) => all.length === 2, within("no duplicate", ctx));
+		assert.equal(ref.knowledge!.value.find((one) => one.id === pinned)?.evidence, undefined);
+		assert.equal(invariantsChars(ref.knowledge!.value), pinnedTotal);
 	});
 });
 
@@ -1467,12 +1850,13 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep working after reload", async () => {
+it("evolves the project kind to version 7 so versions 1 through 6 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
-	// (4f1b7d9f1f4fc7d0, live on main); version 5 evolves version 4 with the hardened worktree members and never rewrites
-	// any earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
-	// `accepts`, so old members keep their exact shapes.
+	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
+	// (12fc65097cbad246); version 7 evolves live version 6 with the metadata-only trace ledger and never rewrites any
+	// earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
+	// `accepts`, so old members keep their exact shapes; version 6 simply does not see the added trace state/method.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1481,14 +1865,20 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 	assert.equal(ProjectKindV3.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKindV4.contract.version, 4);
 	assert.equal(ProjectKindV4.contract.fingerprint, "4f1b7d9f1f4fc7d0");
-	assert.equal(ProjectKind.contract.version, 5);
-	assert.equal(ProjectKind.contract.fingerprint, "2d6f5ce4f296ec53");
-	assert.equal(ProjectKind.info.versions.length, 5);
+	assert.equal(ProjectKindV5.contract.version, 5);
+	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKindV6.contract.version, 6);
+	assert.equal(ProjectKindV6.contract.fingerprint, "12fc65097cbad246");
+	assert.equal(ProjectKind.contract.version, 7);
+	assert.equal(ProjectKind.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.info.versions.length, 7);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
-	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
+	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, "12fc65097cbad246");
+	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1715,6 +2105,108 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 		context,
 		{ principal: agent.principal },
 	);
+	// A holder built against version 5 (worktree hardening) keeps its exact contract: it has none of the version 6
+	// receipts members nor version 7's trace members, reads an empty receipt map as absent, and still writes its own state.
+	await k.host.root(
+		async (ctx) => {
+			const v5 = await ctx.get(ProjectKindV5.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v5 as unknown as {
+					readonly receipts?: unknown;
+					readonly recordReceipt?: unknown;
+					readonly trace?: unknown;
+					readonly recordTrace?: unknown;
+				};
+				assert.equal(loose.receipts, undefined, "the version 6 receipts member is not given to a v5 holder");
+				assert.equal(loose.recordReceipt, undefined);
+				assert.equal(loose.trace, undefined, "version 7's trace state is not given to a v5 holder");
+				assert.equal(loose.recordTrace, undefined, "version 7's recordTrace method is not given to a v5 holder");
+				await v5.setGoal!({ goal: "v5 holder goal" }, ctx);
+			} finally {
+				v5.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(ref.goal!, (goal) => goal === "v5 holder goal", within("the v5 holder's goal", ctx));
+		assert.deepEqual(ref.receipts!.value, {}, "a project with no receipts value reads empty");
+		assert.deepEqual(ref.trace!.value.events, [], "the current holder reads an empty trace ledger");
+	});
+	// A holder built against live version 6 (review receipts) keeps its exact shape: a person editor writes roles and
+	// reads receipts through it, the session's agent writes receipts through it, and neither sees version 7's trace
+	// state or recordTrace method.
+	await k.host.root(
+		async (ctx) => {
+			const v6 = await ctx.get(ProjectKindV6.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v6 as unknown as {
+					readonly trace?: unknown;
+					readonly recordTrace?: unknown;
+					readonly recordReceipt?: unknown;
+				};
+				assert.equal(loose.trace, undefined, "version 7's trace state is not given to a v6 holder");
+				assert.equal(loose.recordTrace, undefined, "version 7's recordTrace method is not given to a v6 holder");
+				assert.equal(loose.recordReceipt, undefined, "a person editor does not get the agent receipt writer");
+				await v6.setRoles!(
+					{
+						roles: [
+							{
+								name: "coding",
+								description: "Write code",
+								model,
+								skills: ["requesting-code-review"],
+							},
+						],
+					},
+					ctx,
+				);
+			} finally {
+				v6.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref, ctx) => {
+		await until(
+			ref.roles!,
+			(roles) => roles[0]?.skills?.[0] === "requesting-code-review",
+			within("the v6 holder's roles", ctx),
+		);
+		assert.equal(ref.receipts!.value["9"], undefined, "a person reads the receipts map");
+	});
+	await k.host.root(
+		async (ctx) => {
+			const v6 = await ctx.get(ProjectKindV6.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const loose = v6 as unknown as { readonly trace?: unknown; readonly recordTrace?: unknown };
+				assert.equal(loose.trace, undefined, "version 7's trace state is not given to a v6 holder");
+				assert.equal(loose.recordTrace, undefined, "version 7's recordTrace method is not given to a v6 holder");
+				assert.notEqual(v6.recordReceipt, undefined, "a version 6 holder keeps its receipt writer");
+				await v6.recordReceipt!(
+					{
+						conversation: "9" as ConversationKey,
+						dispatch: {
+							dispatch: "spawn",
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: { via: "follow-model", inventory: "unknown" },
+						},
+					},
+					ctx,
+				);
+			} finally {
+				v6.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
+	await k.holding(agent.principal, agent.where, agentProject, async (ref) => {
+		await until(ref.receipts!, (all) => all["9"]?.route?.via === "follow-model", within("the v6 receipt", context));
+		assert.deepEqual(ref.trace!.value.events, [], "the v6 holder's project has an empty trace ledger");
+	});
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -1739,6 +2231,11 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 		assert.equal(ref.setProjectSkill === undefined, false, "the current holder still has the new edit");
 		assert.equal(ref.maxExecuting!.value, 0);
 		assert.deepEqual(ref.admissions!.value, { reservations: [], queue: [] });
+		assert.deepEqual(
+			ref.trace!.value.events,
+			[],
+			"the current holder reads the trace ledger, empty until an event is recorded",
+		);
 	});
 	// The worktree claim written before the reload is still the current holder's to see.
 	await k.holding(agent.principal, agent.where, agentProject, async (ref) => {
@@ -1746,7 +2243,7 @@ it("evolves the project kind to version 5 so version 1, 2, 3 and 4 holders keep 
 	});
 });
 
-it("upgrades a persisted version 2 server to version 5 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
+it("upgrades a persisted version 2 server to version 7 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {

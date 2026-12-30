@@ -33,10 +33,11 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ThreadsSpot } from "../../contract.web.ts";
 import { messages } from "../../messages.ts";
 import type { NoticeKind } from "../../src/shared/notices.ts";
+import { resultFingerprint, revisionOf } from "../agents/verify.ts";
 import { usePullRefresh } from "../pull-requests/pull-refresh.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
-import { GROUPS, type Group, readyForReview, threadGroups } from "../shared/threads.ts";
+import { GROUPS, type Group, readyForReview, threadGroups, threadStand } from "../shared/threads.ts";
 import { useWaiting, type Waiting } from "../shared/waiting.ts";
 import { Artifacts } from "./artifacts.tsx";
 import { ContextView } from "./context-view.tsx";
@@ -47,6 +48,7 @@ import { MachinesView } from "./machines-view.tsx";
 import { NoThreads } from "./no-threads.tsx";
 import { NotProject } from "./not-project.tsx";
 import { type PanelSpot, PanelTabs } from "./panel-tabs.tsx";
+import { ReviewReceipt } from "./review-receipt.tsx";
 import { useIsNew, useSee } from "./seen.ts";
 import { SettingsView } from "./settings-view.tsx";
 import { SkillsView } from "./skills-view.tsx";
@@ -54,9 +56,18 @@ import { ThreadRow } from "./thread-row.tsx";
 
 const OPEN_READ = ["subagents"] as const;
 const AGENT_READ = ["subagents", "archivedSubagents"] as const;
-const READ = ["notes", "outputs", "pulls", "reports", "notices"] as const;
-const THREAD_READ = ["outputs", "pulls"] as const;
-const NOTHING = { notes: {}, outputs: {}, pulls: {}, reports: {}, notices: [] };
+const READ = ["notes", "outputs", "pulls", "reports", "notices", "receipts", "verified", "worktrees"] as const;
+const THREAD_READ = ["outputs", "pulls", "receipts", "verified", "worktrees", "notes", "reports"] as const;
+const NOTHING = {
+	notes: {},
+	outputs: {},
+	pulls: {},
+	reports: {},
+	notices: [],
+	receipts: {},
+	verified: {},
+	worktrees: [],
+};
 const NO_QUESTIONS: ReadonlyMap<string, string> = new Map();
 const NO_READ = [] as const;
 
@@ -224,7 +235,7 @@ function ThreadList({
 			: (conversation: ConversationKey, name: string) => {
 					void reviewAction.run((ctx) => review.reviewThread({ conversation, name }, ctx));
 				};
-	const { notes, outputs, pulls, reports, notices } = held?.data ?? NOTHING;
+	const { notes, outputs, pulls, reports, notices, receipts, verified, worktrees } = held?.data ?? NOTHING;
 	const notice = notices.at(-1);
 	const questions = waiting.get(session) ?? NO_QUESTIONS;
 	const side = useSessionSide();
@@ -234,10 +245,35 @@ function ThreadList({
 	const groups = useMemo(
 		() =>
 			threadGroups(
-				{ open: subagents.rows, archived: archivedSubagents.rows, notes, outputs, pulls, reports, questions, main },
+				{
+					open: subagents.rows,
+					archived: archivedSubagents.rows,
+					notes,
+					outputs,
+					pulls,
+					reports,
+					receipts,
+					verified,
+					worktrees,
+					questions,
+					main,
+				},
 				query,
 			),
-		[subagents, archivedSubagents, notes, outputs, pulls, reports, questions, main, query],
+		[
+			subagents,
+			archivedSubagents,
+			notes,
+			outputs,
+			pulls,
+			reports,
+			receipts,
+			verified,
+			worktrees,
+			questions,
+			main,
+			query,
+		],
 	);
 	// A thread that moves out of its group (here or elsewhere) never keeps a stale armed circle: resolving is offered
 	// to resting idle and ready-for-review threads, reopening to resolved ones.
@@ -374,6 +410,39 @@ function ThreadView({
 	const composer = useRef<SessionComposerHandle>(null);
 	const quote = useCallback((quoted: Quote) => composer.current?.quote(quoted), []);
 	const pickModel = useCallback(() => composer.current?.pickModel(), []);
+	const side = useSessionSide();
+	const { waiting } = useWaiting();
+	const row = open ?? archived;
+	const output = held?.data.outputs[conversation];
+	const pulls = held?.data.pulls ?? {};
+	const own = (output?.pulls ?? [])
+		.map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }))
+		.toReversed();
+	const group: Group =
+		row === undefined
+			? "resolved"
+			: archived !== undefined
+				? "resolved"
+				: waiting.get(session)?.has(conversation) === true
+					? "needs"
+					: threadStand(row, output, pulls);
+	const owned = (held?.data.worktrees ?? []).filter((one) => one.owner === conversation);
+	const worktreeRecord = owned.find((one) => one.state !== "released") ?? [...owned].sort((a, b) => b.at - a.at)[0];
+	const noteAt = held?.data.notes[conversation]?.at;
+	const reportAt = held?.data.reports[conversation]?.at;
+	const revision =
+		row === undefined || held?.data.verified[conversation] === undefined
+			? ""
+			: resultFingerprint(
+					revisionOf({
+						conversation,
+						row,
+						output,
+						pulls,
+						...(noteAt === undefined ? {} : { noteAt }),
+						...(reportAt === undefined ? {} : { reportAt }),
+					}),
+				);
 	return (
 		<div className={styles.panel} data-projects-thread-view={conversation}>
 			<div className={styles.panelHead}>
@@ -415,6 +484,25 @@ function ThreadView({
 			</div>
 			<ErrorLine text={action.error} />
 			<ErrorLine text={reviewAction.error} />
+			{held === undefined || row === undefined ? null : (
+				<div className={styles.threadReceipt}>
+					<ReviewReceipt
+						canArchive={archive !== undefined}
+						canEdit={edit !== undefined}
+						conversation={conversation}
+						files={(output?.files ?? []).toReversed()}
+						group={group}
+						location={row.location}
+						model={row.model}
+						onFile={side === undefined ? undefined : (file) => side.open(FilePane, file, { pending: true })}
+						pulls={own}
+						receipt={held.data.receipts[conversation]}
+						revision={revision}
+						verified={held.data.verified[conversation]}
+						worktree={worktreeRecord}
+					/>
+				</div>
+			)}
 			<AttachDrop to={composer}>
 				<div className={styles.conversation}>
 					<Transcript

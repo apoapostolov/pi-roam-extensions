@@ -1,9 +1,25 @@
 // The threads list as data: a project's threads by what they need from the person.
 
 import { type EpochMs, matchesWords } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey, Location, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
-import type { Notes, Outputs, Plan, Plans, ProjectFile, PullState, Pulls, Report, Reports } from "../../contract.ts";
+import type {
+	Notes,
+	Outputs,
+	Plan,
+	Plans,
+	ProjectFile,
+	PullState,
+	Pulls,
+	Receipt,
+	Receipts,
+	Report,
+	Reports,
+	VerifiedMap,
+	VerifiedRecord,
+	Worktree,
+} from "../../contract.ts";
+import { resultFingerprint, revisionOf } from "../agents/verify.ts";
 import { folderName, isWorktreeFolder, sameFolder, worktreeBranchName } from "./folders.ts";
 
 export type Group = "needs" | "ready" | "failed" | "working" | "waiting" | "idle" | "resolved";
@@ -32,6 +48,16 @@ export type Thread = {
 	/** What it made, the newest first. */
 	readonly files: readonly ProjectFile[];
 	readonly pulls: readonly ThreadPull[];
+	/** The model and location the session's registry reports now (what the thread actually runs on). */
+	readonly model: ModelChoice | null;
+	readonly location: Location | null;
+	/** Its compact dispatch receipt, when one was recorded. */
+	readonly receipt: Receipt | undefined;
+	/** Its latest verification verdict and whether it still matches the current result revision. */
+	readonly verified: VerifiedRecord | undefined;
+	readonly revision: string;
+	/** The worktree record bound to it, when one is. */
+	readonly worktreeRecord: Worktree | undefined;
 };
 
 /** A thread's own worktree: what the panel calls it (its folder's own name) and where it is. */
@@ -49,6 +75,10 @@ export type ThreadSource = {
 	readonly reports?: Reports;
 	readonly outputs: Outputs;
 	readonly pulls: Pulls;
+	/** The project's receipts, verification verdicts and worktree records, when read. */
+	readonly receipts?: Receipts;
+	readonly verified?: VerifiedMap;
+	readonly worktrees?: readonly Worktree[];
 	/** The question each conversation waits on a person for. */
 	readonly questions: ReadonlyMap<string, string>;
 	/** Where the session's main conversation works, once known: a thread in that folder is in no worktree of its own. */
@@ -97,12 +127,28 @@ export function worktreeOf(location: Location | null, main: Location | null | un
 
 function threadOf(
 	row: SubagentRow,
-	{ notes, plans, reports, outputs, pulls, questions, main }: ThreadSource,
+	{ notes, plans, reports, outputs, pulls, receipts, verified, worktrees, questions, main }: ThreadSource,
 	archived: boolean,
 ): Thread {
 	const question = questions.get(row.conversation);
 	const output = outputs[row.conversation];
 	const own = (output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
+	const owned = (worktrees ?? []).filter((one) => one.owner === row.conversation);
+	const worktreeRecord = owned.find((one) => one.state !== "released") ?? [...owned].sort((a, b) => b.at - a.at)[0];
+	const verdict = verified?.[row.conversation];
+	const revision =
+		verdict === undefined
+			? ""
+			: resultFingerprint(
+					revisionOf({
+						conversation: row.conversation,
+						row,
+						output,
+						pulls,
+						...(notes[row.conversation]?.at === undefined ? {} : { noteAt: notes[row.conversation]!.at }),
+						...(reports?.[row.conversation]?.at === undefined ? {} : { reportAt: reports[row.conversation]!.at }),
+					}),
+				);
 	return {
 		files: (output?.files ?? []).toReversed(),
 		pulls: own.toReversed(),
@@ -116,7 +162,19 @@ function threadOf(
 		at: row.lastActivityAt,
 		machine: row.location?.machine,
 		worktree: worktreeOf(row.location, main),
+		model: row.model,
+		location: row.location,
+		receipt: receipts?.[row.conversation],
+		verified: verdict,
+		revision,
+		worktreeRecord,
 	};
+}
+
+/** A thread's resting group from its row, output and pull requests (resolved and waiting-on-you are the caller's). */
+export function threadStand(row: SubagentRow, output: Outputs[string] | undefined, pulls: Pulls): Group {
+	const own = (output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
+	return restGroup(row, output?.status, own);
 }
 
 /** Whether a thread is in the "ready for review" group: resting, its own status ready (or none and an open pull). */

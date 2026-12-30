@@ -86,6 +86,7 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	Receipts,
 	type Refusal,
 	Reports,
 	RoleDefaultsState,
@@ -135,6 +136,7 @@ import {
 	reconcile as reconcileAdmissionState,
 	releaseReservation,
 } from "./src/shared/admission.ts";
+import { CONTEXT_BUDGET, invariantsChars } from "./src/shared/context-budget.ts";
 import { sameFolder } from "./src/shared/folders.ts";
 import { sameFile, samePin } from "./src/shared/items.ts";
 import { knowledgeOwnedBy, sameKnowledgeClaim } from "./src/shared/knowledge.ts";
@@ -147,8 +149,23 @@ import {
 	succeedOutbox,
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
+import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
 import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
+import {
+	allocateNoticeAttempt,
+	canonicalTraceEvent,
+	EMPTY_TRACE,
+	noticeAttemptEvent,
+	questionSettledEvent,
+	recordTraceEvent,
+	rejectTraceEvent,
+	TRACE_SCHEMA_VERSION,
+	type TraceEvent,
+	TraceLedger,
+	traceEventProblem,
+	traceRef,
+} from "./src/shared/trace.ts";
 import { serveSweep } from "./src/sweep.ts";
 
 /** How many threads' notes a project keeps, the newest: a long project's old ones go. */
@@ -690,6 +707,12 @@ const StoredOutbox = projectsPlugin.thingValue(ProjectKind, "outbox", {
 	schema: Outbox,
 	empty: [],
 });
+/** A project's compact dispatch/result receipts by thread conversation: version 1, structured metadata only. */
+const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
+	version: 1,
+	schema: Receipts,
+	empty: {},
+});
 /** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
 	version: 2,
@@ -734,6 +757,39 @@ const StoredSkills = projectsPlugin.thingValue(ProjectKind, "skills", {
 	schema: ProjectSkills,
 	empty: [],
 });
+/** A project's local, metadata-only trace ledger: trace schema version 1, bounded events and drop counters. */
+const StoredTrace = projectsPlugin.thingValue(ProjectKind, "trace", {
+	version: 1,
+	schema: TraceLedger,
+	empty: EMPTY_TRACE,
+});
+/** Diagnostic/test knobs for the non-blocking trace writes: delay before the write (ms) and forced failure. */
+const traceWriteDelayMs = (): number => {
+	const delay = Number(process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS);
+	return Number.isFinite(delay) && delay > 0 ? delay : 0;
+};
+const traceWriteFails = (): boolean => process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_FAIL === "1";
+/** Waits `ms` unless the context aborts first (a cancelled trace write is dropped instead of committing late). */
+function pauseForTrace(ms: number, ctx: { readonly abortSignal?: AbortSignal }): Promise<void> {
+	if (!(ms > 0)) return Promise.resolve();
+	return new Promise((resolve, reject) => {
+		const signal = ctx.abortSignal;
+		const aborted = () => new Error("projects: the trace write was aborted");
+		if (signal?.aborted) {
+			reject(signal.reason ?? aborted());
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? aborted());
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
 
@@ -992,10 +1048,12 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(IntercomService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 4 holders bind: version 4 changed the `roles` state's role schema (each role may carry
-		// skills) and `setRoles`'s arguments to match, and version 5 changed the worktree records (spawn claim and
-		// removal hold), their methods' arguments and results. Versions 1 to 3 map both; version 4 maps the worktree
-		// members only.
+		// Versions 1 through 6 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
+		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
+		// method, and version 7 adds the `trace` state and `recordTrace` method (nothing existing changed in either,
+		// so a version 5 or 6 holder binds with no mapping). Versions 1 to 3 map both roles and worktrees; version 4
+		// maps the worktree members only.
 		accepts: {
 			1: {
 				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
@@ -1022,6 +1080,9 @@ export default defineFacet((host, facet) => {
 				state: { worktrees: worktreeAccepts.state.worktrees },
 				methods: { ...worktreeAccepts.methods },
 			},
+			5: {},
+			// Version 7 only adds the `trace` state and `recordTrace` method, which a version 6 holder does not see.
+			6: {},
 		},
 		values: [
 			Goal,
@@ -1050,10 +1111,12 @@ export default defineFacet((host, facet) => {
 			Refusals,
 			Asked,
 			StoredOutbox,
+			StoredReceipts,
 			Verified,
 			Knowledge,
 			Notices,
 			StoredWorktrees,
+			StoredTrace,
 		],
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
@@ -1083,11 +1146,50 @@ export default defineFacet((host, facet) => {
 			const refusals = Refusals.at(self, thing);
 			const asked = Asked.at(self, thing);
 			const outbox = StoredOutbox.at(self, thing);
+			const receipts = StoredReceipts.at(self, thing);
 			const verified = Verified.at(self, thing);
 			const knowledge = Knowledge.at(self, thing);
 			const notices = Notices.at(self, thing);
 			const worktrees = StoredWorktrees.at(self, thing);
+			const trace = StoredTrace.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
+			/**
+			 * Appends metadata-only trace events to the project's ledger without delaying the transition that records
+			 * them: the update starts immediately, is not awaited and swallows every failure, and every reference field is
+			 * canonicalised (hashed when not a safe internal id) so no caller string is ever stored raw. Notice attempts are
+			 * allocated atomically inside the serialized ledger update (one past the attempts already committed), so a
+			 * delayed failure and a faster retry never pick the same attempt or overwrite each other.
+			 */
+			const appendTrace = (events: readonly TraceEvent[], ctx: Parameters<typeof trace.update>[1]) => {
+				if (events.length === 0) return;
+				try {
+					const now = Date.now();
+					const delay = traceWriteDelayMs();
+					const run = async (): Promise<void> => {
+						if (traceWriteFails()) return;
+						try {
+							await pauseForTrace(delay, ctx);
+						} catch {
+							return;
+						}
+						await trace.update((before) => {
+							let ledger = before;
+							for (const raw of events) {
+								const allocated = allocateNoticeAttempt(ledger, canonicalTraceEvent(raw));
+								ledger = recordTraceEvent(
+									ledger,
+									{ ...allocated, project: thing as unknown as ThingId },
+									now,
+								).ledger;
+							}
+							return ledger;
+						}, ctx);
+					};
+					void run().catch(() => undefined);
+				} catch {
+					// The trace is diagnostic: a failed append is never turned into a failed transition or a delay.
+				}
+			};
 			/** Changes one thread's outputs. */
 			const change = (
 				conversation: string,
@@ -1125,10 +1227,12 @@ export default defineFacet((host, facet) => {
 				refusals: () => refusals.value,
 				asked: () => asked.value,
 				outbox: () => outbox.value,
+				receipts: () => receipts.value,
 				verified: () => verified.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
 				worktrees: () => worktrees.value,
+				trace: () => trace.value,
 				goal: () => goal.value,
 				instructions: () => instructions.value,
 				notes: () => notes.value,
@@ -1460,12 +1564,54 @@ export default defineFacet((host, facet) => {
 							].slice(-50);
 						}, ctx);
 					}
-					await outbox.update((before) => succeedOutbox(before, id, now).outbox, ctx);
+					let acked = false;
+					await outbox.update((before) => {
+						const done = succeedOutbox(before, id, now);
+						acked = done.changed;
+						return done.outbox;
+					}, ctx);
+					if (entry !== undefined && acked)
+						appendTrace(
+							[
+								noticeAttemptEvent({
+									noticeId: entry.id,
+									notice: entry.kind,
+									attempt: entry.attempts + 1,
+									outcome: "sent",
+									at: now,
+									...(entry.conversation === undefined ? {} : { conversation: entry.conversation }),
+								}),
+							],
+							ctx,
+						);
 					return null;
 				},
 				outboxFail: async ({ id, error, permanent }, ctx) => {
 					const now = Date.now();
-					await outbox.update((before) => failOutbox(before, id, { now, error, permanent }).outbox, ctx);
+					const entry = outbox.value.value.find((one) => one.id === id);
+					let failed: ReturnType<typeof failOutbox> | undefined;
+					await outbox.update((before) => {
+						failed = failOutbox(before, id, { now, error, permanent });
+						return failed.outbox;
+					}, ctx);
+					if (entry !== undefined && entry.state === "pending" && failed?.found === true) {
+						const attempt = entry.attempts + 1;
+						const outcome =
+							failed.state === "dead" ? (permanent ? "permanent_failure" : "dead") : "transient_failure";
+						appendTrace(
+							[
+								noticeAttemptEvent({
+									noticeId: entry.id,
+									notice: entry.kind,
+									attempt,
+									outcome,
+									at: now,
+									...(entry.conversation === undefined ? {} : { conversation: entry.conversation }),
+								}),
+							],
+							ctx,
+						);
+					}
 					return null;
 				},
 				nudgeTold: async ({ conversation, at }, ctx) => {
@@ -1633,12 +1779,16 @@ export default defineFacet((host, facet) => {
 					return null;
 				},
 				recordAsked: async ({ conversation, question, request }, ctx) => {
-					const at = Date.now() as EpochMs;
+					const base = Date.now() as EpochMs;
 					const id =
 						request !== undefined
 							? `req:${request}`
-							: `q:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
+							: `q:${conversation}:${base}:${crypto.randomUUID().slice(0, 8)}`;
+					let at = base;
 					await asked.update((before) => {
+						// A re-asked question with the same id is a new generation: its `at` fence is strictly newer.
+						const prior = before[id];
+						if (prior !== undefined && at <= prior.at) at = (prior.at + 1) as EpochMs;
 						const next = {
 							...before,
 							[id]: {
@@ -1656,14 +1806,41 @@ export default defineFacet((host, facet) => {
 				},
 				questionSettled: async ({ id, at }, ctx) => {
 					let removed = false;
+					let settled: { readonly conversation: ConversationKey; readonly at: number } | undefined;
 					await asked.update((before) => {
 						const entry = before[id];
 						if (entry === undefined || entry.at !== at) return before;
 						removed = true;
+						settled = { conversation: entry.conversation, at: entry.at };
 						const { [id]: _, ...rest } = before;
 						return rest;
 					}, ctx);
+					if (removed && settled !== undefined) {
+						const now = Date.now();
+						// The event id includes the exact fenced generation (`settled.at`): a newer generation of the same
+						// request id settles as its own event and never overwrites an older generation's settled event.
+						appendTrace(
+							[
+								questionSettledEvent({
+									questionId: id,
+									generation: settled.at,
+									conversation: settled.conversation,
+									at: now,
+									askedAt: settled.at,
+								}),
+							],
+							ctx,
+						);
+					}
 					return { removed };
+				},
+				recordReceipt: async ({ conversation, dispatch }, ctx) => {
+					const at = Date.now() as EpochMs;
+					await receipts.update(
+						(before) => keepReceipt(before, conversation, withDispatch(before[conversation], dispatch, at)),
+						ctx,
+					);
+					return null;
 				},
 				setVerified: async ({ conversation, verdict, evidence, by, verifier, fingerprint }, ctx) => {
 					if (ctx.principal?.kind !== "worker")
@@ -1673,6 +1850,7 @@ export default defineFacet((host, facet) => {
 							"projects: a thread cannot verify its own work: another thread or the orchestrator has to check its result and evidence",
 						);
 					const at = Date.now() as EpochMs;
+					const previous = verified.value.value[conversation];
 					await verified.update(
 						(before) => ({
 							...before,
@@ -1680,6 +1858,27 @@ export default defineFacet((host, facet) => {
 						}),
 						ctx,
 					);
+					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
+					if (
+						previous !== undefined &&
+						previous.verdict === "passed" &&
+						previous.fingerprint !== undefined &&
+						previous.fingerprint !== fingerprint
+					)
+						appendTrace(
+							[
+								{
+									v: TRACE_SCHEMA_VERSION,
+									id: traceRef(`verify_invalidated:${conversation}:${previous.at}`),
+									at,
+									kind: "verify_invalidated",
+									conversation: verifier,
+									subject: conversation,
+									outcome: "stale",
+								},
+							],
+							ctx,
+						);
 					return null;
 				},
 				learn: async ({ kind, text, evidence, by, from }, ctx) => {
@@ -1702,7 +1901,7 @@ export default defineFacet((host, facet) => {
 						if (before.filter((entry) => entry.archivedAt === undefined).length >= KNOWLEDGE_ACTIVE_KEPT)
 							throw invalid("args", KNOWLEDGE_FULL);
 						const label = by.trim().slice(0, KNOWLEDGE_BY_MAX) || "Agent";
-						const entry = {
+						const entry: KnowledgeEntry = {
 							id: fresh,
 							kind,
 							text: clean,
@@ -1715,7 +1914,7 @@ export default defineFacet((host, facet) => {
 							author,
 							source: { conversation: from },
 						};
-						return [...before, entry];
+						return changedKnowledge(before, [...before, entry]);
 					}, ctx);
 					return { id: answer };
 				},
@@ -1731,12 +1930,15 @@ export default defineFacet((host, facet) => {
 						if (entry.archivedAt !== undefined) return before;
 						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
 							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
-						return before.with(at_index, {
-							...entry,
-							archivedAt: at,
-							revision: entry.revision + 1,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...entry,
+								archivedAt: at,
+								revision: entry.revision + 1,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return null;
 				},
@@ -1770,7 +1972,7 @@ export default defineFacet((host, facet) => {
 							updatedAt: at,
 							author,
 						};
-						return [...before, entry];
+						return changedKnowledge(before, [...before, entry]);
 					}, ctx);
 					return answer;
 				},
@@ -1801,15 +2003,18 @@ export default defineFacet((host, facet) => {
 							throw invalid("args", KNOWLEDGE_DUPLICATE);
 						const { evidence: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							kind: nextKind,
-							text: nextText,
-							...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
-							revision: nextRevision,
-							updatedAt: at,
-							editedBy: author,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								kind: nextKind,
+								text: nextText,
+								...(nextEvidence === undefined ? {} : { evidence: nextEvidence }),
+								revision: nextRevision,
+								updatedAt: at,
+								editedBy: author,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1828,12 +2033,15 @@ export default defineFacet((host, facet) => {
 						if (before.filter((one) => one.archivedAt !== undefined).length >= KNOWLEDGE_ARCHIVED_KEPT)
 							throw invalid("args", KNOWLEDGE_ARCHIVE_FULL);
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...entry,
-							archivedAt: at,
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...entry,
+								archivedAt: at,
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1853,11 +2061,14 @@ export default defineFacet((host, facet) => {
 							throw invalid("args", KNOWLEDGE_FULL);
 						const { archivedAt: _archived, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1871,12 +2082,15 @@ export default defineFacet((host, facet) => {
 						if (entry.revision !== revision) throw knowledgeChanged();
 						const { alwaysInclude: _old, ...rest } = entry;
 						nextRevision = entry.revision + 1;
-						return before.with(at_index, {
-							...rest,
-							...(alwaysInclude ? { alwaysInclude: true as const } : {}),
-							revision: nextRevision,
-							updatedAt: at,
-						});
+						return changedKnowledge(
+							before,
+							before.with(at_index, {
+								...rest,
+								...(alwaysInclude ? { alwaysInclude: true as const } : {}),
+								revision: nextRevision,
+								updatedAt: at,
+							}),
+						);
 					}, ctx);
 					return { revision: nextRevision };
 				},
@@ -1889,7 +2103,59 @@ export default defineFacet((host, facet) => {
 							{ id, kind, ...(conversation === undefined ? {} : { conversation }), text, at },
 						].slice(-50);
 					}, ctx);
+					// The attempt number is one past the attempts already traced for this notice, so a retry after a
+					// failed send records attempt 2 (or later) and never overwrites the earlier failure with the success.
+					appendTrace(
+						[
+							noticeAttemptEvent({
+								noticeId: id,
+								notice: kind,
+								attempt: 1,
+								outcome: "sent",
+								at,
+								...(conversation === undefined ? {} : { conversation }),
+							}),
+						],
+						ctx,
+					);
 					return null;
+				},
+				/**
+				 * Records one metadata-only trace event in the project's ledger: idempotent on the event's stable id, bounded
+				 * by time-to-live and cap with drop counters. A malformed event is counted as rejected and never stored, and no
+				 * trace failure is ever thrown back to the caller. The project id is stamped by the server.
+				 */
+				recordTrace: async ({ event }, ctx) => {
+					const now = Date.now();
+					if (traceWriteFails()) throw new Error("projects: the trace write failed");
+					try {
+						await pauseForTrace(traceWriteDelayMs(), ctx);
+					} catch {
+						return { recorded: false };
+					}
+					// Every reference field is canonicalised first: a caller string that is not already a safe internal id
+					// (a path, URL, word or secret-shaped value) is stored only as its opaque hash, never raw.
+					const canonical = canonicalTraceEvent(event);
+					if (traceEventProblem(canonical) !== undefined) {
+						try {
+							await trace.update((before) => rejectTraceEvent(before), ctx);
+						} catch {
+							// A failed counter update never turns a rejected trace event into a failed call.
+						}
+						return { recorded: false };
+					}
+					let recorded = false;
+					try {
+						await trace.update((before) => {
+							const allocated = allocateNoticeAttempt(before, canonical);
+							const done = recordTraceEvent(before, { ...allocated, project: thing as unknown as ThingId }, now);
+							recorded = done.recorded;
+							return done.ledger;
+						}, ctx);
+					} catch {
+						recorded = false;
+					}
+					return { recorded };
 				},
 				reserveWorktree: async ({ worktree: wanted }, ctx) => {
 					const now = Date.now() as EpochMs;
@@ -2210,6 +2476,21 @@ export default defineFacet((host, facet) => {
 							[...before, { id, kind: "review" as const, conversation, text: noticeText(text), at }].slice(-50),
 						ctx,
 					);
+					// A person's review request is part of the thread's receipt, with the actor only when Pi proved one.
+					const reviewer = ctx.principal?.kind === "person" ? knowledgeAuthorOf(ctx.principal) : undefined;
+					await receipts.update(
+						(before) =>
+							keepReceipt(
+								before,
+								conversation,
+								withReviewRequest(
+									before[conversation],
+									{ at, ...(reviewer === undefined ? {} : { by: reviewer }) },
+									at,
+								),
+							),
+						ctx,
+					);
 					return null;
 				},
 			};
@@ -2308,6 +2589,26 @@ function knowledgeChanged() {
 	return forbidden("projects: the knowledge entry changed meanwhile", {
 		message: messages.message("knowledgeChanged"),
 	});
+}
+
+/**
+ * The next knowledge list after a mutation, refused when the change would push the active always-included invariants
+ * past their character budget. Every mutation that writes the knowledge value goes through here, so no path — pinning,
+ * correcting an active pin's text, evidence or kind, restoring an archived pin, or any future edit — can widen the
+ * rendered invariants past the budget by another route. The characters are the same ones the prompt selector accounts:
+ * the `always included:` heading once plus each active pinned entry's whole rendered line (kind, statement, author
+ * label, evidence and id). A change that does not widen the pinned set stays allowed even when older stored data
+ * already passes the budget, so an overflow can still be unpinned, shortened or archived back into shape.
+ */
+function changedKnowledge(before: readonly KnowledgeEntry[], next: readonly KnowledgeEntry[]): KnowledgeEntry[] {
+	const was = invariantsChars(before);
+	const now = invariantsChars(next);
+	if (now > CONTEXT_BUDGET.invariantsChars && now > was)
+		throw invalid(
+			"args",
+			`projects: always-included knowledge is limited to ${CONTEXT_BUDGET.invariantsChars} characters as the prompt renders it (this change would need ${now}): unpin or shorten a pinned entry first`,
+		);
+	return next as KnowledgeEntry[];
 }
 
 /** A new custom view's id. */

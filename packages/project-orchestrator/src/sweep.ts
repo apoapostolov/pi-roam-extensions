@@ -51,8 +51,9 @@ import {
 	roomNotice,
 	roomOpenNotice,
 } from "./shared/notices.ts";
-import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxWireRequestId } from "./shared/outbox.ts";
+import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxRetryRequestId } from "./shared/outbox.ts";
 import { missedRuns, roomFreed, settledQuestions } from "./shared/sweep.ts";
+import { noticeAttemptEvent } from "./shared/trace.ts";
 
 /** How often the sweep runs; `PROJECT_ORCHESTRATOR_SWEEP_MS` for tests. */
 const EVERY_MS = Number(process.env.PROJECT_ORCHESTRATOR_SWEEP_MS) || 30_000;
@@ -210,17 +211,38 @@ async function project(
 		const control = await ctx.get(SessionControl, { session });
 		/** Sends the orchestrator one notice and remembers it on the project for the panel. */
 		const tell = async (text: string, id: string, kind: NoticeKind, about?: ConversationKey): Promise<void> => {
-			await control.send(
-				{
-					conversation: now.main,
-					text,
-					author: AUTHOR,
-					// The same notice again (a restart between the two steps) is taken once.
-					requestId: `projects:${id}`,
-					whenBusy: "followUp",
-				},
-				ctx,
-			);
+			try {
+				await control.send(
+					{
+						conversation: now.main,
+						text,
+						author: AUTHOR,
+						// The same notice again (a restart between the two steps) is taken once.
+						requestId: `projects:${id}`,
+						whenBusy: "followUp",
+					},
+					ctx,
+				);
+			} catch (error) {
+				// A failed send is recorded as a transient notice attempt (metadata only). The server allocates the attempt
+				// number atomically from the committed ledger, so a delayed failure and a faster retry always get distinct
+				// attempts and neither overwrites the other (no snapshot-based numbering here).
+				try {
+					const event = noticeAttemptEvent({
+						noticeId: id,
+						notice: kind,
+						attempt: 1,
+						outcome: "transient_failure",
+						at: Date.now(),
+						...(about === undefined ? {} : { conversation: about }),
+					});
+					const pending = write.recordTrace?.({ event }, ctx);
+					void pending?.catch(() => undefined);
+				} catch {
+					// A trace failure never hides or changes the send failure.
+				}
+				throw error;
+			}
 			await write.notice(
 				{ id, kind, ...(about === undefined ? {} : { conversation: about }), text: noticeText(text) },
 				ctx,
@@ -236,7 +258,7 @@ async function project(
 								conversation: now.main,
 								text: entry.text,
 								author: entry.author,
-								requestId: outboxWireRequestId(entry.id),
+								requestId: outboxRetryRequestId(entry.id),
 								whenBusy: entry.whenBusy,
 							},
 							ctx,
@@ -298,7 +320,7 @@ async function project(
 								conversation: row.target,
 								text: row.text,
 								author: row.author,
-								requestId: outboxWireRequestId(row.id),
+								requestId: outboxRetryRequestId(row.id),
 								whenBusy: "followUp",
 							},
 							ctx,

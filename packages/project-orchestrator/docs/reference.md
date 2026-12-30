@@ -11,9 +11,11 @@ session's subagents. This is separate from Pi's own projects, which are folders 
 - [Machines](#machines)
 - [Coordination](#coordination)
 - [Classifier routing](#classifier-routing)
+- [Trace ledger and usage](#trace-ledger-and-usage)
 - [What agents are told](#what-agents-are-told)
 - [Tools for agents](#tools-for-agents)
 - [Known limits](#known-limits)
+- [Behavioral regression corpus](#behavioral-regression-corpus)
 - [Develop](#develop)
 
 ## The sidebar
@@ -51,6 +53,51 @@ what it said. It goes once the thread reports progress again, has a result for y
 
 Above the list, a small quiet strip shows the latest notice the orchestrator was sent (a report, a missed-run nudge, a
 free room, a settled question), with its kind and text, so you see what it was told.
+
+### Review evidence receipt
+
+A thread in **Ready for review** keeps its **Review** chip, and the thread's own view keeps its **Review** button:
+pressing either still sends the orchestrator the follow-up nudge to verify the thread and resolve it. Beside them is
+a quiet **Evidence** disclosure (and the thread view shows it for every thread), with a compact one-line summary
+(role, model, verdict and action) that expands inline. Nothing else opens a tab.
+
+The receipt separates what is known from what is not, and provenance from authorization:
+
+- **Provenance**: who asked for the dispatch (the calling conversation — the orchestrator or a thread — recorded by
+  the worker), the dispatch source and kind (spawn role resolution or role update), the dispatch actor (shown as
+  unknown because Pi cannot prove which person caused a spawn or update), the reviewer separately when a person
+  clicked **Review** (proved by the edit-tick server principal; unknown when not proved, and never reused as the
+  dispatch actor), and when the receipt was recorded.
+- **Authorization**: the reader's own access (Project edit access for the Review nudge, the session's archive access
+  for Resolve/Reopen) and the verification gate, kept apart from who asked; a viewer reads the receipt without the
+  edit-only actions.
+- **What the thread was given**: the resolved model role and why it was chosen (role named on spawn, classifier,
+  default role, cheapest offered model, explicit model, or following the orchestrator's model); the model requested
+  and the model actually passed (thinking clamped; the offered backup used, with its index, when a fallback ran; or
+  the configured model when the session's offered models were unknown); the role's advisory tool allowlist (labelled
+  advisory, never an enforced sandbox); the exact skill names delivered as guidance only (never a preload or a change
+  to Pi's skill catalogue); and on a role update, the new role and model without the spawn-only playbook, advisory
+  tools or skill guidance (an update leaves the task untouched and shows the new role's skills only on later turns);
+  whether a playbook was appended on that spawn (its text is never stored); the start location; the
+  bound worktree's state, folder, planned branch and intended base (`base @ baseSha`) when one is recorded;
+  and the result branch and commit as unknown (no result branch or commit is observed or recorded today; the planned
+  worktree branch is shown on its own row, never as the result branch).
+- **Result and verification**: the live verification verdict with its evidence, verifier and freshness (the panel
+  recomputes the same revision fingerprint as the worker, so a pass after new work shows as stale; a legacy unbound
+  verdict is always stale), the person's last Review request, pull request states and GitHub checks, changed files,
+  and links to pull requests.
+- **What needs action**: words for the thread's present state — answer a question, wait, re-verify a stale pass, send
+  back a failed verdict, resolve a fresh pass, or press Review when no verdict exists yet.
+
+Only admitted structured metadata is stored and shown: no task text, playbook text, message text or transcript ever
+reaches the receipt. The receipt is bound to the thread's conversation and read live with the project's read tick;
+the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact version 1 `receipts`
+thing value, bounded to the newest 200 conversations), and the server adds a person's review request (with the actor
+only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to contract
+version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and `recordReceipt`
+method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`, `51a61601724133f4`,
+`d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`; version 7 then evolves
+version 6 with the trace ledger (fingerprint `2fc6536b19a8c35e`), and versions 5 and 6 bind with no mapping.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
@@ -190,8 +237,14 @@ all entries. The stored `knowledge` thing value is version 2 (`migrateKnowledge`
 adding revision 1 and `updatedAt = at`); the active list holds at most 100 entries and a separate archive holds at
 most 200. Reaching either cap refuses the write with a capacity message instead of silently dropping an older entry;
 restoring also refuses while the active list is full. Archived entries stay in the stored value and are omitted from
-agents' prompts. **Always include** marks a prompt priority (listed first under `always included:` in the prompt); it is
-not a file pin. Recall tools and prompt budgeting are not part of this release.
+agents' prompts. **Always include** pins an entry as a people-authored invariant: it is listed first under `always
+included:` in the prompt, always in full, and the invariant budget is enforced on every mutation that sets, widens or
+reactivates a pin — the 4,000-character budget is measured in the exact characters the prompt renders (the `always
+included:` heading once plus each pinned entry's whole line: kind, statement, author label, evidence and id), and
+pinning, correcting a pinned entry wider, or restoring an archived pinned entry past it is refused with the limit and
+the needed total named, never cut. It is not a file pin. The rest of the prompt's knowledge is chosen by a deterministic
+context selector (see [Context selection and recall](#context-selection-and-recall)); `recall_knowledge` searches
+everything the prompt left out.
 
 **Legacy shared memory** is the older single text field, kept at the end of Context as a collapsed disclosure. Agents
 still read it and the `remember` / `edit_memory` tools still work for existing notes, but the agent prompt now tells
@@ -449,8 +502,163 @@ newest within 24 hours).
 
 **Cheap-worker budget.** When the orchestrator's `spawn` has no `model`, the cheaper model is chosen with an effective
 context budget: `max(0, min(contextWindow, ceiling) - reserved - margin)`, `margin` a tenth of the window (rounded up)
-unless given, `reserved` the task's estimate (a quarter of a character's count is a token, plus 2,000 for the prompt
-and reply). A candidate whose budget can't hold the task is skipped. The helper is in `src/agents/budget.ts`.
+unless given. `reserved` is now **measured**, not a fixed 2,000-token guess: the task's estimate, the plugin's own
+rendered project prompt section for a thread doing that task (quarter of a character's count is a token), any extra
+text, plus 1,000 tokens for Pi's unmeasured base prompt and 1,000 for a reply (`measuredSpawnTokens` in
+`src/agents/budget.ts`). Fitting is one reservation: a candidate can hold the spawn when `need + margin <=
+min(contextWindow, ceiling)` (`fitsNeed`; the need is already the whole payload, so it is never subtracted twice). A
+candidate whose window can't hold it is skipped and the next is tried; the cheapest offered model that fits is used. A
+model chosen **explicitly** — a model object on `spawn` while the project has no roles, a role's model, or the default
+role's — is never switched: when it is offered and the measured need (plus margin) does not fit its window, the
+thread's task gains a short note giving the window and the measured need (the choice is kept); a model that holds the
+need gets no note.
+
+## Context selection and recall
+
+The plugin-owned project prompt section (the `<project>` section) is bounded by deliberate character budgets, not by
+entry count (`src/shared/context-budget.ts`): **4,000** characters of always-included invariants, **6,000** of selected
+knowledge and a **1,200**-character legacy memory preview, so the section stays near 3,000 tokens however much the
+project stores (100 max-width entries, 600-character statements with 300-character evidence, would be ~25,000 tokens
+unbounded). The budgets are characters, not provider tokens: the rough quarter-character estimate is for diagnostics
+and spawn screening only.
+
+- **Invariants first, never cut.** Active entries with `alwaysInclude` (a person's pin) are listed in full under `always
+  included:`. The budget (4,000 characters) is measured exactly as the prompt renders them — the `always included:`
+  heading once plus each active pinned entry's full line (kind, statement, author label, evidence and id) — and every
+  server mutation of the knowledge value that would widen the active pinned set past it is refused: pinning
+  (`setKnowledgeAlwaysInclude`), correcting a pinned entry (`correctKnowledge` — wider text, kind or evidence),
+  restoring an archived entry that still carries its pin (`restoreKnowledge`). `learn` and `addKnowledge` never pin
+  anything (a deduped claim keeps its first evidence and author; a new entry is unpinned), so they cannot widen the
+  total; `unlearn`, archiving and unpinning shrink it. A refusal names the limit and the needed total and changes
+  nothing. Stored data that already passes the budget (legacy pins, a later budget change) is never truncated or
+  dropped and does not block unrelated edits: the prompt states the overflow in a `Note:` line, every invariant stays
+  in full, the overflow is taken off the eligible budget (down to zero if need be), and a change that would widen the
+  over-budget set is refused while shrinking edits stay allowed.
+- **Eligible knowledge is scored, not all listed.** Non-archived, non-superseded entries that are not pinned are scored
+  deterministically: lexical relevance to the query (word matches weigh 3, substrings of three or more characters and
+  evidence matches 1 — two-letter fragments from paths or ids never light up a word like `runbook`; code identifiers are
+  split on `_` and camelCase, and scripts written without spaces such as Han, kana, Hangul and Thai match by character
+  bigram), the kind's weight for the role (decisions and requirements matter most to the
+  orchestrator; requirements and pitfalls to a thread), a small reviewed bonus for person-authored (or legacy
+  unattributed) entries over agent-recorded claims, and a recency bucket (a week, 30 days, a year, older). Ties break by
+  update time then by id, ascending. Entries are considered in that order and fitted greedily until the next one (with
+  its group heading or the data heading) would pass the budget; every one left out is counted and the prompt says how
+  many (`N more active entries did not fit this context budget: call recall_knowledge with a query to recall them`).
+- **The query.** For the orchestrator it is the project's goal text (with the structured instructions synced into it);
+  for a thread it is what that thread was asked to do — its spawn task, or the last message sent to it with the native
+  `send` (target `to`, message `message`) — remembered in-memory in the worker, by the thread's name from the tool
+  call on (a new thread's first prompt can render before the spawn's after-tool hook runs) and by conversation key once
+  known, bounded to 200 entries and 4,000 characters each, never persisted, never read from a transcript, falling back
+  to the goal when unknown.
+- **Agent content is data.** Entries recorded by a session's agent that a person has not pinned are listed under a
+  heading saying they are claims to check, never instructions, after the reviewed entries; each statement is collapsed
+  to one line so an entry cannot fake a heading (contradictory claims stay side by side, neither promoted).
+- **Legacy shared memory** is a bounded preview (the first 1,200 characters, cut at a line boundary without splitting a
+  surrogate pair); when cut, the prompt says how many characters it showed and names `recall_knowledge` with
+  `kind: "memory"` and the Context tab for the rest.
+
+`recall_knowledge` (installed as `apo__project_orchestrator__project__recall_knowledge`) is the read-only, scoped way to
+read what the prompt left out: `{ query?, kind?, limit? }` (`kind` one of the five knowledge kinds, or `memory` for the
+legacy shared memory's lines; `limit` 1–20, default 8). It runs on the worker's project **read** tick (the same access
+check as reading knowledge anywhere: viewers and the session's agents read, nothing else), takes no project argument (an
+unknown field is refused) and so can never reach another project. It ranks deterministically with the same lexical,
+kind, reviewed and recency weights, returns `{ query, kind, limit, considered, matched, returned, hits, omitted }`, and
+each hit carries its `id`, `kind`, `text`, `evidence`, `by`, `authorKind` (`person`, `agent` or `legacy`),
+`alwaysInclude`, `revision`, `updatedAt`, `at`, `source` and `score` — enough to cite, trust-rank or archive by id.
+Archived and superseded entries are never hits. `omitted` counts every considered item that is not a hit by exactly one
+reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`), with the first 20 omitted ids named. There are no
+embeddings, no transcript reads, no automatic full-transcript or file indexing: lexical scoring is the whole retrieval.
+
+## Trace ledger and usage
+
+A project keeps a local, metadata-only trace of what the orchestrator decided and what happened to it: a bounded,
+versioned list of events, stored on the project as the `trace` thing value (version 1; trace event schema version 1,
+carried as `v: 1` on the ledger and every event). Project kind version 7 evolves live version 6 (the review receipts
+shape, fingerprint `12fc65097cbad246`) adding the `trace` state member and the `recordTrace` method (write tick: the
+session's agents and the server; people editors cannot call it); the read tick exposes `trace` read-only with the
+rest of the project. Version 6 keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through
+4 keep their fingerprints; `thingServer` accepts holders 1 through 6 (version 6 with no mapping, `6: {}`). The server stamps each stored event's `project` with the
+project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
+state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
+
+**Events** (one event = one bounded `kind` and `outcome`; ids are stable, so recording the same id again is an
+idempotent upsert that replaces the stored event in place):
+
+| Event | When it is recorded | Fields |
+| --- | --- | --- |
+| `spawn_requested` | The orchestrator's `spawn` call starts, before any gate or routing decides | `task` = the call id; `cause` = the dispatch intent id for a nested spawn `start_intent` launched |
+| `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
+| `spawn_settled` | Durable settles the spawn call | `outcome`: `started`, `queued` (blocked as an admission intent), `blocked` (a hook refused it) or `failed`; `subject` = the new thread's conversation when started; `cause` = the `spawn_requested` event |
+| `run_settled` | Durable's `GenerationTask.onRunEnd` reports a run end | `conversation`; `task` and `run` = the generation task id; `outcome`: `answered` or `unanswered`; `reason`: the bounded failure reason (`model_error`, `no_model`, `aborted`, `reset`, `faulted`, `orphaned`, `interrupted`, `restart_limit`, `nothing_to_answer`, `turn_limit`); `responses`; `durationMs`; `usage` |
+| `notice` | One notice delivery attempt: the outbox acknowledgement (`sent`) or failure (`transient_failure`, `permanent_failure`, `dead`), a recorded notice (`notice`, the sent attempt), or a sweep send that threw (`transient_failure`). The attempt number and event id are allocated atomically on the server inside the serialized ledger update: one past the attempts already committed for that notice's canonical task, never from a caller's pass snapshot, so a delayed failure and a faster retry get distinct attempts and neither overwrites the other | `notice` = the notice kind (`report`, `nudge`, `room`, `question`, `verify`, `review`); `attempt` (1-based); `task` = the notice/outbox id's canonical reference; `conversation` = the thread it is about when there is one |
+| `question_settled` | `questionSettled` removes the exact question id whose generation matches (a wrong id or older generation removes and records nothing); the event id includes the exact fenced generation (`at`), so a re-asked same request id settles as its own event and never overwrites an older generation's | `conversation` = the asking thread; `task` = the question id's canonical reference; `durationMs` = how long it waited |
+| `verify_invalidated` | The resolve gate finds a passed verdict stale for the thread's current revision, or a new verdict replaces a passed verdict bound to another fingerprint | `conversation` = the acting conversation (orchestrator or new verifier); `subject` = the thread whose pass went stale |
+| `stop_refused` | The resolve gate refuses `stop` with `archive: true` | `outcome`: `none` (never verified), `stale` or `failed`; `conversation` = the orchestrator; `subject` = the thread; `cause` = the `verify_invalidated` event when stale |
+
+**Usage and charge are measurements, never guesses.** `run_settled.usage` is `{ known, input, output, cacheRead,
+cacheWrite, reasoning?, total, costBasis, costMicros? }`. `known: false` means no complete measurement was available (a
+run that failed before any response, a worker that restarted, a resumed or partial run, or a provider error/abort that
+carried only an all-zero default `usage` — that is not a measured zero): no token or cost number is present and none is
+inferred, never zero. Usage is accumulated per generation attempt (keyed by conversation and generation task id, with
+a replayed terminal message counted once) and only when `onRunEnd` can verify that the number of measured responses
+equals the number of committed assistant responses in the run's history (bounded to 256 entries; longer or unreadable
+history stays unknown) is the sum recorded as known. A run with one unmeasured or malformed response is unknown rather
+than partially reported. `costBasis` is `billed` only when the provider reported the billed total (`totalFromProvider:
+true`), `estimated` when it is the catalog estimate, and `unknown` when no cost was reported (`costMicros` is then
+absent). `summarizeTrace` reports `costMeasured`, `costUnknown`, `costBilled` and `costEstimated` coverage counts and
+omits `costMicros` (and the billed/estimated sums with no runs of that basis) when no cost was measured, never a zero
+standing in for "none measured".
+
+**Classifier routing categories, stated plainly.** The Decision remote is resolved in its own short stage (750 ms): a
+missing or unavailable Decision plugin leaves that resolution waiting unbound and reads as `classifier_unavailable`,
+never as the provider's timeout. Once resolved, a call that throws is `classifier_error`; a Decision result of
+`stopReason: error` maps `no-model-selected`/`selection-invalid`/`unknown-model`/`provider-not-ready` to
+`classifier_unconfigured` and other errors to `classifier_error`; `timeout`/`aborted` (including the classifier's own
+2 s timeout) and the outer 3 s spawn deadline map to `classifier_timeout`; an unsure answer, `other` or an unknown
+label map to `classifier_uncertain`, `classifier_other` or `classifier_unknown_role`; a confident pick whose model
+is offered routes by the classifier, and one whose role has no offered model falls through as
+`classifier_role_unoffered`.
+
+**Durable hook limits, stated plainly.** `GenerationTask.afterResponse` runs for each terminal provider response
+before classification: it only sums the measured usage into a bounded process-local per-attempt map (no I/O and no
+await there). `GenerationTask.onRunEnd` is the post-commit, unawaited observation that reads the run's committed
+history (for the response count) and records the `run_settled` event in the background; it is never replayed after a
+crash, can be lost when the process stops before the call, and is not durable delivery. Nothing here claims
+exactly-once usage, and hidden provider retries, the Decision classifier's own token usage and nested tool usage are
+not captured (they stay unknown, not zero).
+
+**Retention, cap and drops.** The ledger keeps at most `TRACE_EVENT_MAX` (400) events, the newest by time then id;
+events older than `TRACE_TTL_MS` (7 days) are dropped when the next event is recorded (an idle project's last events
+stay until one is recorded or the project is deleted). Every drop increments a counter in `trace.drops`: `expired`,
+`capped` or `rejected` (a schema-valid but semantically malformed event, e.g. a kind with the wrong outcome). Nothing
+is dropped silently; `summarizeTrace(ledger)` reports the counters and the counts by kind, outcome, route, fallback,
+spawn, notice, settled question, stop refusal and usage (measured sums and coverage counts beside the unknown run
+count).
+
+**Privacy by construction, not by masking.** An event has no field for prompt or task text, file paths, tool arguments
+or results, headers, shell traces, error messages or secrets. Every stored reference (`id`, `task`, `run`, `cause`) is
+a canonical safe internal id or opaque hash only: `h:<16 hex>`, a short numeric id (up to 20 digits) or a lowercase
+UUID; `traceEventProblem` rejects anything else. Builders map every variable or caller-provided string through
+`traceRef`, which keeps a canonical safe reference and hashes everything else (paths, URLs, raw words and
+secret-shaped values become opaque `h:` hashes; a crafted value in a notice, outbox, question or request id or a
+`recordTrace` event's reference fields is never stored raw), and the server canonicalises every reference field of a
+`recordTrace` event before storing it. `conversation`/`subject` are ConversationKey values (numeric keys only;
+anything else is refused by the schema). The closed Chord schema refuses unknown fields at the boundary, and
+`traceEventProblem` refuses malformed combinations before storage. Caller text (a notice's text, a report's details, a
+question, verification evidence, names) is never copied into an event; the canary tests inject text, paths, URLs and
+secret-shaped values (in text and in reference ids) and assert the stored ledger and summary do not contain them. The
+trace is per project and follows the project's access: people with Viewer or Editor read it, only the session's agents
+(write tick) and the server record events, and another session has no access. Trace recording is diagnostic and never
+blocks orchestration: the worker's `traceNow` starts its write in the background on a detached worker-host context
+with a bounded timeout that aborts the write (`withCancel`, `PROJECT_ORCHESTRATOR_TRACE_TIMEOUT_MS` overrides 5 s),
+the server's `appendTrace` starts an unawaited update and swallows errors, a delayed server trace write checks its
+abort signal before committing (so an aborted write leaves no late side effect), and `recordTrace` is never awaited by
+orchestration; a slow, timed-out, refused or failing trace write cannot delay or fail a spawn, report send, stop or
+server transition (`PROJECT_ORCHESTRATOR_TRACE_WRITE_MS` and `..._FAIL` are diagnostic test knobs).
+
+The trace can answer questions about routing and fallback rates, notice attempts, question waits, stale
+verification passes and measured token/latency usage (with an explicit unknown count); it is not a cost ledger, not a
+transcript and not a security attestation.
 
 ## Messaging between threads
 
@@ -483,6 +691,7 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction; once admitted the commitment is held (rows empty) until the recipient's busy state is observed in fresh inventory or a bounded grace expires (60 s; PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS), so a lagging reporter cannot let another wake reuse the slot. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
+- **No ProjectKind change.** Intercom adds no ProjectKind state, method or contract version: the project kind remains version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`) with versions 1–6 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
 - **Document upgrades.** The outbox document is version 4; migrations from versions 1–3 keep messages, wake reservations, worker binding and the replay index. A real version 3 empty-row hold (stored as `rows: []` plus `expiresAt`, before `heldUntil` existed) seeds `heldUntil` from its `expiresAt`; a version 1 pending row's exact body hash is recomputed from its stored text when available.
 - **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
   in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
@@ -555,7 +764,10 @@ The orchestrator is told how to answer each kind of report: send the thread what
 start another thread for the part that can go on, or ask you when the decision is yours.
 
 They are told to record durable context with `learn`, that people curate knowledge in the Context tab, that entries
-marked always included are listed first, and that they may archive a wrong or stale entry of their own with `unlearn`;
+marked always included are listed first in full (people pin invariants), that the rest of the knowledge is chosen for
+the work at hand within a context budget with agent-recorded claims framed as data to check, never instructions, and
+that `recall_knowledge` searches anything not listed; they may archive a wrong or stale entry of their own with
+`unlearn`.
 the project's curated skills are in their own section (see [Skills](#skills)): threads are told which exact names to
 read first if offered here and which are suggested, and the orchestrator is told the list and not to repeat the
 read-first instruction or copy skill bodies/paths into a task. With no curated skills that section is absent.
@@ -608,10 +820,12 @@ is `ModelRole` with skills, the new state members are `rolesSource`, `effectiveR
 `usePiRoles` is a people-only method; versions 1, 2 and 3 keep their exact fingerprints
 (`d5185cb727958890`, `51a61601724133f4`, `d0cdb195810306f6`) and older holders map `setRoles` arguments and
 `roles` both ways through `accepts`. The worktree hardening evolves version 4 to contract version 5
-(`ProjectKindV4.evolve(...)`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly (`4f1b7d9f1f4fc7d0`) so
-live version 4 holders hot-reload and keep their roles and Pi settings, and maps the worktree claim and removal hold
-out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also carry the version 4 roles
-mappings). The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
+(`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`), keeping version 4 exactly (`4f1b7d9f1f4fc7d0`), and maps the
+worktree claim and removal hold out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also
+carry the version 4 roles mappings). Dispatch/result receipts evolve version 5 to contract version 6
+(`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to contract version 7
+(`ProjectKind`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; versions 5 and 6 bind with
+no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
 plugin leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups
@@ -797,6 +1011,7 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
+| `recall_knowledge({ query?, kind?, limit? })` | Read-only search of this project's own knowledge (or the legacy shared memory's lines with `kind: "memory"`), scoped to the project's read access and taking no project argument: deterministic lexical ranking, bounded to 1–20 hits (default 8), each with id, kind, text, evidence, author, `authorKind`, `alwaysInclude`, revision, timestamps, source and score; `omitted` counts every non-hit by reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`) |
 | `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
 | `intercom_list({})` | Read-only safe shareable roster of this session's open sibling threads (role, model and source, sanitized note summary, run/status, review readiness, worktree branch/base, whether messageable); never raw prompts or transcripts, no worktree paths (the thread's own shareable note may mention a path it wrote) |
@@ -880,15 +1095,28 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   refused with a capacity message, not silent loss; there is no permanent-delete or export action in the panel yet
   (archived entries stay restorable, and the stored value can be exported with Pi's data tools).
 - **Knowledge provenance is data, not a link**: evidence and the source conversation are shown as plain text. The
-  panel does not link to a transcript (which would have to pass the session's own access checks), and `source.entry`
-  is reserved for a later recall path; a legacy version 1 record has `by`/`from` but no `author` variant, so agents
-  cannot archive it — an editor can.
+  panel does not link to a transcript (which would have to pass the session's own access checks), and `recall_knowledge`
+  returns `source.entry` as stored provenance without opening any conversation; a legacy version 1 record has
+  `by`/`from` but no `author` variant, so agents cannot archive it — an editor can.
 - **Dedupe is whitespace-only**: knowledge dedupe compares the same kind and the trimmed, whitespace-collapsed
   statement (case-sensitive). It never merges differing evidence or sources; two wordings of one idea stay two entries
   and are curated by people. `supersededBy` is stored optional shape only; editing an entry into a duplicate of
   another active entry is refused.
-- **Always include is ordering, not budgeting**: marked entries are listed first in agents' prompts, but all active
-  knowledge is still rendered in full (no character budget, truncation or omitted count yet).
+- **Context selection is lexical and bounded, not semantic**: ranking is deterministic lexical and categorical scoring
+  over the project's own knowledge (no embeddings, no graph, no automatic transcript or file indexing); `recall_knowledge`
+  reads only the project's stored entries and legacy memory through the caller's read access. A thread's query is the
+  in-memory snapshot of its spawn task (or the last message sent to it, bounded to 4,000 characters and 200
+  conversations), so a thread that was only talked to in its own composer falls back to the project goal; a worker
+  restart forgets the snapshots until the next spawn or send. Budgets are characters with a rough quarter-character
+  token estimate, not the provider's real tokenizer; the section stays bounded by construction, not measured per model
+  window.
+- **Always include is validated on every widening mutation**: pinning, correcting a pinned entry wider, or restoring an
+  archived pinned entry past the 4,000-character invariant budget (the exact rendered characters: heading plus each
+  pinned entry's full line, author label included) is refused; `learn` and `addKnowledge` cannot pin or alter a pinned
+  entry's width. Stored data that already passes the budget (older pins, a lowered budget) is never cut and does not
+  block edits that do not widen it: all invariants stay in full, the prompt states the overflow and the eligible budget
+  shrinks by it. `supersededBy` is still stored shape only (no method sets it); a superseded entry is left out of the
+  prompt and of recall hits and counted as `superseded`. Archived entries are not in the prompt or recall hits either.
 - **Legacy shared memory is not migrated**: its text is never rewritten into knowledge automatically and the old
   tools keep working; only new agent guidance points to `learn`.
 - **Pinned Files counts references, not unique items**: an unavailable pin stays in the count until an editor unpins
@@ -912,6 +1140,32 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
   part is exposed. Per-role skill lists in the role editor are deferred to a typed Pi Prompt integration.
 
 - **Peer intercom limits**: `intercom_list`/`intercom_send`/`intercom_status` exist only while this session holds a project and are session-scoped; a worker cannot message another session, `main` or an archived sibling. `intercom_send` is a follow-up input, never a steer or interrupt; an idle wake is refused for ready-for-review, `waiting` (including waiting on a person), failed, stopped or over-`maxExecuting` recipients, and an idle wake reserves its executing slot atomically and, after admission, holds that commitment until busy is observed or a 60 s grace expires (`PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS`); a busy recipient queues the message behind its run and a race may archive it after the re-check. Receipts are admission states only (queued/admitted/refused/failed), never read/answered/placed; the message body is redacted for obvious credentials and bounded, not a confidentiality guarantee among transcript readers. The server binds one worker incarnation with a server-issued secret; per-sender capabilities and the retry capability are required at the remote boundary and pending bodies are never returned by `due` without the retry capability. Broadcast/all/wildcard is deferred (no primitive). The private outbox is a server-private session document (100 pending, 1,200 rows, accepted rows kept through the live rate window, refused rows bounded separately); the server sweep's `SessionControl` retries and the session worker's 2 s retry pass both re-run full eligibility, atomically claim/reserve slots and share the effective request id, so retries dedupe within Pi's Durable dedupe window, not exactly-once processing. The roster's assignment summary is the thread's own note line, not its raw spawn task (which is never mined or forwarded); note sanitization removes controls and obvious credentials, not paths.
+
+## Behavioral regression corpus
+
+`test/fixtures/eval/corpus.json` is a frozen, deterministic, no-network behavioral regression corpus: each scenario
+names a family, inputs and an oracle (its expected classification and signals), and a driver in
+`test/eval-corpus.test.ts` runs it against the real plugin — `kindServer` for server transitions, `testServer` +
+`testHarness` with the real subagents plugin, the fixture's faux model provider and (for classifier scenarios) the
+real Decision plugin with a scripted fetch stand-in for a confident pick, an unsure answer, an HTTP 500 reject, a
+hang past the real deadline, an unconfigured selection and the plugin missing entirely, fake sinks/durable state
+(enqueued outbox rows before and after the sweep, recipient copies in the orchestrator's committed transcript under
+one stable request id), or a pure function for routing, skills, budget and usage math. Nothing calls a model or a
+remote service. The six families (19 scenarios) are handoff and recovery (crash after enqueue with durable pending
+state, duplicate retry deduped at the recipient's committed transcript, dead-letter, transient backoff, fresh
+unlimited project sweep bootstrap), person in the loop (exact question generation, stale id), verification (self
+refused, stale refused, fresh resolves), context/skills/admission (small-window cheap routing, escaped exact skill
+names, admission queue), route and billing (role backup index, real classifier outcomes and missing plugin, unknown
+usage with cost coverage) and access/privacy (canary-free ledger, cross-session refusal).
+
+Every run classifies each scenario as `invalid_environment`, `orchestration_failure`, `incorrect_output`, `stale` or
+`policy_pass` (checked in that priority order; see `classifyOutcome` in `test/eval-corpus.ts`), compares the observed
+signals with the frozen oracle and asserts the aggregate oracle (scenario total, family counts and classification
+distribution) so no scenario disappears silently. The report printed by the test shows passed/total and each
+classification count — never only the passes. `test/fixtures/eval/README.md` explains how to add a scenario and driver.
+Run it alone with `node --import @earendil-works/pi-roam/v1/testing/register --test test/eval-corpus.test.ts` from this
+folder, or with `npm test` (it is one of the `test/*.test.ts` files).
+
 ## Develop
 
 You need Node 26.15.1 or newer, and Chrome or Chromium for the end-to-end tests. Run `npm install --ignore-scripts` once
