@@ -273,6 +273,21 @@ it("tells the orchestrator to verify before resolving, and tells both roles abou
 	assert.match(thread, /Record what another thread will rely on with learn/);
 	assert.match(thread, /A verifier records its verdict with verify/);
 	assert.match(projectPrompt("orchestrator", nothing, names), /The project's knowledge[^\n]*\nIt is empty so far\./);
+	for (const [role, prompt] of [
+		["orchestrator", orchestrator],
+		["thread", thread],
+	] as const) {
+		assert.match(prompt, /explicit ≤8; no wildcard\/main\/broadcast/, `${role} names explicit bounded recipients`);
+		assert.match(prompt, /busy queues without steering/, `${role} names non-steering busy queueing`);
+		assert.match(
+			prompt,
+			/idle wakes refused: ready-for-review, waiting\/person, failed, stopped, executing limit/,
+			`${role} names idle-wake refusals`,
+		);
+		assert.match(prompt, /admission states, never read/, `${role} says admission states are never read`);
+		assert.match(prompt, /concrete dependencies, no loops/, `${role} names concrete dependencies and anti-loop`);
+		assert.match(prompt, /reply chains ≤4 via inReplyTo/, `${role} names reply chains and inReplyTo`);
+	}
 });
 
 it("lists always-included knowledge first and leaves archived knowledge out of the prompt", () => {
