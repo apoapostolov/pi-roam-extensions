@@ -1019,16 +1019,17 @@ it("migrates intercom document v1–v3 to v4 preserving wake reservations, bindi
 	assert.equal(v2.replay["intercom:1:op"]?.sender, "1");
 	assert.equal(v2.wakeReservations.length, 1);
 	assert.equal(v2.worker?.secret, "sec");
+	// Real v3 shape: an admitted hold was rows:[] plus expiresAt, without heldUntil.
 	const v3 = migrateIntercomDoc(
 		{
 			messages: [],
-			wakeReservations: [{ target: "2", rows: [], at: 10, expiresAt: 20, heldUntil: 99 }],
+			wakeReservations: [{ target: "2", rows: [], at: 10, expiresAt: 99 }],
 			replay: { "intercom:1:v3": { sender: "1", bodyHash: "h3", at: 3 } },
 			worker: { incarnation: "inc3", secret: "sec3" },
 		},
 		3,
 	);
-	assert.equal(v3.wakeReservations[0]?.heldUntil, 99);
+	assert.equal(v3.wakeReservations[0]?.heldUntil, 99, "v3 empty-row hold deadline seeds heldUntil");
 	assert.equal(v3.replay["intercom:1:v3"]?.bodyHash, "h3");
 	assert.equal(v3.worker?.secret, "sec3");
 	const v1 = migrateIntercomDoc(
@@ -1094,6 +1095,49 @@ it("migrates intercom document v1–v3 to v4 preserving wake reservations, bindi
 		assert.equal(retried.changed, false);
 		assert.equal(retried.results[0]?.state, "queued");
 	}
+
+	// The migrated v3 hold blocks a second target until expiry or busy observation, not dropped on load.
+	const v3Request = (batch: string, observedBusy?: ConversationKey[]) => ({
+		project: "p",
+		batch,
+		sender: "1" as ConversationKey,
+		senderName: "main",
+		author: mainAuthor,
+		text: `Wake ${batch}`,
+		targets: [{ to: "Beta", target: "3" as ConversationKey, refusal: null, wakes: true }],
+		maxExecuting: 1,
+		executingBase: 0,
+		...(observedBusy === undefined ? {} : { observedBusy }),
+	});
+	const blockedByV3Hold = enqueueIntercomBatch(
+		v3.messages,
+		v3.wakeReservations,
+		v3Request("intercom:1:v3-blocked"),
+		50,
+	);
+	assert.ok(blockedByV3Hold.ok);
+	if (!blockedByV3Hold.ok) return;
+	assert.equal(blockedByV3Hold.results[0]?.state, "refused");
+	assert.match(blockedByV3Hold.results[0]?.reason ?? "", /executing limit/);
+	// Busy observation releases the migrated hold (the busy count now covers the slot).
+	const afterObservedBusy = enqueueIntercomBatch(
+		v3.messages,
+		v3.wakeReservations,
+		v3Request("intercom:1:v3-busy", ["2" as ConversationKey]),
+		51,
+		{},
+		{},
+	);
+	assert.ok(afterObservedBusy.ok);
+	if (!afterObservedBusy.ok) return;
+	assert.equal(afterObservedBusy.results[0]?.state, "queued");
+	assert.equal(afterObservedBusy.wakeReservations.length, 1);
+	assert.equal(afterObservedBusy.wakeReservations[0]?.target, "3");
+	// Past the migrated deadline the hold expires and the target may be queued.
+	const afterExpiry = enqueueIntercomBatch(v3.messages, v3.wakeReservations, v3Request("intercom:1:v3-expired"), 100);
+	assert.ok(afterExpiry.ok);
+	if (!afterExpiry.ok) return;
+	assert.equal(afterExpiry.results[0]?.state, "queued");
 });
 
 it("holds a delivered wake slot until busy is observed: real worker inventory never wakes two idle targets at maxExecuting 1", async () => {

@@ -139,9 +139,13 @@ export function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
 		];
 	});
 	const wakeReservations = Array.isArray(record.wakeReservations)
-		? (record.wakeReservations as IntercomDoc["wakeReservations"]).filter(
-				(one) => one !== null && typeof one === "object" && Array.isArray(one.rows),
-			)
+		? (record.wakeReservations as IntercomDoc["wakeReservations"])
+				.filter((one) => one !== null && typeof one === "object" && Array.isArray(one.rows))
+				.map((one) =>
+					from <= 3 && one.rows.length === 0 && typeof one.heldUntil !== "number"
+						? { ...one, heldUntil: one.expiresAt }
+						: one,
+				)
 		: [];
 	const replay: Record<string, { sender: never; bodyHash: string; at: never }> = {};
 	if (from >= 3 && typeof record.replay === "object" && record.replay !== null && !Array.isArray(record.replay)) {
