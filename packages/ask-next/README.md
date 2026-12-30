@@ -33,9 +33,11 @@ All tools have their own switch on the Settings page and guidance paragraph show
 ## macOS alerts
 
 While Pi Roam is unfocused, a new pending Ask & Next request (any card: ask, next steps, artifacts, vote, secret,
-consent, target, redline, grill, prefer, prioritize, point or proceed) asks the Mac for a banner and the **Glass**
-system alert sound, using `osascript` with the words passed as arguments. Only an owner's page requests alerts; each
-request is told once per page, reloads tell still-waiting requests again, and nothing alerts while the page has focus.
+consent, target, redline, grill, prefer, prioritize, point or proceed) asks the Mac for a banner with the Ask & Next
+icon and the **Glass** system alert sound. The plugin ships a small macOS notifier app for the icon, and falls back to
+`osascript` if it cannot run; in both cases the words are passed as arguments. Only an owner's page requests alerts;
+each request is told once per page, reloads tell still-waiting requests again, and nothing alerts while the page has
+focus.
 
 ## What it adds
 

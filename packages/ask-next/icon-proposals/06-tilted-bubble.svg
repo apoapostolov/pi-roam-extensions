@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Tilted Bubble: a tilted ink speech bubble with a coral exclamation mark">
+<rect width="512" height="512" rx="116" fill="#83CCD2"/>
+<rect x="7" y="7" width="498" height="498" rx="109" fill="none" stroke="#6DB6BC" stroke-width="8"/>
+<g transform="rotate(-9 256 256)">
+<rect x="104" y="112" width="304" height="276" rx="110" fill="#F08F88" transform="translate(10 12)"/>
+<path d="M 160 356 L 136 438 L 226 380 Z" fill="#F08F88" transform="translate(10 12)"/>
+<rect x="104" y="112" width="304" height="276" rx="110" fill="#1E2B33"/>
+<path d="M 160 356 L 136 438 L 226 380 Z" fill="#1E2B33"/>
+<rect x="238" y="158" width="40" height="132" rx="20" fill="#F08F88"/>
+<circle cx="258" cy="328" r="24" fill="#F1BE58"/>
+</g>
+<rect x="386" y="82" width="42" height="42" rx="12" fill="#F7F1E5"/>
+<rect x="434" y="132" width="24" height="24" rx="8" fill="#F7F1E5" opacity="0.8"/>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Orbit Ask: a monoline question mark with an orbit ring and planet">
+<rect width="512" height="512" rx="116" fill="#22343D"/>
+<rect x="7" y="7" width="498" height="498" rx="109" fill="none" stroke="#38505C" stroke-width="8"/>
+<ellipse cx="256" cy="248" rx="176" ry="86" fill="none" stroke="#83CCD2" stroke-width="7" opacity="0.55" transform="rotate(-28 256 248)"/>
+<circle cx="390" cy="162" r="18" fill="#4D9ABF"/>
+<circle cx="118" cy="332" r="11" fill="#F1BE58"/>
+<g transform="rotate(-7 256 256)">
+<path d="M 164 204 A 96 96 0 1 1 256 306" fill="none" stroke="#F08F88" stroke-width="46" stroke-linecap="round"/>
+<rect x="233" y="288" width="46" height="78" rx="23" fill="#F1BE58"/>
+<circle cx="256" cy="414" r="26" fill="#F7F1E5"/>
+</g>
+</svg>

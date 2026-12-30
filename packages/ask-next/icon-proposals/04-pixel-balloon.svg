@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Pixel Balloon: a block-built coral balloon with an exclamation mark">
+<rect width="512" height="512" rx="116" fill="#F1BE58"/>
+<rect x="7" y="7" width="498" height="498" rx="109" fill="none" stroke="#D9A647" stroke-width="8"/>
+<g fill="#F08F88"><rect x="167" y="43" width="54" height="54" rx="13"/><rect x="229" y="43" width="54" height="54" rx="13"/><rect x="291" y="43" width="54" height="54" rx="13"/><rect x="105" y="105" width="54" height="54" rx="13"/><rect x="167" y="105" width="54" height="54" rx="13"/><rect x="229" y="105" width="54" height="54" rx="13"/><rect x="291" y="105" width="54" height="54" rx="13"/><rect x="353" y="105" width="54" height="54" rx="13"/><rect x="105" y="167" width="54" height="54" rx="13"/><rect x="167" y="167" width="54" height="54" rx="13"/><rect x="229" y="167" width="54" height="54" rx="13"/><rect x="291" y="167" width="54" height="54" rx="13"/><rect x="353" y="167" width="54" height="54" rx="13"/><rect x="105" y="229" width="54" height="54" rx="13"/><rect x="167" y="229" width="54" height="54" rx="13"/><rect x="229" y="229" width="54" height="54" rx="13"/><rect x="291" y="229" width="54" height="54" rx="13"/><rect x="353" y="229" width="54" height="54" rx="13"/><rect x="167" y="291" width="54" height="54" rx="13"/><rect x="229" y="291" width="54" height="54" rx="13"/><rect x="291" y="291" width="54" height="54" rx="13"/></g>
+<rect x="229" y="353" width="54" height="54" rx="13" fill="#F08F88"/><rect x="229" y="415" width="54" height="54" rx="13" fill="#4D9ABF"/>
+<rect x="238" y="108" width="36" height="116" rx="18" fill="#1E2B33"/>
+<circle cx="256" cy="252" r="21" fill="#1E2B33"/>
+</svg>

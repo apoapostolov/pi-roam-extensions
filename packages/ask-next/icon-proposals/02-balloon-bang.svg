@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Balloon Bang: a coral speech balloon holding an exclamation mark">
+<rect width="512" height="512" rx="116" fill="#F7F1E5"/>
+<rect x="7" y="7" width="498" height="498" rx="109" fill="none" stroke="#E7DDCB" stroke-width="8"/>
+<path d="M 256 78 C 346 78 414 146 414 230 C 414 298 372 352 310 376 L 322 442 L 252 390 C 162 386 98 324 98 230 C 98 146 166 78 256 78 Z" fill="#4D9ABF" transform="translate(10 12)"/>
+<path d="M 256 78 C 346 78 414 146 414 230 C 414 298 372 352 310 376 L 322 442 L 252 390 C 162 386 98 324 98 230 C 98 146 166 78 256 78 Z" fill="#F08F88"/>
+<rect x="238" y="140" width="36" height="138" rx="18" fill="#1E2B33"/>
+<circle cx="256" cy="322" r="22" fill="#1E2B33"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Geometric Q: an abstract question mark built from a coral arc, yellow stem and cream dot">
+<rect width="512" height="512" rx="116" fill="#4D9ABF"/>
+<rect x="7" y="7" width="498" height="498" rx="109" fill="none" stroke="#3B82A6" stroke-width="8"/>
+<rect x="78" y="78" width="46" height="46" rx="12" fill="#83CCD2"/>
+<path d="M 160 210 A 96 96 0 1 1 256 306" fill="none" stroke="#F08F88" stroke-width="52" stroke-linecap="round"/>
+<rect x="232" y="286" width="48" height="84" rx="24" fill="#F1BE58"/>
+<circle cx="256" cy="414" r="28" fill="#F7F1E5"/>
+</svg>

@@ -5,6 +5,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { pluginFile } from "@earendil-works/chord/plugins";
 import {
 	type Ctx,
 	contribute,
@@ -59,7 +60,7 @@ import {
 	TargetRequest,
 	VoteRequest,
 } from "./contract.ts";
-import { notifyArgs } from "./mac-notify.ts";
+import { notifierArgs, notifyArgs } from "./mac-notify.ts";
 import { askNextPlugin } from "./plugin.ts";
 
 /** A stored value of an older version as the switches: known names kept, unknown ones dropped. */
@@ -641,17 +642,26 @@ function serveConsent(host: FacetHost<PiRoamPrincipal>): void {
 /** How long the macOS banner program may run before it is stopped. */
 const NOTIFY_TIMEOUT_MS = 10_000;
 
-/** Serves the owner-only alert API: a macOS banner and the system alert sound on this machine. */
+function runProgram(program: string, args: readonly string[]): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		execFile(program, args, { timeout: NOTIFY_TIMEOUT_MS }, (error) => (error === null ? resolve() : reject(error)));
+	});
+}
+
+/** Serves the owner-only alert API: a macOS banner with the Ask & Next icon and Glass sound on this machine. */
 function serveAlerts(host: FacetHost<PiRoamPrincipal>): void {
+	// Resolved by the plugin runtime: plugin scripts have no import.meta.url of their own.
+	const notifier = pluginFile("mac-notifier/AskNextNotifier.app/Contents/MacOS/AskNextNotifier");
+	const icon = pluginFile("icons/ask-next-notification.png");
 	host.serve(
 		AskNextAlerts,
 		() => ({
 			notify: async ({ title, body }) => {
-				await new Promise<void>((resolve, reject) => {
-					execFile("osascript", notifyArgs(title, body), { timeout: NOTIFY_TIMEOUT_MS }, (error) =>
-						error === null ? resolve() : reject(error),
-					);
-				});
+				try {
+					await runProgram(notifier, notifierArgs(title, body, icon));
+				} catch {
+					await runProgram("osascript", notifyArgs(title, body));
+				}
 				return null;
 			},
 		}),

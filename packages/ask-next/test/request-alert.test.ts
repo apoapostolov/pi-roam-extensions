@@ -18,7 +18,7 @@ import {
 	TargetRequest,
 	VoteRequest,
 } from "../contract.ts";
-import { notifyArgs, SOUND } from "../mac-notify.ts";
+import { notifierArgs, notifyArgs, SENDER, SOUND } from "../mac-notify.ts";
 import { alertsOf, allWaiting, interactionOf, titleOf } from "../request-alert.ts";
 
 const ALL = [
@@ -115,6 +115,29 @@ describe("the macOS banner", () => {
 		assert.ok(args[1]?.includes('sound name "Glass"'));
 		assert.ok(!args[1]?.includes(title));
 		assert.ok(!args[1]?.includes(body));
+	});
+
+	it("passes the title, body, sender, icon and Glass sound to the bundled notifier", () => {
+		const args = notifierArgs("Question for you", "Should I deploy?", "/pkg/icons/ask-next-notification.png");
+		assert.equal(SENDER, "com.apple.ScriptEditor2");
+		assert.deepEqual(args, [
+			"-title",
+			"Question for you",
+			"-message",
+			"Should I deploy?",
+			"-sender",
+			"com.apple.ScriptEditor2",
+			"-appIcon",
+			"/pkg/icons/ask-next-notification.png",
+			"-sound",
+			"Glass",
+		]);
+	});
+
+	it("escapes leading property-list and option characters for the bundled notifier", () => {
+		const args = notifierArgs('"quoted"', "[bracket] $(rm -rf ~)", "/icon.png");
+		assert.equal(args[1], '\\"quoted"');
+		assert.equal(args[3], "\\[bracket] $(rm -rf ~)");
 	});
 });
 
