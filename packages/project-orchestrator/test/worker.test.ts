@@ -220,7 +220,8 @@ type ReadKey =
 	| "outbox"
 	| "nudged"
 	| "outputs"
-	| "notes";
+	| "notes"
+	| "trace";
 type ReadValue<K extends ReadKey> = ProjectRead[K] extends { readonly value: infer T } ? T : never;
 
 /** Runs `work` on the test server as the machine's owner. */
@@ -2720,5 +2721,245 @@ it("bounds the project prompt over many records, recalls a seeded hit with prove
 	);
 	assert.deepEqual(cross.omitted.reasons, { kind: 0, archived: 1, superseded: 0, noMatch: 25, limit: 0 });
 	await other.close(context);
+	assert.deepEqual(h.errors, []);
+});
+
+it("resolves role families by complexity level, falls back within the family and records it in receipts, traces and resolve_role", async () => {
+	const thing = await makeProject();
+	const { provider, strong, plain } = faux(await offeredRows());
+	const highModel: ModelChoice = { provider, model: strong.model, thinking: "high" };
+	const standardModel: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const expectedHigh: ModelChoice = {
+		...highModel,
+		thinking: nearestThinking(strong.thinkingLevels, "high"),
+	};
+	const expectedStandard: ModelChoice = {
+		...standardModel,
+		thinking: nearestThinking(plain.thinkingLevels, "low"),
+	};
+	const codingHigh: ModelRole = {
+		name: "coding",
+		description: "Deep code",
+		model: highModel,
+		level: "high",
+		default: true,
+		prompt: "High code playbook.",
+	};
+	const codingStandard: ModelRole = {
+		name: "coding",
+		description: "Usual code",
+		model: standardModel,
+		level: "standard",
+		prompt: "Standard code playbook.",
+	};
+	await setRoles(thing, [codingHigh, codingStandard]);
+	// Exact level: coding/high runs the high model; the bare family name picks standard.
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "High", task: "Deep fix.", model: "coding/high" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start high.", context)).status, "done");
+	const highSpawn = lastOutput<{ readonly conversation: string }>();
+	const highReceipts = await projectValue(
+		thing,
+		"receipts",
+		(all) => all[highSpawn.conversation]?.route?.role === "coding",
+	);
+	const highRoute = highReceipts[highSpawn.conversation]?.route;
+	assert.equal(highRoute?.level, "high");
+	assert.equal(highRoute?.requestedLevel, "high");
+	assert.equal(highRoute?.levelFallback, undefined, "an exact level match is not a fallback");
+	assert.deepEqual(highRoute?.chosen, expectedHigh);
+
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Standard", task: "Normal fix.", model: "coding" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start standard.", context)).status, "done");
+	const standardSpawn = lastOutput<{ readonly conversation: string }>();
+	const standardReceipts = await projectValue(
+		thing,
+		"receipts",
+		(all) => all[standardSpawn.conversation]?.route?.role === "coding",
+	);
+	const standardRoute = standardReceipts[standardSpawn.conversation]?.route;
+	assert.equal(standardRoute?.level, "standard");
+	assert.equal(standardRoute?.requestedLevel, "standard");
+	assert.equal(standardRoute?.levelFallback, undefined);
+	assert.deepEqual(standardRoute?.chosen, expectedStandard);
+
+	// The same family with only high configured: a standard request falls back to high, recorded as a level fallback.
+	await setRoles(thing, [codingHigh]);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Fallback", task: "Deep fix.", model: "coding/standard" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start the fallback one.", context)).status, "done");
+	const fallbackSpawn = lastOutput<{ readonly conversation: string }>();
+	const fallbackReceipts = await projectValue(
+		thing,
+		"receipts",
+		(all) => all[fallbackSpawn.conversation]?.route?.levelFallback === true,
+	);
+	const fallbackRoute = fallbackReceipts[fallbackSpawn.conversation]?.route;
+	assert.equal(fallbackRoute?.role, "coding");
+	assert.equal(fallbackRoute?.level, "high");
+	assert.equal(fallbackRoute?.requestedLevel, "standard");
+	assert.equal(fallbackRoute?.levelFallback, true);
+	assert.deepEqual(fallbackRoute?.chosen, expectedHigh);
+	const trace = await projectValue(thing, "trace", (now) =>
+		now.events.some((event) => event.kind === "spawn_routed" && event.levelFallback === true),
+	);
+	const routed = trace.events.find((event) => event.kind === "spawn_routed" && event.levelFallback === true);
+	assert.equal(routed?.requestedLevel, "standard");
+	assert.equal(routed?.resolvedLevel, "high");
+	assert.equal(routed?.levelFallback, true);
+	// resolve_role reads the level (explicitly or in the name) and falls back within the family when it is missing.
+	h.respond([
+		script(
+			'const resolve = tools.apo__project_orchestrator__project__resolve_role; const high = await resolve({ name: "coding/high" }); const fallback = await resolve({ name: "coding", level: "minimal" }); return { high, fallback };',
+		),
+		fauxAssistantMessage([fauxText("Read.")]),
+	]);
+	assert.equal((await h.ask("What does coding run on?", context)).status, "done");
+	const resolved = lastOutput<{
+		readonly high: { readonly role: string; readonly level: string; readonly model: unknown };
+		readonly fallback: { readonly role: string; readonly level: string; readonly model: unknown };
+	}>();
+	assert.equal(resolved.high.role, "coding");
+	assert.equal(resolved.high.level, "high");
+	assert.deepEqual(resolved.high.model, expectedHigh);
+	assert.equal(resolved.fallback.role, "coding");
+	assert.equal(resolved.fallback.level, "high", "minimal falls back to the configured high level");
+	assert.deepEqual(resolved.fallback.model, resolved.high.model);
+	// An unknown family with a level is refused with the role identifier named.
+	h.respond([
+		script(
+			'const spawn = tools.pi__subagents__tools__spawn; try { await spawn({ name: "Ghost", task: "X.", model: "ghost/high" }); return { started: true }; } catch (error) { return { error: String(error) }; }',
+		),
+		fauxAssistantMessage([fauxText("Refused.")]),
+	]);
+	assert.equal((await h.ask("Try a ghost.", context)).status, "done");
+	assert.match(lastOutput<{ readonly error?: string }>().error ?? "", /no model role "ghost\/high"/);
+	assert.deepEqual(h.errors, []);
+});
+
+it("remembers a non-standard role level on later turns and in the intercom roster", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const model: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const writingStandard: ModelRole = {
+		name: "writing",
+		description: "Docs",
+		model,
+		level: "standard",
+		prompt: "Write clearly.",
+		skills: ["standard-style"],
+	};
+	const writingMinimal: ModelRole = {
+		name: "writing",
+		description: "Small docs",
+		model,
+		level: "minimal",
+		prompt: "Keep it short.",
+		skills: ["docs-style"],
+	};
+	await setRoles(thing, [writingStandard, writingMinimal]);
+	const open = await h.harness(context);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Minimal writer", task: "Write a note.", model: "writing/minimal" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a minimal writer.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	assert.ok(thread !== undefined, "the thread's conversation exists");
+	const transcript = await eventually(
+		() => thread.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: writing/minimal"),
+	);
+	const task = textOfMessages(transcript.messages, "user");
+	assert.match(task, /Your role: writing\/minimal — Small docs/);
+	assert.match(task, /Skills to load first \(JSON array of exact names\): \["docs-style"\]/);
+	assert.doesNotMatch(task, /standard-style/);
+	// A later turn keeps the stored minimal level (not the standard writing entry).
+	h.respond([
+		script('return await tools.pi__subagents__tools__send({ to: "Minimal writer", message: "Shorten it." });'),
+		fauxAssistantMessage([fauxText("Sent.")]),
+		fauxAssistantMessage([fauxText("Done.")]),
+	]);
+	assert.equal((await h.ask("Ask it to shorten.", context)).status, "done");
+	const systemOf = (now: { readonly messages: readonly unknown[] }) => {
+		const systems = now.messages.filter(
+			(message): message is { role: string } => (message as { role?: string }).role === "system",
+		);
+		const last = systems.at(-1) as
+			| { readonly content?: string; readonly sections?: Readonly<Record<string, string>> }
+			| undefined;
+		if (last === undefined) return "";
+		return [last.content ?? "", ...Object.values(last.sections ?? {})].join("\n");
+	};
+	const updated = await eventually(
+		() => thread.context(context),
+		(now) =>
+			systemOf(now).includes('Required skills for this assignment (JSON array of exact names): ["docs-style"]'),
+	);
+	const latestSystem = systemOf(updated);
+	assert.match(latestSystem, /Your assigned role: writing\/minimal — Small docs/);
+	assert.match(latestSystem, /Required skills for this assignment \(JSON array of exact names\): \["docs-style"\]/);
+	assert.doesNotMatch(latestSystem, /standard-style/);
+	// The intercom roster label keeps the level too.
+	h.respond([
+		script("return await tools.apo__project_orchestrator__project__intercom_list({});"),
+		fauxAssistantMessage([fauxText("Roster.")]),
+	]);
+	assert.equal((await h.ask("Who is open?", context)).status, "done");
+	const roster = lastOutput<{
+		readonly threads: readonly { readonly name?: string | null; readonly role?: string | null }[];
+	}>();
+	const listed = roster.threads.find((one) => one.name === "Minimal writer");
+	assert.equal(listed?.role, "writing/minimal");
+	assert.deepEqual(h.errors, []);
+});
+
+it("resolve_role accepts a long role family name with a level in the name or as a parameter", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const longName = "a".repeat(30);
+	await setRoles(thing, [
+		{
+			name: longName,
+			description: "A long family name",
+			model: { provider, model: plain.model, thinking: "low" },
+			level: "standard",
+		},
+	]);
+	h.respond([
+		script(
+			`const resolve = tools.apo__project_orchestrator__project__resolve_role; const byName = await resolve({ name: "${longName}/standard" }); const byLevel = await resolve({ name: "${longName}", level: "standard" }); return { byName, byLevel };`,
+		),
+		fauxAssistantMessage([fauxText("Read.")]),
+	]);
+	assert.equal((await h.ask("What does the long family run on?", context)).status, "done");
+	const answer = lastOutput<{
+		readonly byName: { readonly role: string; readonly level: string };
+		readonly byLevel: { readonly role: string; readonly level: string };
+	}>();
+	assert.equal(answer.byName.role, longName);
+	assert.equal(answer.byName.level, "standard");
+	assert.equal(answer.byLevel.role, longName);
+	assert.equal(answer.byLevel.level, "standard");
 	assert.deepEqual(h.errors, []);
 });

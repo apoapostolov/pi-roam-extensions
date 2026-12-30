@@ -706,7 +706,9 @@ it("previews the automatic suggested roles from the offered models on Pi's page 
 		);
 		const autoPreview = await page.browser.text("[data-projects-auto-roles-preview]");
 		for (const line of [
-			"coding — Write, change and fix code — default",
+			"coding/high — Write, change and fix code: design, multi-file changes and tricky fixes — default",
+			"coding — Write, change and fix code",
+			"coding/minimal — Small, simple code changes and quick fixes",
 			"research — Read code and docs, investigate, find out",
 			"review — Check another thread's work and evidence",
 			"writing — Docs, summaries, reports",
@@ -729,7 +731,7 @@ it("previews the automatic suggested roles from the offered models on Pi's page 
 			'document.querySelector("[data-projects-roles-defaults]").textContent.includes("saved roles list is empty")',
 		);
 		await page.browser.wait(
-			'document.querySelector("[data-projects-roles-preview]").textContent.includes("coding — Write, change and fix code — default")',
+			'document.querySelector("[data-projects-roles-preview]").textContent.includes("coding/high — Write, change and fix code: design, multi-file changes and tricky fixes — default")',
 		);
 		assert.match(
 			await page.browser.text("[data-projects-roles-preview]"),
@@ -750,8 +752,16 @@ it("previews the automatic suggested roles from the offered models on Pi's page 
 		);
 		const pinned = await projectRolesOf(session);
 		assert.deepEqual(
-			pinned.roles.map((role) => role.name),
-			["coding", "research", "review", "writing", "testing"],
+			pinned.roles.map((role) => `${role.name}/${role.level ?? "standard"}`),
+			[
+				"coding/high",
+				"coding/standard",
+				"coding/minimal",
+				"research/standard",
+				"review/standard",
+				"writing/standard",
+				"testing/standard",
+			],
 		);
 		assert.equal(pinned.roles.find((role) => role.name === "coding")?.model.model, "deepseek-v4.1-flash");
 		assert.deepEqual(page.browser.errors, []);

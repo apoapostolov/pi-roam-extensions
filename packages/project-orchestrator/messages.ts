@@ -347,6 +347,11 @@ export const messages = projectsPlugin.messages({
 		modelRolesHint:
 			"A role names work and the model its threads run on; backups are tried if its model isn't offered. With no role, the default role's model is used, else a cheap one.",
 		roleName: "Role name",
+		roleLevel: "Complexity level",
+		roleLevelMinimal: "Minimal",
+		roleLevelStandard: "Standard",
+		roleLevelHigh: "High",
+		roleAddLevel: "Add level",
 		roleDescription: "What the role is for",
 		roleDefault: "Default role",
 		roleDefaultHint: "Threads spawned without a role use this role's model and playbook.",

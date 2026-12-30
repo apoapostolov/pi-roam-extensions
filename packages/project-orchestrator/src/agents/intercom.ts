@@ -42,6 +42,7 @@ import {
 } from "../shared/intercom.ts";
 import { intercomSenderToken } from "../shared/intercom-auth.ts";
 import { classifyOutboxError, outboxErrorMessage, outboxSubmissionRequestId } from "../shared/outbox.ts";
+import { roleIdentity } from "../shared/roles.ts";
 
 export const INTERCOM_LIST = agentTool(ProjectKind.name, "intercom-list");
 export const INTERCOM_SEND = agentTool(ProjectKind.name, "intercom-send");
@@ -129,9 +130,16 @@ function rolesOf(ref: Reference<typeof ThreadRoles> | undefined): ReadonlyMap<Co
 	if (ref === undefined) return undefined;
 	const read = withTicks(ref, "read");
 	if (read === undefined) return undefined;
-	const values = (read as { readonly roles?: { readonly value?: Record<string, string> } }).roles?.value;
+	const now = read as {
+		readonly roles?: { readonly value?: Record<string, string> };
+		readonly levels?: { readonly value?: Record<string, string> };
+	};
+	const values = now.roles?.value;
 	if (values === undefined) return undefined;
-	return new Map(Object.entries(values) as [ConversationKey, string][]);
+	const levels = now.levels?.value;
+	return new Map(
+		Object.entries(values).map(([key, role]) => [key as ConversationKey, roleIdentity(role, levels?.[key])]),
+	);
 }
 
 export function buildIntercomSource(
