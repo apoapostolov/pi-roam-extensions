@@ -29,6 +29,7 @@ import {
 	ProjectKindV4,
 	ProjectKindV5,
 	ProjectKindV6,
+	ProjectKindV7,
 	ProjectSettingsKind,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
@@ -523,6 +524,86 @@ it("records compact dispatch receipts on the worker's write tick and merges upda
 	await k.holding(ann, where, project, async (ref) => {
 		assert.equal(ref.receipts!.value[conversation]?.route?.via, "follow-model");
 		assert.equal(ref.recordReceipt, undefined, "a person does not get the worker's receipt writer");
+	});
+});
+
+it("holds a thread's review for the person, clears it by note, verdict or settle, and refuses people the write", async () => {
+	const session = "01999999-0000-7000-8000-00000000010b";
+	const { principal, where } = await agentOf(session);
+	const project = await k.thingIn(where);
+	const conversation = "29" as never;
+	const ann = await k.person("Ann");
+	await k.role(where, project, { kind: "person", person: ann.person }, "editor");
+	await k.holding(principal, where, project, async (ref, ctx) => {
+		await ref.setNote!({ conversation, line: "Ready", status: "ready" }, ctx);
+		await until(ref.outputs!, (all) => all[conversation as string]?.status === "ready", within("ready", ctx));
+		await ref.setReviewState!(
+			{
+				conversation,
+				state: { kind: "needs-person", reason: "  Check the design  ", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		const held = await until(
+			ref.reviews!,
+			(all) => all[conversation as string]?.reason === "Check the design",
+			within("the hold", ctx),
+		);
+		assert.equal(held[conversation as string]?.by, "Orchestrator");
+		assert.equal(held[conversation as string]?.fingerprint, "w1:hold");
+		// A new note changes the result revision and ends the hold.
+		await ref.setNote!({ conversation, line: "Edited", status: "ready" }, ctx);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("note cleared", ctx));
+		// An explicit null clears a hold; a verdict also supersedes it.
+		await ref.setReviewState!(
+			{ conversation, state: { kind: "needs-person", by: "Orchestrator", fingerprint: "w1:hold" } },
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string]?.reason === undefined, within("no reason", ctx));
+		await ref.setReviewState!({ conversation, state: null }, ctx);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("cleared", ctx));
+		await ref.setReviewState!(
+			{
+				conversation,
+				state: { kind: "needs-person", reason: "Before verdict", by: "Orchestrator", fingerprint: "w1:hold" },
+			},
+			ctx,
+		);
+		await ref.setVerified!(
+			{
+				conversation,
+				verdict: "failed",
+				evidence: "Missing tests.",
+				by: "Orchestrator",
+				verifier: "1" as never,
+				fingerprint: "v1:after",
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("verdict cleared", ctx));
+		assert.equal(ref.verified!.value[conversation as string]?.verdict, "failed");
+		// Settling a review clears a ready status and any hold, keeping files and pulls with no ready leftover.
+		await ref.setReviewState!(
+			{
+				conversation,
+				state: { kind: "needs-person", reason: "Hold to settle", by: "Orchestrator", fingerprint: "w1:after" },
+			},
+			ctx,
+		);
+		await until(ref.reviews!, (all) => all[conversation as string] !== undefined, within("held again", ctx));
+		await ref.settleReview!({ conversation }, ctx);
+		await until(
+			ref.outputs!,
+			(all) => all[conversation as string]?.status === undefined,
+			within("the settled output", ctx),
+		);
+		assert.deepEqual(ref.outputs!.value[conversation as string], { files: [], pulls: [] });
+		await until(ref.reviews!, (all) => all[conversation as string] === undefined, within("settled hold", ctx));
+	});
+	await k.holding(ann, where, project, async (ref) => {
+		assert.equal(ref.setReviewState, undefined, "holding is the agent's write");
+		assert.equal(ref.settleReview, undefined, "settling is the agent's write");
+		assert.ok(ref.reviews !== undefined, "a person reads the holds");
 	});
 });
 
@@ -1850,13 +1931,15 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 7 so versions 1 through 6 holders keep working after reload", async () => {
+it("evolves the project kind to version 8 so versions 1 through 7 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
 	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
-	// (12fc65097cbad246); version 7 evolves live version 6 with the metadata-only trace ledger and never rewrites any
-	// earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
-	// `accepts`, so old members keep their exact shapes; version 6 simply does not see the added trace state/method.
+	// (12fc65097cbad246); version 7 evolves live version 6 with the metadata-only trace ledger (2fc6536b19a8c35e) and
+	// version 8 evolves version 7 with the review states (`reviews`, `setReviewState`, `settleReview`) and never
+	// rewrites any earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders
+	// with `accepts`, so old members keep their exact shapes; versions 6 and 7 simply do not see the later added
+	// members.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1869,16 +1952,19 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKindV6.contract.version, 6);
 	assert.equal(ProjectKindV6.contract.fingerprint, "12fc65097cbad246");
-	assert.equal(ProjectKind.contract.version, 7);
-	assert.equal(ProjectKind.contract.fingerprint, "2fc6536b19a8c35e");
-	assert.equal(ProjectKind.info.versions.length, 7);
+	assert.equal(ProjectKindV7.contract.version, 7);
+	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.contract.version, 8);
+	assert.equal(ProjectKind.contract.fingerprint, "0fb011ce166f859f");
+	assert.equal(ProjectKind.info.versions.length, 8);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
 	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, "12fc65097cbad246");
-	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.info.versions[7]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -2207,6 +2293,66 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 		await until(ref.receipts!, (all) => all["9"]?.route?.via === "follow-model", within("the v6 receipt", context));
 		assert.deepEqual(ref.trace!.value.events, [], "the v6 holder's project has an empty trace ledger");
 	});
+	// A holder built against live version 7 (trace ledger) keeps its exact shape: it reads and writes the trace and
+	// receipts, writes roles, and sees none of version 8's review-hold state or methods.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const loose = v7 as unknown as {
+					readonly reviews?: unknown;
+					readonly setReviewState?: unknown;
+					readonly settleReview?: unknown;
+					readonly recordTrace?: unknown;
+				};
+				assert.equal(loose.reviews, undefined, "version 8's reviews is not given to a person holder");
+				assert.equal(loose.setReviewState, undefined, "version 8's setReviewState is not given to a person holder");
+				assert.equal(loose.settleReview, undefined, "version 8's settleReview is not given to a person holder");
+				await v7.setGoal!({ goal: "v7 holder goal" }, ctx);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const loose = v7 as unknown as {
+					readonly reviews?: unknown;
+					readonly setReviewState?: unknown;
+					readonly settleReview?: unknown;
+					readonly recordTrace?: unknown;
+				};
+				assert.equal(loose.reviews, undefined, "version 8's reviews is not given to a v7 holder");
+				assert.equal(loose.setReviewState, undefined, "version 8's setReviewState is not given to a v7 holder");
+				assert.equal(loose.settleReview, undefined, "version 8's settleReview is not given to a v7 holder");
+				assert.notEqual(v7.recordTrace, undefined, "a version 7 holder keeps its trace writer");
+				assert.notEqual(v7.recordReceipt, undefined, "a version 7 holder keeps its receipt writer");
+				await v7.recordReceipt!(
+					{
+						conversation: "11" as ConversationKey,
+						dispatch: {
+							dispatch: "spawn",
+							requester: { conversation: "1" as ConversationKey, kind: "orchestrator" },
+							route: { via: "follow-model", inventory: "unknown" },
+						},
+					},
+					ctx,
+				);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
+	await k.holding(agent.principal, agent.where, agentProject, async (ref) => {
+		await until(ref.receipts!, (all) => all["11"]?.route?.via === "follow-model", within("the v7 receipt", context));
+		assert.deepEqual(ref.reviews!.value, {}, "the current holder reads an empty reviews map");
+	});
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -2243,7 +2389,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	});
 });
 
-it("upgrades a persisted version 2 server to version 7 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
+it("upgrades a persisted version 2 server to version 8 while a version 2 holder stays alive, migrating v1 worktrees and roles", async () => {
 	// The things layer re-reads grants when the kind's contract changes (a reload to another version): retry its
 	// transient catch-up refusal until the read finishes.
 	const settled = async <T>(work: () => Promise<T>): Promise<T> => {

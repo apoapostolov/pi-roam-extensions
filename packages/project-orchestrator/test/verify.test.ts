@@ -8,6 +8,7 @@ import {
 	byOf,
 	canResolveThread,
 	FINGERPRINT_MAX,
+	failedAtRevision,
 	needsVerification,
 	type RevisionInput,
 	resultFingerprint,
@@ -16,6 +17,7 @@ import {
 	threadNamed,
 	type Verdict,
 	verdictState,
+	workFingerprint,
 } from "../src/agents/verify.ts";
 
 const key = (value: string) => value as ConversationKey;
@@ -57,6 +59,33 @@ it("fingerprints the target conversation and every part of its result revision",
 	assert.notEqual(resultFingerprint({ ...base, conversation: key("20") }), print);
 });
 
+it("fingerprints a thread's own work revision without external pull request check state", () => {
+	const pull = "https://github.com/a/b/pull/1";
+	const base = revision({
+		pulls: [pull],
+		pullStates: { [pull]: { state: "open", checks: "running" } },
+	});
+	const work = workFingerprint(base);
+	assert.match(work, /^w1:[0-9a-f]{64}$/);
+	assert.equal(workFingerprint({ ...base }), work, "deterministic");
+	// External pull request state/checks moving is not thread work: the work fingerprint stays.
+	assert.equal(workFingerprint({ ...base, pullStates: { [pull]: { state: "open", checks: "passed" } } }), work);
+	assert.notEqual(
+		resultFingerprint({ ...base, pullStates: { [pull]: { state: "open", checks: "passed" } } }),
+		resultFingerprint(base),
+	);
+	for (const [what, change] of [
+		["new activity", { lastActivityAt: 1_001 }],
+		["run state", { run: "failed:model" }],
+		["status", { status: "ready" }],
+		["file output", { files: [{ machine: "m1", path: "/tmp/a" }] }],
+		["a new pull request", { pulls: [pull, "https://github.com/a/b/pull/2"] }],
+		["a note", { noteAt: 5 }],
+	] as const) {
+		assert.notEqual(workFingerprint({ ...base, ...change }), work, `${what} changes the work fingerprint`);
+	}
+});
+
 it("accepts only a passed verdict bound to the current revision as a fresh pass", () => {
 	const print = resultFingerprint(revision());
 	const passed: Verdict = {
@@ -80,6 +109,11 @@ it("accepts only a passed verdict bound to the current revision as a fresh pass"
 	assert.equal(verdictState(failed, print), "failed");
 	assert.equal(canResolveThread(failed, print), false, "a failed verdict never passes, even at the same revision");
 	assert.equal(verdictState(undefined, print), "none");
+	// A failed verdict applies to the ready group only for the exact current result revision.
+	assert.equal(failedAtRevision(failed, print), true, "bound to the current revision");
+	assert.equal(failedAtRevision(failed, "v1:other"), false, "new work makes the failure stale for grouping");
+	assert.equal(failedAtRevision({ ...failed, fingerprint: undefined }, print), false, "unbound legacy failure");
+	assert.equal(failedAtRevision(passed, print), false, "a pass is not a failure");
 });
 
 it("words the refusal for missing, stale and failed verdicts, and the self-check refusal", () => {
@@ -144,13 +178,45 @@ it("auto-archives only a passed, resting, unarchived ready-for-review thread", (
 		}),
 		false,
 	);
-	// A just-started thread with no ready status and no open pull never archives.
+	// A just-started thread with no ready status and no open pull never archives (zero activity is unknown).
 	assert.equal(
 		shouldAutoArchive({
 			...base,
 			row: row({ lastActivityAt: 0 as SubagentRow["lastActivityAt"] }),
 		}),
 		false,
+	);
+	// A waiting thread is on hold, not ready, even with an open pull request.
+	assert.equal(
+		shouldAutoArchive({
+			...base,
+			output: { status: "waiting", files: [], pulls: [pull] },
+			pulls: {
+				[pull]: {
+					is: { state: "open", checks: "passed", title: "x" },
+					at: 1 as import("@earendil-works/pi-roam/v1").EpochMs,
+				},
+			},
+		}),
+		false,
+	);
+	// A failed run never archives even with a stale ready status.
+	assert.equal(
+		shouldAutoArchive({
+			...base,
+			row: row({ run: { kind: "failed", reason: "model" } }),
+			output: { status: "ready", files: [], pulls: [] },
+		}),
+		false,
+	);
+	// A stopped run rests; a ready status there archives on a pass.
+	assert.equal(
+		shouldAutoArchive({
+			...base,
+			row: row({ run: { kind: "stopped" } }),
+			output: { status: "ready", files: [], pulls: [] },
+		}),
+		true,
 	);
 });
 

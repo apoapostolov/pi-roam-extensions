@@ -33,11 +33,11 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ThreadsSpot } from "../../contract.web.ts";
 import { messages } from "../../messages.ts";
 import type { NoticeKind } from "../../src/shared/notices.ts";
-import { resultFingerprint, revisionOf } from "../agents/verify.ts";
+import { resultFingerprint, revisionOf, workFingerprint } from "../agents/verify.ts";
 import { usePullRefresh } from "../pull-requests/pull-refresh.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
-import { GROUPS, type Group, readyForReview, threadGroups, threadStand } from "../shared/threads.ts";
+import { GROUPS, type Group, type ThreadReview, threadGroups, threadStanding } from "../shared/threads.ts";
 import { useWaiting, type Waiting } from "../shared/waiting.ts";
 import { Artifacts } from "./artifacts.tsx";
 import { ContextView } from "./context-view.tsx";
@@ -56,8 +56,18 @@ import { ThreadRow } from "./thread-row.tsx";
 
 const OPEN_READ = ["subagents"] as const;
 const AGENT_READ = ["subagents", "archivedSubagents"] as const;
-const READ = ["notes", "outputs", "pulls", "reports", "notices", "receipts", "verified", "worktrees"] as const;
-const THREAD_READ = ["outputs", "pulls", "receipts", "verified", "worktrees", "notes", "reports"] as const;
+const READ = [
+	"notes",
+	"outputs",
+	"pulls",
+	"reports",
+	"notices",
+	"receipts",
+	"verified",
+	"reviews",
+	"worktrees",
+] as const;
+const THREAD_READ = ["outputs", "pulls", "receipts", "verified", "reviews", "worktrees", "notes", "reports"] as const;
 const NOTHING = {
 	notes: {},
 	outputs: {},
@@ -66,6 +76,7 @@ const NOTHING = {
 	notices: [],
 	receipts: {},
 	verified: {},
+	reviews: {},
 	worktrees: [],
 };
 const NO_QUESTIONS: ReadonlyMap<string, string> = new Map();
@@ -235,7 +246,7 @@ function ThreadList({
 			: (conversation: ConversationKey, name: string) => {
 					void reviewAction.run((ctx) => review.reviewThread({ conversation, name }, ctx));
 				};
-	const { notes, outputs, pulls, reports, notices, receipts, verified, worktrees } = held?.data ?? NOTHING;
+	const { notes, outputs, pulls, reports, notices, receipts, verified, reviews, worktrees } = held?.data ?? NOTHING;
 	const notice = notices.at(-1);
 	const questions = waiting.get(session) ?? NO_QUESTIONS;
 	const side = useSessionSide();
@@ -254,6 +265,7 @@ function ThreadList({
 					reports,
 					receipts,
 					verified,
+					reviews,
 					worktrees,
 					questions,
 					main,
@@ -269,6 +281,7 @@ function ThreadList({
 			reports,
 			receipts,
 			verified,
+			reviews,
 			worktrees,
 			questions,
 			main,
@@ -367,6 +380,12 @@ const NOTICE_WORDS = {
 	review: "noticeReview",
 } as const satisfies Record<NoticeKind, string>;
 
+const REVIEW_WORDS = {
+	pending: "awaitingReview",
+	"needs-you": "needsYourReview",
+	"changes-requested": "changesRequested",
+} as const satisfies Record<ThreadReview, string>;
+
 const HEADINGS = {
 	needs: "groupNeeds",
 	ready: "groupReady",
@@ -399,10 +418,6 @@ function ThreadView({
 	const held = project.kind === "ready" ? project.held : undefined;
 	const edit = held?.can.edit;
 	const reviewAction = useAction(held);
-	const ready =
-		open !== undefined &&
-		held !== undefined &&
-		readyForReview(open, held.data.outputs[conversation], held.data.pulls);
 	// Resolving stops a thread, so it is offered only once the thread rests.
 	const offers = archive !== undefined && (archived !== undefined || (open !== undefined && open.run.kind !== "busy"));
 	const feed = useHeld(AgentConversation, { session, conversation }, NO_READ);
@@ -418,31 +433,38 @@ function ThreadView({
 	const own = (output?.pulls ?? [])
 		.map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }))
 		.toReversed();
-	const group: Group =
-		row === undefined
-			? "resolved"
-			: archived !== undefined
-				? "resolved"
-				: waiting.get(session)?.has(conversation) === true
-					? "needs"
-					: threadStand(row, output, pulls);
-	const owned = (held?.data.worktrees ?? []).filter((one) => one.owner === conversation);
-	const worktreeRecord = owned.find((one) => one.state !== "released") ?? [...owned].sort((a, b) => b.at - a.at)[0];
 	const noteAt = held?.data.notes[conversation]?.at;
 	const reportAt = held?.data.reports[conversation]?.at;
-	const revision =
-		row === undefined || held?.data.verified[conversation] === undefined
-			? ""
-			: resultFingerprint(
-					revisionOf({
-						conversation,
-						row,
-						output,
-						pulls,
-						...(noteAt === undefined ? {} : { noteAt }),
-						...(reportAt === undefined ? {} : { reportAt }),
-					}),
-				);
+	const revisionInput =
+		row === undefined || held === undefined
+			? undefined
+			: revisionOf({
+					conversation,
+					row,
+					output,
+					pulls,
+					...(noteAt === undefined ? {} : { noteAt }),
+					...(reportAt === undefined ? {} : { reportAt }),
+				});
+	const revision = revisionInput === undefined ? "" : resultFingerprint(revisionInput);
+	const workRevision = revisionInput === undefined ? "" : workFingerprint(revisionInput);
+	const question = waiting.get(session)?.has(conversation) === true;
+	const standing =
+		row === undefined || archived !== undefined || question
+			? undefined
+			: threadStanding(row, output, pulls, {
+					verified: held?.data.verified[conversation],
+					revision,
+					workRevision,
+					record: held?.data.reviews[conversation],
+				});
+	const group: Group =
+		row === undefined || archived !== undefined ? "resolved" : question ? "needs" : (standing?.group ?? "idle");
+	const review = standing?.review;
+	const hold = standing?.hold;
+	const ready = open !== undefined && held !== undefined && group === "ready";
+	const owned = (held?.data.worktrees ?? []).filter((one) => one.owner === conversation);
+	const worktreeRecord = owned.find((one) => one.state !== "released") ?? [...owned].sort((a, b) => b.at - a.at)[0];
 	return (
 		<div className={styles.panel} data-projects-thread-view={conversation}>
 			<div className={styles.panelHead}>
@@ -450,6 +472,12 @@ function ThreadView({
 					<ArrowBackIcon />
 				</IconButton>
 				<h2 className={styles.threadTitle}>{(open ?? archived)?.name ?? t("thread")}</h2>
+				{review === undefined ? null : (
+					<span className={styles.threadReviewHead} data-projects-review-state={review} title={hold?.reason}>
+						{t(REVIEW_WORDS[review])}
+						{hold?.reason === undefined ? null : ` — ${hold.reason}`}
+					</span>
+				)}
 				{ready && edit !== undefined ? (
 					<Button
 						data-projects-review=""
@@ -492,6 +520,7 @@ function ThreadView({
 						conversation={conversation}
 						files={(output?.files ?? []).toReversed()}
 						group={group}
+						hold={hold}
 						location={row.location}
 						model={row.model}
 						onFile={side === undefined ? undefined : (file) => side.open(FilePane, file, { pending: true })}

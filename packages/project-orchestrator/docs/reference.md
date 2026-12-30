@@ -36,12 +36,26 @@ need:
 | Group | Meaning |
 | --- | --- |
 | Waiting on you | It asked a question |
-| Ready for review | It says so, or it rests with an open pull request |
+| Ready for review | It says ready (or rests with an open pull request) and is awaiting review, or the orchestrator deliberately held it for you |
 | Failed | Its run ended in an error |
 | Working | At work now |
 | On hold | Waiting for another thread or something outside |
-| Idle | Done or stopped, with nothing for you |
+| Idle | Done or stopped, or sent back to rework by a failed review (Changes requested), with nothing for you |
 | Resolved | Put away with **Resolve**; **Reopen** brings it back |
+
+**Ready for review is not permanent.** A resting thread that sets `status: "ready"` (or has no status and an open
+pull request) starts in **Ready for review** marked **Awaiting review**, waiting for the orchestrator or an
+independent verifier to check it; the **Review** chip or button nudges the orchestrator the same as before. A passed
+verification archives it, clears its ready status and records it settled; a failed verification for its current work
+records it changes-requested and moves it out of Ready into **Idle** marked **Changes requested**, so failed reviews no
+longer pile up in Ready, and new work or a new ready note after rework brings it back to awaiting review. Only a
+deliberate hold keeps a thread in Ready for the person: the orchestrator calls `hold_for_person({ name, reason? })` and
+the row is marked **Needs your review** (with a warning stand and its reason); `hold_for_person({ name, clear: true })`
+clears it, and it ends on its own when the thread's work changes, another verification verdict is recorded, or the
+thread is resolved. Open pull requests auto-ready the same way, except a failed review or settled record suppresses
+that auto-ready until the thread's work changes; these review records bind to the thread's work revision (run state,
+activity, output status, files, pull request addresses and note/report times — never external GitHub check state), so
+GitHub changing while a thread is held or sent back does not drop the hold or the failure.
 
 A blue dot means something new since you last opened the thread. Under a thread is what it made: pull requests with
 their state and checks, files, and small pictures. Press a thread to read it and reply in it. A thread at work or at
@@ -87,7 +101,8 @@ The receipt separates what is known from what is not, and provenance from author
   verdict is always stale), the person's last Review request, pull request states and GitHub checks, changed files,
   and links to pull requests.
 - **What needs action**: words for the thread's present state — answer a question, wait, re-verify a stale pass, send
-  back a failed verdict, resolve a fresh pass, or press Review when no verdict exists yet.
+  back a failed verdict, resolve a fresh pass, send evidence back for **Changes requested**, review when no verdict
+  exists yet, or **Needs your review** (with the orchestrator's hold reason) while deliberately held for you.
 
 Only admitted structured metadata is stored and shown: no task text, playbook text, message text or transcript ever
 reaches the receipt. The receipt is bound to the thread's conversation and read live with the project's read tick;
@@ -96,8 +111,10 @@ thing value, bounded to the newest 200 conversations), and the server adds a per
 only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to contract
 version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and `recordReceipt`
 method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`, `51a61601724133f4`,
-`d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`; version 7 then evolves
-version 6 with the trace ledger (fingerprint `2fc6536b19a8c35e`), and versions 5 and 6 bind with no mapping.
+`d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`; version 7 then evolved
+version 6 with the trace ledger (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and version 8 evolves version 7
+with the review state records (`reviews`, `setReviewState`, `settleReview`; fingerprint `0fb011ce166f859f`), with versions
+5, 6 and 7 binding with no mapping.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
@@ -481,10 +498,25 @@ thread. A later `stop` with `archive: true` from the orchestrator reads fresh pr
 and passes only when a `passed` verdict's fingerprint matches the thread's current revision; new work, a new run or
 changed outputs make the earlier pass stale (the refusal says so), and a legacy version 1 verdict (migrated as
 `legacy: true`, kept for history) is always stale. When a `passed` verdict is recorded for a resting thread that is
-in the panel's ready-for-review group (status `ready` or an open pull request), the thread is archived automatically
-via the session's agent archive tick and stays archived under the passed verdict; a busy thread (new work started) and
-a failed verdict stay open. The panel's own Resolve button is a person's: it bypasses the worker's hook, so a person
-can resolve a thread without a verdict.
+in the panel's ready-for-review group (status `ready`, or no status with an open pull request), the thread is archived
+automatically via the session's agent archive tick, its ready status and any hold are cleared (`settleReview`), and
+the passed verdict binds to the settled result revision so it stays fresh after the archive; the panel group
+computation (`src/shared/threads.ts`) agrees with this on waiting/failed/busy statuses and never auto-archives them. A
+failed verdict keeps the thread open, clears any hold, records `changes-requested` (bound to the thread's work
+revision, so a later GitHub check change does not revive an open pull request's auto-ready), and moves a ready thread
+out of Ready into Idle marked Changes requested until new work changes its work revision; the orchestrator can then
+send a follow-up as usual. A passed archive clears the ready status, records `settled` for the settled work revision
+(so reopening an open pull request does not auto-ready it), and binds the passed verdict to the settled result
+revision. A deliberate hold is a separate agent-only tool: `hold_for_person({ name, reason?, clear? })` records a
+version 1 `reviews` thing value entry (`{ kind: "needs-person", reason?, by, fingerprint, at }`, bounded to the newest
+200) through the worker write-tick `setReviewState` method, keeps the thread in Ready marked Needs your review, and is
+superseded by a new note, a verification verdict, settling or new work changing its bound work revision (which ignores
+external pull request check state). `settleReview` is the worker write-tick method that clears a ready output status
+and review record after an archive. Project kind version 8 evolves version 7 with the `reviews` state (a thread's
+needs-person, changes-requested or settled record), `setReviewState` and `settleReview` methods and the read-tick
+`reviews` member (fingerprint `0fb011ce166f859f`); versions 1 through 7 keep their exact fingerprints and `thingServer`
+accepts them (`7: {}` binds with no mapping). The panel's own Resolve button is a person's: it bypasses the worker's
+hook, so a person can resolve a thread without a verdict.
 
 **Notices and the durable outbox.** Everything the plugin tells the orchestrator goes through one shape: an id, a
 kind (`report`, `nudge`, `room`, `question`, `verify`, `review`), the thread it is about when there is one, the text
@@ -573,11 +605,12 @@ embeddings, no transcript reads, no automatic full-transcript or file indexing: 
 
 A project keeps a local, metadata-only trace of what the orchestrator decided and what happened to it: a bounded,
 versioned list of events, stored on the project as the `trace` thing value (version 1; trace event schema version 1,
-carried as `v: 1` on the ledger and every event). Project kind version 7 evolves live version 6 (the review receipts
+carried as `v: 1` on the ledger and every event). Project kind version 7 evolved live version 6 (the review receipts
 shape, fingerprint `12fc65097cbad246`) adding the `trace` state member and the `recordTrace` method (write tick: the
 session's agents and the server; people editors cannot call it); the read tick exposes `trace` read-only with the
 rest of the project. Version 6 keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through
-4 keep their fingerprints; `thingServer` accepts holders 1 through 6 (version 6 with no mapping, `6: {}`). The server stamps each stored event's `project` with the
+4 keep their fingerprints; version 8 later added review holds (fingerprint `0fb011ce166f859f`) keeping version 7 at
+`2fc6536b19a8c35e`, and `thingServer` accepts holders 1 through 7 (versions 5–7 with no mapping). The server stamps each stored event's `project` with the
 project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
 state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
 
@@ -691,7 +724,7 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction; once admitted the commitment is held (rows empty) until the recipient's busy state is observed in fresh inventory or a bounded grace expires (60 s; PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS), so a lagging reporter cannot let another wake reuse the slot. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
-- **No ProjectKind change.** Intercom adds no ProjectKind state, method or contract version: the project kind remains version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`) with versions 1–6 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
+- **No ProjectKind change of its own.** Intercom adds no ProjectKind state, method or contract version of its own: it arrived on project kind version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and runs unchanged on version 8 (`ProjectKind`, fingerprint `0fb011ce166f859f`) with versions 1–7 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
 - **Document upgrades.** The outbox document is version 4; migrations from versions 1–3 keep messages, wake reservations, worker binding and the replay index. A real version 3 empty-row hold (stored as `rows: []` plus `expiresAt`, before `heldUntil` existed) seeds `heldUntil` from its `expiresAt`; a version 1 pending row's exact body hash is recomputed from its stored text when available.
 - **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
   in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
@@ -824,8 +857,9 @@ is `ModelRole` with skills, the new state members are `rolesSource`, `effectiveR
 worktree claim and removal hold out for every holder of versions 1 through 4 (`accepts` for versions 1 to 3 also
 carry the version 4 roles mappings). Dispatch/result receipts evolve version 5 to contract version 6
 (`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to contract version 7
-(`ProjectKind`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; versions 5 and 6 bind with
-no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
+(`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; version 8 then adds review
+holds (`ProjectKind`, fingerprint `0fb011ce166f859f`), keeping version 7 at `2fc6536b19a8c35e`; versions 5–7 bind
+with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the
 plugin leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups
@@ -1008,7 +1042,8 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `make_worktree({ repo, branch })` | Provisions a branch and folder of its own (canonical repository key, encoded branch path, pinned expected base commit); adopts an exact existing worktree or refuses a conflict; never moves the caller |
 | `bind_worktree({ folder, thread? })` | Binds a provisioned worktree to a thread of the session (conversation key or unique name; default the calling thread) and moves only that thread there; the orchestrator never moves into a worktree, an archived thread cannot be bound, a worktree a spawn is claiming is refused, and a thread cannot take another thread's |
 | `remove_worktree({ folder })` | Removes a project worktree for its owning thread or the orchestrator; safe to retry, refused for uncommitted work, another thread's worktree, a worktree on another machine than the caller's, or one a spawn is claiming (checked atomically on the server before git runs); the branch stays |
-| `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
+| `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, a passed verdict on a resting ready-for-review thread archives it and clears its ready status, and a failed verdict moves a ready thread out of Ready for review into idle rework (Changes requested) and clears any hold |
+| `hold_for_person({ name, reason?, clear? })` | Orchestrator only: deliberately holds a resting ready-for-review thread in Ready for the person's attention, marked **Needs your review** with an optional short reason; `clear: true` removes the hold. The hold binds to the thread's current result revision, so new work, a verification verdict or resolving ends it; non-ready and archived threads are refused |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `recall_knowledge({ query?, kind?, limit? })` | Read-only search of this project's own knowledge (or the legacy shared memory's lines with `kind: "memory"`), scoped to the project's read access and taking no project argument: deterministic lexical ranking, bounded to 1–20 hits (default 8), each with id, kind, text, evidence, author, `authorKind`, `alwaysInclude`, revision, timestamps, source and score; `omitted` counts every non-hit by reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`) |

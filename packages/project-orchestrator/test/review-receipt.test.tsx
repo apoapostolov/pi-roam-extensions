@@ -341,4 +341,51 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	await page.user.click(button()!);
 	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
 	assert.match(text("[data-projects-receipt-verification]"), /failed — recorded for an earlier result \(stale\)/);
+
+	page.render(null);
+	// A deliberate hold for the person names its action and reason; it is not the generic needs-review state.
+	page.render(
+		<ReviewReceipt
+			{...baseProps}
+			key="held"
+			hold={{
+				kind: "needs-person",
+				reason: "Choose the banner",
+				by: "Orchestrator",
+				fingerprint: "w1:current",
+				at: 500 as never,
+			}}
+			verified={undefined}
+		/>,
+	);
+	await page.loaded();
+	await page.user.click(button()!);
+	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
+	assert.equal(
+		document.querySelector("[data-projects-receipt-action]")?.getAttribute("data-projects-receipt-action"),
+		"needs-person",
+	);
+	assert.match(text('[data-projects-receipt-section="action"]'), /Needs your review/);
+	assert.match(text('[data-projects-receipt-section="action"]'), /Choose the banner/);
+
+	page.render(null);
+	// A failed verdict for the current result sent the thread out of Ready: changes requested, not idle.
+	page.render(
+		<ReviewReceipt
+			{...baseProps}
+			group="idle"
+			key="changes"
+			verified={{ ...stale, verdict: "failed", evidence: "Tests failed.", fingerprint: "v1:current" }}
+			revision="v1:current"
+		/>,
+	);
+	await page.loaded();
+	await page.user.click(button()!);
+	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
+	assert.equal(
+		document.querySelector("[data-projects-receipt-action]")?.getAttribute("data-projects-receipt-action"),
+		"changes-requested",
+	);
+	assert.match(text('[data-projects-receipt-section="action"]'), /Changes requested/);
+	assert.match(text('[data-projects-receipt-section="action"]'), /back in rework/);
 });

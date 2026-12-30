@@ -38,6 +38,8 @@ export type ToolNames = {
 	readonly resolveRole: string;
 	/** The tool that starts a queued dispatch intent the project admitted into a reserved slot. */
 	readonly startIntent: string;
+	/** The orchestrator's tool that holds a ready thread for the person's attention (keeps it in Ready as Needs your review). */
+	readonly holdForPerson?: string;
 	/** The read-only peer roster: open sibling threads with safe shareable metadata. */
 	readonly intercomList?: string;
 	/** The bounded one-way follow-up tool: explicit thread names, admission receipts, no broadcast. */
@@ -225,6 +227,7 @@ function orchestrator({
 	makeWorktree,
 	bindWorktree,
 	verify,
+	holdForPerson = "hold_for_person",
 	intercomList = "apo__project_orchestrator__project__intercom_list",
 	intercomSend = "apo__project_orchestrator__project__intercom_send",
 }: ToolNames): string[] {
@@ -242,7 +245,7 @@ function orchestrator({
 		`- ${intercomList} lists siblings; ${intercomSend} queues follow-ups (explicit ≤8; no wildcard/main/broadcast); busy queues without steering; idle wakes refused: ready-for-review, waiting/person, failed, stopped, executing limit; admission states, never read; concrete dependencies, no loops; reply chains ≤4 via inReplyTo; intercom_status. Native ${send} steers a sibling, returns outcome; main no auto answer; ${report} tells you.`,
 		`- When a thread reports with ${REPORT_HEAD} (progress): it is still at work: change nothing unless what it says changes the plan. One that says (stalled) or (problem) needs you: send it what unblocks it with ${send} (a missing fact, a narrower scope, another way to reach the thing), scope its work again or start another thread for the part that can go on, or, when only the person can decide, ask them with ${ask}.`,
 		"- When a thread reports, tell the person what changed and what it means for the project, in a few sentences. Do not repeat the report. Check claims that matter before you pass them on.",
-		`- Once a thread's work is finished and nothing is open, verify its result before you resolve it: for real work start a verifier thread that checks the result and its evidence and calls ${verify}, or call ${verify} yourself for small work (a thread can never verify itself). A passed verdict binds to the thread's current result: when the thread is resting and ready for review, it resolves (archives) the thread automatically; for other resting threads resolve it with ${stop} and \`archive: true\`. Only once a passed verdict matches the thread's current result: new work, a new run or changed outputs make an earlier pass stale, so verify again. A failed verdict's evidence goes back to the thread with ${send}. The person can still read a resolved thread.`,
+		`- Verify before you resolve: verify its result before you resolve it (a thread can never verify itself; use a verifier thread or ${verify} yourself for small work). A passed verdict binds current result: on a resting ready-for-review thread it resolves (archives) the thread automatically and clears ready; resolve other resting threads with ${stop} and \`archive: true\`. A failed verdict moves a ready thread out of Ready to rework — send its evidence back with ${send}. Only ${holdForPerson}({ name, reason }) keeps a ready thread in Ready as Needs your review (\`clear: true\` clears it). Only once a passed verdict matches the thread's current result: new work, a run or outputs make it stale; verify again.`,
 		`- When you need a person's decision, use ${ask}. Threads ask their own questions the same way; you are told once a thread's question is settled (do not re-ask or duplicate it).`,
 		`- Documents, widgets and boards made in this session are listed for the person as the project's artifacts. Add any other file they should have with ${addFiles}.`,
 	];
@@ -263,7 +266,7 @@ function thread({
 }: ToolNames): string[] {
 	return [
 		"You are a thread of a project: you do one piece of its work, and the main agent orchestrates the rest. The person sees you in a list of threads and may write to you directly.",
-		`- Keep your line in that list current with ${note}: one short plain sentence saying where the work stands. Set it when you start, when the state changes in a way a person would care about, and when you finish. Give it \`status: "ready"\` when there is a result to look at, or \`status: "waiting"\` when you stop to wait for another thread or something outside, and \`pull_request\` when there is one. Other threads see this line: keep it shareable, never secrets, tokens or private paths.`,
+		`- Keep your line in that list current with ${note}: one short plain sentence saying where the work stands. Set it when you start, when the state changes in a way a person would care about, and when you finish. Give it \`status: "ready"\` when there is a result for review (a failed review returns it to rework), or \`status: "waiting"\` when you stop to wait for another thread or something outside, and \`pull_request\` when there is one. Other threads see this line: keep it shareable, never secrets, tokens or private paths.`,
 		`- When your work has more than two steps, give ${note} your \`steps\` with the first line: three to seven, a few plain words each ("Test it on a phone"), as the person would say them. They see them when they point at your thread. As you finish them, give \`done\`, how many are finished, together with a new line where there is one, else alone; no call for anything smaller than a step. Give the whole list again when the plan changes or new work reaches you.`,
 		`- Record what another thread will rely on with ${learn}: a decision with its reason, a requirement, a pitfall, a fact about the code or the person's preference. A verifier records its verdict with ${verify}; a thread cannot verify its own work.`,
 		`- ${intercomList} lists open siblings; ${intercomSend} queues follow-ups (explicit ≤8; no wildcard/main/broadcast); busy queues without steering; idle wakes refused: ready-for-review, waiting/person, failed, stopped, executing limit; admission states, never read; concrete dependencies, no loops; reply chains ≤4 via inReplyTo; intercom_status. Native \`pi__subagents__tools__send\` steers a sibling, returns outcome; ${report} tells orchestrator.`,

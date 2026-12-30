@@ -7,9 +7,10 @@ import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import type { Place } from "../contract.ts";
 import { notHere, placeLine } from "../src/agents/places.ts";
 import { projectPrompt, waitsForThread } from "../src/agents/prompt.ts";
+import { resultFingerprint, revisionOf, workFingerprint } from "../src/agents/verify.ts";
 import { pullNow } from "../src/pull-requests/pulls.ts";
 import { pullsIn } from "../src/pull-requests/pulls-in.ts";
-import { pullGroups, threadGroups, worktreeOf } from "../src/shared/threads.ts";
+import { activeReviewRecord, pullGroups, threadGroups, threadStanding, worktreeOf } from "../src/shared/threads.ts";
 
 const row = (key: string, name: string, run: SubagentRow["run"], at: number): SubagentRow => ({
 	conversation: key as ConversationKey,
@@ -255,4 +256,204 @@ it("gives a listed thread its worktree, and none to one working where the sessio
 		threads.find(({ name }) => name === "Cut trailers")?.worktree?.folder,
 		"/home/pi/.pi-projects/films/cut-trailers",
 	);
+});
+
+it("distinguishes awaiting AI review, a deliberate hold for the person, and failed-review rework", () => {
+	const issued = row("9", "Held thread", { kind: "idle" }, 100);
+	const conversation = issued.conversation;
+	const output = { status: "ready" as const, files: [], pulls: [] };
+	const input = revisionOf({ conversation, row: issued, output, pulls: {}, noteAt: undefined, reportAt: undefined });
+	const revision = resultFingerprint(input);
+	const work = workFingerprint(input);
+	const hold = {
+		kind: "needs-person" as const,
+		reason: "Choose the design",
+		by: "Orchestrator",
+		fingerprint: work,
+		at: 1 as EpochMs,
+	};
+	const failure = {
+		verdict: "failed" as const,
+		evidence: "Tests missing.",
+		by: "Orchestrator",
+		verifier: "1" as ConversationKey,
+		fingerprint: revision,
+		at: 1 as EpochMs,
+	};
+	const listed = (extra: Partial<Parameters<typeof threadGroups>[0]>) => {
+		const groups = threadGroups({
+			open: [issued],
+			archived: [],
+			notes: {},
+			outputs: { [conversation]: output },
+			pulls: {},
+			questions: new Map(),
+			...extra,
+		});
+		for (const [group, threads] of groups) {
+			const thread = threads.find((one) => one.conversation === conversation);
+			if (thread !== undefined) return { group, review: thread.review, hold: thread.hold, thread };
+		}
+		throw new Error("the thread was in no group");
+	};
+	// A thread that says ready and was not reviewed yet awaits the orchestrator's review.
+	assert.equal(listed({}).group, "ready");
+	assert.equal(listed({}).review, "pending");
+	// A deliberate hold keeps it in Ready, marked for the person with its reason.
+	const held = listed({ reviews: { [conversation]: hold } });
+	assert.equal(held.group, "ready");
+	assert.equal(held.review, "needs-you");
+	assert.equal(held.hold?.reason, "Choose the design");
+	// A failed review's changes-requested record sends it out of Ready into idle rework.
+	const sentBackRecord = listed({
+		reviews: {
+			[conversation]: { kind: "changes-requested", by: "Orchestrator", fingerprint: work, at: 1 as EpochMs },
+		},
+	});
+	assert.equal(sentBackRecord.group, "idle");
+	assert.equal(sentBackRecord.review, "changes-requested");
+	assert.equal(sentBackRecord.hold, undefined);
+	// Older data without a review record: a failed verdict for the current result also sends it out of Ready.
+	const sentBack = listed({ verified: { [conversation]: failure } });
+	assert.equal(sentBack.group, "idle");
+	assert.equal(sentBack.review, "changes-requested");
+	assert.equal(sentBack.hold, undefined);
+	// A failed verdict bound to an earlier result does not suppress a new ready claim (rework ready again).
+	const later = listed({ verified: { [conversation]: { ...failure, fingerprint: "v1:earlier" } } });
+	assert.equal(later.group, "ready");
+	assert.equal(later.review, "pending");
+	// A record bound to earlier work ended when that work changed: no leftover hold or failure.
+	const staleHold = listed({ reviews: { [conversation]: { ...hold, fingerprint: "w1:earlier" } } });
+	assert.equal(staleHold.group, "ready");
+	assert.equal(staleHold.review, "pending");
+	assert.equal(staleHold.hold, undefined);
+	// A settled record keeps a reopened pull-request-ready thread out of Ready until new work changes its work revision.
+	const settled = listed({
+		reviews: { [conversation]: { kind: "settled", by: "Orchestrator", fingerprint: work, at: 1 as EpochMs } },
+	});
+	assert.deepEqual([settled.group, settled.review, settled.hold], ["idle", undefined, undefined]);
+	// New activity changes the work revision, ending a hold and a failed review for the old result.
+	const busy = { ...issued, lastActivityAt: 200 as EpochMs };
+	const afterWork = threadGroups({
+		open: [busy],
+		archived: [],
+		notes: {},
+		outputs: { [conversation]: output },
+		pulls: {},
+		verified: { [conversation]: failure },
+		reviews: {
+			[conversation]: { kind: "changes-requested", by: "Orchestrator", fingerprint: work, at: 1 as EpochMs },
+		},
+		questions: new Map(),
+	}).get("ready")![0]!;
+	assert.equal(afterWork.review, "pending");
+	assert.equal(afterWork.hold, undefined);
+	// Waiting overrides ready, hold and a failed review; working is what its run says.
+	const waitingOut = { status: "waiting" as const, files: [], pulls: [] };
+	const waiting = threadStanding(
+		issued,
+		waitingOut,
+		{},
+		{ verified: failure, revision, workRevision: work, record: hold },
+	);
+	assert.equal(waiting.group, "waiting");
+	assert.equal(waiting.review, undefined);
+	const working = threadStanding(
+		{ ...issued, run: { kind: "busy" } },
+		output,
+		{},
+		{ verified: failure, revision, workRevision: work, record: hold },
+	);
+	assert.equal(working.group, "working");
+	assert.equal(working.review, undefined);
+	assert.equal(activeReviewRecord(hold, work)?.reason, "Choose the design");
+	assert.equal(activeReviewRecord(hold, "w1:earlier"), undefined);
+});
+
+it("treats an open pull request as awaiting review, and a failed review or hold overrides that auto-ready", () => {
+	const pull = "https://github.com/acme/films/pull/7";
+	const pulls = {
+		[pull]: { is: { state: "open" as const, checks: "running" as const, title: "Export" }, at: 1 as EpochMs },
+	};
+	const issued = row("8", "Pull thread", { kind: "idle" }, 100);
+	const conversation = issued.conversation;
+	const output = { files: [], pulls: [pull] };
+	const input = revisionOf({ conversation, row: issued, output, pulls, noteAt: undefined, reportAt: undefined });
+	const revision = resultFingerprint(input);
+	const work = workFingerprint(input);
+	const rest = threadStanding(issued, output, pulls, { revision, workRevision: work });
+	assert.deepEqual([rest.group, rest.review], ["ready", "pending"], "no status with an open PR awaits review");
+	const heldRecord = {
+		kind: "needs-person" as const,
+		reason: "Approve the copy",
+		by: "Orchestrator",
+		fingerprint: work,
+		at: 1 as EpochMs,
+	};
+	const held = threadStanding(issued, output, pulls, { revision, workRevision: work, record: heldRecord });
+	assert.deepEqual([held.group, held.review, held.hold?.reason], ["ready", "needs-you", "Approve the copy"]);
+	const failedRecord = { kind: "changes-requested" as const, by: "Orchestrator", fingerprint: work, at: 1 as EpochMs };
+	const failed = threadStanding(issued, output, pulls, {
+		revision,
+		workRevision: work,
+		record: failedRecord,
+		verified: {
+			verdict: "failed",
+			evidence: "Fails the check.",
+			by: "Orchestrator",
+			verifier: "1" as ConversationKey,
+			fingerprint: revision,
+			at: 1 as EpochMs,
+		},
+	});
+	assert.deepEqual([failed.group, failed.review], ["idle", "changes-requested"]);
+	// GitHub check state moving does not end the hold or the changes-requested state: work did not change.
+	const checksMoved = {
+		[pull]: { is: { state: "open" as const, checks: "passed" as const, title: "Export" }, at: 2 as EpochMs },
+	};
+	const movedInput = revisionOf({
+		conversation,
+		row: issued,
+		output,
+		pulls: checksMoved,
+		noteAt: undefined,
+		reportAt: undefined,
+	});
+	assert.notEqual(resultFingerprint(movedInput), revision, "external check state moves the verification fingerprint");
+	assert.equal(workFingerprint(movedInput), work, "but not the thread's own work revision");
+	const heldAfter = threadStanding(issued, output, checksMoved, {
+		revision: resultFingerprint(movedInput),
+		workRevision: workFingerprint(movedInput),
+		record: heldRecord,
+	});
+	assert.deepEqual([heldAfter.group, heldAfter.review], ["ready", "needs-you"]);
+	const failedAfter = threadStanding(issued, output, checksMoved, {
+		revision: resultFingerprint(movedInput),
+		workRevision: workFingerprint(movedInput),
+		record: failedRecord,
+	});
+	assert.deepEqual([failedAfter.group, failedAfter.review], ["idle", "changes-requested"]);
+	// A passed archive's settled record keeps a reopened open pull request out of Ready at the same work revision.
+	const settledAfter = threadStanding(issued, output, checksMoved, {
+		revision: resultFingerprint(movedInput),
+		workRevision: workFingerprint(movedInput),
+		record: { kind: "settled", by: "Orchestrator", fingerprint: work, at: 2 as EpochMs },
+	});
+	assert.deepEqual([settledAfter.group, settledAfter.review, settledAfter.hold], ["idle", undefined, undefined]);
+	// New work makes the settled record stale, so a reopened ready result awaits review again.
+	const reworkedRow = { ...issued, lastActivityAt: 200 as EpochMs };
+	const reworkedInput = revisionOf({
+		conversation,
+		row: reworkedRow,
+		output,
+		pulls: checksMoved,
+		noteAt: undefined,
+		reportAt: undefined,
+	});
+	const reworked = threadStanding(reworkedRow, output, checksMoved, {
+		revision: resultFingerprint(reworkedInput),
+		workRevision: workFingerprint(reworkedInput),
+		record: { kind: "settled", by: "Orchestrator", fingerprint: work, at: 2 as EpochMs },
+	});
+	assert.deepEqual([reworked.group, reworked.review], ["ready", "pending"]);
 });

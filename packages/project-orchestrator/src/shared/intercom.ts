@@ -20,9 +20,11 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, InputAuthor, ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
-import type { Notes, Outputs, Pulls, Worktree } from "../../contract.ts";
+import type { Notes, Outputs, Pulls, Reports, Reviews, VerifiedMap, Worktree } from "../../contract.ts";
+import { resultFingerprint, revisionOf, workFingerprint } from "../agents/verify.ts";
 import { type Admissions, EMPTY_ADMISSIONS, executingNow } from "./admission.ts";
 import { outboxWireRequestId } from "./outbox.ts";
+import { threadStanding } from "./threads.ts";
 
 /** The longest message a follow-up may carry (characters, after sanitizing). */
 export const INTERCOM_TEXT_MAX = 2_000;
@@ -1174,6 +1176,9 @@ export type IntercomRosterSource = {
 	readonly notes: Notes;
 	readonly outputs: Outputs;
 	readonly pulls: Pulls;
+	readonly reports?: Reports;
+	readonly verified?: VerifiedMap;
+	readonly reviews?: Reviews;
 	readonly worktrees: readonly Worktree[];
 	readonly asked: ReadonlyMap<ConversationKey, { readonly request?: string }>;
 	readonly admissions: Admissions;
@@ -1181,11 +1186,29 @@ export type IntercomRosterSource = {
 	readonly now: number;
 };
 
-/** Whether a thread rests ready for review: idle and its own status ready (or none with an open pull). */
-function reviewReadyOf(row: SubagentRow, output: Outputs[string] | undefined, pulls: Pulls): boolean {
-	if (row.run.kind !== "idle") return false;
-	if (output?.status !== undefined) return output.status === "ready";
-	return (output?.pulls ?? []).some((url) => pulls[url]?.is.state === "open");
+/**
+ * Whether a thread is in the panel's ready-for-review group (awaiting review or held for the person), not one sent
+ * back to idle by a failed verdict for its current result.
+ */
+function reviewReadyOf(source: IntercomRosterSource, row: SubagentRow, output: Outputs[string] | undefined): boolean {
+	const input = revisionOf({
+		conversation: row.conversation,
+		row,
+		output,
+		pulls: source.pulls,
+		...(source.notes[row.conversation]?.at === undefined ? {} : { noteAt: source.notes[row.conversation]!.at }),
+		...(source.reports?.[row.conversation]?.at === undefined
+			? {}
+			: { reportAt: source.reports[row.conversation]!.at }),
+	});
+	return (
+		threadStanding(row, output, source.pulls, {
+			verified: source.verified?.[row.conversation],
+			revision: resultFingerprint(input),
+			workRevision: workFingerprint(input),
+			record: source.reviews?.[row.conversation],
+		}).group === "ready"
+	);
 }
 
 function runOf(row: SubagentRow): IntercomRosterEntry["run"] {
@@ -1285,7 +1308,7 @@ function entryOf(source: IntercomRosterSource, row: SubagentRow, remainingSlots:
 	else if (row.model !== null) modelSource = "inherited";
 	const run = runOf(row);
 	const status = output?.status ?? null;
-	const reviewReady = source.known ? reviewReadyOf(row, output, source.pulls) : null;
+	const reviewReady = source.known ? reviewReadyOf(source, row, output) : null;
 	const needsPerson = source.known ? source.asked.has(conversation) : null;
 	const rawWorktree = source.known
 		? [...source.worktrees]
@@ -1360,7 +1383,7 @@ export function intercomWakeFor(
 		};
 	}
 	const output = source.outputs[target];
-	const reviewReady = source.known ? reviewReadyOf(row, output, source.pulls) : null;
+	const reviewReady = source.known ? reviewReadyOf(source, row, output) : null;
 	const needsPerson = source.known ? source.asked.has(target) : null;
 	const run = runOf(row);
 	const status = output?.status ?? null;
@@ -1434,7 +1457,7 @@ export function planIntercomTargets(source: IntercomRosterSource, names: readonl
 			continue;
 		}
 		const output = source.outputs[conversation];
-		const reviewReady = source.known ? reviewReadyOf(row, output, source.pulls) : null;
+		const reviewReady = source.known ? reviewReadyOf(source, row, output) : null;
 		const needsPerson = source.known ? source.asked.has(conversation) : null;
 		const run = runOf(row);
 		const status = output?.status ?? null;

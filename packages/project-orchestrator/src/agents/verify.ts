@@ -69,6 +69,27 @@ export function resultFingerprint(input: RevisionInput): string {
 	return `v1:${sha256Hex(canonical)}`;
 }
 
+/**
+ * A stable fingerprint of a thread's own work revision for review grouping: the conversation key, run state, last
+ * activity, output status, files, pull request addresses and note/report times — never the external pull request state
+ * or checks, so GitHub changing while a thread is held or sent back does not end the hold or a failed review. New work,
+ * a new note, a new pull request, files or status change it.
+ */
+export function workFingerprint(input: RevisionInput): string {
+	const canonical = JSON.stringify({
+		v: 1,
+		conversation: input.conversation,
+		run: input.run,
+		at: input.lastActivityAt,
+		status: input.status ?? null,
+		noteAt: input.noteAt ?? null,
+		reportAt: input.reportAt ?? null,
+		files: input.files.map((file) => [file.machine, file.path]),
+		pulls: input.pulls,
+	});
+	return `w1:${sha256Hex(canonical)}`;
+}
+
 /** A run's terminal key in a result revision fingerprint. */
 export function runKeyOf(run: { readonly kind: string; readonly reason?: string }): string {
 	if (run.kind === "failed") return `failed:${run.reason ?? ""}`;
@@ -138,9 +159,25 @@ export function canResolveThread(record: Verdict | undefined, currentFingerprint
 }
 
 /**
- * Whether a passed verdict on a thread archives it now: only a thread that rests (its run is neither busy nor just
- * started), is not archived yet, and is in the panel's ready-for-review group (status `ready` or an open pull request).
- * A busy thread (new work started) and a failed verdict leave it open.
+ * Whether a failed verdict applies to the thread's current result revision: only a failed verdict bound to the exact
+ * current fingerprint moves a ready thread out of Ready into idle rework. A failed verdict for an earlier result (new
+ * work since) or a legacy unbound one does not suppress a fresh ready claim.
+ */
+export function failedAtRevision(record: Verdict | undefined, currentFingerprint: string | undefined): boolean {
+	return (
+		record?.verdict === "failed" &&
+		record.fingerprint !== undefined &&
+		currentFingerprint !== undefined &&
+		currentFingerprint !== "" &&
+		record.fingerprint === currentFingerprint
+	);
+}
+
+/**
+ * Whether a passed verdict on a thread archives it now: only a thread that rests (its run is neither busy nor failed),
+ * is not archived yet, and is in the panel's ready-for-review group (status `ready`, or no status with an open pull
+ * request). A waiting thread with an open pull request is on hold, not ready; a busy thread (new work started), a failed
+ * run and a failed verdict leave it open.
  */
 export function shouldAutoArchive(args: {
 	readonly verdict: "passed" | "failed";
@@ -150,9 +187,13 @@ export function shouldAutoArchive(args: {
 	readonly pulls: Pulls;
 }): boolean {
 	if (args.verdict !== "passed" || args.archived) return false;
-	if (args.row.run.kind === "busy") return false;
-	const openPull = (args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open");
-	return args.output?.status === "ready" || openPull;
+	// A row reporting no activity yet (0) is unknown in fixtures, not a reason to skip a verified ready claim.
+	if (args.row.run.kind === "failed" || args.row.run.kind === "busy") return false;
+	const status = args.output?.status;
+	if (status === "waiting") return false;
+	if (status === "ready") return true;
+	if (status !== undefined) return false;
+	return (args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open");
 }
 
 /** The refusal of resolving a thread that has no fresh passed verification for its current result. */

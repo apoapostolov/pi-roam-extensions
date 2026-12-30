@@ -86,9 +86,12 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	REVIEWS_KEPT,
 	Receipts,
 	type Refusal,
 	Reports,
+	type ReviewRecord,
+	Reviews,
 	RoleDefaultsState,
 	RoleName,
 	Roles,
@@ -184,6 +187,13 @@ const StoredInstructions = projectsPlugin.thingValue(ProjectKind, "instructions"
 });
 
 const StoredNotes = projectsPlugin.thingValue(ProjectKind, "notes", { version: 1, schema: Notes, empty: {} });
+
+/** Explicit review states (person hold, changes requested, settled), by conversation. */
+const StoredReviews = projectsPlugin.thingValue(ProjectKind, "reviews", {
+	version: 1,
+	schema: Reviews,
+	empty: {},
+});
 
 const StoredPlans = projectsPlugin.thingValue(ProjectKind, "plans", { version: 1, schema: Plans, empty: {} });
 
@@ -1048,12 +1058,12 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(IntercomService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 6 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// Versions 1 through 7 holders bind: version 4 changed the `roles` state's role schema (each role may carry
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
 		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
-		// method, and version 7 adds the `trace` state and `recordTrace` method (nothing existing changed in either,
-		// so a version 5 or 6 holder binds with no mapping). Versions 1 to 3 map both roles and worktrees; version 4
-		// maps the worktree members only.
+		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds the `reviews` state
+		// with `setReviewState` and `settleReview` (nothing existing changed in 6, 7 or 8, so versions 5 to 7 bind
+		// with no mapping). Versions 1 to 3 map both roles and worktrees; version 4 maps the worktree members only.
 		accepts: {
 			1: {
 				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
@@ -1083,6 +1093,8 @@ export default defineFacet((host, facet) => {
 			5: {},
 			// Version 7 only adds the `trace` state and `recordTrace` method, which a version 6 holder does not see.
 			6: {},
+			// Version 8 only adds the `reviews` state and its two methods, which a version 7 holder does not see.
+			7: {},
 		},
 		values: [
 			Goal,
@@ -1117,6 +1129,7 @@ export default defineFacet((host, facet) => {
 			Notices,
 			StoredWorktrees,
 			StoredTrace,
+			StoredReviews,
 		],
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
@@ -1152,6 +1165,7 @@ export default defineFacet((host, facet) => {
 			const notices = Notices.at(self, thing);
 			const worktrees = StoredWorktrees.at(self, thing);
 			const trace = StoredTrace.at(self, thing);
+			const reviews = StoredReviews.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
 			/**
 			 * Appends metadata-only trace events to the project's ledger without delaying the transition that records
@@ -1229,6 +1243,7 @@ export default defineFacet((host, facet) => {
 				outbox: () => outbox.value,
 				receipts: () => receipts.value,
 				verified: () => verified.value,
+				reviews: () => reviews.value,
 				knowledge: () => knowledge.value,
 				notices: () => notices.value,
 				worktrees: () => worktrees.value,
@@ -1261,6 +1276,8 @@ export default defineFacet((host, facet) => {
 						({ files, pulls }) => ({ files, pulls, ...(status === undefined ? {} : { status }) }),
 						ctx,
 					);
+					// A new note changes the result revision, ending any earlier review record for the old work.
+					await reviews.update((before) => withoutReview(before, conversation), ctx);
 					return null;
 				},
 				setPlan: async ({ conversation, steps, done }, ctx) => {
@@ -1858,6 +1875,8 @@ export default defineFacet((host, facet) => {
 						}),
 						ctx,
 					);
+					// A verification verdict supersedes any earlier review record: the latest decision wins.
+					await reviews.update((before) => withoutReview(before, conversation), ctx);
 					// A new verdict for a changed result revision invalidates an earlier pass bound to the old revision.
 					if (
 						previous !== undefined &&
@@ -2454,6 +2473,39 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
+				setReviewState: async ({ conversation, state }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent records a thread's review state");
+					if (state === null) {
+						await reviews.update((before) => withoutReview(before, conversation), ctx);
+						return null;
+					}
+					const reason = state.reason?.trim();
+					const record: ReviewRecord = {
+						kind: state.kind,
+						...(reason === undefined || reason === "" ? {} : { reason }),
+						by: state.by.trim().slice(0, 200) || "Orchestrator",
+						fingerprint: state.fingerprint,
+						at: Date.now() as EpochMs,
+					};
+					await reviews.update((before) => boundedReviews({ ...before, [conversation]: record }), ctx);
+					return null;
+				},
+				/** A passed review that archived the thread clears its ready status and review record: no ready state lingers. */
+				settleReview: async ({ conversation }, ctx) => {
+					if (ctx.principal?.kind !== "worker")
+						throw forbidden("projects: only a session's agent settles a review");
+					await change(
+						conversation,
+						({ files, pulls, status }) =>
+							status === "ready"
+								? { files, pulls }
+								: { files, pulls, ...(status === undefined ? {} : { status }) },
+						ctx,
+					);
+					await reviews.update((before) => withoutReview(before, conversation), ctx);
+					return null;
+				},
 				reviewThread: async ({ conversation, name }, ctx) => {
 					const at = Date.now() as EpochMs;
 					const id = `review:${conversation}:${at}:${crypto.randomUUID().slice(0, 8)}`;
@@ -2656,6 +2708,21 @@ function keptWorktrees(all: readonly Worktree[]): Worktree[] {
 	const keptActive = active.slice(-WORKTREES_KEPT);
 	const room = Math.max(0, WORKTREES_KEPT - keptActive.length);
 	return [...keptActive, ...released.slice(0, room)];
+}
+
+/** `reviews` without `conversation`'s record (the same object when it had none). */
+function withoutReview(reviews: Reviews, conversation: ConversationKey): Reviews {
+	if (reviews[conversation] === undefined) return reviews;
+	const { [conversation]: _gone, ...rest } = reviews;
+	return rest;
+}
+
+/** `reviews`, only the newest `REVIEWS_KEPT` (by record time). */
+function boundedReviews(reviews: Reviews): Reviews {
+	const entries = Object.entries(reviews);
+	if (entries.length <= REVIEWS_KEPT) return reviews;
+	entries.sort(([, a], [, b]) => a.at - b.at);
+	return Object.fromEntries(entries.slice(-REVIEWS_KEPT));
 }
 
 /** `notes`, only the newest `NOTES_KEPT`. */

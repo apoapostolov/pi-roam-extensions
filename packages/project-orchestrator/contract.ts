@@ -558,6 +558,45 @@ export type VerifiedRecord = Static<typeof VerifiedRecord>;
 export const VerifiedMap = map(VerifiedRecord);
 export type VerifiedMap = Static<typeof VerifiedMap>;
 
+/** The longest reason an orchestrator may give for holding a ready thread for the person's attention. */
+export const REVIEW_REASON_MAX = 300;
+
+/** How many review records a project keeps, the newest: old ones go as threads are forgotten. */
+export const REVIEWS_KEPT = 200;
+
+/**
+ * How a thread's review was explicitly settled for its current work: `needs-person` is a deliberate orchestrator hold
+ * for the person's attention (optional reason), `changes-requested` is a failed AI review sent back to idle rework, and
+ * `settled` is a passed review that archived the thread (so a reopened, still-open pull request is not auto-ready). The
+ * record binds to the thread's work revision (`fingerprint`, which ignores external pull request check changes), so new
+ * work, a new note, another verdict, clearing or resolving ends it.
+ */
+export const ReviewKind = oneOf("needs-person", "changes-requested", "settled");
+export type ReviewKind = Static<typeof ReviewKind>;
+
+/** One explicit review state record (see `ReviewKind`). */
+export const ReviewRecord = obj({
+	kind: ReviewKind,
+	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
+	by: str({ max: 200 }),
+	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+	at: int<EpochMs>({ min: 0 }),
+});
+export type ReviewRecord = Static<typeof ReviewRecord>;
+
+/** The input of `setReviewState`: the kind, optional reason, author and work revision (the server stamps its time). */
+export const ReviewRecordInput = obj({
+	kind: ReviewKind,
+	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
+	by: str({ max: 200 }),
+	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
+});
+export type ReviewRecordInput = Static<typeof ReviewRecordInput>;
+
+/** Each thread's latest review state record by its conversation. */
+export const Reviews = map(ReviewRecord);
+export type Reviews = Static<typeof Reviews>;
+
 /** How many dispatch/result receipts a project keeps, the newest: old ones go as threads are forgotten. */
 export const RECEIPTS_KEPT = 200;
 
@@ -1542,7 +1581,7 @@ export const ProjectKindV6 = ProjectKindV5.evolve((e) =>
  * shape, fingerprint `12fc65097cbad246`), which keeps its exact contract; versions 1 to 6 holders are accepted
  * (`accepts` in the server) and simply do not see the added members.
  */
-export const ProjectKind = ProjectKindV6.evolve((e) =>
+export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 	e
 		.addState("trace", TraceLedger)
 		.addMethod("recordTrace", obj({ event: TraceEvent }), obj({ recorded: bool() }))
@@ -1630,6 +1669,114 @@ export const ProjectKind = ProjectKindV6.evolve((e) =>
 				"renewWorktreeRemoval",
 				"recordReceipt",
 				"recordTrace",
+			],
+		}),
+);
+
+/**
+ * Version 8 adds explicit review states: the `reviews` state member (each thread's needs-person hold, changes-requested
+ * or settled record with its reason, author, time and work revision), the agent write-tick `setReviewState` method
+ * (null clears it) and `settleReview` (clears a thread's ready status and review record when a passed review archives
+ * it). The read tick exposes `reviews` to the panel and agents. Version 7 keeps its exact fingerprint
+ * (`2fc6536b19a8c35e`); versions 1 to 7 holders are accepted (`accepts` in the server) and simply do not see the added
+ * members.
+ */
+export const ProjectKind = ProjectKindV7.evolve((e) =>
+	e
+		.addState("reviews", Reviews)
+		.addMethod(
+			"setReviewState",
+			obj({ conversation: ConversationKey, state: union([ReviewRecordInput, nul()]) }),
+			nul(),
+		)
+		.addMethod("settleReview", obj({ conversation: ConversationKey }), nul())
+		.changeTick("read", {
+			gives: [
+				"goal",
+				"instructions",
+				"notes",
+				"plans",
+				"reports",
+				"files",
+				"pins",
+				"outputs",
+				"pulls",
+				"refreshPulls",
+				"memory",
+				"reacts",
+				"classifierRouting",
+				"unavailableDefault",
+				"places",
+				"views",
+				"roles",
+				"rolesSource",
+				"effectiveRoles",
+				"piRolesState",
+				"noticed",
+				"nudged",
+				"maxThreads",
+				"maxExecuting",
+				"admissions",
+				"refusals",
+				"asked",
+				"outbox",
+				"verified",
+				"knowledge",
+				"notices",
+				"worktrees",
+				"skills",
+				"receipts",
+				"trace",
+				"reviews",
+			],
+		})
+		.changeTick("write", {
+			gives: [
+				"read",
+				"setNote",
+				"setPlan",
+				"setReport",
+				"addFiles",
+				"addPulls",
+				"remember",
+				"editMemory",
+				"pullNews",
+				"newsTold",
+				"showArtifact",
+				"claimNotice",
+				"enqueueOutbox",
+				"outboxAck",
+				"outboxFail",
+				"nudgeTold",
+				"admitSpawn",
+				"attachAdmission",
+				"failAdmission",
+				"releaseAdmission",
+				"cancelIntent",
+				"promoteQueued",
+				"reconcileAdmission",
+				"claimStart",
+				"refuseThread",
+				"clearRefusal",
+				"asked",
+				"questionSettled",
+				"setVerified",
+				"learn",
+				"unlearn",
+				"notice",
+				"reserveWorktree",
+				"provisionedWorktree",
+				"bindWorktree",
+				"releasedWorktree",
+				"claimWorktree",
+				"releaseWorktreeClaim",
+				"beginWorktreeRemoval",
+				"cancelWorktreeRemoval",
+				"renewWorktreeRemoval",
+				"recordReceipt",
+				"recordTrace",
+				"setReviewState",
+				"settleReview",
 			],
 		}),
 );

@@ -12,6 +12,7 @@ import type {
 	PullState,
 	Receipt,
 	ReceiptRouteVia,
+	ReviewRecord,
 	VerifiedRecord,
 	Worktree,
 } from "../../contract.ts";
@@ -42,6 +43,8 @@ const ACTIONS = {
 	"verify-stale": "receiptActVerifyStale",
 	"review-requested": "receiptActReviewRequested",
 	"needs-review": "receiptActNeedsReview",
+	"needs-person": "receiptActNeedsPerson",
+	"changes-requested": "receiptActChangesRequested",
 	idle: "receiptActIdle",
 } as const satisfies Record<ReceiptAction, string>;
 
@@ -74,6 +77,8 @@ export type ReviewReceiptProps = {
 	readonly revision: string;
 	/** What the thread needs now (its panel group). */
 	readonly group: Group;
+	/** The orchestrator's active hold for the person's attention, when there is one. */
+	readonly hold?: ReviewRecord;
 	/** What the session's registry reports the thread runs on now. */
 	readonly model: ModelChoice | null;
 	readonly location: Location | null;
@@ -93,6 +98,7 @@ export function ReviewReceipt({
 	verified,
 	revision,
 	group,
+	hold,
 	model,
 	location,
 	worktree,
@@ -106,7 +112,15 @@ export function ReviewReceipt({
 	const [open, setOpen] = useState(false);
 	const panelId = useId();
 	const verdict = verdictState(verified, revision);
-	const action = receiptAction({ group, verdict, reviewRequested: receipt?.review !== undefined });
+	const verdictMatches = verified?.fingerprint !== undefined && verified.fingerprint === revision;
+	const changesRequested = group === "idle" && verified?.verdict === "failed" && verdictMatches;
+	const action = receiptAction({
+		group,
+		verdict,
+		reviewRequested: receipt?.review !== undefined,
+		attention: hold !== undefined,
+		changesRequested,
+	});
 	const route = receipt?.route;
 	const requester = receipt?.requester;
 	const reviewer = receipt?.review?.by;
@@ -123,7 +137,6 @@ export function ReviewReceipt({
 			: model !== null
 				? `${modelWords(model)} · ${t("receiptModelLive")}`
 				: t("receiptNoModel");
-	const verdictMatches = verified?.fingerprint !== undefined && verified.fingerprint === revision;
 	const verdictWords =
 		verified === undefined
 			? t("receiptNoVerdict")
@@ -409,6 +422,7 @@ export function ReviewReceipt({
 						<h4 className={styles.receiptHeading}>{t("receiptAction")}</h4>
 						<p className={styles.receiptAction} data-projects-receipt-action={action}>
 							{t(ACTIONS[action])}
+							{hold?.reason === undefined ? null : ` — ${hold.reason}`}
 						</p>
 					</section>
 				</section>
