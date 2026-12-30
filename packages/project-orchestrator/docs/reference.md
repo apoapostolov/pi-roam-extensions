@@ -1058,8 +1058,8 @@ refused, stale refused, fresh resolves), context/skills/admission (small-window 
 names, admission queue), route and billing (role backup index, real classifier outcomes and missing plugin, unknown
 usage with cost coverage) and access/privacy (canary-free ledger, cross-session refusal).
 
-Every run classifies each scenario as `policy_pass`, `incorrect_output`, `stale`, `orchestration_failure` or
-`invalid_environment` (in that priority order; see `classifyOutcome` in `test/eval-corpus.ts`), compares the observed
+Every run classifies each scenario as `invalid_environment`, `orchestration_failure`, `incorrect_output`, `stale` or
+`policy_pass` (checked in that priority order; see `classifyOutcome` in `test/eval-corpus.ts`), compares the observed
 signals with the frozen oracle and asserts the aggregate oracle (scenario total, family counts and classification
 distribution) so no scenario disappears silently. The report printed by the test shows passed/total and each
 classification count — never only the passes. `test/fixtures/eval/README.md` explains how to add a scenario and driver.
