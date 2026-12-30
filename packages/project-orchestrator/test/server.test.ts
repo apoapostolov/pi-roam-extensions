@@ -47,6 +47,7 @@ import server, {
 	migrateRoles,
 	migrateSettingsRoles,
 	migrateStoredRoles,
+	migrateThreadRolesDoc,
 	migrateTrace,
 	migrateVerified,
 	migrateWorktrees,
@@ -2265,6 +2266,79 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 		await until(ref.receipts!, (all) => all["9"]?.route?.via === "follow-model", within("the v6 receipt", context));
 		assert.deepEqual(ref.trace!.value.events, [], "the v6 holder's project has an empty trace ledger");
 	});
+	// Populate the agent project's trace with a routed event carrying the new complexity fields, then read it through a
+	// version 7 holder: the mapping strips the level fields while keeping the event itself.
+	await k.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const write = withTicks(ref, "write");
+				assert.ok(write !== undefined, "the session's agent writes its project");
+				const recorded = await write.recordTrace!(
+					{
+						event: {
+							v: 1,
+							id: "1",
+							at: Date.now() as EpochMs,
+							kind: "spawn_routed",
+							conversation: "9" as ConversationKey,
+							task: "2",
+							outcome: "routed",
+							route: "explicit",
+							fallback: "none",
+							requestedLevel: "minimal",
+							resolvedLevel: "high",
+							levelFallback: true,
+						},
+					},
+					ctx,
+				);
+				assert.equal(recorded.recorded, true);
+				await until(
+					ref.trace!,
+					(ledger) => ledger.events.some((event) => event.resolvedLevel === "high"),
+					within("the level-aware trace event", ctx),
+				);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: agent.where, thing: agentProject as never });
+			try {
+				const ledger = await until(
+					v7.trace!,
+					(now) => now.events.some((event) => event.kind === "spawn_routed"),
+					within("the v7 trace ledger", ctx),
+				);
+				const event = ledger.events.find((one) => one.kind === "spawn_routed");
+				assert.equal(event?.route, "explicit");
+				assert.equal(
+					"requestedLevel" in (event ?? {}),
+					false,
+					"a version 7 holder reads events without requestedLevel",
+				);
+				assert.equal(
+					"resolvedLevel" in (event ?? {}),
+					false,
+					"a version 7 holder reads events without resolvedLevel",
+				);
+				assert.equal(
+					"levelFallback" in (event ?? {}),
+					false,
+					"a version 7 holder reads events without levelFallback",
+				);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: agent.principal },
+	);
 	// After a reload (the server facet's objects restart), a version 1 holder still reads, writes, and the current
 	// holder keeps the evolved state.
 	await k.reload();
@@ -3251,6 +3325,16 @@ it("migrates stored settings roles, receipts and trace ledgers to their level-aw
 	const oldTrace = { v: 1, events: [event], drops: { expired: 0, capped: 0, rejected: 0 } };
 	assert.deepEqual(migrateTrace(oldTrace, 1), oldTrace, "version 1 trace events keep their shape");
 	assert.deepEqual(migrateTrace("junk", 1), { v: 1, events: [], drops: { expired: 0, capped: 0, rejected: 0 } });
+	// Thread-role snapshots of version 1 gain an empty levels map (each existing role reads as standard).
+	assert.deepEqual(migrateThreadRolesDoc({ roles: { "19": "coding" } }, 1), {
+		roles: { "19": "coding" },
+		levels: {},
+	});
+	assert.deepEqual(
+		migrateThreadRolesDoc({ roles: { "19": "coding" }, levels: { "19": "minimal", "20": "high" } }, 1),
+		{ roles: { "19": "coding" }, levels: { "19": "minimal" } },
+	);
+	assert.deepEqual(migrateThreadRolesDoc("junk", 1), { roles: {}, levels: {} });
 });
 
 it("seeds Pi's Project Orchestrator default roles empty, editable by people only and validated like project roles", async () => {
@@ -3475,6 +3559,34 @@ it("stores Pi's classifier routing default in settings version 3, preserves save
 	await withPiSettings(ann, async (ref) => {
 		assert.deepEqual(ref.roles!.value, [coding]);
 		assert.equal(ref.classifierRouting!.value, true);
+	});
+	// A version 2 settings holder stays alive against version 3: it reads roles without the level and writes roles
+	// without one, which the current holder reads back with standard.
+	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("hy4-flash") };
+	await k.host.root(
+		async (ctx) => {
+			const v2 = await ctx.get(ProjectSettingsKindV2.contract, { workspace: k.pi, thing });
+			try {
+				const seen = v2.roles!.value;
+				assert.equal(seen.length, 1);
+				assert.equal("level" in (seen[0] ?? {}), false, "a version 2 holder reads roles without level");
+				assert.equal(v2.classifierRouting!.value, true);
+				await v2.setRoles!({ roles: [review] }, ctx);
+				await until(
+					v2.roles!,
+					(roles) => roles.length === 1 && roles[0]?.name === "review",
+					within("the v2 settings holder write", ctx),
+				);
+			} finally {
+				v2.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await withPiSettings(ann, async (ref) => {
+		assert.deepEqual(ref.roles!.value, [{ ...review, level: "standard" }]);
+		assert.equal(ref.classifierRouting!.value, true, "the v2 holder's write keeps the classifier default");
 	});
 });
 

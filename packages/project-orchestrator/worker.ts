@@ -169,6 +169,7 @@ import {
 	type Classification,
 	classifierRequest,
 	classifierVerdict,
+	complexityOf,
 	offeredRole,
 	parseRoleSpec,
 	resolveEffectiveRoles,
@@ -294,7 +295,10 @@ export default defineFacet((host) => {
 		/** The session's id, as the worker holds it (the project thing lives in a session workspace). */
 		let sessionNow: () => SessionId | undefined = () => undefined;
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
-		const pendingRoles = new Map<string, string | undefined>();
+		const pendingRoles = new Map<
+			string,
+			{ readonly name: string; readonly level: "minimal" | "standard" | "high" } | undefined
+		>();
 		/**
 		 * The dispatch receipt prepared for each in-flight `spawn`/`update` call, consumed once the tool settles and the
 		 * new (or updated) thread's conversation is known. Only admitted structured metadata: never task or prompt text.
@@ -943,7 +947,7 @@ export default defineFacet((host) => {
 					const resolved = roleModel(role, rows);
 					if ("block" in resolved)
 						return await refuseRoute(resolved.block, { route: "explicit", fallback: "role_primary_unoffered" });
-					pendingRoles.set(call.id, role.name);
+					pendingRoles.set(call.id, { name: role.name, level: roleLevel(role) });
 					await traceRoute({
 						route: "explicit",
 						outcome: "routed",
@@ -1012,7 +1016,7 @@ export default defineFacet((host) => {
 						const role = entry.role;
 						const resolved = roleModel(role, rows);
 						if ("model" in resolved) {
-							pendingRoles.set(call.id, role.name);
+							pendingRoles.set(call.id, { name: role.name, level: roleLevel(role) });
 							await traceRoute({
 								route: "classifier",
 								outcome: "routed",
@@ -1043,7 +1047,7 @@ export default defineFacet((host) => {
 				if (fallback !== undefined) {
 					const picked = roleModel(fallback, rows);
 					if ("model" in picked) {
-						pendingRoles.set(call.id, fallback.name);
+						pendingRoles.set(call.id, { name: fallback.name, level: roleLevel(fallback) });
 						await traceRoute({
 							route: "default",
 							outcome: "routed",
@@ -1130,7 +1134,13 @@ export default defineFacet((host) => {
 							const held = await ctx.get(ThreadRoles, { session });
 							const write = withTicks(held, "write");
 							if (write !== undefined)
-								await write.setRole!({ conversation: key, ...(role === undefined ? {} : { role }) }, ctx);
+								await write.setRole!(
+									{
+										conversation: key,
+										...(role === undefined ? {} : { role: role.name, level: role.level }),
+									},
+									ctx,
+								);
 						}, context);
 				}
 				const project = projectNow();
@@ -2175,9 +2185,12 @@ export default defineFacet((host) => {
 							if (held === undefined) return undefined;
 							const assigned = withTicks(held, "read");
 							if (assigned === undefined) return undefined;
-							const name = assigned.roles.value[conversationKey(asking)];
+							const key = conversationKey(asking);
+							const name = assigned.roles.value[key];
 							if (name === undefined) return undefined;
-							const role = resolveRoleEntry(rolesNow(), name, "standard")?.role;
+							const levels = (assigned as { readonly levels?: { readonly value?: Record<string, unknown> } })
+								.levels?.value;
+							const role = resolveRoleEntry(rolesNow(), name, complexityOf(levels?.[key]))?.role;
 							return role === undefined ? undefined : roleSkillsPrompt(role);
 						},
 					},
@@ -2897,7 +2910,7 @@ function resolveRoleTool(snapshot: (context: Context) => Promise<RoleSnapshot>) 
 		name: RESOLVE_ROLE,
 		description:
 			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's family name or `name/level` (for example `coding/high`); `level` (`minimal`, `standard` or `high`) picks a level when the family has several, falling back within the family when that level is not configured. Answers `{ role, level, description, default, model, offered, fallbacks, tools, prompt, skills }`: `role` is the family name and `level` the level of the entry used; `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none); `skills` are the exact skill names the role's threads are told to load first (empty: none). The plugin sends a role's playbook and skill instruction with the thread itself: do not copy skill paths into the task. An unknown role is refused with the project's role identifiers listed.",
-		parameters: obj({ name: str({ min: 1, max: 30 }), level: opt(Complexity) }),
+		parameters: obj({ name: str({ min: 1, max: 39 }), level: opt(Complexity) }),
 		structuredOutputSchema: obj({
 			role: str(),
 			level: Complexity,

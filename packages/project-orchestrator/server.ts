@@ -30,6 +30,7 @@ import {
 	type PiRoamPrincipal,
 	reportError,
 	SessionId,
+	type Static,
 	str,
 	type ThingId,
 	ThingsList,
@@ -53,6 +54,7 @@ import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AgentKind, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type AskedEntry,
+	Complexity,
 	EMPTY_INSTRUCTIONS,
 	FILES_KEPT,
 	GOAL_MAX,
@@ -102,6 +104,7 @@ import {
 	SessionItems,
 	type SkillDelivery,
 	type StoredRolesValue,
+	ThreadRoleLevelsMap,
 	ThreadRoles,
 	ThreadRolesMap,
 	UnavailableDefault,
@@ -917,15 +920,37 @@ const PULL_LASTS_MS = 60_000;
 
 const ROLES_KEPT = 200;
 
-/** The stored thread-role snapshot of one session. */
-const ThreadRolesDoc = obj({ roles: ThreadRolesMap });
+/** The stored thread-role snapshot of one session: version 2 adds each thread's complexity level. */
+const ThreadRolesDoc = obj({ roles: ThreadRolesMap, levels: ThreadRoleLevelsMap });
+type ThreadRolesDocValue = Static<typeof ThreadRolesDoc>;
+
+/** A version 1 thread-roles document (roles without levels) as version 2: each existing role reads as standard. */
+export function migrateThreadRolesDoc(old: JsonValue, from: number): ThreadRolesDocValue {
+	if (from > 1 || typeof old !== "object" || old === null || Array.isArray(old)) return { roles: {}, levels: {} };
+	const record = old as { readonly [key: string]: unknown };
+	const roles: Record<string, string> = {};
+	if (typeof record.roles === "object" && record.roles !== null && !Array.isArray(record.roles)) {
+		for (const [key, value] of Object.entries(record.roles as Record<string, unknown>)) {
+			if (typeof value === "string") roles[key] = value;
+		}
+	}
+	const levels: Record<string, Complexity> = {};
+	if (typeof record.levels === "object" && record.levels !== null && !Array.isArray(record.levels)) {
+		for (const [key, value] of Object.entries(record.levels as Record<string, unknown>)) {
+			if (typeof value === "string" && complexityOf(value) === value && key in roles)
+				levels[key] = complexityOf(value);
+		}
+	}
+	return { roles, levels };
+}
 
 const ThreadRolesStore = projectsPlugin.document("thread-roles", {
-	version: 1,
+	version: 2,
 	schema: ThreadRolesDoc,
 	keyed: true,
 	persist: true,
-	initial: () => ({ roles: {} }),
+	initial: () => ({ roles: {}, levels: {} }),
+	migrate: migrateThreadRolesDoc,
 	checkpointWhen: () => true,
 });
 
@@ -935,7 +960,14 @@ const ThreadRolesService = projectsPlugin.local("thread-roles-store", {
 	params: {},
 	members: {
 		snapshots: keyed(ThreadRolesDoc),
-		write: method(obj({ session: SessionId, conversation: ConversationKey, role: opt(RoleName) })),
+		write: method(
+			obj({
+				session: SessionId,
+				conversation: ConversationKey,
+				role: opt(RoleName),
+				level: opt(Complexity),
+			}),
+		),
 		prune: method(obj({ session: SessionId, names: arr(RoleName) })),
 		clear: method(obj({ session: SessionId })),
 	},
@@ -957,14 +989,23 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 		const snapshots = self.document(ThreadRolesStore);
 		return {
 			snapshots,
-			write: ({ session, conversation, role }, ctx) =>
+			write: ({ session, conversation, role, level }, ctx) =>
 				self.tx(async (tx) => {
 					const value = await tx.draft(snapshots, session);
 					const next = { ...value.roles };
-					if (role === undefined) delete next[conversation];
-					else next[conversation] = role;
+					const nextLevels = { ...value.levels };
+					if (role === undefined) {
+						delete next[conversation];
+						delete nextLevels[conversation];
+					} else {
+						next[conversation] = role;
+						nextLevels[conversation] = level ?? "standard";
+					}
 					const entries = Object.entries(next);
 					value.roles = Object.fromEntries(entries.length <= ROLES_KEPT ? entries : entries.slice(-ROLES_KEPT));
+					value.levels = Object.fromEntries(
+						Object.entries(nextLevels).filter(([key]) => Object.hasOwn(value.roles, key)),
+					);
 					return null;
 				}, ctx),
 			prune: async ({ session, names }, ctx) => {
@@ -972,6 +1013,9 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 				await self.tx(async (tx) => {
 					const value = await tx.draft(snapshots, session);
 					value.roles = Object.fromEntries(Object.entries(value.roles).filter(([, role]) => keep.has(role)));
+					value.levels = Object.fromEntries(
+						Object.entries(value.levels).filter(([key]) => Object.hasOwn(value.roles, key)),
+					);
 					return null;
 				}, ctx);
 				return null;
@@ -1182,10 +1226,11 @@ export default defineFacet((host, facet) => {
 			const snapshot = store.snapshots.at(session);
 			return {
 				roles: () => self.derive([snapshot], ([value]) => value?.roles ?? {}),
-				setRole: async ({ conversation, role }, ctx) => {
+				levels: () => self.derive([snapshot], ([value]) => value?.levels ?? {}),
+				setRole: async ({ conversation, role, level }, ctx) => {
 					if (principal.kind !== "worker" || principal.session !== session)
 						throw forbidden("projects: only this session's agents can set thread roles");
-					await store.write({ session, conversation, role }, ctx);
+					await store.write({ session, conversation, role, level }, ctx);
 					return null;
 				},
 			};

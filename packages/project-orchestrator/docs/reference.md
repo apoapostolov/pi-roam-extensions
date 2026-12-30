@@ -1063,23 +1063,28 @@ role's name itself whenever it knows which role fits.
 
 ## Thread roles in the composer
 
-The `apo.project-orchestrator.thread-roles` remote (`ThreadRoles`, version 1, declared in `contract.ts` and served on
-the server) keeps each thread's assigned model role by conversation for one session. The worker writes it when a
-`spawn` or `update` runs on a role — by explicit role name, by classifier, or by the default role — and clears it when
-an `update` replaces the role's model with an explicit choice. Only the session's own worker has the `write` tick;
-people who can read the session get `read`. Assignments are by role name, not profile snapshots: a name a project
-saves and no longer has, or a reset to Pi defaults no longer has among `effectiveRoles`, is pruned from the
-snapshot by `setRoles` and `usePiRoles` (the reset prunes against Pi's current default names), and a session's
-snapshot is retired when the session is removed. Editing Pi's defaults alone never scans or rewrites sessions: an
-inherited name Pi removed is inactive for runtime lookup (the worker skips an assigned role it cannot find) though its
-composer label may remain historical until a project save or reassignment; reusing the same name re-binds that
-assignment.
+The `apo.project-orchestrator.thread-roles` remote (`ThreadRoles`, version 2, declared in `contract.ts` and served
+on the server) keeps each thread's assigned model role family by conversation for one session in `roles`, and its
+complexity level in `levels` (a version 1 thread-roles document, with roles only, migrates to version 2 with an empty
+levels map, so an existing assignment reads as `standard`). The worker writes both when a `spawn` or `update` runs
+on a role — by explicit role name, by classifier, or by the default role — and clears both when an `update` replaces
+the role's model with an explicit choice. Only the session's own worker has the `write` tick; people who can read the
+session get `read`. Later-turn role reminders resolve the stored family and level (so a `writing/minimal` assignment
+keeps its minimal playbook, skills and description), and the intercom roster label uses `name` for standard and
+`name/level` otherwise. Assignments are by role family and level, not profile snapshots: a name a project saves and no
+longer has, or a reset to Pi defaults no longer has among `effectiveRoles`, is pruned from the snapshot by `setRoles`
+and `usePiRoles` (the reset prunes against Pi's current default names), and a session's snapshot is retired when the
+session is removed; pruning a role also prunes its level entry. Editing Pi's defaults alone never scans or rewrites
+sessions: an inherited name Pi removed is inactive for runtime lookup (the worker skips an assigned role it cannot
+find) though its composer label may remain historical until a project save or reassignment; reusing the same name
+re-binds that assignment.
 
 Agent Profiles reads this remote (keeping a local copy of its declaration in
 `packages/agent-profiles/thread-roles-contract.ts`, as this plugin does for the Decision API) to show the role's name
-in the composer footer when opening a subagent with a project role. An explicit agent-profile binding for that
-conversation wins; when neither applies, only the main conversation shows the profile picker. The two plugins are
-independent: either works alone, and turning either off leaves the other's behavior unchanged.
+in the composer footer when opening a subagent with a project role; its version 2 copy still reads `roles` unchanged.
+An explicit agent-profile binding for that conversation wins; when neither applies, only the main conversation shows
+the profile picker. The two plugins are independent: either works alone, and turning either off leaves the other's
+behavior unchanged.
 
 ## Tools for agents
 

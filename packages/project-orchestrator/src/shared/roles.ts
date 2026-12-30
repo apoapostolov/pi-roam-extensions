@@ -75,10 +75,15 @@ export function normaliseRoles(roles: readonly ModelRole[]): ModelRole[] {
 	return roles.map(normaliseRole);
 }
 
+/** A role family name and raw level as a role identifier: `coding` for standard, `coding/high` or `coding/minimal` otherwise. */
+export function roleIdentity(name: string, level?: unknown): string {
+	const normalized = complexityOf(level);
+	return normalized === "standard" ? name : `${name}/${normalized}`;
+}
+
 /** How a role is named in a prompt, error and `model` string: `coding` for standard, `coding/high` or `coding/minimal` otherwise. */
 export function roleIdentifier(role: ModelRole): string {
-	const level = roleLevel(role);
-	return level === "standard" ? role.name : `${role.name}/${level}`;
+	return roleIdentity(role.name, role.level);
 }
 
 /** A role reference as a person or agent writes it: a base name, or `name/level` for one level. */

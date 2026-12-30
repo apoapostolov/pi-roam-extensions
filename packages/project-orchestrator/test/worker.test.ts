@@ -2852,3 +2852,114 @@ it("resolves role families by complexity level, falls back within the family and
 	assert.match(lastOutput<{ readonly error?: string }>().error ?? "", /no model role "ghost\/high"/);
 	assert.deepEqual(h.errors, []);
 });
+
+it("remembers a non-standard role level on later turns and in the intercom roster", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const model: ModelChoice = { provider, model: plain.model, thinking: "low" };
+	const writingStandard: ModelRole = {
+		name: "writing",
+		description: "Docs",
+		model,
+		level: "standard",
+		prompt: "Write clearly.",
+		skills: ["standard-style"],
+	};
+	const writingMinimal: ModelRole = {
+		name: "writing",
+		description: "Small docs",
+		model,
+		level: "minimal",
+		prompt: "Keep it short.",
+		skills: ["docs-style"],
+	};
+	await setRoles(thing, [writingStandard, writingMinimal]);
+	const open = await h.harness(context);
+	h.respond([
+		script(
+			'return await tools.pi__subagents__tools__spawn({ name: "Minimal writer", task: "Write a note.", model: "writing/minimal" });',
+		),
+		fauxAssistantMessage([fauxText("On it.")]),
+		fauxAssistantMessage([fauxText("Started.")]),
+	]);
+	assert.equal((await h.ask("Start a minimal writer.", context)).status, "done");
+	const spawned = lastOutput<{ readonly conversation: string }>();
+	const thread = await open.durable.conversation(conversationId(spawned.conversation as ConversationKey), context);
+	assert.ok(thread !== undefined, "the thread's conversation exists");
+	const transcript = await eventually(
+		() => thread.context(context),
+		(now) => JSON.stringify(now.messages).includes("Your role: writing/minimal"),
+	);
+	const task = textOfMessages(transcript.messages, "user");
+	assert.match(task, /Your role: writing\/minimal — Small docs/);
+	assert.match(task, /Skills to load first \(JSON array of exact names\): \["docs-style"\]/);
+	assert.doesNotMatch(task, /standard-style/);
+	// A later turn keeps the stored minimal level (not the standard writing entry).
+	h.respond([
+		script('return await tools.pi__subagents__tools__send({ to: "Minimal writer", message: "Shorten it." });'),
+		fauxAssistantMessage([fauxText("Sent.")]),
+		fauxAssistantMessage([fauxText("Done.")]),
+	]);
+	assert.equal((await h.ask("Ask it to shorten.", context)).status, "done");
+	const systemOf = (now: { readonly messages: readonly unknown[] }) => {
+		const systems = now.messages.filter(
+			(message): message is { role: string } => (message as { role?: string }).role === "system",
+		);
+		const last = systems.at(-1) as
+			| { readonly content?: string; readonly sections?: Readonly<Record<string, string>> }
+			| undefined;
+		if (last === undefined) return "";
+		return [last.content ?? "", ...Object.values(last.sections ?? {})].join("\n");
+	};
+	const updated = await eventually(
+		() => thread.context(context),
+		(now) =>
+			systemOf(now).includes('Required skills for this assignment (JSON array of exact names): ["docs-style"]'),
+	);
+	const latestSystem = systemOf(updated);
+	assert.match(latestSystem, /Your assigned role: writing\/minimal — Small docs/);
+	assert.match(latestSystem, /Required skills for this assignment \(JSON array of exact names\): \["docs-style"\]/);
+	assert.doesNotMatch(latestSystem, /standard-style/);
+	// The intercom roster label keeps the level too.
+	h.respond([
+		script("return await tools.apo__project_orchestrator__project__intercom_list({});"),
+		fauxAssistantMessage([fauxText("Roster.")]),
+	]);
+	assert.equal((await h.ask("Who is open?", context)).status, "done");
+	const roster = lastOutput<{
+		readonly threads: readonly { readonly name?: string | null; readonly role?: string | null }[];
+	}>();
+	const listed = roster.threads.find((one) => one.name === "Minimal writer");
+	assert.equal(listed?.role, "writing/minimal");
+	assert.deepEqual(h.errors, []);
+});
+
+it("resolve_role accepts a long role family name with a level in the name or as a parameter", async () => {
+	const thing = await makeProject();
+	const { provider, plain } = faux(await offeredRows());
+	const longName = "a".repeat(30);
+	await setRoles(thing, [
+		{
+			name: longName,
+			description: "A long family name",
+			model: { provider, model: plain.model, thinking: "low" },
+			level: "standard",
+		},
+	]);
+	h.respond([
+		script(
+			`const resolve = tools.apo__project_orchestrator__project__resolve_role; const byName = await resolve({ name: "${longName}/standard" }); const byLevel = await resolve({ name: "${longName}", level: "standard" }); return { byName, byLevel };`,
+		),
+		fauxAssistantMessage([fauxText("Read.")]),
+	]);
+	assert.equal((await h.ask("What does the long family run on?", context)).status, "done");
+	const answer = lastOutput<{
+		readonly byName: { readonly role: string; readonly level: string };
+		readonly byLevel: { readonly role: string; readonly level: string };
+	}>();
+	assert.equal(answer.byName.role, longName);
+	assert.equal(answer.byName.level, "standard");
+	assert.equal(answer.byLevel.role, longName);
+	assert.equal(answer.byLevel.level, "standard");
+	assert.deepEqual(h.errors, []);
+});

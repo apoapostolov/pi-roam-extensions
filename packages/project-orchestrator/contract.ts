@@ -1784,27 +1784,33 @@ export const ProjectSettingsKind = ProjectSettingsKindV2.evolve((e) =>
 /** A Pi-level settings thing's id. */
 export type ProjectSettingsId = IdOf<typeof ProjectSettingsKind>;
 
-/** A thread's assigned model role by its conversation. */
+/** A thread's assigned model role family by its conversation. */
 export const ThreadRolesMap = map(RoleName);
 export type ThreadRolesMap = Static<typeof ThreadRolesMap>;
 
+/** The complexity level of each thread's assigned role by its conversation (missing means standard). */
+export const ThreadRoleLevelsMap = map(Complexity);
+export type ThreadRoleLevelsMap = Static<typeof ThreadRoleLevelsMap>;
+
 /**
  * The project's assigned model roles per thread, keyed by session: what the worker records when it spawns or updates a
- * thread with a role, and what the composer's profile field reads for that conversation. Version 1, served on the
- * server. The canonical declaration; agent-profiles keeps a local copy of this contract to read it.
+ * thread with a role, and what the composer's profile field reads for that conversation. Version 2 adds each
+ * thread's role complexity level (`levels`) and the optional `level` on `setRole`, so a later-turn role reminder and
+ * the intercom roster keep a non-standard level such as `coding/minimal`; version 1 holders read `roles` unchanged.
+ * Served on the server; the canonical declaration, with agent-profiles keeping a local copy to read it.
  */
 export const ThreadRoles = projectsPlugin.remote("thread-roles", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { roles: ThreadRolesMap },
+	state: { roles: ThreadRolesMap, levels: ThreadRoleLevelsMap },
 	methods: {
-		/** Assigns the model role `role` to `conversation`, or clears it when `role` is left out. */
-		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName) }), nul()),
+		/** Assigns the model role `role` and its `level` to `conversation`, or clears it when `role` is left out. */
+		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName), level: opt(Complexity) }), nul()),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["roles"] },
+		read: { label: messages.message("tickRead"), gives: ["roles", "levels"] },
 		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
 	},
 });
