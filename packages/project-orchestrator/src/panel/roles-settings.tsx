@@ -109,7 +109,12 @@ export function RolesSettings({ held, workspace, readOnly }: ThingSettingsProps<
 	const automatic = roles.length === 0;
 	const autoRoles = automatic && models.kind === "ready" ? suggestedRoles(models.rows) : [];
 	return (
-		<Stack aria-busy={action.pending} data-projects-general-settings="" gap="xxSmall">
+		<Stack
+			aria-busy={action.pending}
+			className={styles.rolesSettings}
+			data-projects-general-settings=""
+			gap="xxSmall"
+		>
 			<Heading className={styles.rolesSettingsHeading} level={2} size={5}>
 				{t("roleSettingsHeading")}
 			</Heading>

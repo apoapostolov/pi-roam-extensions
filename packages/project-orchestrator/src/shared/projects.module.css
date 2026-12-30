@@ -1196,6 +1196,12 @@
 	font: var(--semantic-typography-ui-label);
 }
 
+/* The page fills the panel; the editor stretches with it. */
+.rolesSettings {
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
 /* Pi's Project Orchestrator settings sections: larger semantic H2 headings with the row headings' air. */
 .rolesSettingsHeading {
 	margin: 0;
