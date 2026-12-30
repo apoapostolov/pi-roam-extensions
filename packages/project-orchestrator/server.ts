@@ -8,6 +8,7 @@ import {
 	allow,
 	arr,
 	bool,
+	type Context,
 	type Ctx,
 	constant,
 	defineFacet,
@@ -164,18 +165,32 @@ import {
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
 import {
+	addPulseCardState,
 	armPulseState,
 	claimPulseState,
 	completePulseState,
+	emptyPulseConfigV1,
 	emptyPulseState,
 	failPulseState,
+	migratePulseState,
 	missPulseState,
-	normalisePulseConfig,
+	normalisePulseCardFields,
+	PULSE_CARD_ID_MAX,
+	PULSE_LEGACY_CARD_ID,
+	PULSE_LEGACY_CARD_NAME,
+	type PulseCardEdit,
+	type PulseCardFields,
+	type PulseConfigV1,
 	PulseState,
-	pulseConfigProblem,
+	type PulseStateV1,
+	pulseCardProblem,
+	pulseConfigV1Of,
+	removePulseCardState,
 	runPulseNowState,
 	sanitizePulseOp,
-	withPulseConfig,
+	scheduleFromPulseConfigV1,
+	setPulseCardState,
+	withPulseEnabled,
 	withPulsePaused,
 } from "./src/shared/pulse.ts";
 import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
@@ -670,6 +685,96 @@ function withoutVerdictWork(map: VerifiedMapV8): VerifiedMap {
 	);
 }
 
+/** The Pulse value as version 8 of the project kind read it: the first card as the project's single pulse. */
+function pulseAsV8(current: PulseState): PulseStateV1 {
+	const first = current.cards[0];
+	if (first === undefined)
+		return {
+			enabled: current.enabled,
+			paused: current.paused,
+			config: emptyPulseConfigV1(),
+			runtime: { revision: 0 },
+			history: [],
+		};
+	return {
+		enabled: current.enabled,
+		paused: current.paused,
+		config: pulseConfigV1Of(first),
+		runtime: first.runtime,
+		history: first.history,
+	};
+}
+
+/** What a version 8 holder passes to `setPulse`: the project's on/off and the single pulse's configuration. */
+type V8PulseEdit = { readonly enabled: boolean; readonly config: PulseConfigV1 };
+
+/** The current Pulse members a version 8 `setPulse` replacement drives (the implementation's own edit-tick code). */
+type PulseMembers<X> = {
+	readonly pulse?: { readonly value: PulseState };
+	readonly setPulse?: (args: { readonly enabled: boolean }, ctx: X) => Promise<null>;
+	readonly addPulseCard?: (args: PulseCardFields, ctx: X) => Promise<{ readonly id: string }>;
+	readonly setPulseCard?: (args: PulseCardEdit, ctx: X) => Promise<null>;
+};
+
+/**
+ * A version 8 holder's `setPulse({ enabled, config })`: its single pulse's schedule and instruction are saved onto the
+ * card `pulse` (created when the project has none), then Pulse is turned on or off. A card saved through this path
+ * keeps its name and any cron text it had.
+ */
+async function acceptedV8SetPulse<X extends Context>(
+	old: V8PulseEdit,
+	ctx: X,
+	current: PulseMembers<X>,
+): Promise<null> {
+	const cards = current.pulse?.value.cards ?? [];
+	const existing = cards.find((one) => one.id === PULSE_LEGACY_CARD_ID) ?? cards[0];
+	const schedule = scheduleFromPulseConfigV1(old.config, existing?.schedule);
+	if (existing === undefined) {
+		await current.addPulseCard?.({ name: PULSE_LEGACY_CARD_NAME, schedule, instruction: old.config.payload }, ctx);
+	} else {
+		await current.setPulseCard?.(
+			{ id: existing.id, name: existing.name, schedule, instruction: old.config.payload },
+			ctx,
+		);
+	}
+	await current.setPulse?.({ enabled: old.enabled }, ctx);
+	return null;
+}
+
+/** `runPulseNow`'s version 8 arguments, mapped to the current shape (no card named: the first card). */
+function acceptedRunPulseNowV8(old: { readonly op?: string }): { readonly card?: string; readonly op?: string } {
+	return old;
+}
+
+/** A version 8 scheduling call's arguments, mapped to the current shape (no card named: the matching or first card). */
+function acceptedPulseCardArgsV8<T extends object>(old: T): T & { readonly card?: string } {
+	return old;
+}
+
+/** The card a run id belongs to: the card holding it in flight, or the first card when there is none (or none named). */
+function pulseCardForRun(state: PulseState, runId: string): string | undefined {
+	return state.cards.find((one) => one.runtime.inFlight?.runId === runId)?.id ?? state.cards[0]?.id;
+}
+
+/** The card a claim without a card id reaches: the one holding that pending request or next slot, else the first card. */
+function pulseCardForClaim(
+	state: PulseState,
+	input: { readonly runId: string; readonly trigger: string; readonly slot: string; readonly plannedAt: number },
+): string | undefined {
+	const matched = state.cards.find((one) =>
+		input.trigger === "manual"
+			? one.runtime.pending?.runId === input.runId
+			: one.runtime.nextSlot === input.slot && one.runtime.nextAt === input.plannedAt,
+	);
+	return matched?.id ?? state.cards[0]?.id;
+}
+
+/** The card a missed-slot report without a card id reaches: the one whose next slot is that slot, else the first card. */
+function pulseCardForSlot(state: PulseState, slot: string, plannedAt: number): string | undefined {
+	const matched = state.cards.find((one) => one.runtime.nextSlot === slot && one.runtime.nextAt === plannedAt);
+	return matched?.id ?? state.cards[0]?.id;
+}
+
 /**
  * Stored verification verdicts as version 3: versions 1 and 2 migrate through `migrateVerified` and gain no work
  * fingerprint; version 3 records keep their optional work fingerprint. A record that is no verdict is dropped.
@@ -971,11 +1076,12 @@ function pauseForTrace(ms: number, ctx: { readonly abortSignal?: AbortSignal }):
 	});
 }
 
-/** A project's own Pulse clock, scheduling runtime and bounded ledger of finished and missed checks. */
+/** A project's Pulse: its on/off and pause, the pulse cards (each with its schedule, instruction, runtime and ledger). Version 2 is the multi-pulse shape; version 1's single pulse migrates into the card `pulse`. */
 const StoredPulse = projectsPlugin.thingValue(ProjectKind, "pulse", {
-	version: 1,
+	version: 2,
 	schema: PulseState,
 	empty: emptyPulseState(),
+	migrate: migratePulseState,
 });
 
 const StoredWatch = projectsPlugin.thingValue(ProjectKind, "watch", { version: 1, schema: Watch, empty: {} });
@@ -1324,17 +1430,21 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(IntercomService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 7 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// Versions 1 through 8 holders bind: version 4 changed the `roles` state's role schema (each role may carry
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
 		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
 		// method, version 7 adds the `trace` state and `recordTrace` method, and version 8 adds each role's complexity
 		// level plus the level fields on receipts and spawn-routed traces, the `reviews` metadata state with the
 		// work-fingerprint verdict schema (`verified` mapping strips it for every older holder) and `setReviewState` and
-		// `commitVerdict`, and the `pulse` clock state and methods. Roles are mapped without the level for versions 4 to
-		// 7 and without skills or level for versions 1 to 3; receipts are mapped without the level fields for versions 6
-		// and 7, trace events for version 7; verified verdicts are mapped without the work fingerprint for versions 1 to
-		// 7; versions 1 to 4 also map the worktree records. Version 5 sees neither receipts nor trace, so it needs only
-		// its roles and verified mapping; versions 1 to 7 simply do not see the added reviews or pulse members.
+		// `commitVerdict`, and the `pulse` clock state and methods. Version 9 turns `pulse` into pulse cards: a version 8
+		// holder reads the first card as its single pulse, its `setPulse({ enabled, config })` saves that card (creating
+		// it when there is none) and turns Pulse on or off through the server's own edit-tick code, and its scheduling
+		// calls without a card id reach the card holding that run or next slot (or the first card). Roles are mapped
+		// without the level for versions 4 to 7 and without skills or level for versions 1 to 3; receipts are mapped
+		// without the level fields for versions 6 and 7, trace events for version 7; verified verdicts are mapped
+		// without the work fingerprint for versions 1 to 7; versions 1 to 4 also map the worktree records. Version 5
+		// sees neither receipts nor trace, so it needs only its roles and verified mapping; versions 1 to 7 simply do not
+		// see the added reviews or pulse members.
 		accepts: {
 			1: {
 				state: {
@@ -1409,6 +1519,18 @@ export default defineFacet((host, facet) => {
 					setRoles: { args: acceptedSetRoles },
 					recordReceipt: { args: acceptedRecordReceipt },
 					recordTrace: { args: acceptedRecordTrace },
+				},
+			},
+			8: {
+				state: { pulse: pulseAsV8 },
+				methods: {
+					setPulse: { call: acceptedV8SetPulse },
+					runPulseNow: { args: acceptedRunPulseNowV8 },
+					claimPulseRun: { args: acceptedPulseCardArgsV8 },
+					completePulseRun: { args: acceptedPulseCardArgsV8 },
+					failPulseRun: { args: acceptedPulseCardArgsV8 },
+					missPulseRun: { args: acceptedPulseCardArgsV8 },
+					armPulse: { args: acceptedPulseCardArgsV8 },
 				},
 			},
 		},
@@ -2801,12 +2923,55 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return null;
 				},
-				setPulse: async ({ enabled, config: given }, ctx) => {
-					const problem = pulseConfigProblem(given);
-					if (problem !== undefined) throw invalid("args", problem);
-					const config = normalisePulseConfig(given);
+				setPulse: async ({ enabled }, ctx) => {
 					const now = Date.now();
-					await pulse.update((before) => withPulseConfig(before, { enabled, config }, now), ctx);
+					await pulse.update((before) => withPulseEnabled(before, enabled, now), ctx);
+					return null;
+				},
+				addPulseCard: async (fields, ctx) => {
+					const problem = pulseCardProblem(fields);
+					if (problem !== undefined) throw invalid("args", problem);
+					const clean = normalisePulseCardFields(fields);
+					const id = `c${crypto.randomUUID().replace(/-/g, "").slice(0, 11)}`;
+					const now = Date.now();
+					let outcome: ReturnType<typeof addPulseCardState> | undefined;
+					await pulse.update((before) => {
+						const decided = addPulseCardState(before, { id, ...clean }, now);
+						outcome = decided;
+						return decided.state;
+					}, ctx);
+					if (outcome === undefined) throw invalid("args", "projects: Pulse is not available");
+					if (!outcome.ok) throw invalid("args", outcome.problem);
+					return { id };
+				},
+				setPulseCard: async (input, ctx) => {
+					const problem = pulseCardProblem(input);
+					if (problem !== undefined) throw invalid("args", problem);
+					const clean = normalisePulseCardFields(input);
+					const now = Date.now();
+					let outcome: ReturnType<typeof setPulseCardState> | undefined;
+					await pulse.update((before) => {
+						const decided = setPulseCardState(
+							before,
+							{ id: input.id.slice(0, PULSE_CARD_ID_MAX), ...clean },
+							now,
+						);
+						outcome = decided;
+						return decided.state;
+					}, ctx);
+					if (outcome === undefined) throw invalid("args", "projects: Pulse is not available");
+					if (!outcome.ok) throw invalid("args", outcome.problem);
+					return null;
+				},
+				removePulseCard: async ({ id }, ctx) => {
+					let outcome: ReturnType<typeof removePulseCardState> | undefined;
+					await pulse.update((before) => {
+						const decided = removePulseCardState(before, { id });
+						outcome = decided;
+						return decided.state;
+					}, ctx);
+					if (outcome === undefined) throw invalid("args", "projects: Pulse is not available");
+					if (!outcome.ok) throw invalid("args", outcome.problem);
 					return null;
 				},
 				pausePulse: async ({ paused }, ctx) => {
@@ -2814,7 +2979,7 @@ export default defineFacet((host, facet) => {
 					await pulse.update((before) => withPulsePaused(before, paused, now), ctx);
 					return null;
 				},
-				runPulseNow: async ({ op }, ctx) => {
+				runPulseNow: async ({ card, op }, ctx) => {
 					const now = Date.now();
 					const clean =
 						op === undefined ? `now${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}` : sanitizePulseOp(op);
@@ -2822,7 +2987,17 @@ export default defineFacet((host, facet) => {
 						throw invalid("args", "projects: the check id must be letters, digits, dashes or underscores");
 					let outcome: ReturnType<typeof runPulseNowState> | undefined;
 					await pulse.update((before) => {
-						const decided = runPulseNowState(before, { runId: `pulse:${thing}:manual:${clean}`, op: clean }, now);
+						// An older caller names no card: the first card stands for the single pulse it knew.
+						const target = card ?? before.cards[0]?.id ?? "";
+						const decided = runPulseNowState(
+							before,
+							{
+								card: target,
+								runId: `pulse:${thing}:${target === "" ? "pulse" : target}:manual:${clean}`,
+								op: clean,
+							},
+							now,
+						);
 						outcome = decided;
 						return decided.state;
 					}, ctx);
@@ -2830,19 +3005,24 @@ export default defineFacet((host, facet) => {
 					if (!outcome.ok) throw invalid("args", outcome.problem);
 					return outcome.result;
 				},
-				claimPulseRun: async ({ now, runId, trigger, slot, plannedAt }, ctx) => {
+				claimPulseRun: async ({ card, now, runId, trigger, slot, plannedAt }, ctx) => {
 					let claimed = false;
 					await pulse.update((before) => {
-						const outcome = claimPulseState(before, { now, runId, trigger, slot, plannedAt });
+						const target = card ?? pulseCardForClaim(before, { runId, trigger, slot, plannedAt });
+						if (target === undefined) return before;
+						const outcome = claimPulseState(before, { card: target, now, runId, trigger, slot, plannedAt });
 						claimed = outcome.claimed;
 						return outcome.state;
 					}, ctx);
 					return { claimed };
 				},
-				completePulseRun: async ({ now, runId, outcome, summary, changes, fingerprint, counts }, ctx) => {
+				completePulseRun: async ({ card, now, runId, outcome, summary, changes, fingerprint, counts }, ctx) => {
 					let recorded = false;
 					await pulse.update((before) => {
+						const target = card ?? pulseCardForRun(before, runId);
+						if (target === undefined) return before;
 						const done = completePulseState(before, {
+							card: target,
 							now,
 							runId,
 							outcome,
@@ -2856,21 +3036,31 @@ export default defineFacet((host, facet) => {
 					}, ctx);
 					return { recorded };
 				},
-				failPulseRun: async ({ now, runId, reason }, ctx) => {
+				failPulseRun: async ({ card, now, runId, reason }, ctx) => {
 					let recorded = false;
 					await pulse.update((before) => {
-						const failed = failPulseState(before, { now, runId, reason });
+						const target = card ?? pulseCardForRun(before, runId);
+						if (target === undefined) return before;
+						const failed = failPulseState(before, { card: target, now, runId, reason });
 						recorded = failed.recorded;
 						return failed.state;
 					}, ctx);
 					return { recorded };
 				},
-				missPulseRun: async ({ now, runId, slot, plannedAt }, ctx) => {
-					await pulse.update((before) => missPulseState(before, { now, runId, slot, plannedAt }), ctx);
+				missPulseRun: async ({ card, now, runId, slot, plannedAt }, ctx) => {
+					await pulse.update((before) => {
+						const target = card ?? pulseCardForSlot(before, slot, plannedAt);
+						if (target === undefined) return before;
+						return missPulseState(before, { card: target, now, runId, slot, plannedAt });
+					}, ctx);
 					return null;
 				},
-				armPulse: async ({ now }, ctx) => {
-					await pulse.update((before) => armPulseState(before, now), ctx);
+				armPulse: async ({ card, now }, ctx) => {
+					await pulse.update((before) => {
+						const target = card ?? before.cards[0]?.id;
+						if (target === undefined) return before;
+						return armPulseState(before, target, now);
+					}, ctx);
 					return null;
 				},
 				setReviewState: async ({ conversation, expected, state }, ctx) => {

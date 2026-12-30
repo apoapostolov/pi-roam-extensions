@@ -1,7 +1,8 @@
-// The Pulse tab in the real app: it sits between Files and Machines, is off by default, lets an editor turn it on,
-// pick a daily time or an interval with active hours, write notes, save, pause and resume, and run one check now whose
-// quiet result shows in the history — with no message, wake or badge anywhere — and persists across a reload. A viewer
-// reads the tab with every control disabled.
+// The Pulse tab in the real app: it sits between Files and Machines, is off by default, and its on/off switch sits
+// against the head's two short lines. An editor adds pulse cards (a name, a daily or interval frequency or the cron
+// switch, a time zone and an optional instruction), edits and removes them, pauses and resumes, and runs one card's
+// check now; the history lists each check with its pulse's name, the run and the result — with no message, wake or
+// badge anywhere — and everything persists across a reload. A viewer reads the tab with no controls at all.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import {
@@ -68,7 +69,21 @@ const setSelect = (selector: string, value: string) =>
 		el.dispatchEvent(new Event("change", { bubbles: true }));
 	})()`);
 
-it("Pulse tab: off by default, sits between Files and Machines, enables, saves, pauses, runs one quiet check and persists", async () => {
+/** Clicks the control matching `selector` inside the `index`-th pulse card. */
+const clickInCard = (index: number, selector: string) =>
+	page!.browser.evaluate(`(() => {
+		const card = document.querySelectorAll('[data-projects-pulse-card]')[${index}];
+		card.querySelector(${JSON.stringify(selector)}).click();
+	})()`);
+
+const cardText = async (index: number): Promise<string> =>
+	String(
+		await page!.browser.evaluate(
+			`document.querySelectorAll('[data-projects-pulse-card]')[${index}]?.textContent ?? ""`,
+		),
+	);
+
+it("Pulse tab: off by default, switch in the head, cards added, edited, removed, cron switch, check now, pause, persisted", async () => {
 	const opened = page!;
 	const { browser, server } = opened;
 	await opened.open(`/w/${await piWorkspace(opened)}?app=pi.coding.app`);
@@ -92,86 +107,156 @@ it("Pulse tab: off by default, sits between Files and Machines, enables, saves, 
 		await browser.evaluate("document.querySelector('[data-projects-tab=\"pulse\"]').getAttribute('aria-pressed')"),
 		"true",
 	);
-	// Off by default: no schedule, no history, no Check now, no Pause.
+	// Off by default: the head holds the title, two short lines and a switch (a switch, not a checkbox).
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState"),
 		"off",
 	);
 	assert.match(await browser.text("[data-projects-pulse-status]"), /Off/);
-	assert.match(await browser.text("[data-projects-pulse-next]"), /Pulse is off/);
+	const head = (await browser.evaluate(`(() => {
+		const box = document.querySelector('[data-projects-pulse-enabled]');
+		const head = document.querySelector('[data-projects-pulse-head]');
+		return {
+			role: box.getAttribute('role'),
+			checked: box.getAttribute('aria-checked'),
+			lines: head.querySelectorAll('[data-projects-pulse-head] p, [data-projects-pulse-head] [class*="hint"]').length,
+			inHead: head.contains(box),
+		};
+	})()`)) as { readonly role: string; readonly checked: string; readonly inHead: boolean };
+	assert.equal(head.role, "switch", "the on/off control is a switch");
+	assert.equal(head.checked, "false");
+	assert.equal(head.inHead, true, "the switch sits against the head's lines");
+	assert.match(await browser.text("[data-projects-pulse]"), /Checks this project's state on a schedule/);
 	await browser.wait("document.querySelector('[data-projects-pulse-empty]') !== null");
-	assert.match(await browser.text("[data-projects-pulse-empty]"), /No checks yet/);
+	assert.match(await browser.text("[data-projects-pulse-empty]"), /No pulses yet/);
+	assert.match(await browser.text("[data-projects-pulse-history-empty]"), /No checks yet/);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-now]") === null'), true);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-pause]") === null'), true);
 
-	// Turn it on with a daily local time in a named zone and a note; save.
-	await browser.click('[data-projects-pulse-enabled] [role="checkbox"]');
-	await browser.wait(
-		"document.querySelector('[data-projects-pulse-enabled] [role=\"checkbox\"]').getAttribute('aria-checked') === 'true'",
-	);
+	// The switch turns Pulse on at once (no Save button for it).
+	await browser.click("[data-projects-pulse-enabled]");
+	await browser.wait("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState === 'on'");
+	assert.match(await browser.text("[data-projects-pulse-status]"), /On · 0 pulses/);
+	await browser.settled("[data-projects-pulse-add]");
+
+	// Add a daily pulse card: name, time, zone and an optional instruction.
+	await browser.click("[data-projects-pulse-add]");
+	await browser.settled("[data-projects-pulse-form]");
+	await setField("[data-projects-pulse-name]", "Morning review");
 	await setField("[data-projects-pulse-time]", "09:30");
 	await setField("[data-projects-pulse-zone]", "Europe/Sofia");
 	await setField("[data-projects-pulse-payload]", "Watch reviews and open questions");
 	await browser.click("[data-projects-pulse-save]");
-	await browser.wait("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState === 'on'");
-	await browser.wait("document.querySelector('[data-projects-pulse-next]').textContent.includes('Next check')");
-	assert.match(await browser.text("[data-projects-pulse-next]"), /09:30/);
-	assert.match(await browser.text("[data-projects-pulse-status]"), /On/);
-	// Check now is offered while on; Pause too.
-	await browser.settled("[data-projects-pulse-pause]");
-	await browser.settled("[data-projects-pulse-now]");
+	await browser.wait("document.querySelector('[data-projects-pulse-form]') === null");
+	await browser.wait("document.querySelectorAll('[data-projects-pulse-card]').length === 1");
+	assert.match(await cardText(0), /Morning review/);
+	assert.match(await cardText(0), /Daily at 09:30 · Europe\/Sofia/);
+	assert.match(await cardText(0), /Next check/);
+	assert.match(await cardText(0), /Watch reviews and open questions/);
+	await browser.wait("document.querySelector('[data-projects-pulse-now]') !== null");
 
-	// Switching to the interval mode shows the interval and active-hours fields, and saves them.
+	// Add a second card in cron mode: the cron switch swaps the frequency fields for a five-field expression.
+	await browser.click("[data-projects-pulse-add]");
+	await browser.settled("[data-projects-pulse-form]");
+	await setField("[data-projects-pulse-name]", "Workdays");
+	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-mode]") !== null'), true);
+	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-cron]") === null'), true);
+	const cronSwitch = await browser.evaluate(
+		"document.querySelector('[data-projects-pulse-cron-toggle]').getAttribute('role')",
+	);
+	assert.equal(cronSwitch, "switch", "the cron toggle is a switch");
+	await browser.click("[data-projects-pulse-cron-toggle]");
+	await browser.wait("document.querySelector('[data-projects-pulse-cron]') !== null");
+	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-mode]") === null'), true);
+	await setField("[data-projects-pulse-cron]", "*/15 9-17 * * 1-5");
+	await setField("[data-projects-pulse-zone]", "UTC");
+	await browser.click("[data-projects-pulse-save]");
+	await browser.wait("document.querySelectorAll('[data-projects-pulse-card]').length === 2");
+	assert.match(await cardText(1), /Workdays/);
+	assert.match(await cardText(1), /Cron \*\/15 9-17 \* \* 1-5 · UTC/);
+	assert.match(await cardText(1), /Next check/);
+
+	// The frequency dropdown switches a card to the interval fields and saves them.
+	await clickInCard(0, "[data-projects-pulse-edit]");
+	await browser.settled("[data-projects-pulse-form]");
 	await setSelect("[data-projects-pulse-mode]", "interval");
 	await browser.wait("document.querySelector('[data-projects-pulse-every]') !== null");
 	await setField("[data-projects-pulse-every]", "45");
 	await setField("[data-projects-pulse-from]", "09:00");
 	await setField("[data-projects-pulse-to]", "17:00");
 	await browser.click("[data-projects-pulse-save]");
-	await browser.wait("document.querySelector('[data-projects-pulse-save]').disabled === true");
-	await browser.wait("document.querySelector('[data-projects-pulse-next]').textContent.includes('Next check')");
+	await browser.wait("document.querySelector('[data-projects-pulse-form]') === null");
+	assert.match(await cardText(0), /Every 45 min · 09:00–17:00 · Europe\/Sofia/);
 	// Back to a daily time for the rest of the case.
+	await clickInCard(0, "[data-projects-pulse-edit]");
+	await browser.settled("[data-projects-pulse-form]");
 	await setSelect("[data-projects-pulse-mode]", "daily");
 	await setField("[data-projects-pulse-time]", "09:30");
 	await browser.click("[data-projects-pulse-save]");
-	await browser.wait("document.querySelector('[data-projects-pulse-save]').disabled === true");
+	await browser.wait("document.querySelector('[data-projects-pulse-form]') === null");
 
-	// Reload the page at the Pulse address: the stored settings come back.
+	// Reload the page at the Pulse address: the stored cards come back.
 	await browser.reload();
 	await browser.settled("[data-projects-pulse]");
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState"),
 		"on",
 	);
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-pulse-time]').value"), "09:30");
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-pulse-zone]').value"), "Europe/Sofia");
-	assert.equal(
-		await browser.evaluate("document.querySelector('[data-projects-pulse-payload]').value"),
-		"Watch reviews and open questions",
-	);
+	assert.equal(await browser.evaluate("document.querySelectorAll('[data-projects-pulse-card]').length"), 2);
+	assert.match(await cardText(0), /Daily at 09:30 · Europe\/Sofia/);
+	assert.match(await cardText(0), /Watch reviews and open questions/);
+	assert.match(await cardText(1), /Cron \*\/15 9-17 \* \* 1-5 · UTC/);
 
-	// Check now asks for one check; the server's Pulse pass records the quiet baseline in the history.
-	await browser.click("[data-projects-pulse-now]");
-	await browser.wait("document.querySelector('[data-projects-pulse-next]').textContent.includes('A check is queued')");
+	// Check now on the first card: the card shows it queued; the pass records the quiet baseline in the history,
+	// where the row names the pulse, the run and the result.
+	await clickInCard(0, "[data-projects-pulse-now]");
+	await browser.wait("document.querySelector('[data-projects-pulse-card-queued]') !== null");
+	assert.match(await cardText(0), /A check is queued/);
 	await server.host.root(async (ctx) => await pulsePass(ctx), context, { principal: { kind: "server" } });
 	await browser.wait("document.querySelector('[data-projects-pulse-run=\"quiet\"]') !== null");
 	const run = await browser.text('[data-projects-pulse-run="quiet"]');
-	assert.match(run, /Quiet/);
-	assert.match(run, /Check now/);
+	assert.match(run, /Morning review/, "the history row names the pulse");
+	assert.match(run, /Check now/, "the run says how it ran");
+	assert.match(run, /Silent/, "a quiet check reads Silent");
 	assert.match(run, /threads/);
-	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-empty]") === null'), true);
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-pulse-run=\"quiet\"] [data-projects-pulse-run-name]').textContent",
+		),
+		"Morning review",
+	);
+	assert.equal(
+		await browser.evaluate(
+			"document.querySelector('[data-projects-pulse-run=\"quiet\"] [data-projects-pulse-outcome]').textContent",
+		),
+		"Silent",
+	);
+	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-history-empty]") === null'), true);
 	// The manual check did not shift the regular schedule and nothing was sent: no notice appears.
-	assert.match(await browser.text("[data-projects-pulse-next]"), /Next check/);
+	assert.match(await cardText(0), /Next check/);
 	assert.equal(await browser.evaluate("document.querySelector('[data-projects-notice]') === null"), true);
 
-	// Pause: no Check now, paused status; resume: back on with a next check.
+	// Removing the second card leaves the first (and its history) alone.
+	await clickInCard(1, "[data-projects-pulse-remove]");
+	await browser.wait("document.querySelectorAll('[data-projects-pulse-card]').length === 1");
+	assert.match(await cardText(0), /Morning review/);
+	await browser.wait("document.querySelector('[data-projects-pulse-run=\"quiet\"]') !== null");
+
+	// Pause: no Check now, paused status on the cards; resume: back on with a next check.
 	await browser.click("[data-projects-pulse-pause]");
 	await browser.wait("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState === 'paused'");
-	assert.match(await browser.text("[data-projects-pulse-next]"), /Paused/);
+	assert.match(await cardText(0), /Paused: no automatic checks/);
 	assert.equal(await browser.evaluate('document.querySelector("[data-projects-pulse-now]") === null'), true);
 	await browser.click("[data-projects-pulse-pause]");
 	await browser.wait("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState === 'on'");
-	await browser.wait("document.querySelector('[data-projects-pulse-next]').textContent.includes('Next check')");
+	await browser.wait("document.querySelector('[data-projects-pulse-now]') !== null");
+	assert.match(await cardText(0), /Next check/);
+	// The switch turns Pulse off again, and the card stays with its history.
+	await browser.click("[data-projects-pulse-enabled]");
+	await browser.wait("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState === 'off'");
+	assert.match(await cardText(0), /Pulse is off/);
+	assert.equal(await browser.evaluate("document.querySelectorAll('[data-projects-pulse-card]').length"), 1);
+	await browser.wait("document.querySelector('[data-projects-pulse-run=\"quiet\"]') !== null");
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });
@@ -184,7 +269,7 @@ async function piWorkspace(opened: OpenedPage): Promise<WorkspaceId> {
 	);
 }
 
-it("Pulse tab: a viewer reads the configuration, status and history with every control disabled", async () => {
+it("Pulse tab: a viewer reads the cards, status and history with no controls at all", async () => {
 	await page?.close(context);
 	page = undefined;
 	let viewerSession = "" as WorkspaceId;
@@ -221,28 +306,30 @@ it("Pulse tab: a viewer reads the configuration, status and history with every c
 					ctx,
 					{ principal: own },
 				);
-				// The owner turns Pulse on for this project with one recorded check, so the viewer sees a full tab.
+				// The owner turns Pulse on for this project with one pulse card and one recorded check.
 				await srv.host.root(
 					async (c) => {
 						const ref = await c.get(ProjectKind.contract, { workspace: viewerSession, thing: project as never });
 						try {
 							const edit = withTicks(ref, "edit")!;
-							await edit.setPulse!(
+							await edit.setPulse!({ enabled: true }, c);
+							const added = await edit.addPulseCard!(
 								{
-									enabled: true,
-									config: {
+									name: "Morning",
+									schedule: {
 										mode: "daily",
 										time: "08:15",
 										everyMinutes: 30,
 										activeFrom: "",
 										activeTo: "",
+										cron: "",
 										zone: "UTC",
-										payload: "Owner's note",
 									},
+									instruction: "Owner's note",
 								},
 								c,
 							);
-							const asked = await edit.runPulseNow!({ op: "seed" }, c);
+							const asked = await edit.runPulseNow!({ card: added.id, op: "seed" }, c);
 							assert.equal(asked.created, true);
 						} finally {
 							ref.release();
@@ -271,47 +358,49 @@ it("Pulse tab: a viewer reads the configuration, status and history with every c
 		await browser.evaluate("document.querySelector('[data-projects-pulse]').dataset.projectsPulseState"),
 		"on",
 	);
-	assert.match(await browser.text("[data-projects-pulse-next]"), /Next check/);
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-pulse-time]').value"), "08:15");
-	assert.equal(await browser.evaluate("document.querySelector('[data-projects-pulse-zone]').value"), "UTC");
-	assert.equal(
-		await browser.evaluate("document.querySelector('[data-projects-pulse-payload]').value"),
-		"Owner's note",
-	);
-	// Every control is disabled and the read-only note is shown; no save, pause or check-now action is offered.
-	const disabled = (await browser.evaluate(`(() => {
-		const box = document.querySelector('[data-projects-pulse-enabled] [role="checkbox"]');
-		const inputs = [...document.querySelectorAll('[data-projects-pulse] input, [data-projects-pulse] select, [data-projects-pulse] textarea')];
-		const disabledInputs = inputs.filter((el) => el.disabled === true || el.getAttribute('aria-disabled') === 'true').length;
-		const save = document.querySelector('[data-projects-pulse-save]');
-		const pause = document.querySelector('[data-projects-pulse-pause]');
-		const now = document.querySelector('[data-projects-pulse-now]');
+	assert.match(await browser.text("[data-projects-pulse-status]"), /On · 1 pulse/);
+	assert.equal(await browser.evaluate("document.querySelectorAll('[data-projects-pulse-card]').length"), 1);
+	assert.match(await cardText(0), /Morning/);
+	assert.match(await cardText(0), /Daily at 08:15 · UTC/);
+	assert.match(await cardText(0), /Next check/);
+	assert.match(await cardText(0), /Owner's note/);
+	// Every control is disabled or absent and the read-only note is shown: the switch is disabled, there are no forms,
+	// no inputs, no buttons.
+	const controls = (await browser.evaluate(`(() => {
+		const root = document.querySelector('[data-projects-pulse]');
+		const box = root.querySelector('[data-projects-pulse-enabled]');
+		const cards = root.querySelector('[data-projects-pulse-cards]');
 		return {
-			box: box === null || box.disabled === true || box.getAttribute('aria-disabled') === 'true',
-			inputs: inputs.length,
-			disabledInputs,
-			save: save === null || save.disabled === true,
-			pause: pause === null || pause.disabled === true,
-			now: now === null || now.disabled === true,
+			disabledSwitch: box !== null && (box.disabled === true || box.getAttribute('aria-disabled') === 'true'),
+			cardInputs: cards.querySelectorAll('input, select, textarea').length,
+			cardButtons: cards.querySelectorAll('button').length,
+			enabledSwitches: [...root.querySelectorAll('[role="switch"]')].filter(
+				(el) => el.disabled !== true && el.getAttribute('aria-disabled') !== 'true',
+			).length,
+			forms: root.querySelectorAll('[data-projects-pulse-form]').length,
+			add: root.querySelectorAll('[data-projects-pulse-add]').length,
 		};
 	})()`)) as {
-		readonly box: boolean;
-		readonly inputs: number;
-		readonly disabledInputs: number;
-		readonly save: boolean;
-		readonly pause: boolean;
-		readonly now: boolean;
+		readonly disabledSwitch: boolean;
+		readonly cardInputs: number;
+		readonly cardButtons: number;
+		readonly enabledSwitches: number;
+		readonly forms: number;
+		readonly add: number;
 	};
-	assert.equal(disabled.box, true, "the switch is disabled for a viewer");
-	assert.equal(disabled.inputs > 0, true);
-	assert.equal(disabled.disabledInputs, disabled.inputs, "every input is disabled for a viewer");
-	assert.equal(disabled.save, true);
-	assert.equal(disabled.pause, true);
-	assert.equal(disabled.now, true);
+	assert.equal(controls.disabledSwitch, true, "the switch is disabled for a viewer");
+	assert.equal(controls.cardInputs, 0, "no form inputs are drawn for a viewer");
+	assert.equal(controls.cardButtons, 0, "no card actions are drawn for a viewer");
+	assert.equal(controls.forms, 0);
+	assert.equal(controls.enabledSwitches, 0, "no enabled switch is drawn for a viewer");
+	assert.equal(controls.add, 0, "no Add pulse button is drawn for a viewer");
 	assert.match(await browser.text("[data-projects-pulse]"), /Only project editors can change Pulse/);
-	// The seeded check shows in the viewer's history too (read-only).
+	// The seeded check shows in the viewer's history too (read-only), named after its pulse.
 	await browser.wait("document.querySelector('[data-projects-pulse-run=\"quiet\"]') !== null");
-	assert.match(await browser.text('[data-projects-pulse-run="quiet"]'), /Quiet/);
+	const run = await browser.text('[data-projects-pulse-run="quiet"]');
+	assert.match(run, /Morning/);
+	assert.match(run, /Check now/);
+	assert.match(run, /Silent/);
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });

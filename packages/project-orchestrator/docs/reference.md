@@ -117,8 +117,11 @@ contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the
 `51a61601724133f4`, `d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`), version 7 added the trace ledger
 (fingerprint `2fc6536b19a8c35e`), and version 8 adds role complexity levels and the level fields on receipts and
 traces, the Pulse clock and the metadata-only review holds (`reviews`, `setReviewState`, `commitVerdict`) with the
-version 8 verdict schema (`e060b851db56edd8`); older holders bind through `accepts` with the level fields mapped
-out and the version 8 verdict work fingerprint mapped back to their version 2 verdict shape.
+version 8 verdict schema (`e060b851db56edd8`), and version 9 turns Pulse into pulse cards with five-field cron
+schedules (fingerprint `720cbfb2b5353bfb`; version 8 keeps `e060b851db56edd8`); older holders bind through `accepts`
+with the level fields mapped out, the version 8 verdict work fingerprint mapped back to their version 2 verdict
+shape, and a version 8 holder reading its single pulse as the first card (its `setPulse` saves that card, its
+card-less scheduling calls reach the matching or first card).
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
@@ -400,57 +403,100 @@ keep running.
 ## Pulse
 
 The panel's **Pulse** tab, between Files and Machines, is the project's own gentle check clock: off by default and
-configured per project. Nothing turns it on for a project except a person with edit access on that project.
+configured per project. A person with edit access turns it on with the **switch** in the tab's head (against the title
+and its two short lines); nothing else turns it on. A project holds up to 12 **pulse cards**, each one pulse with its own
+name, schedule, optional instruction, runtime and ledger.
 
-**What a check is (v1).** One deterministic, read-only summary of the project's own state: open threads and their run
+**What a check is.** One deterministic, read-only summary of the project's own state: open threads and their run
 states (working, failed), review status (ready for review, on hold), open questions waiting on a person, live worktrees,
 and pull request states and failing checks — plus a stable fingerprint of that metadata. The check reads the project's
 read tick and the session's agent thing, nothing else: it never reads a transcript, a task, a file, a secret or the
 network, never writes, never starts a model turn, never sends a message or a notice, and never wakes the orchestrator or
-a thread. A quiet result lives only in this tab's history. The notes field (**What to check**) is stored and shown with
-the project; v1 does not send it to a model.
+a thread. A result lives only in that card's history in this tab. The instruction field (**Instruction (optional)**) is
+stored and shown with the card; a check never sends it to a model.
 
-**When to check.** Two modes in a named IANA time zone:
+**Cards.** **Add pulse** opens the card form for a new pulse; **Edit** opens it on an existing card; **Remove** drops the
+card with its runtime and ledger. A card has:
 
-- **Daily at a local time** (`HH:MM`), for example 09:30 Europe/Sofia.
-- **Every N minutes in active hours** (15–1440 minutes), anchored at the moment it was turned on or last changed, with an
-  optional active window (`HH:MM`–`HH:MM`, inclusive start, exclusive end, overnight windows allowed; both empty means
-  all day). An anchored slot that lands outside the window is deferred to the next opening.
+- **Name** (required, up to 60 characters): shown on the card and on every history row it produced.
+- **Frequency**, a dropdown of **Daily at a time** (`HH:MM`) and **Every N minutes** (15–1440 minutes, anchored at the
+  moment the card was added or its schedule last changed, with optional active hours `HH:MM`–`HH:MM`, inclusive start,
+  exclusive end, overnight windows allowed; a slot outside the window is deferred to the next opening).
+- A **Cron** switch that swaps those period fields for a five-field cron expression
+  (`minute hour day month weekday`): `*`, single numbers, lists (`1,15`), ranges (`9-17`) and steps (`*/15`, `5/15`),
+  with month names (`JAN`–`DEC`) and weekday names (`SUN`–`SAT`); weekday 0 and 7 are both Sunday. A field written as
+  exactly `*` is unrestricted (so `*/2` restricts the field to those values). A restricted day-of-month and a
+  restricted weekday are alternatives: the check runs on days matching either, and only when both are `*` is every day
+  selected. Minutes 0–59, hours 0–23, days of month 1–31, months 1–12, weekdays 0–7; an expression that names no date
+  within eight years (such as 30 February) is refused.
+- **Time zone**: a named IANA zone (for example Europe/Sofia). Every schedule on the card is read in it, cron included.
+- **Instruction (optional)**: the person's note; stored and shown, never sent anywhere.
 
-Daylight saving: a daily time skipped by a spring-forward gap runs at the first valid local instant after the gap
-(03:30 during the gap runs at 04:00 local). A time repeated in a fall-back overlap runs once, at its first occurrence.
-Enabling or changing the schedule re-arms from now — the first check is always the next slot in the future, never an
-immediate run. Manual **Check now** runs one check without changing the regular schedule.
+Switching a card between cron and its period fields keeps the period fields, so toggling back loses nothing. Enabling
+Pulse, adding a card while Pulse is on, resuming from Pause and changing a card's schedule all re-arm from now: the first
+check of a card is always its next slot in the future, never an immediate run.
 
-**Pause, off, check now.** **Pause** stops scheduling and clears a waiting Check now; a check already running finishes
-and is recorded factually. **Resume** starts fresh from now: no catch-up for the paused time. Turning Pulse off clears
-the next slot and refuses Check now. **Check now** waits as one pending occurrence (a second click coalesces onto it,
-and clicking while a check runs reports the running one); the server records the result as a manual row. A project that
-was never turned on stores nothing and runs nothing.
+**When a check runs.** Daylight saving follows the local time in the card's zone: a time skipped by a spring-forward gap
+runs at the first valid local instant after the gap (03:30 during the gap runs at 04:00 local); a time repeated in a
+fall-back overlap runs once, at its first occurrence. Cron reads the same way: each matching local date and time of the
+expression is resolved in the card's zone, a gap maps forward and an overlap runs at the first occurrence, and a cron
+slot's key is `cron:<date>T<time>@<zone>` for the nominal local time the expression named. Manual **Check now** on a
+card runs one check of that card without changing its regular schedule.
 
-**Single flight, missed slots, catch-up.** Each project has at most one check in flight, claimed under the project's
-serialized value update: the claim advances the next slot atomically, so a process that stops mid-check can never
-replay that slot. An in-flight claim older than five minutes is stale: the next pass clears it and records one failed
-row. A due slot within a two-hour grace window runs once (on time within five minutes is **Scheduled**, later is a
-**Catch-up**); a slot older than the grace is recorded once as **Missed** and never replayed, and the schedule moves to
-the next future slot. Restarting Pi or turning a machine back on therefore produces at most one catch-up, never a pile
-of old checks.
+**On, off, pause, check now.** The head's switch turns Pulse on or off for the project at once: turning it off clears
+every card's next slot and waiting check; turning it on arms every card from now. **Pause** stops scheduling for every
+card and clears their waiting checks (a check already running finishes and is recorded factually); **Resume** arms every
+card fresh from now, with no catch-up for the paused time. **Check now** on a card waits as one pending occurrence for
+that card (a second click coalesces onto it, and clicking while that card's check runs reports the running one); a
+waiting check on one card never blocks or coalesces another card's.
 
-**History.** The tab keeps the newest 40 rows (in the project's `pulse` value, ProjectKind version 8). Each row carries
-a stable id (the slot key for a scheduled or catch-up row, the caller's operation key for a manual one, the missed slot
-key for a missed row), when it was planned and when it ran, the outcome (**Quiet**, **Changed**, **Missed** or
-**Failed**), the one-line state summary and, for a change, the count deltas since the previous successful observation.
-The first check is a baseline: it is recorded **Quiet** with the current summary rather than raising false "new"
-alarms. A failed read never replaces the previous observation.
+**Single flight, missed slots, catch-up (per card).** Each card has at most one check in flight, claimed under the
+project's serialized value update: the claim advances that card's next slot atomically, so a process that stops
+mid-check can never replay that slot. An in-flight claim older than five minutes is stale: the next pass clears it and
+records one failed row on that card. A due slot within a two-hour grace window runs once (on time within five minutes is
+**Scheduled**, later is a **Catch-up**); a slot older than the grace is recorded once as **Missed** and never replayed,
+and that card's schedule moves to the next future slot. Restarting Pi or turning a machine back on therefore produces at
+most one catch-up per card, never a pile of old checks. Cards are independent: one card's running check never blocks
+another card's due check, and one pass reads the project snapshot once for every card it checks that pass.
 
-**What Pulse v1 does not do.** It does not wake the orchestrator or any thread, run a model, send a notification or chat
-message, post or comment anywhere, read GitHub or the web, call external services, or act on the notes in any way. It
-does not use Automation or Routines, and it does not let an agent change its schedule: the configuration methods
-(`setPulse`, `pausePulse`, `runPulseNow`) are on the project's people-only edit tick; the scheduling methods
-(`claimPulseRun`, `completePulseRun`, `failPulseRun`, `missPulseRun`, `armPulse`) are on the write tick the server and
-the project's agents share, and they refuse a claim that is not due, lacks its pending marker or arrives while a check
-is already in flight. Adaptive cadence, AI-suggested next checks, connectors (pull requests, issues, news), outbound
-notifications, digests and any main-agent wake are deferred.
+**History.** Each card keeps the newest 40 rows in its own ledger; the tab's **History** lists the newest 40 rows
+across all cards, newest first. Each row names the pulse (**name**), the **run** (how it ran — Scheduled, Catch-up,
+Check now or Missed — and when, in the card's time zone) and the **result**: **Silent** (the check ran and nothing
+changed since that card's previous check, or it is the card's first check), **Changed** (a difference since that card's
+previous check, with count deltas such as `Waiting on you: 0 → 1`), **Missed** or **Failed**. Each row carries a stable
+id (the slot key for a scheduled or catch-up row, the caller's operation key for a manual one, the missed slot key for a
+missed row), when it was planned and when it ran, the one-line state summary and, for a change, the count deltas. The
+first check of a card is a baseline: it is recorded **Silent** with the current summary rather than raising false "new"
+alarms. A failed read never replaces that card's previous observation. Pulse never acts on a check, so no result says it
+acted.
+
+**Storage and migration.** The project's `pulse` value is version 2 (`{ enabled, paused, cards }`): each card carries
+`{ id, name, schedule, instruction, runtime, history }`, and `schedule` is
+`{ mode, time, everyMinutes, activeFrom, activeTo, cron, zone }` with `mode` `daily`, `interval` or `cron`. A version 1
+value (one pulse for the project: `{ enabled, paused, config, runtime, history }`) migrates through `migratePulseState`:
+a project that was ever set up (enabled, paused, configured, checked or holding a runtime) keeps its schedule,
+instruction (`payload`), runtime and ledger as one card named **Pulse** with the stable id `pulse`; a pristine value
+(the untouched defaults) becomes off with no cards. Damaged rows and fields are dropped or defaulted so the migrated
+value is always schema-valid.
+
+**What Pulse does not do.** It does not wake the orchestrator or any thread, run a model, send a notification or chat
+message, post or comment anywhere, read GitHub or the web, call external services, or act on an instruction in any way.
+It does not use Automation or Routines, and it does not let an agent change a schedule: the card and switch methods
+(`setPulse`, `addPulseCard`, `setPulseCard`, `removePulseCard`, `pausePulse`, `runPulseNow`) are on the project's
+people-only edit tick; the scheduling methods (`claimPulseRun`, `completePulseRun`, `failPulseRun`, `missPulseRun`,
+`armPulse`) are on the write tick the server and the project's agents share, and they refuse a claim that is not due,
+lacks its pending marker or arrives while that card has a check in flight. Adaptive cadence, AI-suggested next checks,
+connectors (pull requests, issues, news), outbound notifications, digests and any main-agent wake are deferred.
+
+**Versions.** Project kind version 9 (`ProjectKindV8.evolve(...)`, fingerprint `720cbfb2b5353bfb`) holds the
+multi-pulse `pulse` state (stored value version 2), makes `setPulse` the project's on/off switch and adds the card
+methods (`addPulseCard`, `setPulseCard`, `removePulseCard`); `runPulseNow` and the write-tick scheduling methods take
+the card's id. Version 8 (`e060b851db56edd8`) keeps its exact single-pulse contract and binds through `accepts`: a
+version 8 holder reads the first card as its version 1 pulse, its `setPulse({ enabled, config })` saves that card
+(creating it when the project has none) and turns Pulse on or off, and its scheduling calls without a card id reach the
+card holding that run or slot (or the first card). Versions 1 to 7 keep their fingerprints and do not see the pulse
+members.
+
 
 ## Coordination
 
@@ -574,11 +620,12 @@ revision returns not archived without any cross-value rollback (the verdict is a
 are never destructively reverted). Pi's `archiveAgent` has no compare-and-swap with a conversation's run activity, so
 a new run starting in the narrow window between the final exact-revision check and the archive flag write cannot be
 excluded atomically; the post-archive and post-settle checks plus restore attempt are the best available fence, with
-that narrow boundary documented under Known limits. Project kind version 8 evolves version 7 with the version 8
+that narrow boundary documented under Known limits. Project kind version 8 evolved version 7 with the version 8
 `verified` schema (optional `workFingerprint`; stored `verified` value version 3 with migration), the metadata-only
 `reviews` state (explicit user-attention holds), `setReviewState` and `commitVerdict` methods, and the read-tick
-`reviews` member (fingerprint `e060b851db56edd8`); versions 1 through 7 keep their exact fingerprints and `thingServer`
-accepts them with the version 8 work fingerprint mapped out of their `verified` state. The panel's own Resolve button
+`reviews` member (fingerprint `e060b851db56edd8`, kept as `ProjectKindV8`); version 9 adds the multi-pulse Pulse
+cards (`720cbfb2b5353bfb`). Versions 1 through 8 keep their exact fingerprints and `thingServer` accepts them with
+the version 8 work fingerprint mapped out of their `verified` state. The panel's own Resolve button
 is a person's: it bypasses the worker's hook, so a person can resolve a thread without a verdict.
 
 **Notices and the durable outbox.** Everything the plugin tells the orchestrator goes through one shape: an id, a
@@ -671,12 +718,14 @@ versioned list of events, stored on the project as the `trace` thing value (vers
 level fields on `spawn_routed` events; trace event schema version 1, carried as `v: 1` on the ledger and every
 event). Project kind version 7 evolves live version 6 (the review receipts shape, fingerprint `12fc65097cbad246`)
 adding the `trace` state member and the `recordTrace` method (write tick: the session's agents and the server; people
-editors cannot call it), and version 8 evolves version 7 (`2fc6536b19a8c35e`) with the role complexity levels and the
-level fields on trace events, Pulse and metadata-only review holds (`e060b851db56edd8`); the read tick exposes
-`trace` read-only with the rest of the project. Version 6 keeps `12fc65097cbad246`, version 5 stays
-`2d6f5ce4f296ec53`, and versions 1 through 4 keep their fingerprints; `thingServer` accepts holders 1 through 7
-(roles, receipts and trace events mapped without the level fields, verified verdicts mapped without the version 8
-work fingerprint). The server stamps each stored event's `project` with the
+editors cannot call it), version 8 evolved version 7 (`2fc6536b19a8c35e`) with the role complexity levels and the
+level fields on trace events, Pulse and metadata-only review holds (`e060b851db56edd8`), and version 9 evolves
+version 8 with the multi-pulse `pulse` state (pulse cards, stored value version 2; fingerprint `720cbfb2b5353bfb`);
+the read tick exposes `trace` read-only with the rest of the project. Version 8 keeps `e060b851db56edd8`, version 6
+keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through 4 keep their fingerprints;
+`thingServer` accepts holders 1 through 8 (roles, receipts and trace events mapped without the level fields,
+verified verdicts mapped without the version 8 work fingerprint, and a version 8 holder's single pulse read from the
+first card of the current pulse value). The server stamps each stored event's `project` with the
 project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
 state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
 
@@ -790,7 +839,7 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction; once admitted the commitment is held (rows empty) until the recipient's busy state is observed in fresh inventory or a bounded grace expires (60 s; PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS), so a lagging reporter cannot let another wake reuse the slot. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
-- **No ProjectKind change of its own.** Intercom adds no ProjectKind state or method: it arrived on project kind version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and runs unchanged on version 8 (`ProjectKind`, fingerprint `e060b851db56edd8`) with versions 1–7 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
+- **No ProjectKind change of its own.** Intercom adds no ProjectKind state or method: it arrived on project kind version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and runs unchanged on version 9 (`ProjectKind`, fingerprint `720cbfb2b5353bfb`) with versions 1–8 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
 - **Document upgrades.** The outbox document is version 4; migrations from versions 1–3 keep messages, wake reservations, worker binding and the replay index. A real version 3 empty-row hold (stored as `rows: []` plus `expiresAt`, before `heldUntil` existed) seeds `heldUntil` from its `expiresAt`; a version 1 pending row's exact body hash is recomputed from its stored text when available.
 - **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
   in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
@@ -948,8 +997,8 @@ Settings previews the automatic roles with `useSessionModels` and says loading, 
 no-suggested-model honestly: a project's Settings while inheriting says Pi's saved list is empty and automatic roles
 are used, the Pi defaults page says the same and previews them under the new-session offer, and **Edit a project
 copy** starts from the automatic roles when they are active. Automatic derivation is worker/page logic over the
-existing read members; ProjectKind's contract is version 8 (`e060b851db56edd8`) for the role complexity levels, Pulse
-and the metadata-only review holds.
+existing read members; ProjectKind's contract is version 9 (`720cbfb2b5353bfb`) for the role complexity levels, the
+multi-pulse Pulse cards and the metadata-only review holds (version 8 keeps `e060b851db56edd8`).
 
 Settings → **Model roles** for a project shows Pi's defaults read-only with the effective roles preview while it
 inherits; **Edit a project copy** stages a draft starting from them (or from the automatic suggested roles when
@@ -977,11 +1026,14 @@ version 4 to contract version 5 (`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`
 (`4f1b7d9f1f4fc7d0`), and maps the worktree claim and removal hold out for every holder of versions 1 through 4
 (`accepts` for versions 1 to 3 also carry the version 4 roles mappings). Dispatch/result receipts evolve version 5
 to contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to
-contract version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`), and version 8 evolves version 7 to
-`ProjectKind` (fingerprint `e060b851db56edd8`) adding role complexity levels, Pulse and the metadata-only review
-holds with the version 8 verdict schema, keeping every earlier fingerprint; versions 1 to 7 bind through `accepts`
-(roles without skills or level for 1–3, roles without level for 4–7, receipts without level fields for 6–7, trace
-events without level fields for 7, verified verdicts without the version 8 work fingerprint for 1–7). The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
+contract version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`), version 8 evolved version 7 to
+`ProjectKindV8` (fingerprint `e060b851db56edd8`) adding role complexity levels, Pulse and the metadata-only review
+holds with the version 8 verdict schema, and version 9 evolves version 8 to `ProjectKind` (fingerprint
+`720cbfb2b5353bfb`) turning Pulse into pulse cards, keeping every earlier fingerprint; versions 1 to 8 bind through
+`accepts` (roles without skills or level for 1–3, roles without level for 4–8, receipts without level fields for 6–7,
+trace events without level fields for 7, verified verdicts without the version 8 work fingerprint for 1–7, and for
+version 8 its single pulse read from the first card, its `setPulse` saved onto that card and its card-less
+scheduling calls reaching the matching or first card). The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
 leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups
@@ -1129,7 +1181,7 @@ classifier routing on without anyone touching the project's toggle, and one crea
 changing the Pi default later never flips an existing project's stored setting (projects created before this feature
 keep their stored behavior, default off), and people can still toggle each project on or off with `setClassifierRouting`.
 A missing seed, a failed read or an unreadable value reads off and never fails the make. ProjectKind's contract is
-version 8 (fingerprint `e060b851db56edd8`).
+version 9 (fingerprint `720cbfb2b5353bfb`).
 
 ### Per-project classifier routing
 
@@ -1210,9 +1262,11 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 
 - **Pulse checks are local and deterministic**: a check reports the project metadata this plugin already reads (threads,
   review status, open questions, worktrees, pull states), never transcripts, task text or external systems. The Pulse
-  clock is the server's in-process timer, so it runs only while Pi runs; a slot missed while Pi was off is recorded once
-  as Missed and at most one catch-up inside the two-hour grace runs — Pulse never wakes a sleeping or stopped machine.
-  A project with no readable agent thing records its check as Failed rather than guessing zero threads.
+  pass is the server's in-process timer, so it runs only while Pi runs; a slot missed while Pi was off is recorded once
+  as Missed per card and at most one catch-up inside the two-hour grace runs — Pulse never wakes a sleeping or stopped
+  machine, and the instruction on a card is never sent anywhere. A project with no readable agent thing records its
+  check as Failed rather than guessing zero threads. A cron expression is checked at most once per matching minute per
+  card (the pass runs every 15 seconds, and a card has at most one check in flight).
 - Threads share their session's worker and budget.
 - Worktree placement is cooperative, not a sandbox: Pi does not confine tools to a folder, so a thread that ignores
   `make_worktree`/`bind_worktree` can still work in the shared checkout. The project refuses conflicting provisioning,

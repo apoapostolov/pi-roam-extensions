@@ -68,6 +68,7 @@ import {
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
 import {
+	PULSE_CARD_ID_MAX,
 	PULSE_CHANGE_MAX,
 	PULSE_CHANGES_MAX,
 	PULSE_FINGERPRINT_MAX,
@@ -75,13 +76,17 @@ import {
 	PULSE_RUN_ID_MAX,
 	PULSE_SLOT_MAX,
 	PULSE_SUMMARY_MAX,
+	PulseCardAdded,
+	PulseCardEdit,
+	PulseCardFields,
 	PulseClaimResult,
-	PulseConfig,
+	PulseConfigV1,
 	PulseCountsSchema,
 	PulseNowResult,
 	PulseRecordResult,
 	PulseRunTrigger,
 	PulseState,
+	PulseStateV1,
 } from "./src/shared/pulse.ts";
 import { TraceEvent, TraceEventLegacy, TraceLedger, TraceLedgerLegacy } from "./src/shared/trace.ts";
 
@@ -1846,8 +1851,10 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
  * Roles, receipts and trace events are mapped without the level fields for older holders with `accepts`; versions 1
  * to 7 simply do not see the added members. A Pulse check in v1 is a deterministic, read-only project-state summary
  * recorded in the project's own history: no model call, no main-agent wake, no outbound message.
+ *
+ * Version 8 keeps its exact contract for holders built against it; the live kind evolved past it in version 9.
  */
-export const ProjectKind = ProjectKindV7.evolve((e) =>
+export const ProjectKindV8 = ProjectKindV7.evolve((e) =>
 	e
 		.state("roles", Roles)
 		.state("effectiveRoles", Roles)
@@ -1876,8 +1883,8 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 			}),
 			CommitVerdictResult,
 		)
-		.addState("pulse", PulseState)
-		.addMethod("setPulse", obj({ enabled: bool(), config: PulseConfig }), nul())
+		.addState("pulse", PulseStateV1)
+		.addMethod("setPulse", obj({ enabled: bool(), config: PulseConfigV1 }), nul())
 		.addMethod("pausePulse", obj({ paused: bool() }), nul())
 		.addMethod("runPulseNow", obj({ op: opt(str({ min: 1, max: PULSE_OP_MAX })) }), PulseNowResult)
 		.addMethod(
@@ -2049,6 +2056,112 @@ export const ProjectKind = ProjectKindV7.evolve((e) =>
 				"setPulse",
 				"pausePulse",
 				"runPulseNow",
+			],
+		}),
+);
+
+/**
+ * Version 9 makes Pulse a list of pulse cards: the `pulse` state member holds `{ enabled, paused, cards }`, where each
+ * card has its own name, schedule (daily, anchored interval with active hours, or five-field cron in a named IANA
+ * zone), optional instruction, runtime and bounded ledger. It evolves version 8 (`ProjectKindV8`, fingerprint
+ * `e060b851db56edd8`), which keeps its exact single-pulse contract; version 8 holders are accepted (`accepts` in the
+ * server) and read the first card as their version 1 pulse. Edited on the people-only edit tick: `setPulse` (now only
+ * the project's on/off switch), `addPulseCard`, `setPulseCard`, `removePulseCard`, `pausePulse` and `runPulseNow` (one
+ * card, or the first when an older caller names none). The write-tick scheduling methods take the card's id (an older
+ * caller may omit it: the card holding that run or next slot, or the first card). A check is still a deterministic,
+ * read-only project-state summary in the project's own ledger: no model call, no main-agent wake, no outbound message.
+ */
+export const ProjectKind = ProjectKindV8.evolve((e) =>
+	e
+		.state("pulse", PulseState)
+		.args("setPulse", obj({ enabled: bool() }))
+		.addMethod("addPulseCard", PulseCardFields, PulseCardAdded)
+		.addMethod("setPulseCard", PulseCardEdit, nul())
+		.addMethod("removePulseCard", obj({ id: str({ min: 1, max: PULSE_CARD_ID_MAX }) }), nul())
+		.args(
+			"runPulseNow",
+			obj({
+				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
+				op: opt(str({ min: 1, max: PULSE_OP_MAX })),
+			}),
+		)
+		.args(
+			"claimPulseRun",
+			obj({
+				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				trigger: PulseRunTrigger,
+				slot: str({ max: PULSE_SLOT_MAX }),
+				plannedAt: int({ min: 0 }),
+			}),
+		)
+		.args(
+			"completePulseRun",
+			obj({
+				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				outcome: oneOf("quiet", "changed", "failed"),
+				summary: str({ max: PULSE_SUMMARY_MAX }),
+				changes: arr(str({ max: PULSE_CHANGE_MAX }), { max: PULSE_CHANGES_MAX }),
+				fingerprint: opt(str({ max: PULSE_FINGERPRINT_MAX })),
+				counts: opt(PulseCountsSchema),
+			}),
+		)
+		.args(
+			"failPulseRun",
+			obj({
+				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				reason: str({ max: PULSE_SUMMARY_MAX }),
+			}),
+		)
+		.args(
+			"missPulseRun",
+			obj({
+				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
+				now: int({ min: 0 }),
+				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
+				slot: str({ max: PULSE_SLOT_MAX }),
+				plannedAt: int({ min: 0 }),
+			}),
+		)
+		.args("armPulse", obj({ card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })), now: int({ min: 0 }) }))
+		.changeTick("edit", {
+			gives: [
+				"read",
+				"setGoal",
+				"setInstructions",
+				"addFiles",
+				"removeFile",
+				"setPin",
+				"setMemory",
+				"addKnowledge",
+				"correctKnowledge",
+				"archiveKnowledge",
+				"restoreKnowledge",
+				"setKnowledgeAlwaysInclude",
+				"setReacts",
+				"setClassifierRouting",
+				"setUnavailableDefault",
+				"setPlace",
+				"addView",
+				"setView",
+				"removeView",
+				"setRoles",
+				"usePiRoles",
+				"setThreadLimit",
+				"setExecutingLimit",
+				"reviewThread",
+				"setProjectSkill",
+				"setPulse",
+				"pausePulse",
+				"runPulseNow",
+				"addPulseCard",
+				"setPulseCard",
+				"removePulseCard",
 			],
 		}),
 );

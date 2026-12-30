@@ -30,6 +30,7 @@ import {
 	ProjectKindV5,
 	ProjectKindV6,
 	ProjectKindV7,
+	ProjectKindV8,
 	ProjectSettingsKind,
 	ProjectSettingsKindV1,
 	ProjectSettingsKindV2,
@@ -2236,16 +2237,17 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 8 so versions 1 through 7 holders keep working after reload", async () => {
+it("evolves the project kind to version 9 so versions 1 through 8 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
 	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
-	// (12fc65097cbad246), version 7 the metadata-only trace ledger (2fc6536b19a8c35e); version 8 evolves live version 7
-	// with role complexity levels, the project's own Pulse clock and ledger, and metadata-only review holds (`reviews`,
-	// `setReviewState`, `commitVerdict`) with the work-fingerprint verdict schema, and never rewrites any earlier
-	// shape. Roles, receipts and trace events are mapped without the level fields for older holders with `accepts`
-	// and verified verdicts without the work fingerprint, so old members keep their exact shapes; versions 1 to 7
-	// simply do not see the added reviews or pulse members.
+	// (12fc65097cbad246), version 7 the metadata-only trace ledger (2fc6536b19a8c35e), version 8 role complexity levels,
+	// the project's own Pulse clock and ledger, and metadata-only review holds (`reviews`, `setReviewState`,
+	// `commitVerdict`) with the work-fingerprint verdict schema (e060b851db56edd8); version 9 turns Pulse into pulse
+	// cards (the `pulse` value version 2), and never rewrites any earlier shape. Roles, receipts and trace events are
+	// mapped without the level fields for older holders with `accepts` and verified verdicts without the work
+	// fingerprint, so old members keep their exact shapes; versions 1 to 7 simply do not see the added reviews or
+	// pulse members, and a version 8 holder reads its single pulse from the first card and keeps its `setPulse`.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -2260,9 +2262,11 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	assert.equal(ProjectKindV6.contract.fingerprint, "12fc65097cbad246");
 	assert.equal(ProjectKindV7.contract.version, 7);
 	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
-	assert.equal(ProjectKind.contract.version, 8);
-	assert.equal(ProjectKind.contract.fingerprint, "e060b851db56edd8");
-	assert.equal(ProjectKind.info.versions.length, 8);
+	assert.equal(ProjectKindV8.contract.version, 8);
+	assert.equal(ProjectKindV8.contract.fingerprint, "e060b851db56edd8");
+	assert.equal(ProjectKind.contract.version, 9);
+	assert.equal(ProjectKind.contract.fingerprint, "720cbfb2b5353bfb");
+	assert.equal(ProjectKind.info.versions.length, 9);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
@@ -2270,7 +2274,8 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, "12fc65097cbad246");
 	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, "2fc6536b19a8c35e");
-	assert.equal(ProjectKind.info.versions[7]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[7]?.contract.fingerprint, "e060b851db56edd8");
+	assert.equal(ProjectKind.info.versions[8]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -2315,9 +2320,85 @@ it("evolves the project kind to version 8 so versions 1 through 7 holders keep w
 	await k.holding(ann, k.pi, project, async (ref) => {
 		assert.ok(ref.pulse, "the current holder reads pulse");
 		assert.equal(ref.pulse!.value.enabled, false, "Pulse is off by default");
-		assert.deepEqual(ref.pulse!.value.history, []);
+		assert.deepEqual(ref.pulse!.value.cards, [], "a project starts with no pulses");
 		assert.equal(ref.goal!.value, "v7 goal");
 	});
+	// A holder built against version 8 reads its single-pulse shape (off, no history) and its setPulse writes still work:
+	// the config becomes the card `pulse` and the current holder sees a pulse card.
+	await k.host.root(
+		async (ctx) => {
+			const v8 = await ctx.get(ProjectKindV8.contract, { workspace: k.pi, thing: project as never });
+			try {
+				assert.equal(v8.pulse!.value.enabled, false);
+				assert.deepEqual(v8.pulse!.value.history, []);
+				assert.equal(
+					(v8 as unknown as { readonly addPulseCard?: unknown }).addPulseCard,
+					undefined,
+					"a version 8 holder has no card methods",
+				);
+				await v8.setPulse!(
+					{
+						enabled: true,
+						config: {
+							mode: "daily",
+							time: "09:30",
+							everyMinutes: 30,
+							activeFrom: "",
+							activeTo: "",
+							zone: "Europe/Sofia",
+							payload: "From the v8 holder",
+						},
+					},
+					ctx,
+				);
+				const asV8 = await until(
+					v8.pulse!,
+					(value) => value.enabled && value.runtime.nextAt !== undefined,
+					within("the v8 holder's pulse", ctx),
+				);
+				assert.equal(asV8.config.time, "09:30");
+				assert.equal(asV8.config.zone, "Europe/Sofia");
+				assert.equal(asV8.config.payload, "From the v8 holder");
+				assert.match(asV8.runtime.nextSlot ?? "", /^daily:\d{4}-\d{2}-\d{2}T09:30@Europe\/Sofia$/);
+			} finally {
+				v8.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	const pulses = await k.holding(ann, k.pi, project, async (ref) => ref.pulse!.value);
+	assert.equal(pulses.enabled, true);
+	assert.equal(pulses.cards.length, 1, "the v8 holder's single pulse became one card");
+	assert.equal(pulses.cards[0]?.name, "Pulse");
+	assert.equal(pulses.cards[0]?.schedule.time, "09:30");
+	assert.equal(pulses.cards[0]?.instruction, "From the v8 holder");
+	assert.match(pulses.cards[0]?.runtime.nextSlot ?? "", /^daily:\d{4}-\d{2}-\d{2}T09:30@Europe\/Sofia$/);
+	// The v8 holder still reads its single-pulse shape after the upgrade, as the card `pulse`.
+	await k.host.root(
+		async (ctx) => {
+			const v8 = await ctx.get(ProjectKindV8.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const seen = await until(
+					v8.pulse!,
+					(value) => value.enabled && value.config.payload === "From the v8 holder",
+					within("the v8 pulse read", ctx),
+				);
+				assert.equal(seen.config.time, "09:30");
+				assert.equal(seen.config.mode, "daily");
+				// Turning Pulse off through the old method still works and keeps the card.
+				await v8.setPulse!({ enabled: false, config: seen.config }, ctx);
+			} finally {
+				v8.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	const offAgain = await k.holding(ann, k.pi, project, async (ref) => ref.pulse!.value);
+	assert.equal(offAgain.enabled, false);
+	assert.equal(offAgain.cards.length, 1);
+	assert.equal(offAgain.cards[0]?.runtime.nextAt, undefined);
 	// Version 4 gives each role skills and adds the roles source and effective roles. A holder built against version 3
 	// keeps reading `roles` without skills and writes roles without them; it has none of the version 4 members.
 	const model = { provider: "prov", model: "deepseek-v4.1-flash", thinking: "high" } as unknown as ModelChoice;

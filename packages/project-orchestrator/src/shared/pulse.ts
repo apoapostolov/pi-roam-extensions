@@ -1,19 +1,37 @@
-// Pulse: a project's own gentle "check this project" clock and its durable run ledger. Pure functions only: the
-// schedule math (local daily time and anchored intervals with active hours, DST gaps and overlaps), the single-flight
-// planner, the state transitions the server method runs under the project's serialized value update, and the
-// deterministic read-only project-state summary the first Pulse check reports. No clock, network, model or main-agent
-// wake happens here; the server's Pulse pass (`src/pulse.ts`) reads state, asks `planPulse` what to do and records the
-// outcome through the project kind's write tick.
+// Pulse: a project's own gentle "check this project" clocks (cards) and their durable run ledgers. Pure functions only:
+// the schedule math (daily local times, anchored intervals with active hours, and five-field cron; all in a named IANA
+// zone with DST gaps and overlaps), the per-card single-flight planner, the state transitions the server methods run
+// under the project's serialized value update, the version 1 to version 2 stored-state migration, and the deterministic
+// read-only project-state summary a check reports. No clock, network, model or main-agent wake happens here; the
+// server's Pulse pass (`src/pulse.ts`) reads state, asks `planPulses` what to do and records the outcome through the
+// project kind's write tick.
 
-import { arr, bool, type EpochMs, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	type EpochMs,
+	int,
+	type JsonValue,
+	obj,
+	oneOf,
+	opt,
+	type Static,
+	str,
+} from "@earendil-works/pi-roam/v1";
 import type { SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import type { AskedEntry, Outputs, Pulls, Worktree } from "../../contract.ts";
 import { sha256Hex } from "./sha256.ts";
 
-/** The longest Pulse instruction text a person may write for the project. */
+/** The longest Pulse instruction text a person may write on one pulse. */
 export const PULSE_PAYLOAD_MAX = 2_000;
-/** How many finished checks (and missed rows) the project keeps, newest last. */
+/** The longest name a pulse card may have. */
+export const PULSE_NAME_MAX = 60;
+/** The most pulse cards one project may have. */
+export const PULSE_CARDS_MAX = 12;
+/** How many finished checks (and missed rows) each card keeps, newest last. */
 export const PULSE_HISTORY_KEPT = 40;
+/** How many rows the tab's combined history shows, newest first. */
+export const PULSE_HISTORY_SHOWN = 40;
 export const PULSE_SUMMARY_MAX = 400;
 export const PULSE_CHANGE_MAX = 200;
 export const PULSE_CHANGES_MAX = 10;
@@ -22,9 +40,17 @@ export const PULSE_OP_MAX = 60;
 export const PULSE_SLOT_MAX = 120;
 export const PULSE_RUN_ID_MAX = 200;
 export const PULSE_FINGERPRINT_MAX = 64;
-/** The shortest interval Pulse allows: no per-minute heartbeat. */
+/** The longest cron expression text a calendar pulse may store. */
+export const PULSE_CRON_MAX = 120;
+/** The stable id of the card a version 1 single pulse migrates into (and the card an old holder's setPulse edits). */
+export const PULSE_LEGACY_CARD_ID = "pulse";
+export const PULSE_LEGACY_CARD_NAME = "Pulse";
+export const PULSE_CARD_ID_MAX = 32;
+/** The shortest interval Pulse allows on the interval mode: no per-minute heartbeat. */
 export const PULSE_EVERY_MIN_MINUTES = 15;
 export const PULSE_EVERY_MAX_MINUTES = 1_440;
+/** How many local days the cron search looks ahead: enough for every date that exists, 29 February included. */
+export const PULSE_CRON_SEARCH_DAYS = 366 * 8;
 /** A check that has been in flight longer than this is treated as lost (the process stopped mid-check). */
 export const PULSE_LEASE_MS = 5 * 60_000;
 /** How late a missed check may still run once (a catch-up); older slots are recorded missed and never replayed. */
@@ -32,8 +58,8 @@ export const PULSE_GRACE_MS = 2 * 60 * 60_000;
 /** A due check started within this much lateness counts as on time, later as a catch-up. */
 export const PULSE_ON_TIME_MS = 5 * 60_000;
 
-/** How Pulse decides when to check. */
-export const PulseMode = oneOf("daily", "interval");
+/** How Pulse decides when to check: a daily local time, an anchored interval inside active hours, or five-field cron. */
+export const PulseMode = oneOf("daily", "interval", "cron");
 export type PulseMode = Static<typeof PulseMode>;
 
 /** What a finished or missed ledger row was: a scheduled slot (on time), a catch-up of a late slot, a manual check, or a slot that was missed and not replayed. */
@@ -48,8 +74,12 @@ export type PulseRunTrigger = Static<typeof PulseRunTrigger>;
 export const PulseOutcome = oneOf("quiet", "changed", "missed", "failed");
 export type PulseOutcome = Static<typeof PulseOutcome>;
 
-/** What to check and when: one daily local time, or every N minutes inside active local hours. */
-export const PulseConfig = obj({
+/**
+ * When one pulse card checks: a daily local time, every N minutes inside active local hours, or a five-field cron
+ * expression, always read in the named IANA zone. Fields of modes not in use are kept (switching back and forth in the
+ * tab loses nothing); `cron` is `minute hour day-of-month month day-of-week` evaluated in `zone`.
+ */
+export const PulseSchedule = obj({
 	mode: PulseMode,
 	/** Daily local time: `HH:MM`. */
 	time: str({ max: 5 }),
@@ -57,19 +87,35 @@ export const PulseConfig = obj({
 	/** Active hours for the interval mode, `HH:MM`, inclusive start, exclusive end; both empty means all day. */
 	activeFrom: str({ max: 5 }),
 	activeTo: str({ max: 5 }),
+	/** Five-field cron text (`minute hour day month weekday`), used when `mode` is `cron`. */
+	cron: str({ max: PULSE_CRON_MAX }),
 	/** The IANA zone the local times are read in. */
 	zone: str({ max: PULSE_ZONE_MAX }),
-	/** The person's own note on what this Pulse is for; Pulse v1 stores and shows it but never sends it to a model. */
-	payload: str({ max: PULSE_PAYLOAD_MAX }),
 });
-export type PulseConfig = Static<typeof PulseConfig>;
+export type PulseSchedule = Static<typeof PulseSchedule>;
 
-/** The default configuration of a project whose Pulse was never touched (off until a person turns it on). */
-export function emptyPulseConfig(zone = "UTC"): PulseConfig {
-	return { mode: "daily", time: "09:00", everyMinutes: 30, activeFrom: "", activeTo: "", zone, payload: "" };
-}
+/** The fields a person saves for a pulse card (its name, when it checks and its optional instruction). */
+export const PulseCardFields = obj({
+	name: str({ max: PULSE_NAME_MAX }),
+	schedule: PulseSchedule,
+	instruction: str({ max: PULSE_PAYLOAD_MAX }),
+});
+export type PulseCardFields = Static<typeof PulseCardFields>;
 
-/** A check currently claimed by the server's Pulse pass (single flight; a lease frees a lost claim). */
+/** The fields of editing an existing pulse card: its id and the same fields. */
+export const PulseCardEdit = obj({
+	id: str({ min: 1, max: PULSE_CARD_ID_MAX }),
+	name: str({ max: PULSE_NAME_MAX }),
+	schedule: PulseSchedule,
+	instruction: str({ max: PULSE_PAYLOAD_MAX }),
+});
+export type PulseCardEdit = Static<typeof PulseCardEdit>;
+
+/** What `addPulseCard` answers: the new card's stable id. */
+export const PulseCardAdded = obj({ id: str({ min: 1, max: PULSE_CARD_ID_MAX }) });
+export type PulseCardAdded = Static<typeof PulseCardAdded>;
+
+/** A check currently claimed by the server's Pulse pass for one card (single flight per card; a lease frees a lost claim). */
 export const PulseInFlight = obj({
 	runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
 	trigger: PulseRunTrigger,
@@ -80,7 +126,7 @@ export const PulseInFlight = obj({
 });
 export type PulseInFlight = Static<typeof PulseInFlight>;
 
-/** One manual "Check now" waiting for its single run (coalesced: at most one pending). */
+/** One manual "Check now" waiting for its single run on a card (coalesced: at most one pending per card). */
 export const PulsePending = obj({
 	runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
 	op: str({ min: 1, max: PULSE_OP_MAX }),
@@ -106,7 +152,7 @@ export const PulseCountsSchema = obj({
 });
 export type PulseCounts = Static<typeof PulseCountsSchema>;
 
-/** The durable scheduling state of one project's Pulse (next slot, in-flight claim, pending manual check and last observation). */
+/** The durable scheduling state of one card (next slot, in-flight claim, pending manual check and last observation). */
 export const PulseRuntime = obj({
 	revision: int({ min: 0, max: 1_000_000 }),
 	anchorAt: opt(int({ min: 0 })),
@@ -135,24 +181,134 @@ export const PulseRun = obj({
 });
 export type PulseRun = Static<typeof PulseRun>;
 
-/** The project's whole Pulse value: whether it is on, paused, what and when to check, the runtime and the ledger. */
-export const PulseState = obj({
-	enabled: bool(),
-	paused: bool(),
-	config: PulseConfig,
+/** One pulse a project checks: its name, its schedule, its optional instruction, its runtime and its own ledger. */
+export const PulseCard = obj({
+	id: str({ min: 1, max: PULSE_CARD_ID_MAX }),
+	name: str({ max: PULSE_NAME_MAX }),
+	schedule: PulseSchedule,
+	/** The person's own note on what this pulse is for; Pulse stores and shows it but never sends it to a model. */
+	instruction: str({ max: PULSE_PAYLOAD_MAX }),
 	runtime: PulseRuntime,
 	history: arr(PulseRun, { max: PULSE_HISTORY_KEPT }),
 });
+export type PulseCard = Static<typeof PulseCard>;
+
+/** The project's whole Pulse value: whether Pulse is on, paused, and the pulse cards it runs (each with its ledger). */
+export const PulseState = obj({
+	enabled: bool(),
+	paused: bool(),
+	cards: arr(PulseCard, { max: PULSE_CARDS_MAX }),
+});
 export type PulseState = Static<typeof PulseState>;
 
-/** The empty Pulse of a project that never turned it on. */
-export function emptyPulseState(zone = "UTC"): PulseState {
+/** The empty Pulse of a project that never turned it on: off, with no cards. */
+export function emptyPulseState(): PulseState {
+	return { enabled: false, paused: false, cards: [] };
+}
+
+/** A new card's schedule: daily at 09:00 in `zone`, with the interval fields ready for the tab. */
+export function emptyPulseSchedule(zone = "UTC"): PulseSchedule {
+	return {
+		mode: "daily",
+		time: "09:00",
+		everyMinutes: 30,
+		activeFrom: "",
+		activeTo: "",
+		cron: "",
+		zone,
+	};
+}
+
+/** A new pulse card as the tab starts one: named, daily at 09:00 in the zone, no instruction. */
+export function newPulseCardFields(zone = "UTC"): PulseCardFields {
+	return { name: "", schedule: emptyPulseSchedule(zone), instruction: "" };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Version 1 of the Pulse value (ProjectKind version 8): one pulse for the whole project. Kept for the stored-value
+// migration and for older holders' `accepts` mapping; nothing new writes it.
+
+/** The version 1 schedule of the project's single pulse. */
+export const PulseConfigV1 = obj({
+	mode: oneOf("daily", "interval"),
+	/** Daily local time: `HH:MM`. */
+	time: str({ max: 5 }),
+	everyMinutes: int({ min: 0, max: PULSE_EVERY_MAX_MINUTES }),
+	/** Active hours for the interval mode, `HH:MM`, inclusive start, exclusive end; both empty means all day. */
+	activeFrom: str({ max: 5 }),
+	activeTo: str({ max: 5 }),
+	/** The IANA zone the local times are read in. */
+	zone: str({ max: PULSE_ZONE_MAX }),
+	/** The person's own note on what the pulse is for. */
+	payload: str({ max: PULSE_PAYLOAD_MAX }),
+});
+export type PulseConfigV1 = Static<typeof PulseConfigV1>;
+
+/** The version 1 Pulse value (ProjectKind version 8): whether it is on, paused, what and when to check, runtime, ledger. */
+export const PulseStateV1 = obj({
+	enabled: bool(),
+	paused: bool(),
+	config: PulseConfigV1,
+	runtime: PulseRuntime,
+	history: arr(PulseRun, { max: PULSE_HISTORY_KEPT }),
+});
+export type PulseStateV1 = Static<typeof PulseStateV1>;
+
+/** The default configuration of a version 1 pulse that was never touched. */
+export function emptyPulseConfigV1(zone = "UTC"): PulseConfigV1 {
+	return { mode: "daily", time: "09:00", everyMinutes: 30, activeFrom: "", activeTo: "", zone, payload: "" };
+}
+
+/** The empty version 1 Pulse value. */
+export function emptyPulseStateV1(zone = "UTC"): PulseStateV1 {
 	return {
 		enabled: false,
 		paused: false,
-		config: emptyPulseConfig(zone),
+		config: emptyPulseConfigV1(zone),
 		runtime: { revision: 0 },
 		history: [],
+	};
+}
+
+/** Whether two schedules choose the same moments (all fields compare, so switching back to the same mode re-arms). */
+export function samePulseSchedule(a: PulseSchedule, b: PulseSchedule): boolean {
+	return (
+		a.mode === b.mode &&
+		a.time === b.time &&
+		a.everyMinutes === b.everyMinutes &&
+		a.activeFrom === b.activeFrom &&
+		a.activeTo === b.activeTo &&
+		a.cron === b.cron &&
+		a.zone === b.zone
+	);
+}
+
+/**
+ * A version 1 pulse's schedule and instruction as a card's schedule and instruction: the v1 zone, time, interval,
+ * active hours and payload keep their values; the cron text is empty (version 1 had none) unless `base` carries one.
+ */
+export function scheduleFromPulseConfigV1(config: PulseConfigV1, base?: PulseSchedule): PulseSchedule {
+	return {
+		mode: config.mode === "interval" ? "interval" : "daily",
+		time: config.time.slice(0, 5),
+		everyMinutes: config.everyMinutes,
+		activeFrom: config.activeFrom.slice(0, 5),
+		activeTo: config.activeTo.slice(0, 5),
+		cron: base === undefined ? "" : base.cron,
+		zone: config.zone.slice(0, PULSE_ZONE_MAX) || "UTC",
+	};
+}
+
+/** A card's schedule and instruction as the version 1 single pulse's configuration (first card; cron reads as daily). */
+export function pulseConfigV1Of(card: PulseCard): PulseConfigV1 {
+	return {
+		mode: card.schedule.mode === "interval" ? "interval" : "daily",
+		time: card.schedule.time,
+		everyMinutes: card.schedule.everyMinutes,
+		activeFrom: card.schedule.activeFrom,
+		activeTo: card.schedule.activeTo,
+		zone: card.schedule.zone,
+		payload: card.instruction,
 	};
 }
 
@@ -164,11 +320,11 @@ export const PulseNowResult = obj({
 });
 export type PulseNowResult = Static<typeof PulseNowResult>;
 
-/** What `claimPulseRun` answers: whether this caller's claim won the single slot. */
+/** What `claimPulseRun` answers: whether this caller's claim won the card's single slot. */
 export const PulseClaimResult = obj({ claimed: bool() });
 export type PulseClaimResult = Static<typeof PulseClaimResult>;
 
-/** What `completePulseRun` and `failPulseRun` answer: whether the finishing claim was still the current in-flight one. */
+/** What `completePulseRun` and `failPulseRun` answer: whether the finishing claim was still the card's in-flight one. */
 export const PulseRecordResult = obj({ recorded: bool() });
 export type PulseRecordResult = Static<typeof PulseRecordResult>;
 
@@ -336,71 +492,312 @@ function clampToOpening(zone: string, fromMin: number, toMin: number, at: number
 	return at;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Five-field cron (minute hour day-of-month month day-of-week), read in the card's named IANA zone.
+
+type CronFieldSpec = {
+	readonly name: string;
+	readonly min: number;
+	readonly max: number;
+	readonly names?: Readonly<Record<string, number>>;
+};
+
+const CRON_MINUTE: CronFieldSpec = { name: "minute", min: 0, max: 59 };
+const CRON_HOUR: CronFieldSpec = { name: "hour", min: 0, max: 23 };
+const CRON_DAY: CronFieldSpec = { name: "day of month", min: 1, max: 31 };
+const CRON_MONTH: CronFieldSpec = {
+	name: "month",
+	min: 1,
+	max: 12,
+	names: { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 },
+};
+const CRON_WEEKDAY: CronFieldSpec = {
+	name: "weekday",
+	min: 0,
+	max: 7,
+	names: { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 },
+};
+
+/** A parsed cron expression: the allowed minutes and hours, and the day sets (undefined: every day). */
+export type PulseCron = {
+	readonly minutes: readonly number[];
+	readonly hours: readonly number[];
+	/** Days of the month allowed, or undefined for every day. */
+	readonly days?: ReadonlySet<number>;
+	/** Months allowed, or undefined for every month. */
+	readonly months?: ReadonlySet<number>;
+	/** Weekdays allowed (0 is Sunday), or undefined for every weekday. */
+	readonly weekdays?: ReadonlySet<number>;
+};
+
+/** Parses one cron field; `undefined` values is the plain `*`. */
+function parseCronField(
+	spec: CronFieldSpec,
+	raw: string,
+): { readonly values?: ReadonlySet<number> } | { readonly problem: string } {
+	if (raw === "*") return {};
+	const values = new Set<number>();
+	for (const part of raw.split(",")) {
+		if (part === "") return { problem: `projects: the cron ${spec.name} has an empty item` };
+		const pieces = part.split("/");
+		if (pieces.length > 2) return { problem: `projects: the cron ${spec.name} "${part}" has more than one step` };
+		const base = pieces[0] ?? "";
+		const stepText = pieces[1];
+		let step = 1;
+		if (stepText !== undefined) {
+			if (!/^\d+$/.test(stepText))
+				return { problem: `projects: the cron ${spec.name} step "${stepText}" is not a number` };
+			step = Number(stepText);
+			if (step < 1) return { problem: `projects: the cron ${spec.name} step must be 1 or more` };
+		}
+		let from: number;
+		let to: number;
+		if (base === "*") {
+			from = spec.min;
+			to = spec.max;
+		} else {
+			const dash = base.split("-");
+			if (dash.length > 2) return { problem: `projects: the cron ${spec.name} "${base}" is not a value or a range` };
+			const start = cronValue(spec, dash[0] ?? "");
+			if (start === undefined) return { problem: cronValueProblem(spec, dash[0] ?? "") };
+			if (dash.length === 1) {
+				if (stepText === undefined) {
+					values.add(start);
+					continue;
+				}
+				from = start;
+				to = spec.max;
+			} else {
+				const end = cronValue(spec, dash[1] ?? "");
+				if (end === undefined) return { problem: cronValueProblem(spec, dash[1] ?? "") };
+				if (end < start) return { problem: `projects: the cron ${spec.name} range "${base}" goes backwards` };
+				from = start;
+				to = end;
+			}
+		}
+		for (let value = from; value <= to; value += step) values.add(value);
+	}
+	if (values.size === 0) return { problem: `projects: the cron ${spec.name} matches no value` };
+	return { values };
+}
+
+function cronValue(spec: CronFieldSpec, token: string): number | undefined {
+	if (/^\d+$/.test(token)) {
+		const value = Number(token);
+		return value >= spec.min && value <= spec.max ? value : undefined;
+	}
+	if (spec.names !== undefined) {
+		const named = spec.names[token.toUpperCase()];
+		if (named !== undefined) return named;
+	}
+	return undefined;
+}
+
+function cronValueProblem(spec: CronFieldSpec, token: string): string {
+	if (/^\d+$/.test(token)) {
+		return `projects: the cron ${spec.name} "${token}" is outside ${spec.min}–${spec.max}`;
+	}
+	const names = spec.names === undefined ? "" : " or a name";
+	return `projects: the cron ${spec.name} "${token}" is not a number${names} (${spec.min}–${spec.max})`;
+}
+
+/** Parses a five-field cron expression: `minute hour day-of-month month day-of-week`. */
+export function parsePulseCron(
+	text: string,
+): { readonly ok: true; readonly cron: PulseCron } | { readonly ok: false; readonly problem: string } {
+	const fields = text
+		.trim()
+		.split(/\s+/)
+		.filter((one) => one !== "");
+	if (fields.length !== 5)
+		return {
+			ok: false,
+			problem: "projects: the cron expression needs five fields: minute hour day month weekday",
+		};
+	const minute = parseCronField(CRON_MINUTE, fields[0] ?? "");
+	if ("problem" in minute) return { ok: false, problem: minute.problem };
+	const hour = parseCronField(CRON_HOUR, fields[1] ?? "");
+	if ("problem" in hour) return { ok: false, problem: hour.problem };
+	const day = parseCronField(CRON_DAY, fields[2] ?? "");
+	if ("problem" in day) return { ok: false, problem: day.problem };
+	const month = parseCronField(CRON_MONTH, fields[3] ?? "");
+	if ("problem" in month) return { ok: false, problem: month.problem };
+	const weekday = parseCronField(CRON_WEEKDAY, fields[4] ?? "");
+	if ("problem" in weekday) return { ok: false, problem: weekday.problem };
+	// Sunday is both 0 and 7 in cron; 7 is folded into 0.
+	const weekdays =
+		weekday.values === undefined ? undefined : new Set([...weekday.values].map((one) => (one === 7 ? 0 : one)));
+	return {
+		ok: true,
+		cron: {
+			minutes: minute.values === undefined ? rangeOf(0, 59) : [...minute.values].sort((a, b) => a - b),
+			hours: hour.values === undefined ? rangeOf(0, 23) : [...hour.values].sort((a, b) => a - b),
+			...(day.values === undefined ? {} : { days: day.values }),
+			...(month.values === undefined ? {} : { months: month.values }),
+			...(weekdays === undefined ? {} : { weekdays }),
+		},
+	};
+}
+
+function rangeOf(min: number, max: number): number[] {
+	const all: number[] = [];
+	for (let value = min; value <= max; value++) all.push(value);
+	return all;
+}
+
+/** Whether a local calendar date matches the cron expression's month and day rules (day-of-month and weekday). */
+function cronDayMatches(cron: PulseCron, y: number, mo: number, d: number): boolean {
+	if (cron.months !== undefined && !cron.months.has(mo)) return false;
+	const domMatch = cron.days === undefined || cron.days.has(d);
+	const dowMatch = cron.weekdays === undefined || cron.weekdays.has(new Date(Date.UTC(y, mo - 1, d)).getUTCDay());
+	// A restricted day-of-month and a restricted weekday are alternatives (standard cron: both must be `*` to mean every
+	// day, and otherwise the day matches when either field matches).
+	if (cron.days !== undefined && cron.weekdays !== undefined) return domMatch || dowMatch;
+	return domMatch && dowMatch;
+}
+
+/** One cron match: the instant and the nominal local date and time the expression named. */
+export type PulseCronMatch = { readonly at: number; readonly day: string; readonly time: string };
+
+/**
+ * The earliest instant after `now` matching `cron` in `zone`, with its nominal local date and time. Daylight saving
+ * follows the daily mode: a nominal time inside a spring-forward gap runs at the first valid local instant after the
+ * gap, and a nominal time repeated in a fall-back overlap runs once, at its first occurrence. Undefined when no
+ * local day within eight years matches.
+ */
+export function nextCronMatch(zone: string, cron: PulseCron, now: number): PulseCronMatch | undefined {
+	const clock = clockIn(zone, now);
+	if (clock === undefined) return undefined;
+	const nowLocal = Date.UTC(clock.y, clock.mo - 1, clock.d, clock.h, clock.mi, clock.s);
+	for (let i = 0; i < PULSE_CRON_SEARCH_DAYS; i++) {
+		const day = addLocalDays(clock.y, clock.mo, clock.d, i);
+		if (!cronDayMatches(cron, day.y, day.mo, day.d)) continue;
+		for (const h of cron.hours) {
+			for (const mi of cron.minutes) {
+				const nominal = Date.UTC(day.y, day.mo - 1, day.d, h, mi);
+				if (nominal < nowLocal) continue;
+				const at = resolveLocal(zone, day.y, day.mo, day.d, h, mi);
+				if (at !== undefined && at > now)
+					return {
+						at,
+						day: `${day.y}-${pad2(day.mo)}-${pad2(day.d)}`,
+						time: `${pad2(h)}:${pad2(mi)}`,
+					};
+			}
+		}
+	}
+	return undefined;
+}
+
+/** Why a cron expression is refused, or undefined when it is valid and matches at least one date. */
+export function pulseCronProblem(text: string): string | undefined {
+	const parsed = parsePulseCron(text);
+	if (!parsed.ok) return parsed.problem;
+	// Every date that exists recurs within eight years (29 February included); none within means never.
+	if (nextCronMatch("UTC", parsed.cron, Date.UTC(2026, 0, 1)) === undefined)
+		return "projects: this cron expression never matches a date";
+	return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Schedules: the next slot of one card's schedule, validation and normalisation.
+
 /** A short stable fingerprint of a schedule's own fields (part of the interval slot key). */
-function scheduleKey(config: PulseConfig): string {
+function scheduleKey(schedule: PulseSchedule): string {
 	return sha256Hex(
-		`${config.mode}|${config.time}|${config.everyMinutes}|${config.activeFrom}|${config.activeTo}|${config.zone}`,
+		`${schedule.mode}|${schedule.time}|${schedule.everyMinutes}|${schedule.activeFrom}|${schedule.activeTo}|${schedule.cron}|${schedule.zone}`,
 	).slice(0, 8);
 }
 
 /** The next slot of the schedule strictly after `now`: its due instant and its stable slot key. */
 export function nextPulseSlot(
-	config: PulseConfig,
+	schedule: PulseSchedule,
 	anchorAt: number,
 	now: number,
 ): { readonly at: number; readonly slot: string } | undefined {
-	if (!pulseZoneValid(config.zone)) return undefined;
-	if (config.mode === "daily") {
-		const minutes = parseTimeOfDay(config.time);
+	const zone = schedule.zone;
+	if (!pulseZoneValid(zone)) return undefined;
+	if (schedule.mode === "daily") {
+		const minutes = parseTimeOfDay(schedule.time);
 		if (minutes === undefined) return undefined;
-		const at = nextDailyInstant(config.zone, Math.floor(minutes / 60), minutes % 60, now);
+		const at = nextDailyInstant(zone, Math.floor(minutes / 60), minutes % 60, now);
 		if (at === undefined) return undefined;
-		const day = localDayKey(config.zone, at);
+		const day = localDayKey(zone, at);
 		if (day === undefined) return undefined;
-		return { at, slot: `daily:${day}T${config.time}@${config.zone}` };
+		return { at, slot: `daily:${day}T${schedule.time}@${zone}` };
 	}
-	if (config.everyMinutes <= 0) return undefined;
-	const from = config.activeFrom === "" ? undefined : parseTimeOfDay(config.activeFrom);
-	const to = config.activeTo === "" ? undefined : parseTimeOfDay(config.activeTo);
+	if (schedule.mode === "cron") {
+		const parsed = parsePulseCron(schedule.cron);
+		if (!parsed.ok) return undefined;
+		const match = nextCronMatch(zone, parsed.cron, now);
+		if (match === undefined) return undefined;
+		return { at: match.at, slot: `cron:${match.day}T${match.time}@${zone}` };
+	}
+	if (schedule.everyMinutes <= 0) return undefined;
+	const from = schedule.activeFrom === "" ? undefined : parseTimeOfDay(schedule.activeFrom);
+	const to = schedule.activeTo === "" ? undefined : parseTimeOfDay(schedule.activeTo);
 	if ((from === undefined) !== (to === undefined)) return undefined;
-	const everyMs = config.everyMinutes * 60_000;
+	const everyMs = schedule.everyMinutes * 60_000;
 	const index = Math.max(1, Math.floor((now - anchorAt) / everyMs) + 1);
 	const nominal = anchorAt + index * everyMs;
-	const at = from === undefined || to === undefined ? nominal : clampToOpening(config.zone, from, to, nominal);
-	return { at, slot: `interval:${index}:${scheduleKey(config)}@${config.zone}` };
+	const at = from === undefined || to === undefined ? nominal : clampToOpening(zone, from, to, nominal);
+	return { at, slot: `interval:${index}:${scheduleKey(schedule)}@${zone}` };
 }
 
-/** Why a configuration is refused, or undefined when it is valid. */
-export function pulseConfigProblem(config: PulseConfig): string | undefined {
-	if (config.zone.trim() === "") return "projects: a Pulse needs a time zone";
-	if (!pulseZoneValid(config.zone.trim())) return `projects: "${config.zone.trim()}" is not a known time zone`;
-	if (config.mode === "daily") {
-		if (parseTimeOfDay(config.time) === undefined) return "projects: the daily time must be HH:MM (24-hour)";
+/** Why a card's schedule is refused, or undefined when it is valid. */
+export function pulseScheduleProblem(schedule: PulseSchedule): string | undefined {
+	const zone = schedule.zone.trim();
+	if (zone === "") return "projects: a Pulse needs a time zone";
+	if (!pulseZoneValid(zone)) return `projects: "${zone}" is not a known time zone`;
+	if (schedule.mode === "cron") {
+		const problem = pulseCronProblem(schedule.cron);
+		if (problem !== undefined) return problem;
+	} else if (schedule.mode === "daily") {
+		if (parseTimeOfDay(schedule.time) === undefined) return "projects: the daily time must be HH:MM (24-hour)";
 	} else {
-		if (config.everyMinutes < PULSE_EVERY_MIN_MINUTES || config.everyMinutes > PULSE_EVERY_MAX_MINUTES)
+		if (schedule.everyMinutes < PULSE_EVERY_MIN_MINUTES || schedule.everyMinutes > PULSE_EVERY_MAX_MINUTES)
 			return `projects: the interval must be between ${PULSE_EVERY_MIN_MINUTES} and ${PULSE_EVERY_MAX_MINUTES} minutes`;
-		const from = config.activeFrom.trim();
-		const to = config.activeTo.trim();
+		const from = schedule.activeFrom.trim();
+		const to = schedule.activeTo.trim();
 		if ((from === "") !== (to === ""))
 			return "projects: active hours need both a start and an end (leave both empty for all day)";
 		if (from !== "" && parseTimeOfDay(from) === undefined) return "projects: active hours must be HH:MM (24-hour)";
 		if (to !== "" && parseTimeOfDay(to) === undefined) return "projects: active hours must be HH:MM (24-hour)";
 	}
-	if (config.payload.length > PULSE_PAYLOAD_MAX)
+	return undefined;
+}
+
+/** Trims a schedule's text fields; the caller validates first. */
+export function normalisePulseSchedule(schedule: PulseSchedule): PulseSchedule {
+	return {
+		mode: schedule.mode,
+		time: schedule.time.trim(),
+		everyMinutes: Math.round(schedule.everyMinutes),
+		activeFrom: schedule.activeFrom.trim(),
+		activeTo: schedule.activeTo.trim(),
+		cron: schedule.cron.trim().replace(/\s+/g, " ").slice(0, PULSE_CRON_MAX),
+		zone: schedule.zone.trim(),
+	};
+}
+
+/** Why a pulse card's fields are refused, or undefined when they are valid. */
+export function pulseCardProblem(fields: PulseCardFields): string | undefined {
+	if (fields.name.trim() === "") return "projects: a Pulse needs a name";
+	if (fields.name.length > PULSE_NAME_MAX)
+		return `projects: the Pulse name is too long (max ${PULSE_NAME_MAX} characters)`;
+	const problem = pulseScheduleProblem(fields.schedule);
+	if (problem !== undefined) return problem;
+	if (fields.instruction.length > PULSE_PAYLOAD_MAX)
 		return `projects: the Pulse instructions are too long (max ${PULSE_PAYLOAD_MAX} characters)`;
 	return undefined;
 }
 
-/** Trims the configuration's text fields; the caller validates first. */
-export function normalisePulseConfig(config: PulseConfig): PulseConfig {
+/** Trims a card's text fields; the caller validates first. */
+export function normalisePulseCardFields(fields: PulseCardFields): PulseCardFields {
 	return {
-		mode: config.mode,
-		time: config.time.trim(),
-		everyMinutes: Math.round(config.everyMinutes),
-		activeFrom: config.activeFrom.trim(),
-		activeTo: config.activeTo.trim(),
-		zone: config.zone.trim(),
-		payload: config.payload.trim().slice(0, PULSE_PAYLOAD_MAX),
+		name: fields.name.trim().slice(0, PULSE_NAME_MAX),
+		schedule: normalisePulseSchedule(fields.schedule),
+		instruction: fields.instruction.trim().slice(0, PULSE_PAYLOAD_MAX),
 	};
 }
 
@@ -411,131 +808,351 @@ export function sanitizePulseOp(raw: string): string | undefined {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// State transitions (pure): each takes the current state and returns a new one.
+// Stored state migration: version 1 (one pulse for the project) to version 2 (pulse cards).
 
-function sameSchedule(a: PulseConfig, b: PulseConfig): boolean {
-	return (
-		a.mode === b.mode &&
-		a.time === b.time &&
-		a.everyMinutes === b.everyMinutes &&
-		a.activeFrom === b.activeFrom &&
-		a.activeTo === b.activeTo &&
-		a.zone === b.zone
-	);
+function textIn(value: unknown, max: number): string {
+	return typeof value === "string" ? value.slice(0, max) : "";
 }
 
-/** Trims a ledger to the newest `PULSE_HISTORY_KEPT` rows, replacing a row with the same id (idempotent upsert). */
+function wholeNumber(value: unknown, min: number, max: number): number | undefined {
+	return typeof value === "number" && Number.isFinite(value)
+		? Math.min(max, Math.max(min, Math.round(value)))
+		: undefined;
+}
+
+const COUNT_KEYS: readonly (readonly [keyof PulseCounts, string])[] = [
+	["threads", "Open threads"],
+	["working", "Working"],
+	["reviewReady", "Ready for review"],
+	["waiting", "On hold"],
+	["failed", "Failed"],
+	["archived", "Resolved threads"],
+	["questions", "Waiting on you"],
+	["worktrees", "Worktrees"],
+	["pullsOpen", "Open pull requests"],
+	["pullsDraft", "Draft pull requests"],
+	["pullsMerged", "Merged pull requests"],
+	["pullsClosed", "Closed pull requests"],
+	["checksFailed", "Failing checks"],
+];
+
+function countsIn(raw: unknown): PulseCounts | undefined {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+	const record = raw as { readonly [key: string]: unknown };
+	const counts: Record<string, number> = {};
+	for (const [key] of COUNT_KEYS) {
+		const value = wholeNumber(record[key], 0, Number.MAX_SAFE_INTEGER);
+		if (value === undefined) return undefined;
+		counts[key] = value;
+	}
+	return counts as unknown as PulseCounts;
+}
+
+function runtimeIn(raw: unknown): PulseRuntime {
+	const runtime: PulseRuntime = { revision: 0 };
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return runtime;
+	const record = raw as { readonly [key: string]: unknown };
+	const revision = wholeNumber(record.revision, 0, 1_000_000);
+	if (revision !== undefined) runtime.revision = revision;
+	const anchorAt = wholeNumber(record.anchorAt, 0, Number.MAX_SAFE_INTEGER);
+	if (anchorAt !== undefined) runtime.anchorAt = anchorAt as EpochMs;
+	const nextAt = wholeNumber(record.nextAt, 0, Number.MAX_SAFE_INTEGER);
+	if (nextAt !== undefined) runtime.nextAt = nextAt as EpochMs;
+	if (typeof record.nextSlot === "string" && record.nextSlot !== "")
+		runtime.nextSlot = record.nextSlot.slice(0, PULSE_SLOT_MAX);
+	if (typeof record.lastFingerprint === "string" && record.lastFingerprint !== "")
+		runtime.lastFingerprint = record.lastFingerprint.slice(0, PULSE_FINGERPRINT_MAX);
+	const lastCounts = countsIn(record.lastCounts);
+	if (lastCounts !== undefined) runtime.lastCounts = lastCounts;
+	const lastCheckedAt = wholeNumber(record.lastCheckedAt, 0, Number.MAX_SAFE_INTEGER);
+	if (lastCheckedAt !== undefined) runtime.lastCheckedAt = lastCheckedAt as EpochMs;
+	const flight = record.inFlight;
+	if (typeof flight === "object" && flight !== null && !Array.isArray(flight)) {
+		const one = flight as { readonly [key: string]: unknown };
+		const trigger = one.trigger;
+		const runId = typeof one.runId === "string" ? one.runId.slice(0, PULSE_RUN_ID_MAX) : "";
+		const slot = textIn(one.slot, PULSE_SLOT_MAX);
+		const plannedAt = wholeNumber(one.plannedAt, 0, Number.MAX_SAFE_INTEGER);
+		const startedAt = wholeNumber(one.startedAt, 0, Number.MAX_SAFE_INTEGER);
+		const revision = wholeNumber(one.revision, 0, 1_000_000);
+		if (
+			runId !== "" &&
+			plannedAt !== undefined &&
+			startedAt !== undefined &&
+			revision !== undefined &&
+			(trigger === "scheduled" || trigger === "catchup" || trigger === "manual")
+		) {
+			runtime.inFlight = {
+				runId,
+				trigger,
+				slot,
+				plannedAt: plannedAt as EpochMs,
+				startedAt: startedAt as EpochMs,
+				revision,
+			};
+		}
+	}
+	const pending = record.pending;
+	if (typeof pending === "object" && pending !== null && !Array.isArray(pending)) {
+		const one = pending as { readonly [key: string]: unknown };
+		const runId = typeof one.runId === "string" ? one.runId.slice(0, PULSE_RUN_ID_MAX) : "";
+		const op = typeof one.op === "string" ? one.op.slice(0, PULSE_OP_MAX) : "";
+		const at = wholeNumber(one.at, 0, Number.MAX_SAFE_INTEGER);
+		if (runId !== "" && op !== "" && at !== undefined) runtime.pending = { runId, op, at: at as EpochMs };
+	}
+	return runtime;
+}
+
+function outcomeOf(value: unknown): PulseOutcome | undefined {
+	return value === "quiet" || value === "changed" || value === "missed" || value === "failed" ? value : undefined;
+}
+
+function triggerOf(value: unknown): PulseTrigger | undefined {
+	return value === "scheduled" || value === "catchup" || value === "manual" || value === "missed" ? value : undefined;
+}
+
+function historyIn(raw: unknown): PulseRun[] {
+	if (!Array.isArray(raw)) return [];
+	const runs: PulseRun[] = [];
+	for (const entry of raw) {
+		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+		const record = entry as { readonly [key: string]: unknown };
+		const id = typeof record.id === "string" ? record.id.slice(0, PULSE_RUN_ID_MAX) : "";
+		const trigger = triggerOf(record.trigger);
+		const outcome = outcomeOf(record.outcome);
+		const plannedAt = wholeNumber(record.plannedAt, 0, Number.MAX_SAFE_INTEGER);
+		const startedAt = wholeNumber(record.startedAt, 0, Number.MAX_SAFE_INTEGER);
+		const finishedAt = wholeNumber(record.finishedAt, 0, Number.MAX_SAFE_INTEGER);
+		if (id === "" || trigger === undefined || outcome === undefined) continue;
+		if (plannedAt === undefined || startedAt === undefined || finishedAt === undefined) continue;
+		const changes = Array.isArray(record.changes)
+			? record.changes
+					.filter((one): one is string => typeof one === "string")
+					.slice(0, PULSE_CHANGES_MAX)
+					.map((line) => line.slice(0, PULSE_CHANGE_MAX))
+			: [];
+		const fingerprint =
+			typeof record.fingerprint === "string" ? record.fingerprint.slice(0, PULSE_FINGERPRINT_MAX) : "";
+		runs.push({
+			id,
+			trigger,
+			slot: textIn(record.slot, PULSE_SLOT_MAX),
+			plannedAt: plannedAt as EpochMs,
+			startedAt: startedAt as EpochMs,
+			finishedAt: finishedAt as EpochMs,
+			outcome,
+			summary: textIn(record.summary, PULSE_SUMMARY_MAX),
+			changes,
+			...(fingerprint === "" ? {} : { fingerprint }),
+		});
+	}
+	return runs.slice(-PULSE_HISTORY_KEPT);
+}
+
+function v1ScheduleIn(raw: unknown): PulseSchedule {
+	const config =
+		typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+	const schedule: PulseSchedule = {
+		mode: config.mode === "interval" ? "interval" : "daily",
+		time: textIn(config.time, 5),
+		everyMinutes: wholeNumber(config.everyMinutes, 0, PULSE_EVERY_MAX_MINUTES) ?? 30,
+		activeFrom: textIn(config.activeFrom, 5),
+		activeTo: textIn(config.activeTo, 5),
+		cron: "",
+		zone: textIn(config.zone, PULSE_ZONE_MAX),
+	};
+	// A stored version 1 value written by Pulse itself is always valid; a hand-damaged one falls back to the defaults
+	// (keeping the zone when it names a real one) so the migrated card still reads and saves.
+	if (pulseScheduleProblem(schedule) === undefined) return schedule;
+	const zone = schedule.zone.trim();
+	return emptyPulseSchedule(zone !== "" && pulseZoneValid(zone) ? zone : "UTC");
+}
+
+/**
+ * The version 1 Pulse value (one pulse for the project) as version 2 (pulse cards): a project that was ever set up
+ * (enabled, paused, configured, checked or holding a runtime) keeps its schedule, instruction, runtime and ledger as
+ * one card named "Pulse" with id `pulse`; a pristine value (the untouched defaults) becomes off with no cards.
+ */
+export function migratePulseState(old: JsonValue, from: number): PulseState {
+	const empty = emptyPulseState();
+	if (from !== 1 || typeof old !== "object" || old === null || Array.isArray(old)) return empty;
+	const record = old as { readonly [key: string]: unknown };
+	const enabled = record.enabled === true;
+	const paused = record.paused === true;
+	const runtime = runtimeIn(record.runtime);
+	const history = historyIn(record.history);
+	const schedule = v1ScheduleIn(record.config);
+	const config =
+		typeof record.config === "object" && record.config !== null && !Array.isArray(record.config)
+			? (record.config as { readonly [key: string]: unknown })
+			: {};
+	const instruction = textIn(config.payload, PULSE_PAYLOAD_MAX).trim();
+	const touched =
+		enabled ||
+		paused ||
+		runtime.revision > 0 ||
+		history.length > 0 ||
+		runtime.inFlight !== undefined ||
+		runtime.pending !== undefined ||
+		runtime.nextAt !== undefined ||
+		runtime.lastCheckedAt !== undefined ||
+		instruction !== "" ||
+		schedule.mode !== "daily" ||
+		schedule.time !== "09:00" ||
+		schedule.everyMinutes !== 30 ||
+		schedule.activeFrom !== "" ||
+		schedule.activeTo !== "" ||
+		(schedule.zone !== "" && schedule.zone !== "UTC");
+	if (!touched) return empty;
+	const card: PulseCard = {
+		id: PULSE_LEGACY_CARD_ID,
+		name: PULSE_LEGACY_CARD_NAME,
+		schedule,
+		instruction,
+		runtime,
+		history,
+	};
+	return { enabled, paused, cards: [card] };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// State transitions (pure): each takes the current state and returns a new one.
+
+/** Trims a card's ledger to the newest `PULSE_HISTORY_KEPT` rows, replacing a row with the same id (idempotent upsert). */
 function withRun(history: readonly PulseRun[], run: PulseRun): PulseRun[] {
 	const rest = history.filter((one) => one.id !== run.id);
 	return [...rest, run].slice(-PULSE_HISTORY_KEPT);
 }
 
-/** The next slot strictly after `now`, anchored at `anchor` (the enable or schedule-change instant for intervals). */
-function slotAfter(config: PulseConfig, anchor: number | undefined, now: number) {
-	return nextPulseSlot(config, anchor ?? now, now);
+function replaceCard(state: PulseState, card: PulseCard): PulseState {
+	return { ...state, cards: state.cards.map((one) => (one.id === card.id ? card : one)) };
 }
 
-/**
- * Saves `enabled` and the configuration. Enabling or changing when to check re-arms from `now` (no surprise immediate
- * check); turning it off cancels the next slot and any waiting manual check. Pausing is separate (`withPulsePaused`).
- */
-export function withPulseConfig(
-	before: PulseState,
-	input: { readonly enabled: boolean; readonly config: PulseConfig },
-	now: number,
-): PulseState {
-	const config = input.config;
-	const enabled = input.enabled;
-	const scheduleChanged = !sameSchedule(before.config, config);
-	const turningOn = enabled && !before.enabled;
-	const rearm = scheduleChanged || turningOn;
-	const revision = rearm || enabled !== before.enabled ? before.runtime.revision + 1 : before.runtime.revision;
-	const runtime: PulseRuntime = { ...before.runtime, revision };
-	const next: PulseState = { ...before, enabled, config, runtime };
-
-	if (!enabled) {
-		delete runtime.nextAt;
-		delete runtime.nextSlot;
-		delete runtime.pending;
-		return next;
-	}
-	if (before.paused) {
-		// Paused stays paused: no due slot until resumed.
-		delete runtime.nextAt;
-		delete runtime.nextSlot;
-		delete runtime.pending;
-		return next;
-	}
-	if (rearm || runtime.nextAt === undefined || runtime.nextSlot === undefined) {
-		const anchor = rearm ? now : (runtime.anchorAt ?? now);
-		runtime.anchorAt = anchor as EpochMs;
-		const slot = slotAfter(config, anchor, now);
-		if (slot === undefined) {
-			delete runtime.nextAt;
-			delete runtime.nextSlot;
-		} else {
-			runtime.nextAt = slot.at as EpochMs;
-			runtime.nextSlot = slot.slot;
-		}
-	}
-	return next;
-}
-
-/**
- * Pauses or resumes scheduling. Pausing clears the next slot and any waiting manual check; a check already running
- * finishes and is recorded factually. Resuming starts fresh from `now` (no catch-up for the paused time).
- */
-export function withPulsePaused(before: PulseState, paused: boolean, now: number): PulseState {
-	if (before.paused === paused) return before;
-	const revision = before.runtime.revision + 1;
-	const runtime: PulseRuntime = {
-		...before.runtime,
-		revision,
-		...(before.runtime.inFlight === undefined ? {} : { inFlight: before.runtime.inFlight }),
-		...(before.runtime.lastFingerprint === undefined ? {} : { lastFingerprint: before.runtime.lastFingerprint }),
-		...(before.runtime.lastCheckedAt === undefined ? {} : { lastCheckedAt: before.runtime.lastCheckedAt }),
-		...(before.runtime.anchorAt === undefined ? {} : { anchorAt: before.runtime.anchorAt }),
-	};
-	const next: PulseState = { ...before, paused, runtime };
-	if (paused) {
-		delete runtime.nextAt;
-		delete runtime.nextSlot;
-		delete runtime.pending;
-		return next;
-	}
-	if (!before.enabled) return next;
-	// Resuming: fresh from now, with a fresh anchor for the interval schedule.
-	runtime.anchorAt = now as EpochMs;
-	const slot = slotAfter(before.config, now, now);
+/** Arms one card's next slot from `now` (the enable, resume, add or schedule-change instant) under a new revision. */
+function rearmCard(card: PulseCard, now: number): PulseCard {
+	const slot = nextPulseSlot(card.schedule, now, now);
+	const runtime: PulseRuntime = { ...card.runtime, revision: card.runtime.revision + 1, anchorAt: now as EpochMs };
+	delete runtime.nextAt;
+	delete runtime.nextSlot;
 	if (slot !== undefined) {
 		runtime.nextAt = slot.at as EpochMs;
 		runtime.nextSlot = slot.slot;
 	}
-	return next;
+	return { ...card, runtime };
 }
 
-/** Marks the next slot when the project is on and scheduled but has none yet (defensive; run by the pass). */
-export function armPulseState(before: PulseState, now: number): PulseState {
-	if (!before.enabled || before.paused) return before;
-	if (before.runtime.inFlight !== undefined) return before;
-	if (before.runtime.nextAt !== undefined && before.runtime.nextSlot !== undefined) return before;
-	const runtime: PulseRuntime = { ...before.runtime };
-	const anchor = runtime.anchorAt ?? now;
-	const slot = slotAfter(before.config, anchor, now);
-	if (slot === undefined) return before;
-	runtime.anchorAt = anchor as EpochMs;
-	runtime.nextAt = slot.at as EpochMs;
-	runtime.nextSlot = slot.slot;
-	return { ...before, runtime };
+/** Clears a card's next slot and waiting manual check (Pulse off, paused, or its schedule changed while off). */
+function disarmCard(card: PulseCard, bump = false): PulseCard {
+	const runtime: PulseRuntime = { ...card.runtime };
+	const had = runtime.nextAt !== undefined || runtime.nextSlot !== undefined || runtime.pending !== undefined;
+	delete runtime.nextAt;
+	delete runtime.nextSlot;
+	delete runtime.pending;
+	if (bump || had) runtime.revision = card.runtime.revision + 1;
+	return { ...card, runtime };
 }
 
 /**
- * Starts a manual "Check now". Refused while Pulse is off or paused. A second request while one is waiting or running
- * is coalesced onto the existing one (never a second queued check).
+ * Turns Pulse on or off for the project. Turning it on arms every card from `now` (no surprise immediate check);
+ * turning it off clears every card's next slot and waiting manual check. Pausing is separate (`withPulsePaused`).
+ */
+export function withPulseEnabled(before: PulseState, enabled: boolean, now: number): PulseState {
+	if (before.enabled === enabled) return before;
+	if (!enabled) return { ...before, enabled: false, cards: before.cards.map((card) => disarmCard(card, true)) };
+	const cards = before.paused
+		? before.cards.map((card) => disarmCard(card, true))
+		: before.cards.map((card) => rearmCard(card, now));
+	return { ...before, enabled: true, cards };
+}
+
+/**
+ * Pauses or resumes scheduling for every card. Pausing clears each card's next slot and waiting manual check; a check
+ * already running finishes and is recorded factually. Resuming starts fresh from `now` (no catch-up for the paused
+ * time).
+ */
+export function withPulsePaused(before: PulseState, paused: boolean, now: number): PulseState {
+	if (before.paused === paused) return before;
+	if (paused) return { ...before, paused: true, cards: before.cards.map((card) => disarmCard(card, true)) };
+	const cards = before.enabled
+		? before.cards.map((card) => rearmCard(card, now))
+		: before.cards.map((card) => disarmCard(card, true));
+	return { ...before, paused: false, cards };
+}
+
+/**
+ * Adds a card with its stable id. While Pulse is on and not paused the new card arms its first slot in the future
+ * from `now`; otherwise it waits unarmed until Pulse is turned on or resumed.
+ */
+export function addPulseCardState(
+	before: PulseState,
+	input: { readonly id: string } & PulseCardFields,
+	now: number,
+):
+	| { readonly state: PulseState; readonly ok: true }
+	| { readonly state: PulseState; readonly ok: false; readonly problem: string } {
+	if (before.cards.length >= PULSE_CARDS_MAX)
+		return {
+			state: before,
+			ok: false,
+			problem: `projects: a project can have at most ${PULSE_CARDS_MAX} pulses`,
+		};
+	if (before.cards.some((one) => one.id === input.id))
+		return { state: before, ok: false, problem: "projects: there is already a Pulse with that id" };
+	let card: PulseCard = {
+		id: input.id,
+		name: input.name,
+		schedule: input.schedule,
+		instruction: input.instruction,
+		runtime: { revision: 0 },
+		history: [],
+	};
+	if (before.enabled && !before.paused) card = rearmCard(card, now);
+	return { state: { ...before, cards: [...before.cards, card] }, ok: true };
+}
+
+/**
+ * Saves an existing card's name, schedule and instruction. A schedule change re-arms that card from `now` (a new
+ * revision, no immediate check) and leaves its ledger and any waiting manual check alone; a card that is off or
+ * paused just keeps its new settings until it is armed.
+ */
+export function setPulseCardState(
+	before: PulseState,
+	input: PulseCardEdit,
+	now: number,
+):
+	| { readonly state: PulseState; readonly ok: true }
+	| { readonly state: PulseState; readonly ok: false; readonly problem: string } {
+	const card = before.cards.find((one) => one.id === input.id);
+	if (card === undefined) return { state: before, ok: false, problem: "projects: there is no Pulse with that id" };
+	const scheduleChanged = !samePulseSchedule(card.schedule, input.schedule);
+	const saved: PulseCard = { ...card, name: input.name, schedule: input.schedule, instruction: input.instruction };
+	if (!scheduleChanged) return { state: replaceCard(before, saved), ok: true };
+	const next =
+		before.enabled && !before.paused
+			? rearmCard(saved, now)
+			: { ...saved, runtime: { ...saved.runtime, revision: saved.runtime.revision + 1 } };
+	return { state: replaceCard(before, next), ok: true };
+}
+
+/** Removes a card with its runtime and ledger. */
+export function removePulseCardState(
+	before: PulseState,
+	input: { readonly id: string },
+):
+	| { readonly state: PulseState; readonly ok: true }
+	| { readonly state: PulseState; readonly ok: false; readonly problem: string } {
+	if (!before.cards.some((one) => one.id === input.id))
+		return { state: before, ok: false, problem: "projects: there is no Pulse with that id" };
+	return { state: { ...before, cards: before.cards.filter((one) => one.id !== input.id) }, ok: true };
+}
+
+/**
+ * Starts a manual "Check now" for one card. Refused while Pulse is off or paused. A second request on the same card
+ * while one is waiting or running is coalesced onto the existing one (never a second queued check).
  */
 export function runPulseNowState(
 	before: PulseState,
-	input: { readonly runId: string; readonly op: string },
+	input: { readonly card: string; readonly runId: string; readonly op: string },
 	now: number,
 ):
 	| { readonly ok: true; readonly state: PulseState; readonly result: PulseNowResult }
@@ -544,37 +1161,49 @@ export function runPulseNowState(
 		return { ok: false, problem: "projects: Pulse is off for this project: turn it on first", state: before };
 	if (before.paused)
 		return { ok: false, problem: "projects: Pulse is paused: resume it before checking now", state: before };
-	if (before.runtime.inFlight !== undefined)
+	const card = before.cards.find((one) => one.id === input.card);
+	if (card === undefined)
 		return {
-			ok: true,
+			ok: false,
+			problem:
+				before.cards.length === 0
+					? "projects: this project has no Pulse cards yet: add one first"
+					: "projects: there is no Pulse with that id",
 			state: before,
-			result: { id: before.runtime.inFlight.runId, state: "running", created: false },
 		};
-	if (before.runtime.pending !== undefined)
+	if (card.runtime.inFlight !== undefined)
 		return {
 			ok: true,
 			state: before,
-			result: { id: before.runtime.pending.runId, state: "pending", created: false },
+			result: { id: card.runtime.inFlight.runId, state: "running", created: false },
+		};
+	if (card.runtime.pending !== undefined)
+		return {
+			ok: true,
+			state: before,
+			result: { id: card.runtime.pending.runId, state: "pending", created: false },
 		};
 	const runtime: PulseRuntime = {
-		...before.runtime,
+		...card.runtime,
 		pending: { runId: input.runId, op: input.op, at: now as EpochMs },
 	};
 	return {
 		ok: true,
-		state: { ...before, runtime },
+		state: replaceCard(before, { ...card, runtime }),
 		result: { id: input.runId, state: "pending", created: true },
 	};
 }
 
 /**
- * Claims the single in-flight slot. For a scheduled or catch-up run the proposed slot must still be the runtime's next
- * slot and due now, and the next slot is advanced at claim time (so a crash can never replay the same slot). For a
- * manual run the pending marker must name this exact run id; the next scheduled slot is left alone.
+ * Claims the single in-flight slot of one card. For a scheduled or catch-up run the proposed slot must still be the
+ * card's next slot and due now, and the next slot is advanced at claim time (so a crash can never replay the same
+ * slot). For a manual run the card's pending marker must name this exact run id; the next scheduled slot is left
+ * alone.
  */
 export function claimPulseState(
 	before: PulseState,
 	input: {
+		readonly card: string;
 		readonly now: number;
 		readonly runId: string;
 		readonly trigger: PulseRunTrigger;
@@ -582,55 +1211,60 @@ export function claimPulseState(
 		readonly plannedAt: number;
 	},
 ): { readonly state: PulseState; readonly claimed: boolean } {
-	if (!before.enabled) return { state: before, claimed: false };
-	if (before.paused) return { state: before, claimed: false };
-	if (before.runtime.inFlight !== undefined) return { state: before, claimed: false };
+	const base = { state: before, claimed: false };
+	if (!before.enabled || before.paused) return base;
+	const card = before.cards.find((one) => one.id === input.card);
+	if (card === undefined) return base;
+	if (card.runtime.inFlight !== undefined) return base;
 	const { now, runId, trigger, slot, plannedAt } = input;
-	const runtime: PulseRuntime = { ...before.runtime };
 	if (trigger === "manual") {
-		const pending = before.runtime.pending;
-		if (pending === undefined || pending.runId !== runId) return { state: before, claimed: false };
-		delete runtime.pending;
-		runtime.inFlight = {
-			runId,
-			trigger: "manual",
-			slot: pending.op,
-			plannedAt: pending.at,
-			startedAt: now as EpochMs,
-			revision: runtime.revision,
+		const pending = card.runtime.pending;
+		if (pending === undefined || pending.runId !== runId) return base;
+		const runtime: PulseRuntime = {
+			...card.runtime,
+			inFlight: {
+				runId,
+				trigger: "manual",
+				slot: pending.op,
+				plannedAt: pending.at,
+				startedAt: now as EpochMs,
+				revision: card.runtime.revision,
+			},
 		};
-		return { state: { ...before, runtime }, claimed: true };
+		delete runtime.pending;
+		return { state: replaceCard(before, { ...card, runtime }), claimed: true };
 	}
-	if (before.runtime.nextAt === undefined || before.runtime.nextSlot === undefined)
-		return { state: before, claimed: false };
-	if (before.runtime.nextAt !== plannedAt || before.runtime.nextSlot !== slot)
-		return { state: before, claimed: false };
-	if (now < plannedAt) return { state: before, claimed: false };
-	const anchor = runtime.anchorAt ?? now;
-	runtime.anchorAt = anchor as EpochMs;
-	const nextSlot = slotAfter(before.config, anchor, now);
-	if (nextSlot === undefined) {
-		delete runtime.nextAt;
-		delete runtime.nextSlot;
-	} else {
+	if (card.runtime.nextAt === undefined || card.runtime.nextSlot === undefined) return base;
+	if (card.runtime.nextAt !== plannedAt || card.runtime.nextSlot !== slot) return base;
+	if (now < plannedAt) return base;
+	const anchor = card.runtime.anchorAt ?? now;
+	const nextSlot = nextPulseSlot(card.schedule, anchor, now);
+	const runtime: PulseRuntime = {
+		...card.runtime,
+		anchorAt: anchor as EpochMs,
+		inFlight: {
+			runId,
+			trigger,
+			slot,
+			plannedAt,
+			startedAt: now as EpochMs,
+			revision: card.runtime.revision,
+		},
+	};
+	delete runtime.nextAt;
+	delete runtime.nextSlot;
+	if (nextSlot !== undefined) {
 		runtime.nextAt = nextSlot.at as EpochMs;
 		runtime.nextSlot = nextSlot.slot;
 	}
-	runtime.inFlight = {
-		runId,
-		trigger,
-		slot,
-		plannedAt,
-		startedAt: now as EpochMs,
-		revision: runtime.revision,
-	};
-	return { state: { ...before, runtime }, claimed: true };
+	return { state: replaceCard(before, { ...card, runtime }), claimed: true };
 }
 
-/** Records a finished check for the current in-flight claim. A late completion for another claim is ignored. */
+/** Records a finished check for a card's current in-flight claim. A late completion for another claim is ignored. */
 export function completePulseState(
 	before: PulseState,
 	input: {
+		readonly card: string;
 		readonly now: number;
 		readonly runId: string;
 		readonly outcome: "quiet" | "changed" | "failed";
@@ -640,8 +1274,10 @@ export function completePulseState(
 		readonly counts?: PulseCounts;
 	},
 ): { readonly state: PulseState; readonly recorded: boolean } {
-	const flight = before.runtime.inFlight;
-	if (flight === undefined || flight.runId !== input.runId) return { state: before, recorded: false };
+	const card = before.cards.find((one) => one.id === input.card);
+	const flight = card?.runtime.inFlight;
+	if (card === undefined || flight === undefined || flight.runId !== input.runId)
+		return { state: before, recorded: false };
 	const run: PulseRun = {
 		id: flight.runId,
 		trigger: flight.trigger,
@@ -655,30 +1291,35 @@ export function completePulseState(
 		...(input.fingerprint === undefined ? {} : { fingerprint: input.fingerprint }),
 	};
 	const runtime: PulseRuntime = {
-		...before.runtime,
+		...card.runtime,
 		lastCheckedAt: input.now as EpochMs,
 		...(input.outcome !== "failed" && input.fingerprint !== undefined
 			? { lastFingerprint: input.fingerprint }
-			: before.runtime.lastFingerprint === undefined
+			: card.runtime.lastFingerprint === undefined
 				? {}
-				: { lastFingerprint: before.runtime.lastFingerprint }),
+				: { lastFingerprint: card.runtime.lastFingerprint }),
 		...(input.outcome !== "failed" && input.counts !== undefined
 			? { lastCounts: input.counts }
-			: before.runtime.lastCounts === undefined
+			: card.runtime.lastCounts === undefined
 				? {}
-				: { lastCounts: before.runtime.lastCounts }),
+				: { lastCounts: card.runtime.lastCounts }),
 	};
 	delete runtime.inFlight;
-	return { state: { ...before, runtime, history: withRun(before.history, run) }, recorded: true };
+	return {
+		state: replaceCard(before, { ...card, runtime, history: withRun(card.history, run) }),
+		recorded: true,
+	};
 }
 
-/** Records a failed (or lost) check for the current in-flight claim: a ledger row, the claim cleared, `lastCheckedAt` kept. */
+/** Records a failed (or lost) check for a card's current in-flight claim: a ledger row, the claim cleared, `lastCheckedAt` kept. */
 export function failPulseState(
 	before: PulseState,
-	input: { readonly now: number; readonly runId: string; readonly reason: string },
+	input: { readonly card: string; readonly now: number; readonly runId: string; readonly reason: string },
 ): { readonly state: PulseState; readonly recorded: boolean } {
-	const flight = before.runtime.inFlight;
-	if (flight === undefined || flight.runId !== input.runId) return { state: before, recorded: false };
+	const card = before.cards.find((one) => one.id === input.card);
+	const flight = card?.runtime.inFlight;
+	if (card === undefined || flight === undefined || flight.runId !== input.runId)
+		return { state: before, recorded: false };
 	const run: PulseRun = {
 		id: flight.runId,
 		trigger: flight.trigger,
@@ -690,21 +1331,32 @@ export function failPulseState(
 		summary: input.reason.slice(0, PULSE_SUMMARY_MAX),
 		changes: [],
 	};
-	const runtime: PulseRuntime = { ...before.runtime, lastCheckedAt: input.now as EpochMs };
+	const runtime: PulseRuntime = { ...card.runtime, lastCheckedAt: input.now as EpochMs };
 	delete runtime.inFlight;
-	return { state: { ...before, runtime, history: withRun(before.history, run) }, recorded: true };
+	return {
+		state: replaceCard(before, { ...card, runtime, history: withRun(card.history, run) }),
+		recorded: true,
+	};
 }
 
 /**
- * Records one missed slot without replaying it and moves to the next future slot. Ignored when the slot is no longer
- * the runtime's next one, Pulse is off or paused, or a check is in flight.
+ * Records one missed slot without replaying it for a card and moves that card to its next future slot. Ignored when
+ * the slot is no longer the card's next one, Pulse is off or paused, or the card has a check in flight.
  */
 export function missPulseState(
 	before: PulseState,
-	input: { readonly now: number; readonly runId: string; readonly slot: string; readonly plannedAt: number },
+	input: {
+		readonly card: string;
+		readonly now: number;
+		readonly runId: string;
+		readonly slot: string;
+		readonly plannedAt: number;
+	},
 ): PulseState {
-	if (!before.enabled || before.paused || before.runtime.inFlight !== undefined) return before;
-	if (before.runtime.nextAt !== input.plannedAt || before.runtime.nextSlot !== input.slot) return before;
+	if (!before.enabled || before.paused) return before;
+	const card = before.cards.find((one) => one.id === input.card);
+	if (card === undefined || card.runtime.inFlight !== undefined) return before;
+	if (card.runtime.nextAt !== input.plannedAt || card.runtime.nextSlot !== input.slot) return before;
 	const run: PulseRun = {
 		id: input.runId,
 		trigger: "missed",
@@ -716,29 +1368,54 @@ export function missPulseState(
 		summary: "A scheduled check was missed while Pi was off or busy; it was not replayed.",
 		changes: [],
 	};
-	const runtime: PulseRuntime = { ...before.runtime };
+	const runtime: PulseRuntime = { ...card.runtime };
 	const anchor = runtime.anchorAt ?? input.now;
-	const next = slotAfter(before.config, anchor, input.now);
-	if (next === undefined) {
-		delete runtime.nextAt;
-		delete runtime.nextSlot;
-	} else {
+	const next = nextPulseSlot(card.schedule, anchor, input.now);
+	delete runtime.nextAt;
+	delete runtime.nextSlot;
+	if (next !== undefined) {
 		runtime.nextAt = next.at as EpochMs;
 		runtime.nextSlot = next.slot;
 	}
-	return { ...before, runtime, history: withRun(before.history, run) };
+	return replaceCard(before, { ...card, runtime, history: withRun(card.history, run) });
+}
+
+/** Arms a card's next slot when Pulse is on and scheduled but the card has none yet (defensive; run by the pass). */
+export function armPulseState(before: PulseState, cardId: string, now: number): PulseState {
+	if (!before.enabled || before.paused) return before;
+	const card = before.cards.find((one) => one.id === cardId);
+	if (card === undefined) return before;
+	if (card.runtime.inFlight !== undefined) return before;
+	if (card.runtime.nextAt !== undefined && card.runtime.nextSlot !== undefined) return before;
+	const anchor = card.runtime.anchorAt ?? now;
+	const slot = nextPulseSlot(card.schedule, anchor, now);
+	if (slot === undefined) return before;
+	const runtime: PulseRuntime = {
+		...card.runtime,
+		anchorAt: anchor as EpochMs,
+		nextAt: slot.at as EpochMs,
+		nextSlot: slot.slot,
+	};
+	return replaceCard(before, { ...card, runtime });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The pass's planner: one decision per project per pass.
+// The pass's planner: one decision per card per pass.
 
 export type PulsePlan =
 	| { readonly kind: "idle" }
-	| { readonly kind: "arm" }
-	| { readonly kind: "stale"; readonly runId: string }
-	| { readonly kind: "missed"; readonly runId: string; readonly slot: string; readonly plannedAt: number }
+	| { readonly kind: "arm"; readonly card: string }
+	| { readonly kind: "stale"; readonly card: string; readonly runId: string }
+	| {
+			readonly kind: "missed";
+			readonly card: string;
+			readonly runId: string;
+			readonly slot: string;
+			readonly plannedAt: number;
+	  }
 	| {
 			readonly kind: "run";
+			readonly card: string;
 			readonly runId: string;
 			readonly trigger: PulseRunTrigger;
 			readonly slot: string;
@@ -746,7 +1423,7 @@ export type PulsePlan =
 	  };
 
 export type PulsePlanOptions = {
-	/** The run id prefix of this project: `pulse:<project thing id>`. */
+	/** The run id prefix of this project: `pulse:<project thing id>`; each card's runs add its own id. */
 	readonly prefix: string;
 	readonly leaseMs?: number;
 	readonly graceMs?: number;
@@ -754,38 +1431,76 @@ export type PulsePlanOptions = {
 };
 
 /**
- * What this pass should do for a project at `now`. Never more than one action: a fresh in-flight claim blocks
- * everything else; one waiting manual check runs once; a due slot runs when within the grace window (a catch-up when
- * late) and otherwise becomes one missed row. A missed pile is never replayed.
+ * What this pass should do for each card of a project at `now`: at most one action per card (a fresh in-flight claim
+ * blocks that card; one waiting manual check runs once; a due slot runs when within the grace window — a catch-up when
+ * late — and otherwise becomes one missed row; a missed pile is never replayed). Cards are independent: one card's
+ * running check never blocks another card's due check. Idle cards are left out of the answer.
  */
-export function planPulse(state: PulseState, now: number, options: PulsePlanOptions): PulsePlan {
+export function planPulses(state: PulseState, now: number, options: PulsePlanOptions): PulsePlan[] {
 	const leaseMs = options.leaseMs ?? PULSE_LEASE_MS;
 	const graceMs = options.graceMs ?? PULSE_GRACE_MS;
 	const onTimeMs = options.onTimeMs ?? PULSE_ON_TIME_MS;
-	if (!state.enabled) return { kind: "idle" };
-	const flight = state.runtime.inFlight;
-	if (flight !== undefined) {
-		if (now - flight.startedAt < leaseMs) return { kind: "idle" };
-		return { kind: "stale", runId: flight.runId };
+	const plans: PulsePlan[] = [];
+	if (!state.enabled) return plans;
+	for (const card of state.cards) {
+		const flight = card.runtime.inFlight;
+		if (flight !== undefined) {
+			if (now - flight.startedAt < leaseMs) continue;
+			plans.push({ kind: "stale", card: card.id, runId: flight.runId });
+			continue;
+		}
+		if (state.paused) continue;
+		const pending = card.runtime.pending;
+		if (pending !== undefined) {
+			plans.push({
+				kind: "run",
+				card: card.id,
+				runId: pending.runId,
+				trigger: "manual",
+				slot: pending.op,
+				plannedAt: pending.at,
+			});
+			continue;
+		}
+		const nextAt = card.runtime.nextAt;
+		const nextSlot = card.runtime.nextSlot;
+		if (nextAt === undefined || nextSlot === undefined) {
+			plans.push({ kind: "arm", card: card.id });
+			continue;
+		}
+		if (now < nextAt) continue;
+		const late = now - nextAt;
+		if (late <= graceMs) {
+			plans.push({
+				kind: "run",
+				card: card.id,
+				runId: `${options.prefix}:${card.id}:${nextSlot}`,
+				trigger: late > onTimeMs ? "catchup" : "scheduled",
+				slot: nextSlot,
+				plannedAt: nextAt,
+			});
+		} else {
+			plans.push({
+				kind: "missed",
+				card: card.id,
+				runId: `${options.prefix}:${card.id}:missed:${nextSlot}`,
+				slot: nextSlot,
+				plannedAt: nextAt,
+			});
+		}
 	}
-	if (state.paused) return { kind: "idle" };
-	const pending = state.runtime.pending;
-	if (pending !== undefined)
-		return { kind: "run", runId: pending.runId, trigger: "manual", slot: pending.op, plannedAt: pending.at };
-	const nextAt = state.runtime.nextAt;
-	const nextSlot = state.runtime.nextSlot;
-	if (nextAt === undefined || nextSlot === undefined) return { kind: "arm" };
-	if (now < nextAt) return { kind: "idle" };
-	const late = now - nextAt;
-	if (late <= graceMs)
-		return {
-			kind: "run",
-			runId: `${options.prefix}:${nextSlot}`,
-			trigger: late > onTimeMs ? "catchup" : "scheduled",
-			slot: nextSlot,
-			plannedAt: nextAt,
-		};
-	return { kind: "missed", runId: `${options.prefix}:missed:${nextSlot}`, slot: nextSlot, plannedAt: nextAt };
+	return plans;
+}
+
+/** One row of the tab's combined history: a card and one of its checks. */
+export type PulseHistoryRow = { readonly card: PulseCard; readonly run: PulseRun };
+
+/** The newest checks across every card, newest first, at most `limit` rows. */
+export function pulseHistory(cards: readonly PulseCard[], limit = PULSE_HISTORY_SHOWN): PulseHistoryRow[] {
+	const rows: PulseHistoryRow[] = [];
+	for (const card of cards) for (const run of card.history) rows.push({ card, run });
+	rows.sort((a, b) => b.run.finishedAt - a.run.finishedAt || b.run.startedAt - a.run.startedAt);
+	return rows.slice(0, limit);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -807,21 +1522,7 @@ export type PulseSnapshotSource = {
 	readonly worktrees: readonly Worktree[];
 };
 
-const COUNT_ORDER: readonly (readonly [keyof PulseCounts, string])[] = [
-	["threads", "Open threads"],
-	["working", "Working"],
-	["reviewReady", "Ready for review"],
-	["waiting", "On hold"],
-	["failed", "Failed"],
-	["archived", "Resolved threads"],
-	["questions", "Waiting on you"],
-	["worktrees", "Worktrees"],
-	["pullsOpen", "Open pull requests"],
-	["pullsDraft", "Draft pull requests"],
-	["pullsMerged", "Merged pull requests"],
-	["pullsClosed", "Closed pull requests"],
-	["checksFailed", "Failing checks"],
-];
+const COUNT_ORDER: readonly (readonly [keyof PulseCounts, string])[] = COUNT_KEYS;
 
 function plural(count: number, one: string, many: string): string {
 	return `${count} ${count === 1 ? one : many}`;
