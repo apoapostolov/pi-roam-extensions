@@ -72,6 +72,8 @@ type Source = {
 	words: number;
 	register: string;
 	relaxed: string[];
+	suppressed: string[];
+	total: number;
 	findings: { rule: string; severity: string; band: string; count: number; message: string }[];
 };
 type Checked = { ok: boolean; sources: Source[]; note: string; error?: string };
@@ -125,21 +127,40 @@ it("reads the register and the owner's own words from the seeded settings thing"
 			const ref = await ctx.get(HumanizerSettingsKind.contract, { workspace: things.pi, thing: seeded.thing });
 			await ref.setContext!({ context: "docs" }, ctx);
 			await ref.setBannedWords!({ words: [" loader ", "", "cache"] }, ctx);
+			await ref.setOff!({ rules: ["hedges"] }, ctx);
+			await ref.setExceptions!({ rows: [{ rule: "tier1a", globs: ["notes.md"] }] }, ctx);
 			return null;
 		},
 		context,
 		{ principal },
 	);
+	const text =
+		"We delve into the loader. It just works. It just works here. Perhaps it is somewhat slow. Perhaps it could be argued the cache is ostensibly fine.";
 	const checked = (await script(
-		`const doc = await tools.${CHECK_TOOL}({ text: "The loader is fast." });\nreturn doc;`,
+		`const doc = await tools.${CHECK_TOOL}({ text: ${JSON.stringify(text)} });\nreturn doc;`,
 	)) as Checked;
 	const source = checked.sources[0];
 	assert.ok(source !== undefined);
 	assert.equal(source.register, "docs", "the settings' register applies to bare text too");
 	assert.ok(
-		source.findings.some((finding) => finding.rule === "banned_words" && finding.count === 1),
-		"the owner's word is reported",
+		source.findings.some((finding) => finding.rule === "banned_words" && finding.count === 2),
+		"the owner's words are reported",
 	);
+	assert.ok(source.suppressed.includes("hedges"), "a family switched off in the settings is not reported");
+	assert.ok(!source.findings.some((finding) => finding.rule === "hedges"));
+	assert.ok(
+		source.findings.some((finding) => finding.rule === "tier1a"),
+		"bare text has no file name: a named exception waives nothing",
+	);
+
+	const named = (await script(
+		`const doc = await tools.${CHECK_TOOL}({ text: ${JSON.stringify(text)}, name: "notes.md" });\nreturn doc;`,
+	)) as Checked;
+	const notes = named.sources[0];
+	assert.ok(notes !== undefined);
+	assert.ok(notes.suppressed.includes("tier1a"), "the exception covers the file it names");
+	assert.ok(!notes.findings.some((finding) => finding.rule === "tier1a"));
+	assert.ok(notes.suppressed.includes("hedges"), "a family switched off stays off for every file");
 });
 
 it("lists the catalog in plan and gives a pattern's guidance when asked for its number", async () => {

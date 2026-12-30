@@ -36,6 +36,9 @@ const SourceOut = obj({
 	words: int(),
 	register: str(),
 	relaxed: arr(str()),
+	suppressed: arr(str()),
+	/** Findings before the cap: `findings` holds at most the worst `MAX_FINDINGS` of them. */
+	total: int(),
 	findings: arr(FindingOut),
 });
 
@@ -69,7 +72,26 @@ function profileOf(settings: HumanizerProfile, override: string | undefined): Pr
 		context: chosen === "auto" ? "" : chosen.trim().toLowerCase(),
 		rules: { banned_words: settings.bannedWords },
 		preferences: { no_em_dash: settings.proseEmDash },
+		off: settings.off,
+		exceptions: settings.exceptions.map((row) => ({ rule: row.rule, globs: [...row.globs] })),
 	};
+}
+
+/** The most findings one source answers; the rest are counted in `total`. */
+export const MAX_FINDINGS = 20;
+
+const SEVERITY_ORDER: Readonly<Record<string, number>> = { P0: 0, P1: 1, P2: 2 };
+
+/** The worst findings first (P0, P1, P2), in the engine's order within a severity; at most `most`. */
+export function worstFirst(found: readonly Finding[], most = MAX_FINDINGS): Finding[] {
+	return [...found]
+		.map((finding, at) => ({ finding, at }))
+		.sort((a, b) => {
+			const bySeverity = (SEVERITY_ORDER[a.finding.severity] ?? 9) - (SEVERITY_ORDER[b.finding.severity] ?? 9);
+			return bySeverity !== 0 ? bySeverity : a.at - b.at;
+		})
+		.slice(0, most)
+		.map(({ finding }) => finding);
 }
 
 function findingOut(found: Finding): {
@@ -106,16 +128,21 @@ function checkOne(
 	words: number;
 	register: string;
 	relaxed: string[];
+	suppressed: string[];
+	total: number;
 	findings: ReturnType<typeof findingOut>[];
 } {
 	const result = lint(text, profile, path);
 	const policy = filePolicy(profile, path);
+	const all = findings(result, profile, path);
 	return {
 		source: path ?? "text",
 		words: result.words,
 		register: policy.register === "" ? "strict" : policy.register,
 		relaxed: [...policy.relaxed],
-		findings: findings(result, profile, path).map(findingOut),
+		suppressed: policy.suppressed.filter((rule) => !policy.relaxed.includes(rule)),
+		total: all.length,
+		findings: worstFirst(all).map(findingOut),
 	};
 }
 
@@ -135,13 +162,7 @@ export function checkTool(): CodeModeTool {
 		execute: async (args, api, call) => {
 			const settings = await readProfile(call);
 			const profile = profileOf(settings, typeof args.context === "string" ? args.context : undefined);
-			const sources: {
-				source: string;
-				words: number;
-				register: string;
-				relaxed: string[];
-				findings: ReturnType<typeof findingOut>[];
-			}[] = [];
+			const sources: ReturnType<typeof checkOne>[] = [];
 			const failures: string[] = [];
 
 			if (typeof args.text === "string" && args.text.trim() !== "") {

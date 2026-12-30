@@ -25,7 +25,7 @@
 
 ## What's new
 
-**Humanizer 0.1.0** — First release. The agent gets a `check` tool for the prose it writes for people (stock phrases, inflated claims, shape patterns, leftover template text) over text or files on the machine, and a `plan` tool for the 110-pattern catalog. One standing prompt line asks for a check before a README, CHANGELOG or docs page is finished. Settings hold the register, the prose em dash rule and your own words to flag.
+**Humanizer 0.2.0** — New settings let you skip whole rule families and waive a rule for some files (`bold_lead_bullets: CHANGELOG.md`, `all` for everything), and a check answers at most 20 findings, worst first, with the total. Prose em dashes are no longer flagged by default; the switch stays on its settings page.
 
 **Session Highlight 1.1.0** — Six new looks for highlighted sessions in the sidebar: Icon Inside, Underline, Glow, Frame, Beam, and Dot. Each one works with the Bold, Pill, and Chip shapes. The switches are now lined up in rows of thirds, and any saved highlights automatically migrate over.
 
@@ -62,7 +62,7 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 
 | Extension | What you get | Install |
 | --- | --- | --- |
-| [Humanizer](packages/humanizer/README.md) | Checks the prose an agent writes for people — READMEs, CHANGELOGs, docs — for stock phrases, inflated claims, repeated shapes and leftover template text, with a 110-pattern catalog and reader checks behind a tool the agent calls, its own standing prompt line, a seeded register/em dash/word-list settings thing, and a tools switches page. | `pi-roam plugin install npm:@apoapostolov/pi-roam-humanizer` |
+| [Humanizer](packages/humanizer/README.md) | Checks the prose an agent writes for people — READMEs, CHANGELOGs, docs — for stock phrases, inflated claims, repeated shapes and leftover template text, with a 110-pattern catalog and reader checks behind a tool the agent calls, its own standing prompt line, a seeded settings thing for the register, em dash rule, own words, skipped families and file exceptions, and a tools switches page. | `pi-roam plugin install npm:@apoapostolov/pi-roam-humanizer` |
 | [Ask & Next Steps](packages/ask-next/README.md) | Questions with choices, your own words, comments and handoffs; clickable next steps, artifact choices, voting, secrets, consent, target pickers, redlines, branching interviews, pairwise preferences, priorities and image pointing under a reply; and a minimal Proceed approval row. | `pi-roam plugin install npm:@apoapostolov/pi-roam-ask-next` |
 | [Caretaker](packages/caretaker/README.md) | Small polishes for Pi Roam: a Global Settings switch (off by default) that deletes archived sessions older than a chosen age (3, 7, 14, 30, 60 or 90 days; 30 by default), an **Enter and Option+Enter** dropdown reverting which key steers a working agent and which queues the message, and a foldable **Sessions** heading with a glyph, a + to make a new thing without a project, and a project's indentation for the sessions without a project in the sidebar. | `pi-roam plugin install npm:@apoapostolov/pi-roam-caretaker` |
 | [Decision API](packages/decision/README.md) | Adds classifier (decision) providers (TypeSafe Jev, OpenRouter, OpenCode Go, OpenCode Zen, Gemini Decisions, OpenAI Decisions, Cloudflare Workers AI, Vercel AI Gateway, Baseten, custom System One endpoints), selects the classifier model other plugins use, and gives plugins one API to call it — classifier models only. | `pi-roam plugin install npm:@apoapostolov/pi-roam-decision` |

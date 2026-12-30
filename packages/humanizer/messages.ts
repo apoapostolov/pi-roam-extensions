@@ -32,6 +32,15 @@ export const messages = humanizerPlugin.messages({
 		bannedWordsDescription: "Your own avoid list, separated by commas. Any occurrence is reported.",
 		bannedWordsPlaceholder: "leverage, seamless, delve",
 		bannedWordsNone: "None",
+		offLabel: "Families to skip",
+		offDescription: "Family names this Pi never reports, separated by commas. Leave blank to report every family.",
+		offPlaceholder: "tier1a, hedges",
+		offNone: "None",
+		exceptionsLabel: "File exceptions",
+		exceptionsDescription:
+			"Rules waived for some files, separated by semicolons: rule: glob, glob. For example bold_lead_bullets: CHANGELOG.md; em_dashes: docs/**. Write all for every rule.",
+		exceptionsPlaceholder: "bold_lead_bullets: CHANGELOG.md; em_dashes: docs/**",
+		exceptionsNone: "None",
 		saveValue: "Save",
 	},
 });

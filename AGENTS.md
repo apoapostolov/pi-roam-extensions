@@ -73,6 +73,7 @@ npm run test:page    # component tests in a real Chromium (CHROMIUM_BIN names a 
 - One test file per source file in `test/`. A kind's server is tested with `kindServer`, a view with `componentPage`, an agent tool with `testHarness`, end to end with `testServer`. There is no fake server; do not add one.
 - No commit with `npm run check` failing or formatting stale. `npm run test:page` is required for any change to a `web.tsx`, a component or a `contract.web` file.
 - A change to a stored shape ships with its migration test (above).
+- Before a release, run Humanizer's `check` over the extension's `README.md` and `CHANGELOG.md` (and the root `README.md` if the entry changed) with `apo__humanizer__tools__check({ paths: [...] })`: fix every `P0`, fix `P1`/`P2` findings or say in the release notes why a passage was kept. A finding is a signal to read, never a reason to weaken a fact.
 - Lockfile changes come from `npm install` at the root, never hand-edited.
 - When a change touches a `shared/` package, run the checks of every extension that depends on it.
 

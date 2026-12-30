@@ -8,8 +8,10 @@ import {
 	CONTEXT_RELAXED,
 	CONTEXTS,
 	contextForPath,
+	exceptionSuppressed,
 	filePolicy,
 	findings,
+	fnmatch,
 	lint,
 	merge,
 	proseEmDashes,
@@ -159,4 +161,64 @@ it("keeps a threshold at one or above: zero never silences a family", () => {
 
 it("has a repair for the mechanical rules with a pattern", () => {
 	assert.ok((SPECS.decorative_headers?.repair ?? "").length > 0);
+});
+
+it("skips the families switched off in the settings, whatever the file", () => {
+	const text = "We delve into the loader. It just works.";
+	const off = { off: ["tier1a", "dev_slogans"] };
+	const found = findings(lint(text, off), off);
+	assert.ok(!found.some((finding) => finding.rule === "tier1a"), "the family in the off list is not reported");
+	assert.ok(!found.some((finding) => finding.rule === "dev_slogans"));
+	assert.deepEqual(filePolicy(off, "docs/guide.md").suppressed, ["dev_slogans", "tier1a"]);
+	assert.ok(
+		findings(lint(text)).some((finding) => finding.rule === "tier1a"),
+		"without the settings the rule still fires",
+	);
+});
+
+it("waives a rule for the files an exception's globs match, and for nothing else", () => {
+	const text = "We delve into the loader.";
+	const waiver = { exceptions: [{ rule: "tier1a", globs: ["readme.md"] }] };
+	const waived = findings(lint(text, waiver, "README.md"), waiver, "README.md");
+	assert.ok(!waived.some((finding) => finding.rule === "tier1a"), "README.md is waived");
+	const other = findings(lint(text, waiver, "docs/guide.md"), waiver, "docs/guide.md");
+	assert.ok(
+		other.some((finding) => finding.rule === "tier1a"),
+		"another file keeps the rule",
+	);
+	const bare = findings(lint(text, waiver), waiver);
+	assert.ok(
+		bare.some((finding) => finding.rule === "tier1a"),
+		"bare text has no file name, so a named row waives nothing",
+	);
+
+	const tree = { exceptions: [{ rule: "tier1a", globs: ["docs/**"] }] };
+	assert.deepEqual(
+		exceptionSuppressed(tree.exceptions, "repo/docs/a/b.md"),
+		["tier1a"],
+		"a folder suffix matches the tree",
+	);
+	assert.deepEqual(exceptionSuppressed(tree.exceptions, "repo/src/b.md"), []);
+	assert.deepEqual(exceptionSuppressed(tree.exceptions, null), [], "with no path no named row applies");
+});
+
+it("waives every family for a file a wildcard exception row covers", () => {
+	const text = "We delve into the loader. It just works.";
+	const waiver = { exceptions: [{ rule: "all", globs: ["*.md"] }] };
+	assert.deepEqual(findings(lint(text, waiver, "README.md"), waiver, "README.md"), []);
+	assert.ok(
+		findings(lint(text, waiver, "notes.txt"), waiver, "notes.txt").length > 0,
+		"another kind of file keeps every rule",
+	);
+	assert.equal(filePolicy(waiver, "README.md").skipAll, true);
+	assert.ok(filePolicy(waiver, "README.md").suppressed.includes("all"));
+});
+
+it("matches globs with * spanning folders and ? one character, everything else literal", () => {
+	assert.equal(fnmatch("changelog.md", "change*.md"), true);
+	assert.equal(fnmatch("a/b/c.md", "*.md"), true);
+	assert.equal(fnmatch("guide-1.md", "guide-?.md"), true);
+	assert.equal(fnmatch("guide-12.md", "guide-?.md"), false);
+	assert.equal(fnmatch("guide.md", "guide.md"), true);
+	assert.equal(fnmatch("guidexmd", "guide.md"), false, "a dot is literal, not any character");
 });

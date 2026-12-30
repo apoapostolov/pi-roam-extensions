@@ -1,5 +1,5 @@
-// The plugin's data: the tools kind (one switch per tool), the settings kind (how the prose is read) and the remote
-// the check tool asks for those settings. Every facet imports this file.
+// The plugin's data: the tools kind (one switch per tool), the settings kind (how the prose is read, at version 2)
+// and the remote the check tool asks for those settings. Every facet imports this file.
 
 import {
 	arr,
@@ -30,16 +30,19 @@ export const CONTEXTS = ["auto", "docs", "technical-blog", "blog", "casual", "li
 export type ContextChoice = (typeof CONTEXTS)[number];
 const ContextChoice = oneOf(...CONTEXTS);
 
-/** What the settings start at: the file name decides the register, and prose em dashes are flagged. */
+/** What the settings start at: the file name decides the register, and prose em dashes are left alone. */
 export const DEFAULT_CONTEXT: ContextChoice = "auto";
-export const DEFAULT_PROSE_EM_DASH = true;
+export const DEFAULT_PROSE_EM_DASH = false;
+
+/** One file exception: the rule waived (a family name, or `all`) and the file globs it is waived for. */
+export const ExceptionRow = obj({ rule: str({ min: 1, max: 60 }), globs: arr(str({ min: 1, max: 200 }), { max: 20 }) });
+export type ExceptionRow = Static<typeof ExceptionRow>;
 
 /**
- * Humanizer's settings (`apo.humanizer.settings`), one seeded configuration thing in Pi: the register the checks
- * read a document in, whether every prose em dash is flagged, and the owner's own words to watch for. Read by the
- * agent's check tool and by people on the settings face; edited with Edit.
+ * Humanizer's settings (`apo.humanizer.settings`), one seeded configuration thing in Pi, version 1: the register the
+ * checks read a document in, whether every prose em dash is flagged, and the owner's own words to watch for.
  */
-export const HumanizerSettingsKind = humanizerPlugin.thing("settings", {
+export const HumanizerSettingsKindV1 = humanizerPlugin.thing("settings", {
 	version: 1,
 	state: {
 		context: ContextChoice,
@@ -71,6 +74,33 @@ export const HumanizerSettingsKind = humanizerPlugin.thing("settings", {
 	seed: { name: "Humanizer", input: {} },
 });
 
+/**
+ * Humanizer's settings at version 2: version 1's fields plus the families switched off here (`off`) and the file
+ * exceptions (`exceptions`: a rule waived for the files its globs match). Version 1's stored values keep their fields
+ * and get an empty `off` and `exceptions` (see the value's migration in server.ts).
+ */
+export const HumanizerSettingsKind = HumanizerSettingsKindV1.evolve(
+	(e) =>
+		e
+			.addState("off", arr(str()))
+			.addState("exceptions", arr(ExceptionRow))
+			.addMethod("setOff", obj({ rules: arr(str()) }), arr(str()))
+			.addMethod("setExceptions", obj({ rows: arr(ExceptionRow) }), arr(ExceptionRow))
+			.changeTick("read", { gives: ["context", "proseEmDash", "bannedWords", "off", "exceptions"] })
+			.changeTick("edit", {
+				gives: ["read", "setContext", "setProseEmDash", "setBannedWords", "setOff", "setExceptions"],
+			}),
+	{
+		input: obj({
+			context: opt(ContextChoice),
+			proseEmDash: opt(bool()),
+			bannedWords: opt(arr(str())),
+			off: opt(arr(str())),
+			exceptions: opt(arr(ExceptionRow)),
+		}),
+	},
+);
+
 /** A Humanizer settings thing's id. */
 export type HumanizerSettingsId = IdOf<typeof HumanizerSettingsKind>;
 
@@ -80,6 +110,8 @@ export const HumanizerProfile = obj({
 	context: str(),
 	proseEmDash: bool(),
 	bannedWords: arr(str()),
+	off: arr(str()),
+	exceptions: arr(ExceptionRow),
 });
 export type HumanizerProfile = Static<typeof HumanizerProfile>;
 
@@ -88,6 +120,8 @@ export const DEFAULT_PROFILE: HumanizerProfile = {
 	context: "",
 	proseEmDash: DEFAULT_PROSE_EM_DASH,
 	bannedWords: [],
+	off: [],
+	exceptions: [],
 };
 
 /** The settings, for a session's worker: the check tool holds it for one call. */

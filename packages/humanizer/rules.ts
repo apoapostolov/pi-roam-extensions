@@ -466,6 +466,12 @@ const BASE_THRESHOLDS: Record<string, number> = {
 };
 for (const [key, spec] of Object.entries(SPECS)) BASE_THRESHOLDS[key] = spec.floor;
 
+/** A file exception: the rule waived (a family name, or `all`) and the file globs it is waived for. */
+export type ExceptionRow = {
+	readonly rule: string;
+	readonly globs: readonly string[];
+};
+
 /** The writing settings the engine reads: the context, the owner's own words, the em dash rule and thresholds. */
 export type Profile = {
 	readonly name?: string;
@@ -474,6 +480,10 @@ export type Profile = {
 	readonly rules?: Readonly<Record<string, readonly string[]>>;
 	readonly thresholds?: Readonly<Record<string, number>>;
 	readonly preferences?: { readonly no_em_dash?: boolean };
+	/** Families switched off here, whatever the file. */
+	readonly off?: readonly string[];
+	/** File exceptions: rules waived for matching files. */
+	readonly exceptions?: readonly ExceptionRow[];
 };
 
 /** A profile laid over the base lists and thresholds, with every field checked. */
@@ -483,6 +493,8 @@ export type Merged = {
 	readonly preferences: { readonly no_em_dash?: boolean };
 	readonly context: string;
 	readonly name: string;
+	readonly off: readonly string[];
+	readonly exceptions: readonly ExceptionRow[];
 };
 
 function coerceThreshold(value: unknown): number {
@@ -586,7 +598,70 @@ export function merge(profile?: Profile): Merged {
 	const preferences = given.preferences ?? {};
 	const context = typeof given.context === "string" ? given.context.trim().toLowerCase() : "";
 	const name = typeof given.name === "string" && given.name.trim() !== "" ? given.name.trim() : "base";
-	return { rules: rules as Record<RuleKey, readonly string[]>, thresholds, preferences, context, name };
+	const off = [
+		...new Set((given.off ?? []).map((rule) => String(rule).trim().toLowerCase()).filter((rule) => rule !== "")),
+	];
+	const exceptions: ExceptionRow[] = [];
+	for (const row of given.exceptions ?? []) {
+		if (row === null || typeof row !== "object") continue;
+		const rule = String(row.rule ?? "")
+			.trim()
+			.toLowerCase();
+		const globs = (row.globs ?? []).map((glob) => String(glob).trim().toLowerCase()).filter((glob) => glob !== "");
+		if (rule !== "" && globs.length > 0) exceptions.push({ rule, globs });
+	}
+	return {
+		rules: rules as Record<RuleKey, readonly string[]>,
+		thresholds,
+		preferences,
+		context,
+		name,
+		off,
+		exceptions,
+	};
+}
+
+/** Whether `name` matches a file glob: `*` spans folders, `?` one character, everything else is literal. */
+export function fnmatch(name: string, glob: string): boolean {
+	let out = "^";
+	for (const ch of glob) {
+		if (ch === "*") out += ".*";
+		else if (ch === "?") out += ".";
+		else out += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+	}
+	return new RegExp(`${out}$`).test(name);
+}
+
+const WILDCARD_RULES = new Set(["*", "all", "any", "everything"]);
+
+/**
+ * The rules the exceptions waive for `path`: matched on the file's name, its whole path, or any folder suffix of it
+ * (`docs/**` covers that tree). A row with `all` covers every family, answered as `["all"]`. Without a path only the
+ * wildcard rows apply: bare text cannot know which file it is, so a named row waives nothing for it.
+ */
+export function exceptionSuppressed(exceptions: readonly ExceptionRow[], path?: string | null): string[] {
+	if (exceptions.length === 0) return [];
+	const posix = (path ?? "").replace(/\\/g, "/").toLowerCase();
+	if (posix === "") return [];
+	const base = posix.slice(posix.lastIndexOf("/") + 1);
+	const suffixes: string[] = [];
+	for (let at = 0; at < posix.length; at++) if (posix.charAt(at) === "/") suffixes.push(posix.slice(at + 1));
+	const hit: string[] = [];
+	for (const row of exceptions) {
+		const rule = WILDCARD_RULES.has(row.rule) ? "all" : row.rule;
+		for (const glob of row.globs) {
+			const relative =
+				!WILDCARD_RULES.has(glob) &&
+				!glob.startsWith("/") &&
+				!/^[a-z]:/.test(glob) &&
+				suffixes.some((suffix) => fnmatch(suffix, glob));
+			if (WILDCARD_RULES.has(glob) || fnmatch(base, glob) || fnmatch(posix, glob) || relative) {
+				hit.push(rule);
+				break;
+			}
+		}
+	}
+	return hit;
 }
 
 /** The sentences of a text, trimmed and without empties. */
@@ -1008,20 +1083,42 @@ export type Finding = {
 	readonly repair?: string;
 };
 
-/** A compiled per-file policy: the register it reads under and the families the register does not report. */
+/**
+ * A compiled per-file policy: the register it reads under, the families the register relaxes, the families switched
+ * off or waived for this file, and whether a wildcard row waives every family.
+ */
 export type Policy = {
 	readonly path: string | null;
 	readonly register: string;
+	/** Families the register treats as convention. */
 	readonly relaxed: readonly string[];
+	/** Families switched off in the settings or waived by an exception for this file; `all` when a row covers all. */
+	readonly suppressed: readonly string[];
+	/** A wildcard exception row covers every family for this file. */
+	readonly skipAll: boolean;
 };
 
-/** Compile the policy for one call: the register, and the families it relaxes (fewer when prose em dashes are strict). */
+/**
+ * Compile the policy for one call: the register and the families it relaxes (fewer when prose em dashes are strict),
+ * the families switched off, and the exceptions that match the file.
+ */
 export function filePolicy(profile: Profile | undefined, path?: string | null): Policy {
 	const merged = merge(profile);
 	const register = merged.context || contextForPath(path);
 	const skip = new Set(relaxed(register));
 	if (merged.preferences.no_em_dash === true) skip.delete("em_dashes");
-	return { path: path ?? null, register, relaxed: [...skip].sort() };
+	const hits = exceptionSuppressed(merged.exceptions, path);
+	const skipAll = hits.includes("all");
+	const suppressed = new Set<string>(merged.off);
+	for (const rule of hits) suppressed.add(rule);
+	if (skipAll) suppressed.add("all");
+	return {
+		path: path ?? null,
+		register,
+		relaxed: [...skip].sort(),
+		suppressed: [...suppressed].sort(),
+		skipAll,
+	};
 }
 
 const P2_RULES = new Set(["transitions", "copula_avoidance", "conclusion_signposts", "rule_of_three"]);
@@ -1051,11 +1148,11 @@ export function findings(result: LintResult, profile?: Profile, path?: string | 
 	const tells = result.tells;
 	const words = result.words;
 	const policy = filePolicy(profile, path);
-	const skip = new Set(policy.relaxed);
+	const skip = new Set([...policy.relaxed, ...policy.suppressed]);
 	const found: Finding[] = [];
 
 	const emit = (key: string, message: string): void => {
-		if (skip.has(key)) return;
+		if (policy.skipAll || skip.has(key)) return;
 		const detail = tells[key] ?? { count: 0, samples: [] };
 		const repair = SPECS[key]?.repair;
 		found.push({

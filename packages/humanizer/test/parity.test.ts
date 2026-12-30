@@ -1,19 +1,19 @@
-// The engine against Voice Gate 1.5.0: the fixture in voice-gate-1.5.0.json is what the Python implementation's
-// rules.lint and rules.gate_findings answered on five samples (text, no profile, no path). Words, every family's
-// count, and each finding's rule, severity and message must match, so a change to a list, threshold or regex in the
-// port shows up here.
+// The engine against Voice Gate 1.5.0: test/parity-samples.json holds the five texts the port is checked on, and
+// test/voice-gate-1.5.0.json is what the Python implementation's rules.lint and rules.gate_findings answered on
+// them (no profile, no path), written by scripts/gen-from-voice-gate.py --parity. Words, every family's count, and
+// each finding's rule, severity and message must match, so a change to a list, threshold or regex shows up here.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { findings, lint } from "../rules.ts";
 
+type Samples = { readonly source: string; readonly samples: Record<string, string> };
 type Fixture = {
 	readonly source: string;
 	readonly samples: Record<
 		string,
 		{
-			readonly text: string;
 			readonly words: number;
 			readonly context: string;
 			readonly tells: Record<string, number>;
@@ -22,16 +22,20 @@ type Fixture = {
 	>;
 };
 
+const SAMPLES = JSON.parse(readFileSync(new URL("./parity-samples.json", import.meta.url), "utf8")) as Samples;
 const FIXTURE = JSON.parse(readFileSync(new URL("./voice-gate-1.5.0.json", import.meta.url), "utf8")) as Fixture;
 
-it("carries the five samples of Voice Gate 1.5.0", () => {
-	assert.deepEqual(Object.keys(FIXTURE.samples).sort(), ["ai_tells", "clean", "docs_page", "em_dashes", "shape"]);
+it("carries the five samples and Voice Gate 1.5.0's answers for them", () => {
+	assert.deepEqual(Object.keys(SAMPLES.samples).sort(), ["ai_tells", "clean", "docs_page", "em_dashes", "shape"]);
+	assert.deepEqual(Object.keys(FIXTURE.samples).sort(), Object.keys(SAMPLES.samples).sort());
 	assert.match(FIXTURE.source, /Voice Gate 1\.5\.0/);
 });
 
-for (const [name, expected] of Object.entries(FIXTURE.samples)) {
+for (const [name, text] of Object.entries(SAMPLES.samples)) {
 	it(`matches Voice Gate 1.5.0 on ${name}`, () => {
-		const result = lint(expected.text);
+		const expected = FIXTURE.samples[name];
+		assert.ok(expected !== undefined, `the fixture answers for ${name}`);
+		const result = lint(text);
 		assert.equal(result.words, expected.words, "word count");
 		assert.equal(result.context, expected.context, "register");
 		for (const [key, count] of Object.entries(expected.tells)) {

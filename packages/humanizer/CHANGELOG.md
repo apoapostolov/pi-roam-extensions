@@ -1,3 +1,21 @@
+## [0.2.0]
+
+### Added
+
+- **Families to skip and file exceptions** (settings version 2): `off` lists family names this Pi never reports, and
+  `exceptions` waives a rule for the files its globs match (`bold_lead_bullets: CHANGELOG.md; em_dashes: docs/**`,
+  `all` for every rule). The settings face edits both fields, the check tool reports what they suppressed for each
+  file, and a version 1 settings value migrates on read with its register, em dash rule and words kept.
+- **A cap on findings**: one source answers at most 20 findings, worst (`P0`, then `P1`, `P2`) first, with `total`
+  counting the ones left out.
+- **`scripts/gen-from-voice-gate.py`**: regenerates `words.ts`, `catalog.ts`, `specs.ts` and, with `--parity`, the
+  Voice Gate 1.5.0 fixture the engine is checked against; `specs.ts` is now its own generated file.
+
+### Changed
+
+- **Prose em dashes are no longer flagged by default.** The switch stays on the settings face for anyone who wants
+  the strict rule; the docs register already left bullet labels and table cells alone.
+
 ## [0.1.0]
 
 ### Added

@@ -5,11 +5,18 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { checkTool, planTool } from "../tools.ts";
+import type { Finding } from "../rules.ts";
+import { checkTool, MAX_FINDINGS, planTool, worstFirst } from "../tools.ts";
 
 type Answer = {
 	ok: boolean;
-	sources: { source: string; register: string; findings: { rule: string }[] }[];
+	sources: {
+		source: string;
+		register: string;
+		suppressed: string[];
+		total: number;
+		findings: { rule: string; severity: string }[];
+	}[];
 	note: string;
 	error?: string;
 };
@@ -76,4 +83,43 @@ it("gives guidance only for the pattern numbers plan is asked for", async () => 
 	assert.equal(plan.patterns.length, 1, "a number outside 1 to 110 selects nothing");
 	assert.equal(plan.patterns[0]?.id, 1);
 	assert.match(plan.patterns[0]?.guidance ?? "", /Repair/);
+});
+
+it("answers the worst findings first and counts them all in total", async () => {
+	const made: Finding[] = [];
+	for (let at = 0; at < 30; at++) {
+		made.push({
+			rule: `rule_${at}`,
+			severity: at % 3 === 0 ? "P2" : at % 3 === 1 ? "P0" : "P1",
+			band: "style",
+			count: 1,
+			message: "x",
+			samples: [],
+			positions: [],
+			requiresReview: true,
+		});
+	}
+	const capped = worstFirst(made);
+	assert.equal(capped.length, MAX_FINDINGS);
+	assert.equal(capped[0]?.severity, "P0", "a P0 comes before the rest");
+	assert.ok(
+		capped.slice(0, 10).every((finding) => finding.severity === "P0"),
+		"all ten P0s come first",
+	);
+	assert.equal(capped[10]?.severity, "P1");
+	const everyP0 = made.filter((finding) => finding.severity === "P0").map((finding) => finding.rule);
+	assert.deepEqual(
+		worstFirst(made, 100)
+			.filter((finding) => finding.severity === "P0")
+			.map((finding) => finding.rule),
+		everyP0,
+		"within one severity the engine's order stays",
+	);
+
+	const answer = await check({ text: "We delve into the loader. It just works.", name: "README.md" }, undefined);
+	const source = answer.sources[0];
+	assert.ok(source !== undefined);
+	assert.ok(source.total >= source.findings.length, "total counts the findings the cap left out");
+	assert.ok(source.findings.length <= MAX_FINDINGS);
+	assert.deepEqual(source.suppressed, [], "with nothing switched off and no exceptions, nothing is suppressed");
 });
