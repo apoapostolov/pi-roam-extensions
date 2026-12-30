@@ -138,7 +138,7 @@ import {
 } from "./src/shared/admission.ts";
 import { Classifiers } from "./src/shared/decision-contract.ts";
 import { sameFolder } from "./src/shared/folders.ts";
-import { intercomExecutingBase, intercomWakeFor } from "./src/shared/intercom.ts";
+import { intercomBusyKeys, intercomExecutingBase, intercomWakeFor } from "./src/shared/intercom.ts";
 import { intercomRetryToken, intercomSenderToken } from "./src/shared/intercom-auth.ts";
 import { samePin } from "./src/shared/items.ts";
 import { activeKnowledge } from "./src/shared/knowledge.ts";
@@ -1139,6 +1139,7 @@ export default defineFacet((host) => {
 												eligible: wake.eligible,
 												reason: wake.reason,
 												wakes: wake.wakes,
+												observedBusy: intercomBusyKeys(source),
 												maxExecuting: source.maxExecuting,
 												executingBase: intercomExecutingBase(source),
 											},

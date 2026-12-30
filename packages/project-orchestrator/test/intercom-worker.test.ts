@@ -39,9 +39,11 @@ const SUBAGENTS = join(installed("@earendil-works/pi-roam"), "plugins", "subagen
 
 let previousRetryMs: string | undefined;
 let previousWakeTtl: string | undefined;
+let previousWakeGrace: string | undefined;
 beforeEach(async () => {
 	previousRetryMs = process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS;
 	previousWakeTtl = process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS;
+	previousWakeGrace = process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS;
 	process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS = "100";
 	copy = await pluginCopy();
 	t = await testServer({ plugins: [copy.dir, TEST_MODEL_PROVIDER] }, context);
@@ -57,6 +59,8 @@ afterEach(async () => {
 		else process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS = previousRetryMs;
 		if (previousWakeTtl === undefined) delete process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS;
 		else process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS = previousWakeTtl;
+		if (previousWakeGrace === undefined) delete process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS;
+		else process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS = previousWakeGrace;
 	}
 });
 
@@ -1027,4 +1031,225 @@ it("migrates intercom document v1/v2 to v3 preserving wake reservations, binding
 	assert.equal(v1.messages[0]?.wakes, false);
 	assert.equal(v1.replay["intercom:1:old"]?.bodyHash, "oldhash");
 	assert.deepEqual(v1.wakeReservations, []);
+
+	// Version 1 pending text recomputes the exact body hash, so an identical retry after migration matches.
+	const v1Text = migrateIntercomDoc(
+		{
+			messages: [
+				{
+					id: "intercom:1:txt:3",
+					batch: "intercom:1:txt",
+					sender: "1",
+					target: "3",
+					targetName: "Beta",
+					text: "Hello   World",
+					textHash: "normalized-old-hash",
+					state: "pending",
+					createdAt: 1,
+				},
+			],
+		},
+		1,
+	);
+	assert.notEqual(v1Text.messages[0]?.bodyHash, "normalized-old-hash");
+	const { enqueueIntercomBatch } = await import("../src/shared/intercom.ts");
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	const retried = enqueueIntercomBatch(
+		v1Text.messages,
+		[],
+		{
+			project: "p",
+			batch: "intercom:1:txt",
+			sender: "1" as ConversationKey,
+			senderName: "main",
+			author: mainAuthor,
+			text: "Hello   World",
+			targets: [{ to: "Beta", target: "3" as ConversationKey, refusal: null, wakes: false }],
+			maxExecuting: 0,
+			executingBase: 0,
+		},
+		2,
+		undefined,
+		v1Text.replay,
+	);
+	assert.ok(retried.ok, retried.ok ? "" : retried.error);
+	if (retried.ok) {
+		assert.equal(retried.changed, false);
+		assert.equal(retried.results[0]?.state, "queued");
+	}
+});
+
+it("holds a delivered wake slot until busy is observed: real worker inventory never wakes two idle targets at maxExecuting 1", async () => {
+	process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS = "60000";
+	const thing = await makeProject();
+	const beta = await spawnThread("Beta", "Wait for the first wake.");
+	const gamma = await spawnThread("Gamma", "Wait for a blocked wake.");
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			await withTicks(project, "edit")!.setExecutingLimit!({ limit: 1 }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => (ref as { maxExecuting?: { value: number } }).maxExecuting?.value === 1,
+		context,
+	);
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:real-cap-beta",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "First real wake",
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:real-cap-gamma",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "Second real wake",
+					targets: [{ to: "Gamma", target: gamma.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	h.respond([fauxAssistantMessage([fauxText("ok")]), fauxAssistantMessage([fauxText("ok")])]);
+	await eventually(
+		() => peerStatus("1" as ConversationKey),
+		(now) => now.results.some((row) => row.requestId?.includes("real-cap-beta") && row.state === "admitted"),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	const status = await peerStatus("1" as ConversationKey);
+	const gammaRow = status.results.find((row) => row.requestId?.includes("real-cap-gamma"))!;
+	assert.notEqual(
+		gammaRow.state,
+		"admitted",
+		"the second idle target must not be woken while the held commitment is live",
+	);
+	assert.match(gammaRow.reason ?? "", /executing limit/);
+	const betaTranscript = await eventually(
+		() => transcriptOf(beta.conversation),
+		(text) => text.includes("First real wake"),
+	);
+	assert.doesNotMatch(betaTranscript, /Second real wake/);
+	const gammaTranscript = await transcriptOf(gamma.conversation);
+	assert.doesNotMatch(gammaTranscript, /Second real wake/);
+});
+
+it("server sweep with real inventory at maxExecuting 1 never claims both idle rows", async () => {
+	// Slow the worker retry pass so the server sweep alone drives the two-row capacity check.
+	process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS = "10000";
+	process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS = "60000";
+	const thing = await makeProject();
+	const beta = await spawnThread("Beta", "Wait.");
+	const gamma = await spawnThread("Gamma", "Wait.");
+	await asOwner(async (ctx) => {
+		const project = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+		try {
+			await withTicks(project, "edit")!.setExecutingLimit!({ limit: 1 }, ctx);
+		} finally {
+			project.release();
+		}
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => (ref as { maxExecuting?: { value: number } }).maxExecuting?.value === 1,
+		context,
+	);
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:sweep-real-beta",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "Sweep first",
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+			await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:sweep-real-gamma",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "Sweep second",
+					targets: [{ to: "Gamma", target: gamma.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
+	const status = await peerStatus("1" as ConversationKey);
+	const betaRow = status.results.find((row) => row.requestId?.includes("sweep-real-beta"))!;
+	const gammaRow = status.results.find((row) => row.requestId?.includes("sweep-real-gamma"))!;
+	assert.notEqual(
+		betaRow.state,
+		"admitted",
+		"the test harness server sweep cannot deliver through its phantom worker",
+	);
+	assert.notEqual(gammaRow.state, "admitted");
+	assert.match(gammaRow.reason ?? "", /executing limit/);
 });

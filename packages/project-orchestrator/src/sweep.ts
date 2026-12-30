@@ -40,7 +40,7 @@ import { ProjectKind, Projects } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
 import { IntercomService, readServerProjectState, sourceOf } from "./server/intercom.ts";
 import type { AdmissionEvent, AdmissionSnapshot } from "./shared/admission.ts";
-import { INTERCOM_PER_PASS, intercomExecutingBase, intercomWakeFor } from "./shared/intercom.ts";
+import { INTERCOM_PER_PASS, intercomBusyKeys, intercomExecutingBase, intercomWakeFor } from "./shared/intercom.ts";
 import {
 	admissionFailedNotice,
 	admissionNotice,
@@ -285,6 +285,7 @@ async function project(
 								eligible: wake.eligible,
 								reason: wake.reason,
 								wakes: wake.wakes,
+								observedBusy: intercomBusyKeys(source),
 								maxExecuting: source.maxExecuting,
 								executingBase: intercomExecutingBase(source),
 							},

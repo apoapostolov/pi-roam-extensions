@@ -50,6 +50,8 @@ export const INTERCOM_SETTLED_KEPT = 300;
 export const INTERCOM_REFUSED_KEPT = 150;
 /** How long an idle-wake slot is reserved while its pending row awaits delivery or expiry. */
 export const INTERCOM_WAKE_TTL_MS = 10 * 60 * 1_000;
+/** After admission, how long a delivered wake keeps its slot commitment until a busy report is observed. */
+export const INTERCOM_WAKE_GRACE_MS = 60 * 1_000;
 export const INTERCOM_RETENTION_MS = 24 * 60 * 60 * 1_000;
 export const INTERCOM_ATTEMPTS_MAX = 5;
 export const INTERCOM_BACKOFF_BASE_MS = 15_000;
@@ -155,6 +157,8 @@ export const IntercomBatchRequest = obj({
 	text: str({ min: 1, max: INTERCOM_TEXT_MAX }),
 	replyTo: opt(str({ min: 1, max: INTERCOM_ID_MAX })),
 	targets: arr(IntercomTarget, { min: 1, max: 32 }),
+	/** Conversations observed busy now; held wake commitments for them are released (the busy count covers them). */
+	observedBusy: opt(arr(ConversationKey, { max: 200 })),
 	/** The project's executing cap (0 unlimited) and executing count observed before the atomic reservation. */
 	maxExecuting: int({ min: 0, max: 50 }),
 	executingBase: int({ min: 0, max: 1_000 }),
@@ -273,6 +277,7 @@ export const IntercomRetryPolicy = obj({
 	eligible: bool(),
 	reason: union([str({ max: INTERCOM_REASON_MAX }), nul()]),
 	wakes: bool(),
+	observedBusy: opt(arr(ConversationKey, { max: 200 })),
 	maxExecuting: int({ min: 0, max: 50 }),
 	executingBase: int({ min: 0, max: 1_000 }),
 });
@@ -285,6 +290,7 @@ export const IntercomRetryArgs = obj({
 	eligible: bool(),
 	reason: union([str({ max: INTERCOM_REASON_MAX }), nul()]),
 	wakes: bool(),
+	observedBusy: opt(arr(ConversationKey, { max: 200 })),
 	maxExecuting: int({ min: 0, max: 50 }),
 	executingBase: int({ min: 0, max: 1_000 }),
 });
@@ -485,21 +491,54 @@ export function trimIntercomMessages(
 	return messages.filter((row) => keep.has(row.id)).slice(-INTERCOM_ROWS_MAX);
 }
 
-/** Drops expired wake reservations (or empty ones), preserving order. */
-export function pruneWakeReservations(reservations: readonly WakeReservation[], now: number): WakeReservation[] {
+/**
+ * Drops expired wake reservations and those whose target is observed busy now, preserving order. A reservation whose
+ * rows are all admitted (rows empty) stays as a held capacity commitment until busy is observed or it expires.
+ */
+export function pruneWakeReservations(
+	reservations: readonly WakeReservation[],
+	now: number,
+	observedBusy: readonly string[] = [],
+): WakeReservation[] {
+	const busy = new Set(observedBusy.map(String));
 	return reservations
-		.filter((one) => one.expiresAt > now && one.rows.length > 0)
+		.filter((one) => one.expiresAt > now && !busy.has(String(one.target)))
 		.map((one) => ({ ...one, rows: [...one.rows] }));
 }
 
-/** Releases one row id from the wake reservations; a reservation with no rows left goes. */
+/** Releases one row id from the wake reservations; a reservation with no rows left goes (failure/death path). */
 export function releaseWakeRow(reservations: readonly WakeReservation[], id: string, now: number): WakeReservation[] {
 	const released: WakeReservation[] = [];
 	for (const one of pruneWakeReservations(reservations, now)) {
+		if (!one.rows.includes(id)) {
+			released.push(one);
+			continue;
+		}
 		const rows = one.rows.filter((row) => row !== id);
 		if (rows.length > 0) released.push({ ...one, rows });
 	}
 	return released;
+}
+
+/**
+ * On admission, releases the row from its reservation but keeps the capacity commitment (rows empty) for a bounded
+ * grace until the busy state is observed in fresh inventory or the grace expires.
+ */
+export function holdWakeAfterAck(
+	reservations: readonly WakeReservation[],
+	id: string,
+	now: number,
+	graceMs = INTERCOM_WAKE_GRACE_MS,
+): WakeReservation[] {
+	let touched = false;
+	const out = pruneWakeReservations(reservations, now).map((one) => {
+		if (!one.rows.includes(id)) return one;
+		touched = true;
+		const rows = one.rows.filter((row) => row !== id);
+		if (rows.length > 0) return { ...one, rows };
+		return { ...one, rows: [], expiresAt: (now + graceMs) as EpochMs };
+	});
+	return touched ? out : reservations.map((one) => ({ ...one, rows: [...one.rows] }));
 }
 
 /** The retry delay for attempt `attempts` (1-based) with full jitter under an exponential ceiling. */
@@ -516,6 +555,7 @@ export function intercomDelayMs(
 /** Limits overridable by tests (all default to the constants above). */
 export type IntercomLimits = {
 	readonly windowMs?: number;
+	readonly wakeGraceMs?: number;
 	readonly senderWindowMax?: number;
 	readonly sessionWindowMax?: number;
 	readonly recipientPendingMax?: number;
@@ -585,7 +625,7 @@ export function enqueueIntercomBatch(
 	const textHash = intercomTextHash(text);
 	const bodyHash = intercomBodyHash(text);
 
-	const activeReservations = pruneWakeReservations(wakeReservations, now);
+	const activeReservations = pruneWakeReservations(wakeReservations, now, request.observedBusy);
 	const activeReplay = pruneIntercomReplay(replay, now, Math.max(windowMs, dedupeWindowMs));
 	const existing = messages.filter((row) => row.batch === request.batch);
 	const priorReplay = activeReplay[request.batch];
@@ -660,6 +700,7 @@ export function enqueueIntercomBatch(
 		const held = reservations.find((one) => one.target === targetKey);
 		if (held !== undefined) {
 			if (!held.rows.includes(rowId)) held.rows.push(rowId);
+			held.expiresAt = Math.max(held.expiresAt, now + wakeTtlMs) as EpochMs;
 			return true;
 		}
 		const base = Math.max(0, request.executingBase);
@@ -813,7 +854,7 @@ export function enqueueIntercomBatch(
 	return {
 		ok: true,
 		messages: trimIntercomMessages(next, now, Math.max(windowMs, dedupeWindowMs)),
-		wakeReservations: pruneWakeReservations(reservations, now),
+		wakeReservations: pruneWakeReservations(reservations, now, request.observedBusy),
 		replay: nextReplay,
 		results,
 		changed: true,
@@ -827,6 +868,7 @@ export function ackIntercomMessage(
 	id: string,
 	now: number,
 	windowMs = INTERCOM_WINDOW_MS,
+	wakeGraceMs = INTERCOM_WAKE_GRACE_MS,
 ): { readonly messages: IntercomMessage[]; readonly wakeReservations: WakeReservation[]; readonly changed: boolean } {
 	const at = messages.findIndex((row) => row.id === id);
 	if (at === -1)
@@ -851,7 +893,7 @@ export function ackIntercomMessage(
 	};
 	return {
 		messages: trimIntercomMessages(messages.with(at, sent), now, windowMs),
-		wakeReservations: releaseWakeRow(wakeReservations, id, now),
+		wakeReservations: holdWakeAfterAck(wakeReservations, id, now, wakeGraceMs),
 		changed: true,
 	};
 }
@@ -943,7 +985,7 @@ export function claimIntercomRetry(
 	readonly reason: string | null;
 	readonly state: IntercomReceiptState;
 } {
-	const pruned = pruneWakeReservations(wakeReservations, now);
+	const pruned = pruneWakeReservations(wakeReservations, now, policy.observedBusy);
 	const at = messages.findIndex((row) => row.id === policy.id);
 	if (at === -1 || messages[at]?.state !== "pending")
 		return {
@@ -995,6 +1037,7 @@ export function claimIntercomRetry(
 		const held = reservations.find((one) => one.target === row.target);
 		if (held !== undefined) {
 			if (!held.rows.includes(row.id)) held.rows.push(row.id);
+			held.expiresAt = Math.max(held.expiresAt, now + (limits.wakeTtlMs ?? INTERCOM_WAKE_TTL_MS)) as EpochMs;
 		} else {
 			const base = Math.max(0, policy.executingBase);
 			if (base + reservations.length >= policy.maxExecuting) {
@@ -1143,7 +1186,8 @@ function runOf(row: SubagentRow): IntercomRosterEntry["run"] {
 	}
 }
 
-function busyKeys(source: IntercomRosterSource): string[] {
+/** Conversations of this session currently observed busy (excluding main), for held wake reconciliation. */
+export function intercomBusyKeys(source: IntercomRosterSource): ConversationKey[] {
 	const busy = new Set<string>();
 	for (const row of source.conversations) {
 		if (row.conversation !== source.main && row.run.kind === "busy") busy.add(row.conversation as string);
@@ -1151,7 +1195,7 @@ function busyKeys(source: IntercomRosterSource): string[] {
 	for (const row of source.open) {
 		if (row.run.kind === "busy") busy.add(row.conversation as string);
 	}
-	return [...busy];
+	return [...busy] as ConversationKey[];
 }
 
 /** Executing slots already in use outside intercom: reservations plus busy unmanaged conversations. */
@@ -1160,7 +1204,7 @@ export function intercomExecutingBase(source: IntercomRosterSource): number {
 	const inventory = {
 		open: source.open.length,
 		openNames: source.open.map((row) => row.name),
-		busy: busyKeys(source),
+		busy: intercomBusyKeys(source),
 		openConversations: source.open.map((row) => row.conversation as string),
 	};
 	return executingNow(clean, inventory);

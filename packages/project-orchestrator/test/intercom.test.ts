@@ -22,6 +22,7 @@ import {
 	intercomWakeFor,
 	isWildcardRecipient,
 	planIntercomTargets,
+	pruneWakeReservations,
 	sanitizeIntercomMessage,
 	sanitizeIntercomSummary,
 } from "../src/shared/intercom.ts";
@@ -549,7 +550,15 @@ it("atomically reserves idle wake slots across concurrent batches and releases t
 	const ackOne = ackIntercomMessage(shared.messages, shared.wakeReservations, firstId, 10_300);
 	assert.equal(ackOne.wakeReservations.length, 1, "one pending row still holds the slot");
 	const ackTwo = ackIntercomMessage(ackOne.messages, ackOne.wakeReservations, secondId, 10_400);
-	assert.equal(ackTwo.wakeReservations.length, 0, "the last ack releases the slot");
+	assert.equal(ackTwo.wakeReservations.length, 1, "the last ack keeps a held capacity commitment");
+	assert.equal(ackTwo.wakeReservations[0]?.rows.length, 0);
+	const released = pruneWakeReservations(ackTwo.wakeReservations, 10_450, [B]);
+	assert.equal(released.length, 0, "observing the target busy releases the held commitment");
+	assert.equal(
+		pruneWakeReservations(ackTwo.wakeReservations, 10_400 + 60_001, []).length,
+		0,
+		"the held commitment expires after its bounded grace",
+	);
 
 	const afterRelease = enqueue(
 		ackTwo.messages,
@@ -559,7 +568,7 @@ it("atomically reserves idle wake slots across concurrent batches and releases t
 		}),
 		10_500,
 		undefined,
-		ackTwo.wakeReservations,
+		released,
 	);
 	assert.ok(afterRelease.ok);
 	if (!afterRelease.ok) return;
@@ -638,11 +647,27 @@ it("rechecks full wake eligibility on retry and atomically claims/reserves slots
 	assert.equal(concurrent.row, null);
 
 	const settled = ackIntercomMessage(claimed.messages, claimed.wakeReservations, rowOne, 5_200);
-	const second = claimIntercomRetry(
+	const whileBusy = claimIntercomRetry(
 		settled.messages,
 		settled.wakeReservations,
-		{ id: rowTwo, eligible: true, reason: null, wakes: true, maxExecuting: 1, executingBase: 0 },
+		{
+			id: rowTwo,
+			eligible: true,
+			reason: null,
+			wakes: true,
+			observedBusy: [B],
+			maxExecuting: 1,
+			executingBase: 1,
+		},
 		5_300,
+	);
+	assert.equal(whileBusy.ok, false, "while the first target is observed busy the slot is still occupied");
+	assert.equal(whileBusy.wakeReservations.length, 0, "the busy report releases the held commitment");
+	const second = claimIntercomRetry(
+		whileBusy.messages,
+		whileBusy.wakeReservations,
+		{ id: rowTwo, eligible: true, reason: null, wakes: true, maxExecuting: 1, executingBase: 0 },
+		5_400,
 	);
 	assert.equal(second.ok, true);
 	assert.equal(second.wakeReservations.length, 1);

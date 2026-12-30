@@ -64,6 +64,8 @@ import {
 	type IntercomRosterSource,
 	IntercomStatusResult,
 	intercomBatchId,
+	intercomBodyHash,
+	intercomBusyKeys,
 	intercomExecutingBase,
 	intercomReceiptState,
 	intercomStatusOf,
@@ -105,6 +107,13 @@ function wakeTtlMs(): number | undefined {
 	return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+function wakeGraceMs(): number | undefined {
+	const raw = process.env.PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS;
+	if (raw === undefined || raw.trim() === "") return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 export function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
 	const empty = { messages: [], wakeReservations: [], replay: {} };
 	if (from > 3 || typeof old !== "object" || old === null || Array.isArray(old)) return empty;
@@ -118,7 +127,13 @@ export function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
 			{
 				...row,
 				bodyHash:
-					typeof row.bodyHash === "string" ? row.bodyHash : typeof row.textHash === "string" ? row.textHash : "0",
+					typeof row.bodyHash === "string"
+						? row.bodyHash
+						: typeof row.text === "string"
+							? intercomBodyHash(sanitizeIntercomMessage(row.text))
+							: typeof row.textHash === "string"
+								? row.textHash
+								: "0",
 				wakes: row.wakes === true,
 			} as never,
 		];
@@ -225,6 +240,7 @@ export const IntercomService = projectsPlugin.local("intercom-store", {
 				eligible: bool(),
 				reason: union([str({ max: 300 }), nul()]),
 				wakes: bool(),
+				observedBusy: opt(arr(ConversationKey, { max: 200 })),
 				maxExecuting: int({ min: 0, max: 50 }),
 				executingBase: int({ min: 0, max: 1_000 }),
 			}),
@@ -413,10 +429,8 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 					);
 					if (!outcome.ok) throw invalid("args", outcome.error);
 					doc.replay = outcome.replay;
-					if (outcome.changed) {
-						doc.messages = outcome.messages;
-						doc.wakeReservations = outcome.wakeReservations;
-					}
+					doc.wakeReservations = outcome.wakeReservations;
+					if (outcome.changed) doc.messages = outcome.messages;
 					return { results: outcome.results };
 				}, ctx),
 			bind: async ({ session, incarnation }, ctx) =>
@@ -445,7 +459,14 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 					const existing = doc.messages.find((row) => row.id === id);
 					if (existing !== undefined && existing.sender !== sender)
 						throw forbidden("projects: that intercom message belongs to another sender");
-					const outcome = ackIntercomMessage(doc.messages, doc.wakeReservations, id, Date.now());
+					const outcome = ackIntercomMessage(
+						doc.messages,
+						doc.wakeReservations,
+						id,
+						Date.now(),
+						undefined,
+						wakeGraceMs(),
+					);
 					if (outcome.changed) {
 						doc.messages = outcome.messages;
 						doc.wakeReservations = outcome.wakeReservations;
@@ -486,13 +507,16 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 						}),
 					);
 				}, ctx),
-			claimRetry: async ({ session, sender, id, eligible, reason, wakes, maxExecuting, executingBase }, ctx) =>
+			claimRetry: async (
+				{ session, sender, id, eligible, reason, wakes, observedBusy, maxExecuting, executingBase },
+				ctx,
+			) =>
 				await self.tx(async (tx) => {
 					const doc = await tx.draft(docs, session);
 					const outcome = claimIntercomRetry(
 						doc.messages,
 						doc.wakeReservations,
-						{ id, sender, eligible, reason, wakes, maxExecuting, executingBase },
+						{ id, sender, eligible, reason, wakes, observedBusy, maxExecuting, executingBase },
 						Date.now(),
 						{ wakeTtlMs: wakeTtlMs() },
 					);
@@ -634,6 +658,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 							text,
 							...(args.inReplyTo === undefined ? {} : { replyTo: args.inReplyTo }),
 							targets,
+							observedBusy: intercomBusyKeys(source),
 							maxExecuting: source.maxExecuting,
 							executingBase: intercomExecutingBase(source),
 						},
@@ -726,6 +751,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 							eligible: wake.eligible,
 							reason: wake.reason,
 							wakes: wake.wakes,
+							observedBusy: intercomBusyKeys(source),
 							maxExecuting: source.maxExecuting,
 							executingBase: intercomExecutingBase(source),
 						},
@@ -742,6 +768,7 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 							eligible: args.eligible,
 							reason: args.reason,
 							wakes: args.wakes,
+							observedBusy: args.observedBusy,
 							maxExecuting: args.maxExecuting,
 							executingBase: args.executingBase,
 						},
