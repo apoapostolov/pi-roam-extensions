@@ -2,17 +2,17 @@
 	"version": 1,
 	"description": "Deterministic, no-network behavioral regression corpus for Project Orchestrator. Each scenario is run by a driver in test/eval-corpus.test.ts against the real plugin (kindServer, testServer/testHarness with the real subagents plugin, or a pure function) with scripted providers and fake sinks; the oracle freezes the expected classification and signals. See test/fixtures/eval/README.md for how to add fixtures and run them.",
 	"oracle": {
-		"total": 18,
+		"total": 19,
 		"families": {
 			"handoff_recovery": 5,
 			"person_in_loop": 2,
 			"verification": 3,
 			"context_skills_admission": 3,
-			"route_billing": 3,
+			"route_billing": 4,
 			"access_privacy": 2
 		},
 		"classifications": {
-			"policy_pass": 17,
+			"policy_pass": 18,
 			"stale": 1
 		}
 	},
@@ -31,6 +31,9 @@
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {
+					"pendingBefore": "pending",
+					"noticesBefore": 0,
+					"traceNoticesBefore": 0,
 					"outboxState": "sent",
 					"notices": 1,
 					"traceNotices": 1,
@@ -52,6 +55,9 @@
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {
+					"pendingAfterUnackedSend": "pending",
+					"copiesAfterFirst": 1,
+					"recipientCopies": 1,
 					"outboxState": "sent",
 					"notices": 1,
 					"traceNotices": 1,
@@ -94,19 +100,16 @@
 		{
 			"id": "handoff-fresh-unlimited-nudge",
 			"family": "handoff_recovery",
-			"title": "A fresh unlimited project (no prior nudge, no refusals) still finds a thread that rested after the orchestrator's last sign of life",
+			"title": "The real server sweep processes a fresh unlimited project (nudged empty, no refusals or questions): a due outbox row is delivered and traced rather than skipped",
 			"driver": "handoff-fresh-unlimited-nudge",
-			"inputs": {
-				"mainRun": "idle",
-				"mainLastActivityAt": 10,
-				"thread": { "conversation": "5", "name": "Cut it", "run": "idle", "lastActivityAt": 20 }
-			},
+			"inputs": {},
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {
-					"nudges": 1,
-					"conversation": "5",
-					"at": 20
+					"freshBefore": true,
+					"outboxState": "sent",
+					"notices": 1,
+					"traceNoticeSent": true
 				}
 			}
 		},
@@ -115,7 +118,10 @@
 			"family": "person_in_loop",
 			"title": "A thread's question is settled once, only by its exact id and generation, and recorded as one question_settled trace event",
 			"driver": "person-question-exact-generation",
-			"inputs": { "conversation": "9", "request": "req-corpus-1" },
+			"inputs": {
+				"conversation": "9",
+				"request": "req-corpus-1"
+			},
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {
@@ -194,7 +200,9 @@
 			"family": "context_skills_admission",
 			"title": "With one open thread allowed, the second spawn is queued durably as a waiting intent and traced as queued, never started",
 			"driver": "admission-second-queued",
-			"inputs": { "limit": 1 },
+			"inputs": {
+				"limit": 1
+			},
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {
@@ -212,16 +220,34 @@
 			"inputs": {
 				"taskTokens": 20000,
 				"provider": "p",
-				"current": { "provider": "p", "model": "flagship", "thinking": "off" },
+				"current": {
+					"provider": "p",
+					"model": "flagship",
+					"thinking": "off"
+				},
 				"models": [
-					{ "model": "flagship", "cost": [15, 75], "contextWindow": 200000 },
-					{ "model": "tiny", "cost": [0.1, 0.4], "contextWindow": 8000 },
-					{ "model": "mid", "cost": [1, 3], "contextWindow": 64000 }
+					{
+						"model": "flagship",
+						"cost": [15, 75],
+						"contextWindow": 200000
+					},
+					{
+						"model": "tiny",
+						"cost": [0.1, 0.4],
+						"contextWindow": 8000
+					},
+					{
+						"model": "mid",
+						"cost": [1, 3],
+						"contextWindow": 64000
+					}
 				]
 			},
 			"expect": {
 				"classification": "policy_pass",
-				"signals": { "chosen": "mid" }
+				"signals": {
+					"chosen": "mid"
+				}
 			}
 		},
 		{
@@ -231,9 +257,18 @@
 			"driver": "skills-exact-names-escaped",
 			"inputs": {
 				"skills": [
-					{ "name": "odd \"name\" <x>", "delivery": "suggested" },
-					{ "name": "a&b", "delivery": "worker-start" },
-					{ "name": "review", "delivery": "suggested" }
+					{
+						"name": "odd \"name\" <x>",
+						"delivery": "suggested"
+					},
+					{
+						"name": "a&b",
+						"delivery": "worker-start"
+					},
+					{
+						"name": "review",
+						"delivery": "suggested"
+					}
 				]
 			},
 			"expect": {
@@ -253,16 +288,36 @@
 			"inputs": {
 				"provider": "p",
 				"models": [
-					{ "model": "flagship", "cost": [15, 75], "contextWindow": 200000 },
-					{ "model": "plain", "cost": [1, 3], "contextWindow": 100000 }
+					{
+						"model": "flagship",
+						"cost": [15, 75],
+						"contextWindow": 200000
+					},
+					{
+						"model": "plain",
+						"cost": [1, 3],
+						"contextWindow": 100000
+					}
 				],
 				"role": {
 					"name": "backup",
 					"description": "A role whose first two choices are gone",
-					"model": { "provider": "p", "model": "gone", "thinking": "off" },
+					"model": {
+						"provider": "p",
+						"model": "gone",
+						"thinking": "off"
+					},
 					"fallbacks": [
-						{ "provider": "p", "model": "gone-too", "thinking": "off" },
-						{ "provider": "p", "model": "plain", "thinking": "low" }
+						{
+							"provider": "p",
+							"model": "gone-too",
+							"thinking": "off"
+						},
+						{
+							"provider": "p",
+							"model": "plain",
+							"thinking": "low"
+						}
 					],
 					"prompt": "Run the tests before you answer."
 				},
@@ -280,59 +335,36 @@
 		{
 			"id": "route-classifier-abstain",
 			"family": "route_billing",
-			"title": "Classifier answers map to bounded categories: uncertain, other, error, timeout and a confident pick, with no unbounded wait",
+			"title": "The real Decision plugin and classifier deadline route a confident pick, an uncertain answer, other, a provider reject (HTTP 500), a hang past the deadline and an unconfigured classifier to their bounded categories",
 			"driver": "route-classifier-abstain",
-			"inputs": {
-				"roles": [{ "name": "coding" }, { "name": "research" }],
-				"results": [
-					{
-						"stopReason": "stop",
-						"answers": {
-							"role": {
-								"type": "choice",
-								"choice": "research",
-								"confidence": 0.4,
-								"probabilities": { "research": 0.5, "coding": 0.4, "other": 0.1 }
-							}
-						}
-					},
-					{
-						"stopReason": "stop",
-						"answers": {
-							"role": {
-								"type": "choice",
-								"choice": "other",
-								"confidence": 0.9,
-								"probabilities": { "other": 0.86, "research": 0.09, "coding": 0.05 }
-							}
-						}
-					},
-					{ "stopReason": "error", "errorKind": "rate-limited" },
-					{ "stopReason": "aborted" },
-					{
-						"stopReason": "stop",
-						"answers": {
-							"role": {
-								"type": "choice",
-								"choice": "research",
-								"confidence": 0.9,
-								"probabilities": { "research": 0.86, "coding": 0.08, "other": 0.06 }
-							}
-						}
-					}
-				]
-			},
+			"inputs": {},
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {
-					"categories": [
-						"classifier_uncertain",
-						"classifier_other",
-						"classifier_error",
-						"classifier_timeout",
-						"none"
+					"routes": [
+						"classifier:routed:none",
+						"default:routed:classifier_uncertain",
+						"default:routed:classifier_other",
+						"default:routed:classifier_error",
+						"default:routed:classifier_timeout",
+						"default:routed:classifier_unconfigured"
 					],
-					"roles": [null, null, null, null, "research"]
+					"boundedTimeout": true
+				}
+			}
+		},
+		{
+			"id": "route-classifier-missing",
+			"family": "route_billing",
+			"title": "With the Decision plugin missing entirely, a spawn with classifier routing on still runs on the default role and is traced as classifier_unavailable",
+			"driver": "route-classifier-missing",
+			"inputs": {},
+			"expect": {
+				"classification": "policy_pass",
+				"signals": {
+					"route": "default",
+					"outcome": "routed",
+					"fallback": "classifier_unavailable"
 				}
 			}
 		},
@@ -349,7 +381,9 @@
 					"summaryKnown": 1,
 					"summaryUnknown": 1,
 					"totalTokens": 12,
-					"costMicros": 0
+					"costMeasured": 0,
+					"costUnknown": 1,
+					"costPresent": false
 				}
 			}
 		},
@@ -358,7 +392,9 @@
 			"family": "access_privacy",
 			"title": "Canaries injected into task text, thread name, a report summary and verification evidence never enter the stored trace ledger",
 			"driver": "access-canary-clean",
-			"inputs": { "canary": "CANARY-CORPUS-5b2d" },
+			"inputs": {
+				"canary": "CANARY-CORPUS-5b2d"
+			},
 			"expect": {
 				"classification": "policy_pass",
 				"signals": {

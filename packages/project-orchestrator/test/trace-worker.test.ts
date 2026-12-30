@@ -40,7 +40,7 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { type ModelRole, ProjectKind } from "../contract.ts";
 import { CLASSIFY_OTHER, CLASSIFY_QUESTION } from "../src/shared/roles.ts";
-import type { TraceLedger } from "../src/shared/trace.ts";
+import { type TraceLedger, validRef } from "../src/shared/trace.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
 
 const DECISION = fileURLToPath(new URL("../../decision/", import.meta.url));
@@ -65,12 +65,19 @@ let copy: Awaited<ReturnType<typeof pluginCopy>>;
 const realFetch = globalThis.fetch;
 let sent: { readonly url: string; readonly body: Record<string, unknown> | undefined }[] = [];
 let reply: (body: Record<string, unknown>) => Response = () => new Response("no reply", { status: 500 });
+let hang = false;
 
 async function standIn(input: string | URL | Request, init?: RequestInit): Promise<Response> {
 	const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 	const body = init?.body === undefined ? undefined : (JSON.parse(String(init.body)) as Record<string, unknown>);
 	sent.push({ url, body });
 	if (url !== "https://api.openai.com/v1/decisions") return new Response("not found", { status: 404 });
+	if (hang)
+		return await new Promise<Response>((_, reject) => {
+			const abort = () => reject(new Error("aborted"));
+			if (init?.signal?.aborted) abort();
+			else init?.signal?.addEventListener("abort", abort, { once: true });
+		});
 	return reply(body ?? {});
 }
 
@@ -98,6 +105,7 @@ function answers(choice: string, confidence: number, probabilities: Record<strin
 
 beforeEach(async () => {
 	sent = [];
+	hang = false;
 	reply = () => new Response("no reply", { status: 500 });
 	rows = [];
 	globalThis.fetch = standIn as typeof fetch;
@@ -242,8 +250,8 @@ async function traceOf(): Promise<TraceLedger> {
 }
 
 /** Waits up to five seconds for the trace ledger to satisfy `done`. */
-async function waitTrace(done: (ledger: TraceLedger) => boolean): Promise<TraceLedger> {
-	const deadline = Date.now() + 5_000;
+async function waitTrace(done: (ledger: TraceLedger) => boolean, ms = 5_000): Promise<TraceLedger> {
+	const deadline = Date.now() + ms;
 	for (;;) {
 		const ledger = await traceOf();
 		if (done(ledger)) return ledger;
@@ -417,13 +425,14 @@ it("traces every spawn from request to routing to settle, with route source, bac
 	assert.equal(requested.length, 6);
 	assert.equal(routed.length, 6);
 	assert.equal(settled.length, 6);
-	// The same call id ties the request, its routing and its settlement together.
+	// The same call id ties the request, its routing and its settlement together; cause links are the canonical
+	// event ids (opaque hashes), never readable prefixes made of caller text.
 	for (const route of routed) {
-		assert.equal(route.cause, `spawn_requested:${route.task}`);
 		assert.ok(requested.some((one) => one.id === route.cause && one.task === route.task));
+		assert.equal(validRef(route.id), true, "a route event id is a canonical safe reference");
 	}
 	for (const done of settled) {
-		assert.equal(done.cause, `spawn_requested:${done.task}`);
+		assert.ok(requested.some((one) => one.id === done.cause && one.task === done.task));
 	}
 	assert.deepEqual(
 		routed.map((one) => [one.route, one.outcome, one.fallback ?? null, one.backupIndex ?? null]),
@@ -487,7 +496,7 @@ it("traces classifier and cheap routes with bounded fallback categories", async 
 	]);
 	assert.equal((await h.ask("Chat.", context)).status, "done");
 
-	// The provider errors: fallback category classifier_error, still the default role.
+	// The provider errors (rejects the request): fallback category classifier_error, still the default role.
 	reply = () => new Response("provider exploded", { status: 500 });
 	h.respond([
 		script('return await tools.pi__subagents__tools__spawn({ name: "Err", task: "Do it anyway." });'),
@@ -496,7 +505,40 @@ it("traces classifier and cheap routes with bounded fallback categories", async 
 	]);
 	assert.equal((await h.ask("Try.", context)).status, "done");
 
-	let ledger = await waitTrace((now) => now.events.filter((one) => one.kind === "spawn_routed").length >= 3);
+	// The provider hangs past the classifier deadline: a genuine timeout, bounded, never blocking the spawn.
+	hang = true;
+	const hungAt = Date.now();
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Slow", task: "Take a while." });'),
+		said("Done."),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Try a slow one.", context)).status, "done");
+	const hungFor = Date.now() - hungAt;
+	hang = false;
+	assert.ok(hungFor >= 800 && hungFor < 8_000, `the classifier deadline bounded the spawn (${hungFor} ms)`);
+
+	// No classifier model selected: the Decision remote refuses before any request; classifier_unconfigured.
+	await t.host.root(
+		async (ctx) => {
+			const settings = await ctx.get(DecisionSettingsKind.contract, { workspace: pi, thing: decisionSettings });
+			try {
+				await settings.clearSelection!({}, ctx);
+			} finally {
+				settings.release();
+			}
+		},
+		context,
+		{ principal: by },
+	);
+	h.respond([
+		script('return await tools.pi__subagents__tools__spawn({ name: "Unset", task: "Go anyway." });'),
+		said("Done."),
+		said("Started."),
+	]);
+	assert.equal((await h.ask("Try unset.", context)).status, "done");
+
+	let ledger = await waitTrace((now) => now.events.filter((one) => one.kind === "spawn_routed").length >= 5);
 	const routes = ledger.events.filter((one) => one.kind === "spawn_routed");
 	assert.deepEqual(
 		routes.map((one) => [one.route, one.outcome, one.fallback]),
@@ -504,6 +546,8 @@ it("traces classifier and cheap routes with bounded fallback categories", async 
 			["classifier", "routed", "none"],
 			["default", "routed", "classifier_other"],
 			["default", "routed", "classifier_error"],
+			["default", "routed", "classifier_timeout"],
+			["default", "routed", "classifier_unconfigured"],
 		],
 	);
 
@@ -516,7 +560,7 @@ it("traces classifier and cheap routes with bounded fallback categories", async 
 		said("Started."),
 	]);
 	assert.equal((await h.ask("Go cheap.", context)).status, "done");
-	ledger = await waitTrace((now) => now.events.filter((one) => one.kind === "spawn_routed").length >= 4);
+	ledger = await waitTrace((now) => now.events.filter((one) => one.kind === "spawn_routed").length >= 6);
 	const cheap = ledger.events.filter((one) => one.kind === "spawn_routed").at(-1)!;
 	assert.equal(cheap.route, "cheap");
 	assert.equal(cheap.outcome, "routed");
@@ -609,4 +653,96 @@ it("traces verify invalidation and stop refusal, and keeps canaries out of the s
 	assert.equal(stored.includes("/Users/secret"), false, "a file path reached the stored trace");
 	assert.equal(stored.includes("Green."), false, "verification evidence reached the stored trace");
 	assert.deepEqual(h.errors, []);
+});
+
+it("never delays or fails a spawn, a report send or a stop on a slow or failing trace write", async () => {
+	// Slow writes: each trace write takes 3 s, but the spawn turn answers at once and the event lands afterwards.
+	process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS = "3000";
+	try {
+		const started = Date.now();
+		h.respond([
+			script('return await tools.pi__subagents__tools__spawn({ name: "Cut it", task: "Start." });'),
+			said("Thread done."),
+			said("Started."),
+			said("More."),
+		]);
+		assert.equal((await h.ask("Go.", context)).status, "done");
+		const elapsed = Date.now() - started;
+		assert.ok(elapsed < 2_500, `the spawn turn waited for its slow trace write (${elapsed} ms)`);
+		// Not awaited: right after the turn the slow spawn_settled event has not landed yet.
+		const during = await traceOf();
+		assert.equal(
+			during.events.some((one) => one.kind === "spawn_settled"),
+			false,
+			"the spawn settled before its slow trace write completed, so it never awaited it",
+		);
+		// Wait for every delayed write of this slow turn to land before switching the knob off and testing failure.
+		await waitTrace((now) => {
+			const kinds = now.events.map((one) => one.kind);
+			return (
+				kinds.includes("spawn_requested") &&
+				kinds.includes("spawn_routed") &&
+				kinds.includes("spawn_settled") &&
+				kinds.filter((kind) => kind === "run_settled").length >= 2
+			);
+		}, 10_000);
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_MS;
+	}
+
+	// Failing writes: the spawn, a thread's report send (outbox + notice) and a stop still work; nothing is traced.
+	process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_FAIL = "1";
+	try {
+		const before = (await traceOf()).events.length;
+		h.respond([
+			script('return await tools.pi__subagents__tools__spawn({ name: "Fail thread", task: "Start." });'),
+			script(
+				'return await tools.apo__project_orchestrator__project__report({ kind: "progress", summary: "Half done" });',
+			),
+			said("Reported."),
+			said("Started."),
+			said("More."),
+		]);
+		assert.equal((await h.ask("Go.", context)).status, "done");
+		const readNotices = async () =>
+			asOwner(async (ctx) => {
+				const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project });
+				try {
+					const read = withTicks(ref, "read");
+					if (read === undefined) throw new Error("no read tick");
+					return await until(read.notices!, (value) => value !== undefined, within("the notices", ctx));
+				} finally {
+					ref.release();
+				}
+			});
+		const noticesDeadline = Date.now() + 5_000;
+		let notices = await readNotices();
+		while (notices.length === 0 && Date.now() < noticesDeadline) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			notices = await readNotices();
+		}
+		assert.equal(notices.length, 1, "the report was delivered and its notice kept despite the failing trace write");
+		h.respond([
+			script(
+				'return await tools.apo__project_orchestrator__project__verify({ name: "Fail thread", verdict: "passed", evidence: "Green." });',
+			),
+			said("Verified."),
+			said("More."),
+		]);
+		assert.equal((await h.ask("Verify it.", context)).status, "done");
+		h.respond([
+			script(
+				'try { await tools.pi__subagents__tools__stop({ name: "Fail thread", archive: true }); return "stopped"; } catch (error) { return String(error); }',
+			),
+			said("Resolved."),
+			said("More."),
+		]);
+		assert.equal((await h.ask("Resolve it.", context)).status, "done");
+		assert.match(h.results().at(-1)?.text ?? "", /stopped/);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.equal((await traceOf()).events.length, before, "a failing trace write stores no event");
+		assert.deepEqual(h.errors, []);
+	} finally {
+		delete process.env.PROJECT_ORCHESTRATOR_TRACE_WRITE_FAIL;
+	}
 });

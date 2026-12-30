@@ -37,7 +37,7 @@ export const TRACE_EVENT_MAX = 400;
 /** How long an event is kept: seven days from its `at`, pruned when the next event is recorded. */
 export const TRACE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 
-/** The longest id, task, run or cause reference: bounded, printable, no whitespace. */
+/** The longest id, task, run or cause reference: bounded; stored references are canonical safe ids or hashes. */
 export const TRACE_REF_MAX = 200;
 
 /** The largest token count or cost a numeric metric may hold (clamped; a larger number is not trusted). */
@@ -46,8 +46,28 @@ export const TRACE_METRIC_MAX = 1_000_000_000_000;
 /** The bytes of a JSON event are bounded by its closed schema; this is only a sanity ceiling for a stored ledger. */
 export const TRACE_DROPS_MAX = 1_000_000_000;
 
-/** An internal reference (event id, task/run/attempt/cause ref): bounded, no whitespace or control characters. */
-export const TraceRef = str({ min: 1, max: TRACE_REF_MAX, pattern: "^[^\\s\\u0000-\\u001f]+$" });
+/**
+ * A stored reference must be a canonical safe internal id: an opaque hash (`h:` + 16 hex digits), a short numeric
+ * id (up to 20 digits, as conversations and task ids are) or a lowercase UUID. Raw words, paths, URLs, tokens and
+ * secret-shaped strings are never canonical: builders map arbitrary caller strings through `traceRef`, which hashes
+ * them, and `traceEventProblem` rejects anything else before storage.
+ */
+const HASH_REF = /^h:[0-9a-f]{16}$/;
+const NUMERIC_REF = /^[0-9]{1,20}$/;
+const UUID_REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CONVERSATION_REF = /^[1-9][0-9]{0,19}$/;
+
+/** The schema pattern of a canonical stored reference (hash, short numeric id or UUID). */
+export const TRACE_REF_PATTERN =
+	"^(?:h:[0-9a-f]{16}|[0-9]{1,20}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
+
+/**
+ * A reference field as the method schema accepts it: bounded text, never stored raw. The server's `recordTrace` and
+ * `canonicalTraceEvent` hash any caller string that is not already a canonical safe reference before storage, and
+ * `traceEventProblem` refuses a non-canonical reference; so paths, URLs, text and secret-shaped values never enter
+ * the ledger.
+ */
+export const TraceRef = str({ min: 1, max: TRACE_REF_MAX });
 
 /** What happened. One event is one bounded kind; fields not meaningful for it stay absent. */
 export const TraceKind = oneOf(
@@ -217,21 +237,51 @@ export type TraceUpsert = {
 	readonly dropped: "expired" | "rejected" | undefined;
 };
 
-/** The longest reference a string may hold; longer internal ids keep a stable hash suffix so they stay distinct. */
+/**
+ * The canonical safe reference for an internal or caller-provided string: a canonical safe id/hash is kept as is;
+ * anything else (paths, URLs, raw words, secret-shaped strings, control characters, ...) becomes an opaque
+ * `h:<16 hex>` hash of the whole text. Never returns raw text that is not already a canonical safe reference.
+ * Deterministic and browser-safe.
+ */
 export function traceRef(text: string, max = TRACE_REF_MAX): string {
-	if (text.length <= max) return text;
-	const head = text.slice(0, max - 17);
-	return `${head}:${fnv1a(text)}`;
+	if (isCanonicalRef(text) && text.length <= max) return text;
+	const hash = `h:${hash16(text)}`;
+	return hash.length <= max ? hash : hash.slice(0, Math.max(1, max));
 }
 
-/** A tiny non-cryptographic 32-bit hash as 8 hex digits, for shortening too-long internal ids only. */
-function fnv1a(text: string): string {
-	let hash = 0x811c9dc5;
+/** A 64-bit-ish non-cryptographic hash as 16 hex digits (two independently seeded 32-bit FNV-1a lanes). */
+function hash16(text: string): string {
+	return `${fnv1a(text, 0x811c9dc5).toString(16).padStart(8, "0")}${fnv1a(text, 0x9e3779b1).toString(16).padStart(8, "0")}`;
+}
+
+/** One 32-bit FNV-1a lane, seeded, as an unsigned integer. */
+function fnv1a(text: string, seed: number): number {
+	let hash = seed >>> 0;
 	for (let at = 0; at < text.length; at++) {
 		hash ^= text.charCodeAt(at);
 		hash = Math.imul(hash, 0x01000193) >>> 0;
 	}
-	return hash.toString(16).padStart(8, "0");
+	return hash >>> 0;
+}
+
+/** Whether `text` is a canonical stored reference: opaque hash, short numeric id or lowercase UUID. */
+export function isCanonicalRef(text: string): boolean {
+	return (
+		text.length > 0 &&
+		text.length <= TRACE_REF_MAX &&
+		(HASH_REF.test(text) || NUMERIC_REF.test(text) || UUID_REF.test(text))
+	);
+}
+
+/** A canonical copy of `event`: every reference field is mapped through `traceRef`, so no caller string is stored raw. */
+export function canonicalTraceEvent(event: TraceEvent): TraceEvent {
+	return {
+		...event,
+		id: traceRef(event.id),
+		...(event.task === undefined ? {} : { task: traceRef(event.task) }),
+		...(event.run === undefined ? {} : { run: traceRef(event.run) }),
+		...(event.cause === undefined ? {} : { cause: traceRef(event.cause) }),
+	};
 }
 
 /** A finite non-negative number from an unknown value, or undefined (never NaN/Infinity, never negative). */
@@ -242,10 +292,11 @@ function metric(value: unknown, max = TRACE_METRIC_MAX): number | undefined {
 
 /**
  * The trace usage of one provider message's `usage` object. Missing or malformed token fields make the whole usage
- * unknown (no partial guess, no zero invented); a missing or malformed cost leaves the tokens measured with `costBasis:
+ * unknown (no partial guess, no zero invented); a zero-filled usage on an `error` or `aborted` response is a provider
+ * default, not a measurement, and stays unknown; a missing or malformed cost leaves tokens measured with `costBasis:
  * "unknown"`. A cost is `billed` only when the provider reported it (`totalFromProvider: true`), else `estimated`.
  */
-export function usageOf(value: unknown): TraceUsage {
+export function usageOf(value: unknown, options: { readonly stopReason?: string } = {}): TraceUsage {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return { ...UNKNOWN_USAGE };
 	const usage = value as { readonly [key: string]: unknown };
 	const input = metric(usage.input);
@@ -261,6 +312,15 @@ export function usageOf(value: unknown): TraceUsage {
 		total === undefined
 	)
 		return { ...UNKNOWN_USAGE };
+	// A provider error or abort without usage often carries an all-zero default; it is not a measured zero.
+	const zeroFilledError =
+		(options.stopReason === "error" || options.stopReason === "aborted") &&
+		input === 0 &&
+		output === 0 &&
+		cacheRead === 0 &&
+		cacheWrite === 0 &&
+		total === 0;
+	if (zeroFilledError) return { ...UNKNOWN_USAGE };
 	const reasoning = metric(usage.reasoning);
 	const cost =
 		typeof usage.cost === "object" && usage.cost !== null && !Array.isArray(usage.cost)
@@ -312,6 +372,31 @@ export function sumUsage(left: TraceUsage, right: TraceUsage): TraceUsage {
 	};
 }
 
+/** One generation attempt's measured responses (tracked per attempt so retries never blend silently). */
+export type UsageAttempt = {
+	readonly usage: TraceUsage;
+	readonly responses: number;
+};
+
+/**
+ * Aggregates per-attempt usage for one run only when it is complete: every attempt is known and the number of
+ * measured responses equals the number of responses the run's committed history says it had (`responsesInRun`,
+ * `undefined` when the run history could not be read). A resumed run whose earlier attempts were not observed, a
+ * partial run, or a run with more responses than were measured stays explicit unknown (never a fabricated complete
+ * total); `responses` is the count actually measured.
+ */
+export function aggregateRunUsage(
+	attempts: readonly UsageAttempt[],
+	responsesInRun: number | undefined,
+): { readonly usage: TraceUsage; readonly responses: number } {
+	const responses = attempts.reduce((total, attempt) => total + Math.max(0, attempt.responses), 0);
+	if (attempts.length === 0 || responsesInRun === undefined || responsesInRun !== responses)
+		return { usage: { ...UNKNOWN_USAGE }, responses };
+	let usage: TraceUsage = attempts[0]!.usage;
+	for (let at = 1; at < attempts.length; at++) usage = sumUsage(usage, attempts[at]!.usage);
+	return { usage, responses };
+}
+
 /** Whether a usage object is internally consistent: known usage carries numbers; unknown carries none. */
 export function usageProblem(usage: TraceUsage): string | undefined {
 	if (!usage.known) {
@@ -359,7 +444,15 @@ const OUTCOMES_BY_KIND: Readonly<Record<TraceKind, readonly TraceOutcome[]>> = {
  */
 export function traceEventProblem(event: TraceEvent): string | undefined {
 	if (event.v !== TRACE_SCHEMA_VERSION) return `unsupported trace schema version ${String(event.v)}`;
-	if (!validRef(event.id)) return "the event id is not a bounded reference";
+	if (!validRef(event.id)) return "the event id is not a canonical safe reference";
+	for (const field of ["task", "run", "cause"] as const) {
+		const value = event[field];
+		if (value !== undefined && !validRef(value)) return `the event ${field} is not a canonical safe reference`;
+	}
+	for (const field of ["conversation", "subject"] as const) {
+		const value = event[field];
+		if (value !== undefined && !CONVERSATION_REF.test(value)) return `the event ${field} is not a conversation key`;
+	}
 	if (event.outcome === undefined) return `a ${event.kind} event needs an outcome`;
 	const allowed = OUTCOMES_BY_KIND[event.kind];
 	if (!allowed.includes(event.outcome)) return `a ${event.kind} event cannot have outcome ${event.outcome}`;
@@ -387,14 +480,9 @@ export function traceEventProblem(event: TraceEvent): string | undefined {
 	return undefined;
 }
 
-/** Whether `text` is a bounded reference: not empty, at most `TRACE_REF_MAX`, and no whitespace or control characters. */
+/** Whether `text` is a bounded canonical reference: an opaque hash, a short numeric id or a lowercase UUID. */
 export function validRef(text: string): boolean {
-	if (text.length === 0 || text.length > TRACE_REF_MAX) return false;
-	for (let at = 0; at < text.length; at++) {
-		const code = text.charCodeAt(at);
-		if (code <= 0x20 || code === 0x7f) return false;
-	}
-	return true;
+	return isCanonicalRef(text);
 }
 
 /** `ledger` with one rejected (malformed) event counted, its events and timestamps unchanged. */
@@ -491,9 +579,16 @@ export type TraceSummary = {
 		readonly cacheRead: number;
 		readonly cacheWrite: number;
 		readonly total: number;
-		readonly costMicros: number;
-		readonly costBilledMicros: number;
-		readonly costEstimatedMicros: number;
+		/** Known-usage runs whose cost was measured (billed or estimated); zero with none: no cost is presented as measured. */
+		readonly costMeasured: number;
+		/** Known-usage runs whose tokens were measured but whose cost was not reported. */
+		readonly costUnknown: number;
+		readonly costBilled: number;
+		readonly costEstimated: number;
+		/** Sum of measured costs; absent when no run measured a cost (never a zero standing in for "none measured"). */
+		readonly costMicros?: number;
+		readonly costBilledMicros?: number;
+		readonly costEstimatedMicros?: number;
 	};
 	readonly drops: TraceDrops;
 };
@@ -528,6 +623,10 @@ export function summarizeTrace(ledger: TraceLedger): TraceSummary {
 		cacheRead: 0,
 		cacheWrite: 0,
 		total: 0,
+		costMeasured: 0,
+		costUnknown: 0,
+		costBilled: 0,
+		costEstimated: 0,
 		costMicros: 0,
 		costBilledMicros: 0,
 		costEstimatedMicros: 0,
@@ -546,15 +645,30 @@ export function summarizeTrace(ledger: TraceLedger): TraceSummary {
 		usage.cacheWrite += measured.cacheWrite ?? 0;
 		usage.total += measured.total ?? 0;
 		if (measured.costMicros !== undefined) {
+			usage.costMeasured++;
 			usage.costMicros += measured.costMicros;
-			if (measured.costBasis === "billed") usage.costBilledMicros += measured.costMicros;
-			else usage.costEstimatedMicros += measured.costMicros;
+			if (measured.costBasis === "billed") {
+				usage.costBilled++;
+				usage.costBilledMicros += measured.costMicros;
+			} else {
+				usage.costEstimated++;
+				usage.costEstimatedMicros += measured.costMicros;
+			}
+		} else {
+			usage.costUnknown++;
 		}
 	}
 	const newest = events.reduce<number | undefined>(
 		(last, one) => (last === undefined || one.at > last ? one.at : last),
 		undefined,
 	);
+	const { costMicros, costBilledMicros, costEstimatedMicros, ...counters } = usage;
+	const usageSummary = {
+		...counters,
+		...(usage.costMeasured === 0 ? {} : { costMicros }),
+		...(usage.costBilled === 0 ? {} : { costBilledMicros }),
+		...(usage.costEstimated === 0 ? {} : { costEstimatedMicros }),
+	};
 	return {
 		v: ledger.v,
 		total: events.length,
@@ -585,7 +699,7 @@ export function summarizeTrace(ledger: TraceLedger): TraceSummary {
 			events.filter((one) => one.kind === "stop_refused"),
 			(one) => one.outcome,
 		),
-		usage,
+		usage: usageSummary,
 		drops: ledger.drops,
 	};
 }
@@ -603,7 +717,7 @@ export function spawnRoutedEvent(args: {
 	const call = traceRef(args.callId);
 	return {
 		v: TRACE_SCHEMA_VERSION,
-		id: traceRef(`spawn_routed:${call}`),
+		id: traceRef(`spawn_routed:${args.callId}`),
 		at: args.at as EpochMs,
 		kind: "spawn_routed",
 		conversation: args.conversation,
@@ -614,11 +728,14 @@ export function spawnRoutedEvent(args: {
 		...(args.backupIndex === undefined
 			? {}
 			: { backupIndex: Math.max(0, Math.min(5, Math.round(args.backupIndex))) }),
-		cause: traceRef(`spawn_requested:${call}`),
+		cause: traceRef(`spawn_requested:${args.callId}`),
 	};
 }
 
-/** A notice delivery attempt event: its stable id per row (or notice) and attempt, at `at`. */
+/**
+ * A notice delivery attempt event: its stable id per row (or notice) and attempt, at `at`. The caller-provided notice
+ * id is never stored raw: `task` is its canonical reference (a hash when it is not a canonical safe id).
+ */
 export function noticeAttemptEvent(args: {
 	readonly noticeId: string;
 	readonly notice: TraceNoticeKind;
@@ -627,19 +744,40 @@ export function noticeAttemptEvent(args: {
 	readonly at: number;
 	readonly conversation?: ConversationKey;
 }): TraceEvent {
-	const id = traceRef(args.noticeId);
+	const task = traceRef(args.noticeId);
 	const attempt = Math.max(0, Math.min(1_000, Math.round(args.attempt)));
 	return {
 		v: TRACE_SCHEMA_VERSION,
-		id: traceRef(`notice:${id}:${attempt}`),
+		id: traceRef(`notice:${args.noticeId}:${attempt}`),
 		at: args.at as EpochMs,
 		kind: "notice",
 		notice: args.notice,
 		...(args.conversation === undefined ? {} : { conversation: args.conversation }),
-		task: id,
+		task,
 		attempt,
 		outcome: args.outcome,
 	};
+}
+
+/** The canonical task reference of notice/outbox id `noticeId` (never the raw caller string). */
+export function noticeTaskRef(noticeId: string): string {
+	return traceRef(noticeId);
+}
+
+/**
+ * The next 1-based attempt number for a notice id in `ledger`: one past the highest attempt already recorded for
+ * that notice (1 when none). Retries therefore add a new `notice` attempt event and never overwrite an earlier
+ * failure with a later success (or earlier success with a retry). Pure: the server's `notice` method, the sweep
+ * and the tests share it.
+ */
+export function nextNoticeAttempt(ledger: TraceLedger, noticeId: string): number {
+	const task = noticeTaskRef(noticeId);
+	let max = 0;
+	for (const event of ledger.events) {
+		if (event.kind !== "notice" || event.task !== task) continue;
+		max = Math.max(max, event.attempt ?? 0);
+	}
+	return Math.min(1_000, max + 1);
 }
 
 /** A run's settled event: its generation task id is the stable id, `usage` its measured or unknown usage. */
@@ -660,7 +798,7 @@ export function runSettledEvent(args: {
 		args.durationMs === undefined ? undefined : Math.max(0, Math.min(86_400_000, Math.round(args.durationMs)));
 	return {
 		v: TRACE_SCHEMA_VERSION,
-		id: traceRef(`run_settled:${run}`),
+		id: traceRef(`run_settled:${String(args.taskId)}`),
 		at: args.at as EpochMs,
 		kind: "run_settled",
 		conversation: args.conversation,
@@ -671,6 +809,30 @@ export function runSettledEvent(args: {
 		usage: args.usage,
 		...(responses === undefined ? {} : { responses }),
 		...(durationMs === undefined ? {} : { durationMs }),
+	};
+}
+
+/**
+ * A settled question's event. Its id includes the exact fenced generation (`generation`, the asked entry's `at`), so
+ * the same request id asked again at a newer generation settles as its own event and never overwrites an older
+ * generation's settled event; `task` stays the canonical question id shared by the generations.
+ */
+export function questionSettledEvent(args: {
+	readonly questionId: string;
+	readonly generation: number;
+	readonly conversation: ConversationKey;
+	readonly at: number;
+	readonly askedAt: number;
+}): TraceEvent {
+	return {
+		v: TRACE_SCHEMA_VERSION,
+		id: traceRef(`question_settled:${args.questionId}:${Math.round(args.generation)}`),
+		at: args.at as EpochMs,
+		kind: "question_settled",
+		conversation: args.conversation,
+		task: traceRef(args.questionId),
+		outcome: "settled",
+		durationMs: Math.max(0, Math.min(86_400_000, Math.round(args.at - args.askedAt))),
 	};
 }
 

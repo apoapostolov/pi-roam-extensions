@@ -51,7 +51,7 @@ import {
 } from "./shared/notices.ts";
 import { classifyOutboxError, dueOutbox, outboxErrorMessage, outboxWireRequestId } from "./shared/outbox.ts";
 import { missedRuns, roomFreed, settledQuestions } from "./shared/sweep.ts";
-import { noticeAttemptEvent } from "./shared/trace.ts";
+import { nextNoticeAttempt, noticeAttemptEvent } from "./shared/trace.ts";
 
 /** How often the sweep runs; `PROJECT_ORCHESTRATOR_SWEEP_MS` for tests. */
 const EVERY_MS = Number(process.env.PROJECT_ORCHESTRATOR_SWEEP_MS) || 30_000;
@@ -195,13 +195,14 @@ async function project(
 		const read = withTicks(ref, "read");
 		const write = withTicks(ref, "write");
 		if (read === undefined || write === undefined) return;
-		const [nudged, limit, refusals, asked, outbox, admissions] = await Promise.all([
+		const [nudged, limit, refusals, asked, outbox, admissions, traceLedger] = await Promise.all([
 			until(read.nudged, (value) => value !== undefined, ctx),
 			until(read.maxThreads, (value) => value !== undefined, ctx),
 			until(read.refusals, (value) => value !== undefined, ctx),
 			until(read.asked, (value) => value !== undefined, ctx),
 			until(read.outbox, (value) => value !== undefined, ctx),
 			until(read.admissions, (value) => value !== undefined, ctx),
+			until(read.trace!, (value) => value !== undefined, ctx),
 		]);
 		const session = sessionOf(workspace);
 		const now = await sessionNow(session, workspace, ctx);
@@ -222,21 +223,19 @@ async function project(
 					ctx,
 				);
 			} catch (error) {
-				// A failed send is recorded as a transient notice attempt (metadata only) before the caller's own handling.
+				// A failed send is recorded as the next notice attempt (metadata only); the ledger read at the start of
+				// the pass gives the attempt number so a retry adds its own event and never overwrites an earlier attempt.
 				try {
-					await write.recordTrace?.(
-						{
-							event: noticeAttemptEvent({
-								noticeId: id,
-								notice: kind,
-								attempt: 1,
-								outcome: "transient_failure",
-								at: Date.now(),
-								...(about === undefined ? {} : { conversation: about }),
-							}),
-						},
-						ctx,
-					);
+					const event = noticeAttemptEvent({
+						noticeId: id,
+						notice: kind,
+						attempt: nextNoticeAttempt(traceLedger, id),
+						outcome: "transient_failure",
+						at: Date.now(),
+						...(about === undefined ? {} : { conversation: about }),
+					});
+					const pending = write.recordTrace?.({ event }, ctx);
+					void pending?.catch(() => undefined);
 				} catch {
 					// A trace failure never hides or changes the send failure.
 				}

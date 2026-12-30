@@ -1486,7 +1486,7 @@ it("evolves the project kind to version 6 so version 1, 2, 3, 4 and 5 holders ke
 	assert.equal(ProjectKindV5.contract.version, 5);
 	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKind.contract.version, 6);
-	assert.equal(ProjectKind.contract.fingerprint, "6764073aab0ba367");
+	assert.equal(ProjectKind.contract.fingerprint, "628d80f2f3c41027");
 	assert.equal(ProjectKind.info.versions.length, 6);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");

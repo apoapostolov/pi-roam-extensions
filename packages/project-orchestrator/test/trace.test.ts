@@ -1,5 +1,7 @@
-// The local metadata-only trace ledger as pure data: idempotent upsert by stable id, time-to-live and cap with drop
-// counters, explicit unknown usage (never a zero), the bounded routing categories and the read-only summary.
+// The local metadata-only trace ledger as pure data: canonical safe references (hashes for arbitrary caller strings,
+// never raw paths/URLs/secrets), idempotent upsert by stable id, time-to-live and cap with drop counters, explicit
+// unknown usage (never a zero), per-attempt run aggregation (partial/resumed stays unknown), the bounded routing
+// categories, notice attempts that never overwrite each other, fenced question-settled event ids and the summary.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -7,8 +9,12 @@ import type { EpochMs } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { classifierVerdict } from "../src/shared/roles.ts";
 import {
+	aggregateRunUsage,
+	canonicalTraceEvent,
 	EMPTY_TRACE,
+	nextNoticeAttempt,
 	noticeAttemptEvent,
+	questionSettledEvent,
 	recordTraceEvent,
 	runSettledEvent,
 	spawnRoutedEvent,
@@ -31,14 +37,15 @@ const conversation = "7" as ConversationKey;
 /** A small valid spawn_requested event, overridden by `patch`. */
 function requested(id: string, patch: Partial<Omit<TraceEvent, "at">> & { readonly at?: number } = {}): TraceEvent {
 	const { at, ...rest } = patch;
+	const canonical = traceRef(id);
 	return {
 		v: TRACE_SCHEMA_VERSION,
-		id,
+		id: canonical,
 		at: (at ?? 1_000) as EpochMs,
 		kind: "spawn_requested",
 		outcome: "requested",
 		conversation,
-		task: id,
+		task: canonical,
 		...rest,
 	};
 }
@@ -55,10 +62,8 @@ it("records an event idempotently: the same stable id replaces in place, never d
 
 	// Two different ids are two events, ordered by time then id.
 	const two = recordTraceEvent(again.ledger, requested("spawn_requested:b", { at: 900 }), 1_100);
-	assert.deepEqual(
-		two.ledger.events.map((one) => one.id),
-		["spawn_requested:b", "spawn_requested:a"],
-	);
+	assert.equal(two.ledger.events.length, 2);
+	assert.equal(two.ledger.events[0]?.at, 900, "events are ordered by time");
 });
 
 it("drops events past their time-to-live and past the cap, counting every drop", () => {
@@ -66,7 +71,7 @@ it("drops events past their time-to-live and past the cap, counting every drop",
 	const base = recordTraceEvent(EMPTY_TRACE, old, 0).ledger;
 	const later = recordTraceEvent(base, requested("spawn_requested:new", { at: TRACE_TTL_MS + 5 }), TRACE_TTL_MS + 10);
 	assert.equal(later.ledger.events.length, 1);
-	assert.equal(later.ledger.events[0]?.id, "spawn_requested:new");
+	assert.equal(later.ledger.events[0]?.id, traceRef("spawn_requested:new"));
 	assert.equal(later.ledger.drops.expired, 1, "the expired event was counted, not silently dropped");
 
 	// Recording an event that is already older than the ttl is refused and counted.
@@ -83,7 +88,7 @@ it("drops events past their time-to-live and past the cap, counting every drop",
 	const capped = recordTraceEvent(ledger, requested("spawn_requested:6", { at: 6 }), 20, { maxEvents: 3 });
 	assert.deepEqual(
 		capped.ledger.events.map((one) => one.id),
-		["spawn_requested:4", "spawn_requested:5", "spawn_requested:6"],
+		[4, 5, 6].map((at) => traceRef(`spawn_requested:${at}`)),
 	);
 	assert.equal(capped.ledger.drops.capped, 3);
 	assert.equal(capped.ledger.events.length, 3);
@@ -99,8 +104,8 @@ it("drops events past their time-to-live and past the cap, counting every drop",
 		TRACE_EVENT_MAX + 2,
 	);
 	assert.equal(over.ledger.events.length, TRACE_EVENT_MAX);
-	assert.equal(over.ledger.events.at(-1)?.id, "spawn_requested:last");
-	assert.equal(over.ledger.events[0]?.id, "spawn_requested:2");
+	assert.equal(over.ledger.events.at(-1)?.id, traceRef("spawn_requested:last"));
+	assert.equal(over.ledger.events[0]?.id, traceRef("spawn_requested:2"));
 	assert.equal(over.ledger.drops.capped, 1);
 });
 
@@ -115,20 +120,16 @@ it("rejects a malformed event without storing it and counts it as rejected", () 
 
 	// Routing fields belong only on a spawn_routed event; a notice needs its kind and attempt; a run states its usage.
 	assert.match(traceEventProblem({ ...requested("x"), route: "explicit" }) ?? "", /routing fields/);
-	assert.match(
-		traceEventProblem({
-			...spawnRoutedEvent({
-				callId: "c",
-				conversation,
-				at: 1,
-				route: "explicit",
-				outcome: "routed",
-				fallback: "none",
-			}),
-			route: undefined,
-		}) ?? "",
-		/needs a route/,
-	);
+	const routed = spawnRoutedEvent({
+		callId: "c",
+		conversation,
+		at: 1,
+		route: "explicit",
+		outcome: "routed",
+		fallback: "none",
+	});
+	assert.equal(traceEventProblem(routed), undefined);
+	assert.match(traceEventProblem({ ...routed, route: undefined }) ?? "", /needs a route/);
 	const notice = noticeAttemptEvent({ noticeId: "n:1", notice: "report", attempt: 1, outcome: "sent", at: 1 });
 	assert.equal(traceEventProblem(notice), undefined);
 	assert.match(traceEventProblem({ ...notice, attempt: undefined }) ?? "", /attempt number/);
@@ -137,7 +138,66 @@ it("rejects a malformed event without storing it and counts it as rejected", () 
 	assert.match(traceEventProblem({ ...run, usage: undefined }) ?? "", /states its usage/);
 });
 
-it("keeps unknown usage explicit: no numbers are invented and a partial run is not reported as complete", () => {
+it("stores only canonical safe references: paths, URLs, words and secret-shaped ids become opaque hashes", () => {
+	const unsafe = [
+		"/Users/me/secret/file.ts",
+		"C:\\Users\\me\\secret.txt",
+		"https://example.com/path?token=abc",
+		"file:///tmp/secret",
+		"two words",
+		"line\nbreak",
+		"ghp_1234567890abcdef1234567890abcdef",
+		"sk-live-SECRET-abcdef123456",
+		"AKIAIOSFODNN7EXAMPLE",
+		"Bearer abc.def.ghi",
+	];
+	for (const raw of unsafe) {
+		const ref = traceRef(raw);
+		assert.notEqual(ref, raw, `raw string ${raw} was not hashed`);
+		assert.equal(validRef(ref), true, `${ref} is a canonical safe reference`);
+		assert.match(ref, /^h:[0-9a-f]{16}$/);
+		assert.equal(traceRef(raw), ref, "hashing is deterministic");
+		for (const piece of ["/", "\\", "?", "=", " ", "\n", "SECRET", "ghp_", "AKIA", "example.com"])
+			assert.equal(ref.includes(piece), false, `the hash leaked ${piece}`);
+	}
+	// Distinct raw values hash distinctly.
+	const refs = new Set(unsafe.map((raw) => traceRef(raw)));
+	assert.equal(refs.size, unsafe.length);
+
+	// Canonical internal ids are kept as they are: numeric ids, lowercase UUIDs and existing hashes.
+	assert.equal(traceRef("12345"), "12345");
+	const uuid = "01999999-0000-7000-8000-000000000201";
+	assert.equal(traceRef(uuid), uuid);
+	const hashed = traceRef("some raw caller string");
+	assert.equal(traceRef(hashed), hashed);
+	assert.equal(validRef("plain words"), false);
+	assert.equal(validRef(""), false);
+	assert.equal(validRef("x".repeat(201)), false);
+	assert.equal(traceRef("x".repeat(500)).length, 18, "a long unsafe string is hashed to a bounded reference");
+
+	// A caller event with raw reference fields is canonicalised (hashed) before it can be stored.
+	const rawEvent: TraceEvent = {
+		...requested("placeholder"),
+		id: "/Users/me/secret/event-id",
+		task: "https://example.com/task?secret=1",
+		cause: "ghp_1234567890abcdef1234567890abcdef",
+		run: "sk-live-SECRET-abcdef123456",
+	};
+	const canonical = canonicalTraceEvent(rawEvent);
+	for (const field of ["id", "task", "cause", "run"] as const) {
+		assert.equal(validRef(canonical[field]!), true, `${field} is canonical after canonicalising`);
+	}
+	const stored = JSON.stringify(canonical);
+	for (const piece of ["/Users/me", "https://example.com", "ghp_", "sk-live", "SECRET"])
+		assert.equal(stored.includes(piece), false, `a raw reference leaked into the canonical event: ${piece}`);
+	// Pure recordTraceEvent refuses non-canonical references rather than storing them.
+	const rejected = recordTraceEvent(EMPTY_TRACE, rawEvent, 1_000);
+	assert.equal(rejected.recorded, false);
+	assert.equal(rejected.dropped, "rejected");
+	assert.deepEqual(rejected.ledger.events, []);
+});
+
+it("keeps unknown usage explicit: zero-filled error defaults, missing fields and partial runs are never measured zeros", () => {
 	assert.deepEqual(usageOf(undefined), UNKNOWN_USAGE);
 	assert.deepEqual(usageOf("nope"), UNKNOWN_USAGE);
 	assert.deepEqual(
@@ -149,6 +209,19 @@ it("keeps unknown usage explicit: no numbers are invented and a partial run is n
 		usageOf({ input: Number.NaN, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 2 }),
 		UNKNOWN_USAGE,
 	);
+
+	// A provider error/abort carrying an all-zero default is not a measured zero: it stays unknown.
+	const zeroDefault = {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+	assert.deepEqual(usageOf(zeroDefault, { stopReason: "error" }), UNKNOWN_USAGE);
+	assert.deepEqual(usageOf(zeroDefault, { stopReason: "aborted" }), UNKNOWN_USAGE);
+	assert.equal(usageOf(zeroDefault, { stopReason: "stop" }).known, true, "a stop response explicitly reporting zero");
 
 	const measured = usageOf({
 		input: 1_200,
@@ -205,7 +278,51 @@ it("keeps unknown usage explicit: no numbers are invented and a partial run is n
 	assert.notEqual(usageProblem({ ...measured, costMicros: 5, costBasis: "unknown" }), undefined);
 });
 
-it("summarises counts and usage without hiding unknown runs", () => {
+it("aggregates per-attempt usage only when the run is complete; resumed or partial runs stay explicit unknown", () => {
+	const a = usageOf({ input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120 });
+	const b = usageOf({ input: 50, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 60 });
+	// Complete run: two generation attempts, two responses in the run's committed history.
+	const complete = aggregateRunUsage(
+		[
+			{ usage: a, responses: 1 },
+			{ usage: b, responses: 1 },
+		],
+		2,
+	);
+	assert.equal(complete.usage.known, true);
+	assert.equal(complete.usage.input, 150);
+	assert.equal(complete.usage.total, 180);
+	assert.equal(complete.responses, 2);
+	// Resumed run: the committed history has 3 assistant responses (one before the restart) but only 2 were observed.
+	const resumed = aggregateRunUsage(
+		[
+			{ usage: a, responses: 1 },
+			{ usage: b, responses: 1 },
+		],
+		3,
+	);
+	assert.deepEqual(resumed.usage, UNKNOWN_USAGE, "a resumed run's partial total is not presented as complete");
+	assert.equal(resumed.responses, 2, "the responses actually measured are still counted");
+	// Unknown run history (could not be read) stays unknown.
+	assert.equal(aggregateRunUsage([{ usage: a, responses: 1 }], undefined).usage.known, false);
+	// No measured attempts stays unknown even when the history had zero responses.
+	assert.equal(aggregateRunUsage([], 0).usage.known, false);
+	// One unmeasured attempt makes the aggregate unknown.
+	assert.equal(
+		aggregateRunUsage(
+			[
+				{ usage: a, responses: 1 },
+				{ usage: UNKNOWN_USAGE, responses: 1 },
+			],
+			2,
+		).usage.known,
+		false,
+	);
+	// A replayed response counted once only when history agrees; more measured than committed is unknown.
+	assert.equal(aggregateRunUsage([{ usage: a, responses: 2 }], 1).usage.known, false);
+});
+
+it("summarises counts and measured usage without presenting an unmeasured cost as a zero", () => {
 	let ledger = EMPTY_TRACE;
 	const add = (event: TraceEvent) => {
 		ledger = recordTraceEvent(ledger, event, 10_000).ledger;
@@ -249,14 +366,14 @@ it("summarises counts and usage without hiding unknown runs", () => {
 	);
 	add({
 		v: TRACE_SCHEMA_VERSION,
-		id: "stop_refused:c1",
+		id: traceRef("stop_refused:c1"),
 		at: 8 as EpochMs,
 		kind: "stop_refused",
 		conversation,
 		outcome: "stale",
 		subject: "9" as ConversationKey,
 	});
-	const summary = summarizeTrace(ledger);
+	let summary = summarizeTrace(ledger);
 	assert.equal(summary.v, TRACE_SCHEMA_VERSION);
 	assert.equal(summary.total, 8);
 	assert.equal(summary.byKind.spawn_requested, 1);
@@ -272,25 +389,84 @@ it("summarises counts and usage without hiding unknown runs", () => {
 	assert.equal(summary.usage.unknown, 1, "the unmeasured run is counted as unknown, never as zero tokens");
 	assert.equal(summary.usage.input, 10);
 	assert.equal(summary.usage.total, 12);
-	assert.equal(summary.usage.costMicros, 0, "only measured cost is summed; the unknown run adds nothing invented");
+	assert.equal(summary.usage.costMeasured, 0, "no run measured a cost");
+	assert.equal(summary.usage.costUnknown, 1, "the known-usage run had no reported cost");
+	assert.equal("costMicros" in summary.usage, false, "an unmeasured cost is absent, never a zero standing in for it");
 	assert.equal(summary.usage.responses, 2);
 	assert.deepEqual(summary.stopRefusals, { stale: 1 });
 	assert.equal(summary.newestAt, 8);
 	assert.deepEqual(summary.drops, { expired: 0, capped: 0, rejected: 0 });
+
+	// A run with a measured cost contributes it and its coverage count.
+	add({
+		...runSettledEvent({
+			taskId: "13",
+			conversation,
+			kind: "answered",
+			at: 9,
+			usage: usageOf({
+				input: 5,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 6,
+				cost: { total: 0.00025, totalFromProvider: true },
+			}),
+			responses: 1,
+		}),
+	});
+	summary = summarizeTrace(ledger);
+	assert.equal(summary.usage.known, 2);
+	assert.equal(summary.usage.unknown, 1);
+	assert.equal(summary.usage.costMeasured, 1);
+	assert.equal(summary.usage.costUnknown, 1);
+	assert.equal(summary.usage.costBilled, 1);
+	assert.equal(summary.usage.costEstimated, 0);
+	assert.equal(summary.usage.costMicros, 250);
+	assert.equal(summary.usage.costBilledMicros, 250);
+	assert.equal("costEstimatedMicros" in summary.usage, false, "no estimated cost measured: absent, not zero");
 });
 
-it("keeps references bounded and free of whitespace, and shortens long internal ids distinctly", () => {
-	assert.equal(validRef("spawn_requested:12"), true);
-	assert.equal(validRef("two words"), false);
-	assert.equal(validRef("line\nbreak"), false);
-	assert.equal(validRef(""), false);
-	assert.equal(validRef("x".repeat(201)), false);
-	const long = `id:${"a".repeat(500)}`;
-	const short = traceRef(long);
-	assert.ok(short.length <= 200, "the shortened reference stays within the bound");
-	assert.equal(traceRef(long), short, "shortening is deterministic");
-	assert.notEqual(traceRef(`${long}b`), short, "different long ids keep distinct shortened forms");
-	assert.equal(traceRef("plain"), "plain");
+it("numbers notice attempts per notice and keeps earlier attempts when a retry succeeds", () => {
+	let ledger = EMPTY_TRACE;
+	assert.equal(nextNoticeAttempt(ledger, "nudge:9:5"), 1);
+	const first = noticeAttemptEvent({
+		noticeId: "nudge:9:5",
+		notice: "nudge",
+		attempt: 1,
+		outcome: "transient_failure",
+		at: 1,
+	});
+	ledger = recordTraceEvent(ledger, first, 2).ledger;
+	assert.equal(nextNoticeAttempt(ledger, "nudge:9:5"), 2);
+	assert.equal(nextNoticeAttempt(ledger, "another-notice"), 1, "attempts are per notice");
+	const second = noticeAttemptEvent({ noticeId: "nudge:9:5", notice: "nudge", attempt: 2, outcome: "sent", at: 3 });
+	ledger = recordTraceEvent(ledger, second, 4).ledger;
+	assert.equal(ledger.events.length, 2, "both attempts are kept");
+	assert.deepEqual(
+		ledger.events.map((one) => [one.attempt, one.outcome]),
+		[
+			[1, "transient_failure"],
+			[2, "sent"],
+		],
+	);
+	assert.equal(first.task, second.task, "both attempts share the notice's canonical task reference");
+	assert.equal(first.task, traceRef("nudge:9:5"), "the caller notice id is stored only as its canonical reference");
+	assert.equal(JSON.stringify(ledger).includes("nudge:9:5"), false, "the raw notice id never appears in the trace");
+});
+
+it("keys a settled question's event by its exact fenced generation", () => {
+	const one = questionSettledEvent({ questionId: "req:same", generation: 100, conversation, at: 200, askedAt: 100 });
+	const two = questionSettledEvent({ questionId: "req:same", generation: 300, conversation, at: 400, askedAt: 300 });
+	assert.notEqual(one.id, two.id, "two generations of the same question id have distinct settled event ids");
+	assert.equal(one.task, two.task, "both share the canonical question task reference");
+	assert.equal(one.task, traceRef("req:same"));
+	const ledger = recordTraceEvent(recordTraceEvent(EMPTY_TRACE, one, 500).ledger, two, 500).ledger;
+	assert.equal(ledger.events.length, 2, "the newer generation never overwrites the older generation's event");
+	assert.deepEqual(summarizeTrace(ledger).questionsSettled, 2);
+	const again = recordTraceEvent(ledger, one, 600);
+	assert.equal(again.ledger.events.length, 2, "the same generation is idempotent");
+	assert.equal(JSON.stringify(ledger).includes("req:same"), false, "the raw question id never appears in the trace");
 });
 
 it("classifies a classifier's failure as one bounded fallback category", () => {

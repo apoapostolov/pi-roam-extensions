@@ -5,6 +5,7 @@
 import {
 	agentTool,
 	arr,
+	BACKGROUND_CONTEXT,
 	bool,
 	type Context,
 	contribute,
@@ -40,7 +41,17 @@ import {
 import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
-import { chord, defineExtension, GenerationTask, hold, hook, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import type { RunEnd, RunEndApi } from "@earendil-works/pi-roam/v1/worker";
+import {
+	chord,
+	defineExtension,
+	GenerationTask,
+	hold,
+	hook,
+	ToolTask,
+	WorkerRuntime,
+	withChordHost,
+} from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
@@ -140,6 +151,7 @@ import {
 	withRoleTask,
 } from "./src/shared/roles.ts";
 import {
+	aggregateRunUsage,
 	runSettledEvent,
 	spawnRoutedEvent,
 	sumUsage,
@@ -149,7 +161,6 @@ import {
 	type TraceRoute,
 	type TraceUsage,
 	traceRef,
-	UNKNOWN_USAGE,
 	usageOf,
 } from "./src/shared/trace.ts";
 
@@ -200,6 +211,8 @@ export default defineFacet((host) => {
 			}),
 		]);
 		const settings = self.registry(SessionSettings);
+		/** The session worker's runtime (its host), captured in the factory for detached background trace writes. */
+		const workerRuntime = self.registry(WorkerRuntime);
 		/** Whether a conversation is the orchestrator's; `undefined` while the session's settings aren't known. */
 		const orchestrates = (conversation: Parameters<typeof conversationKey>[0]) => {
 			const now = settings.value;
@@ -253,30 +266,169 @@ export default defineFacet((host) => {
 		/** Spawn calls the admission gate queued as an intent: their settled trace outcome is `queued`, not `blocked`. */
 		const pendingSpawnQueued = new Set<string>();
 		const PENDING_SPAWN_QUEUED_KEPT = 128;
+		/** One generation attempt's measured responses (keyed by conversation and the generation task id). */
+		type AttemptUsage = {
+			readonly conversation: ConversationKey;
+			readonly usage: TraceUsage;
+			readonly responses: number;
+			readonly durationMs?: number;
+			readonly seen: Set<string>;
+		};
 		/**
-		 * What the current run of each conversation has measured so far, from `GenerationTask.afterResponse`: its provider
-		 * responses summed into one usage (unknown if any response was unmeasured) and the responses seen. Process-local,
-		 * bounded, and gone if the worker restarts: an unmeasured run records its usage as unknown, never as zero.
+		 * Per-attempt usage measured from `GenerationTask.afterResponse`, keyed `${conversation}#${generation task id}`: each
+		 * generation attempt of a run (a tool round, the final answer) accumulates only its own responses, and a replayed
+		 * hook call for the same terminal message is not counted twice. Bounded and process-local; a run whose earlier
+		 * attempts were not observed (a resumed run, a restart) or whose history is longer than the bound stays unknown.
 		 */
-		const runUsage = new Map<
-			ConversationKey,
-			{ readonly responses: number; readonly usage: TraceUsage; readonly durationMs?: number }
-		>();
+		const attemptUsage = new Map<string, AttemptUsage>();
+		/** Each conversation's attempt keys in order since its last run end, and whether attempts overflowed the bound. */
+		const conversationAttempts = new Map<ConversationKey, { readonly keys: string[]; overflow: boolean }>();
 		const RUN_USAGE_KEPT = 64;
-		/**
-		 * Records one metadata-only trace event on the project. Trace recording is diagnostic: a failure (a refused tick,
-		 * a Chord error, a full or failed ledger) is swallowed here and never turns the hook or tool it describes into a
-		 * failure or holds up its answer.
-		 */
-		const traceNow = async (project: ProjectId, event: TraceEvent, context: Context): Promise<void> => {
-			try {
-				await chord(async (ctx) => {
-					const write = await getThingWith(ProjectKind, project, "write", ctx);
-					await write.recordTrace({ event }, ctx);
-				}, context);
-			} catch {
-				// Diagnostic only: a trace failure never propagates into orchestration.
+		const ATTEMPTS_PER_CONVERSATION_KEPT = 128;
+		const RESPONSES_PER_ATTEMPT_KEPT = 64;
+		/** The most committed run entries read to verify a run's measured response count; more history stays unknown. */
+		const MAX_RUN_ENTRIES = 256;
+		/** How long an unawaited trace write may take before its context is abandoned (never delays a caller). */
+		const TRACE_WRITE_TIMEOUT_MS = 5_000;
+		/** A stable signature of one terminal provider message, so a replayed `afterResponse` is not counted twice. */
+		const responseSignature = (message: {
+			readonly responseId?: string;
+			readonly timestamp?: number;
+			readonly stopReason?: string;
+			readonly model?: string;
+			readonly content?: readonly unknown[];
+		}): string =>
+			`${message.responseId ?? ""}|${message.timestamp ?? 0}|${message.stopReason ?? ""}|${message.model ?? ""}|${message.content?.length ?? 0}`;
+		/** Records one terminal response under its conversation and generation attempt (bounded, never throw). */
+		const rememberResponse = (
+			conversation: ConversationKey,
+			taskId: string,
+			message: {
+				readonly usage?: unknown;
+				readonly stopReason?: string;
+				readonly responseId?: string;
+				readonly timestamp?: number;
+				readonly model?: string;
+				readonly content?: readonly unknown[];
+				readonly durationMs?: number;
+			},
+		) => {
+			const key = `${conversation}#${taskId}`;
+			const signature = responseSignature(message);
+			const before = attemptUsage.get(key);
+			if (before?.seen.has(signature)) return;
+			const usage = usageOf(
+				message.usage,
+				message.stopReason === undefined ? {} : { stopReason: message.stopReason },
+			);
+			const duration = typeof message.durationMs === "number" ? message.durationMs : undefined;
+			const seen = before?.seen ?? new Set<string>();
+			if (seen.size < RESPONSES_PER_ATTEMPT_KEPT) seen.add(signature);
+			const next: AttemptUsage =
+				before === undefined
+					? {
+							conversation,
+							usage,
+							responses: 1,
+							seen,
+							...(duration === undefined ? {} : { durationMs: duration }),
+						}
+					: {
+							conversation,
+							usage: sumUsage(before.usage, usage),
+							responses: before.responses + 1,
+							seen,
+							...(before.durationMs === undefined && duration === undefined
+								? {}
+								: { durationMs: (before.durationMs ?? 0) + (duration ?? 0) }),
+						};
+			attemptUsage.delete(key);
+			attemptUsage.set(key, next);
+			let list = conversationAttempts.get(conversation);
+			if (list === undefined) list = { keys: [], overflow: false };
+			else conversationAttempts.delete(conversation);
+			if (!list.keys.includes(key)) {
+				if (list.keys.length >= ATTEMPTS_PER_CONVERSATION_KEPT) list.overflow = true;
+				else list.keys.push(key);
 			}
+			conversationAttempts.set(conversation, list);
+			while (attemptUsage.size > RUN_USAGE_KEPT * 4) {
+				const oldest = attemptUsage.keys().next().value;
+				if (oldest === undefined) break;
+				attemptUsage.delete(oldest);
+			}
+			while (conversationAttempts.size > RUN_USAGE_KEPT) {
+				const oldest = conversationAttempts.keys().next().value;
+				if (oldest === undefined) break;
+				const dropped = conversationAttempts.get(oldest);
+				conversationAttempts.delete(oldest);
+				for (const stale of dropped?.keys ?? []) attemptUsage.delete(stale);
+			}
+		};
+		/** Takes the conversation's attempts for one run end (all of them are since its previous run end). */
+		const takeRunAttempts = (conversation: ConversationKey) => {
+			const list = conversationAttempts.get(conversation);
+			conversationAttempts.delete(conversation);
+			const attempts: { readonly usage: TraceUsage; readonly responses: number }[] = [];
+			let durationMs: number | undefined;
+			for (const key of list?.keys ?? []) {
+				const attempt = attemptUsage.get(key);
+				if (attempt === undefined) continue;
+				attemptUsage.delete(key);
+				attempts.push({ usage: attempt.usage, responses: attempt.responses });
+				if (attempt.durationMs !== undefined) durationMs = (durationMs ?? 0) + attempt.durationMs;
+			}
+			return { attempts, overflow: list?.overflow === true, durationMs };
+		};
+		/**
+		 * The number of committed assistant responses in the run `end` reports, read from its committed history; undefined
+		 * when the history could not be read or is longer than `MAX_RUN_ENTRIES` (completeness unknown).
+		 */
+		const countRunResponses = async (api: RunEndApi, end: RunEnd, context: Context): Promise<number | undefined> => {
+			const first = end.first;
+			const last = end.last;
+			if (first === undefined || last === undefined) return end.kind === "answered" ? undefined : 0;
+			const page = await api.entries(
+				{ minEntryId: first, maxEntryId: last, order: "ascending" },
+				MAX_RUN_ENTRIES,
+				undefined,
+				context,
+			);
+			if (page.next !== undefined) return undefined;
+			let count = 0;
+			for (const entry of page.items)
+				if ((entry.model ?? []).some((message) => (message as { readonly role?: unknown }).role === "assistant"))
+					count++;
+			return count;
+		};
+		/**
+		 * Records one metadata-only trace event on the project without blocking the caller: the chord write runs in the
+		 * background with a bounded timeout and every failure is swallowed, so a slow, refusing or failed trace write can
+		 * never delay or fail the spawn, report, stop or router that described it.
+		 */
+		const traceNow = (project: ProjectId, event: TraceEvent): void => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let background: Context | undefined;
+			try {
+				// Detached from the hook/tool context so a write still in flight when the hook returns is not cancelled with it.
+				background = withChordHost(workerRuntime.value.host, BACKGROUND_CONTEXT);
+			} catch {
+				background = undefined;
+			}
+			if (background === undefined) return;
+			const write = chord(async (ctx) => {
+				const write = await getThingWith(ProjectKind, project, "write", ctx);
+				await write.recordTrace({ event }, ctx);
+			}, background).then(
+				() => undefined,
+				() => undefined,
+			);
+			const timeout = new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), TRACE_WRITE_TIMEOUT_MS);
+			});
+			void Promise.race([write, timeout]).finally(() => {
+				if (timer !== undefined) clearTimeout(timer);
+			});
 		};
 		/** Remembers how many spawn calls were queued, keeping the set bounded (an unsettled call cannot grow it). */
 		const rememberQueuedSpawn = (callId: string) => {
@@ -386,20 +538,41 @@ export default defineFacet((host) => {
 				goal: goalNow(),
 				roles,
 			});
-			let result: Classification | undefined;
-			try {
-				result = await withinDeadline(
-					CLASSIFY_DEADLINE_MS,
-					chord(async (ctx) => {
-						const classifiers = await ctx.get(Classifiers, {});
-						return await classifiers.classify(request, ctx);
-					}, context),
-				);
-			} catch {
-				// The Decision plugin is absent, off or refused the call: a bounded category, never a thrown refusal.
-				return { category: "classifier_unavailable" };
-			}
-			return classifierVerdict(result, roles);
+			// The stage tells apart a missing/unreachable Decision remote from a rejected call and from a genuine deadline.
+			const outcome = await withinDeadline(
+				CLASSIFY_DEADLINE_MS,
+				chord(
+					async (
+						ctx,
+					): Promise<
+						| { readonly stage: "missing" }
+						| { readonly stage: "rejected" }
+						| { readonly stage: "answered"; readonly result: Classification }
+					> => {
+						// Resolving the remote is its own short stage: a missing/unavailable Decision plugin leaves `ctx.get` waiting
+						// unbound, which must read as `classifier_unavailable`, never as the provider's own genuine timeout below.
+						let classifiers: Awaited<ReturnType<typeof ctx.get<typeof Classifiers>>>;
+						try {
+							const resolved = await withinDeadline(CLASSIFY_GET_DEADLINE_MS, ctx.get(Classifiers, {}));
+							if (resolved.kind !== "settled") return { stage: "missing" };
+							classifiers = resolved.value;
+						} catch {
+							return { stage: "missing" };
+						}
+						try {
+							return { stage: "answered", result: (await classifiers.classify(request, ctx)) as Classification };
+						} catch {
+							return { stage: "rejected" };
+						}
+					},
+					context,
+				),
+			);
+			if (outcome.kind === "timeout") return { category: "classifier_timeout" };
+			if (outcome.kind === "rejected") return { category: "classifier_error" };
+			if (outcome.value.stage === "missing") return { category: "classifier_unavailable" };
+			if (outcome.value.stage === "rejected") return { category: "classifier_error" };
+			return classifierVerdict(outcome.value.result, roles);
 		};
 		/** The models the session's agents are offered, or none while they can't be read. */
 		const offeredRows = async (context: Context): Promise<readonly ProviderRows[] | undefined> => {
@@ -463,10 +636,9 @@ export default defineFacet((host) => {
 					readonly backupIndex?: number;
 				}) => {
 					if (!isSpawn || project === undefined) return;
-					await traceNow(
+					traceNow(
 						project,
 						spawnRoutedEvent({ callId: call.id, conversation: caller, at: Date.now(), ...fields }),
-						context,
 					);
 				};
 				const refuseRoute = async (
@@ -633,29 +805,25 @@ export default defineFacet((host) => {
 		 * `start_intent` links its request to the dispatch intent's id as `cause`.
 		 */
 		const spawnTrace = hook(ToolTask, {
-			beforeTool: async (call, api, context) => {
+			beforeTool: async (call, api, _context) => {
 				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
 				const project = projectNow();
 				if (project === undefined) return undefined;
 				pendingSpawnQueued.delete(call.id);
 				const dispatched = call.parent === undefined ? undefined : pendingDispatch.get(call.parent.callId);
-				await traceNow(
-					project,
-					{
-						v: TRACE_SCHEMA_VERSION,
-						id: traceRef(`spawn_requested:${call.id}`),
-						at: Date.now() as EpochMs,
-						kind: "spawn_requested",
-						conversation: conversationKey(api.conversationId),
-						task: traceRef(call.id),
-						outcome: "requested",
-						...(dispatched === undefined ? {} : { cause: traceRef(dispatched.intentId) }),
-					},
-					context,
-				);
+				traceNow(project, {
+					v: TRACE_SCHEMA_VERSION,
+					id: traceRef(`spawn_requested:${call.id}`),
+					at: Date.now() as EpochMs,
+					kind: "spawn_requested",
+					conversation: conversationKey(api.conversationId),
+					task: traceRef(call.id),
+					outcome: "requested",
+					...(dispatched === undefined ? {} : { cause: traceRef(dispatched.intentId) }),
+				});
 				return undefined;
 			},
-			afterTool: async (call, result, api, context) => {
+			afterTool: async (call, result, api, _context) => {
 				if (call.name !== NAMES.spawn || orchestrates(api.conversationId) !== true) return undefined;
 				const project = projectNow();
 				const queued = pendingSpawnQueued.delete(call.id);
@@ -670,21 +838,17 @@ export default defineFacet((host) => {
 							: error && isBlockedResult(result)
 								? "blocked"
 								: "failed";
-				await traceNow(
-					project,
-					{
-						v: TRACE_SCHEMA_VERSION,
-						id: traceRef(`spawn_settled:${call.id}`),
-						at: Date.now() as EpochMs,
-						kind: "spawn_settled",
-						conversation: conversationKey(api.conversationId),
-						...(conversation === undefined ? {} : { subject: conversation }),
-						task: traceRef(call.id),
-						outcome,
-						cause: traceRef(`spawn_requested:${call.id}`),
-					},
-					context,
-				);
+				traceNow(project, {
+					v: TRACE_SCHEMA_VERSION,
+					id: traceRef(`spawn_settled:${call.id}`),
+					at: Date.now() as EpochMs,
+					kind: "spawn_settled",
+					conversation: conversationKey(api.conversationId),
+					...(conversation === undefined ? {} : { subject: conversation }),
+					task: traceRef(call.id),
+					outcome,
+					cause: traceRef(`spawn_requested:${call.id}`),
+				});
 				return undefined;
 			},
 		});
@@ -698,53 +862,61 @@ export default defineFacet((host) => {
 		const traceGeneration = hook(GenerationTask, {
 			afterResponse: (message, api) => {
 				try {
-					const key = conversationKey(api.conversationId);
-					const usage = usageOf((message as { readonly usage?: unknown }).usage);
-					const duration = typeof message.durationMs === "number" ? message.durationMs : undefined;
-					const before = runUsage.get(key);
-					const next =
-						before === undefined
-							? { responses: 1, usage, ...(duration === undefined ? {} : { durationMs: duration }) }
-							: {
-									responses: before.responses + 1,
-									usage: sumUsage(before.usage, usage),
-									...(before.durationMs === undefined && duration === undefined
-										? {}
-										: { durationMs: (before.durationMs ?? 0) + (duration ?? 0) }),
-								};
-					runUsage.delete(key);
-					while (runUsage.size >= RUN_USAGE_KEPT) {
-						const oldest = runUsage.keys().next().value;
-						if (oldest === undefined) break;
-						runUsage.delete(oldest);
-					}
-					runUsage.set(key, next);
+					rememberResponse(
+						conversationKey(api.conversationId),
+						String(api.taskId),
+						message as {
+							readonly usage?: unknown;
+							readonly stopReason?: string;
+							readonly responseId?: string;
+							readonly timestamp?: number;
+							readonly model?: string;
+							readonly content?: readonly unknown[];
+							readonly durationMs?: number;
+						},
+					);
 				} catch {
 					// Usage observation is best-effort and never affects the generation.
 				}
 			},
 			onRunEnd: (end, api, context) => {
+				const project = projectNow();
+				if (project === undefined) return;
+				const conversation = conversationKey(api.conversationId);
+				let collected: ReturnType<typeof takeRunAttempts>;
 				try {
-					const project = projectNow();
-					if (project === undefined) return;
-					const conversation = conversationKey(api.conversationId);
-					const measured = runUsage.get(conversation);
-					runUsage.delete(conversation);
-					const event = runSettledEvent({
-						taskId: String(end.taskId),
-						conversation,
-						kind: end.kind,
-						...(end.kind === "unanswered" ? { reason: end.reason } : {}),
-						at: Date.now(),
-						usage: measured?.usage ?? { ...UNKNOWN_USAGE },
-						...(measured === undefined ? {} : { responses: measured.responses }),
-						...(measured?.durationMs === undefined ? {} : { durationMs: measured.durationMs }),
-					});
-					// Post-commit and unawaited: best-effort observation, never durable delivery and never replayed.
-					void traceNow(project, event, context);
+					collected = takeRunAttempts(conversation);
 				} catch {
-					// Observation only: a trace failure never affects the run.
+					collected = { attempts: [], overflow: true, durationMs: undefined };
 				}
+				// onRunEnd is post-commit and unawaited: the history read and trace write happen in the background, and
+				// the run's usage stays explicit unknown whenever its observed responses cannot be verified complete.
+				void (async () => {
+					try {
+						let responsesInRun: number | undefined;
+						if (!collected.overflow) {
+							try {
+								responsesInRun = await countRunResponses(api, end, context);
+							} catch {
+								responsesInRun = undefined;
+							}
+						}
+						const aggregated = aggregateRunUsage(collected.attempts, responsesInRun);
+						const event = runSettledEvent({
+							taskId: String(end.taskId),
+							conversation,
+							kind: end.kind,
+							...(end.kind === "unanswered" ? { reason: end.reason } : {}),
+							at: Date.now(),
+							usage: aggregated.usage,
+							...(aggregated.responses === 0 ? {} : { responses: aggregated.responses }),
+							...(collected.durationMs === undefined ? {} : { durationMs: collected.durationMs }),
+						});
+						traceNow(project, event);
+					} catch {
+						// Observation only: a trace failure never affects the run.
+					}
+				})();
 			},
 		});
 		// One hook for the plugin's life: it applies only while the session holds a project.
@@ -1091,36 +1263,28 @@ export default defineFacet((host) => {
 					`verify_invalidated:${thread.conversation}:${fresh.verified[thread.conversation]?.at ?? 0}`,
 				);
 				if (status === "stale") {
-					await traceNow(
-						project,
-						{
-							v: TRACE_SCHEMA_VERSION,
-							id: staleId,
-							at: at as EpochMs,
-							kind: "verify_invalidated",
-							conversation: caller,
-							subject: thread.conversation,
-							task: traceRef(call.id),
-							outcome: "stale",
-						},
-						context,
-					);
-				}
-				await traceNow(
-					project,
-					{
+					traceNow(project, {
 						v: TRACE_SCHEMA_VERSION,
-						id: traceRef(`stop_refused:${call.id}`),
+						id: staleId,
 						at: at as EpochMs,
-						kind: "stop_refused",
+						kind: "verify_invalidated",
 						conversation: caller,
 						subject: thread.conversation,
 						task: traceRef(call.id),
-						outcome: status,
-						...(status === "stale" ? { cause: staleId } : {}),
-					},
-					context,
-				);
+						outcome: "stale",
+					});
+				}
+				traceNow(project, {
+					v: TRACE_SCHEMA_VERSION,
+					id: traceRef(`stop_refused:${call.id}`),
+					at: at as EpochMs,
+					kind: "stop_refused",
+					conversation: caller,
+					subject: thread.conversation,
+					task: traceRef(call.id),
+					outcome: status,
+					...(status === "stale" ? { cause: staleId } : {}),
+				});
 				return { block: needsVerification(args.name, status) };
 			},
 		});
@@ -1475,19 +1639,25 @@ function unavailableDefaultBlock(role: ModelRole, roles: readonly ModelRole[]): 
 
 /** How long a role classification may hold a spawn: past the request's own 2 s timeout, still short. */
 const CLASSIFY_DEADLINE_MS = 3_000;
+/** How long the Decision remote itself may take to resolve before it counts as missing/unavailable (not a timeout). */
+const CLASSIFY_GET_DEADLINE_MS = 750;
 
 /**
- * Runs `work` with a deadline of `ms`: its answer, or `undefined` once the deadline passes or the work fails. The
- * work's rejection is absorbed here, so a race it loses never leaves an unhandled rejection behind.
+ * Runs `work` with a deadline of `ms`, preserving how it ended: its value, a genuine timeout, or a rejection (never
+ * flattened into the timeout category). A race the work loses still has its rejection absorbed here.
  */
-function withinDeadline<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+type DeadlineOutcome<T> =
+	| { readonly kind: "settled"; readonly value: T }
+	| { readonly kind: "timeout" }
+	| { readonly kind: "rejected" };
+function withinDeadline<T>(ms: number, work: Promise<T>): Promise<DeadlineOutcome<T>> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timeout = new Promise<undefined>((resolve) => {
-		timer = setTimeout(() => resolve(undefined), ms);
+	const timeout = new Promise<DeadlineOutcome<T>>((resolve) => {
+		timer = setTimeout(() => resolve({ kind: "timeout" }), ms);
 	});
-	const safe = work.then(
-		(value) => value as T | undefined,
-		() => undefined,
+	const safe: Promise<DeadlineOutcome<T>> = work.then(
+		(value): DeadlineOutcome<T> => ({ kind: "settled", value }),
+		(): DeadlineOutcome<T> => ({ kind: "rejected" }),
 	);
 	return Promise.race([safe, timeout]).finally(() => {
 		if (timer !== undefined) clearTimeout(timer);

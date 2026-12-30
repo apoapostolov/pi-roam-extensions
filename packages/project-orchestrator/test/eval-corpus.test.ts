@@ -21,8 +21,8 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import type { ProviderRows } from "@earendil-works/pi-roam/v1/providers";
-import { AgentKind, SessionControl, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
+import { type ProviderRows, SessionModels } from "@earendil-works/pi-roam/v1/providers";
+import { AgentKind, type SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	kindServer,
 	owner,
@@ -41,9 +41,8 @@ import { cheaperModel } from "../src/agents/cheap-model.ts";
 import { projectSkillsPrompt } from "../src/agents/skills-prompt.ts";
 import type { Admissions } from "../src/shared/admission.ts";
 import type { Notice } from "../src/shared/notices.ts";
-import { dueOutbox, enqueueOutbox, failOutbox, type Outbox, outboxWireRequestId } from "../src/shared/outbox.ts";
-import { classifierVerdict, offeredRole, withRoleTask } from "../src/shared/roles.ts";
-import { missedRuns } from "../src/shared/sweep.ts";
+import { dueOutbox, enqueueOutbox, failOutbox, type Outbox, outboxSubmissionRequestId } from "../src/shared/outbox.ts";
+import { offeredRole, withRoleTask } from "../src/shared/roles.ts";
 import {
 	EMPTY_TRACE,
 	recordTraceEvent,
@@ -55,6 +54,7 @@ import {
 	usageOf,
 } from "../src/shared/trace.ts";
 import { pass as sweepPass } from "../src/sweep.ts";
+import { spawnScript, withClassifierEnv } from "./decision-corpus-env.ts";
 import { type CorpusReport, classifyOutcome, loadCorpus, type Observation, runCorpus } from "./eval-corpus.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
 
@@ -79,6 +79,8 @@ type WorkerTools = {
 		readonly verified: VerifiedMap;
 		readonly admissions: Admissions;
 		readonly notes: Notes;
+		readonly nudged: Readonly<Record<string, number>>;
+		readonly refusals: readonly unknown[];
 	}>;
 	readonly writeProject: <V>(
 		thing: string,
@@ -87,8 +89,16 @@ type WorkerTools = {
 	readonly agentRows: () => Promise<{
 		readonly open: readonly SubagentRow[];
 		readonly archived: readonly SubagentRow[];
+		readonly conversations: readonly {
+			readonly conversation: ConversationKey;
+			readonly lastActivityAt: number;
+			readonly run: { readonly kind: string };
+		}[];
 	}>;
 	readonly setLimit: (thing: string, limit: number) => Promise<void>;
+	readonly setRoles: (thing: string, roles: readonly ModelRole[]) => Promise<void>;
+	readonly setClassify: (thing: string, on: boolean) => Promise<void>;
+	readonly offeredRows: () => Promise<readonly ProviderRows[]>;
 	readonly turn: (responses: readonly ReturnType<typeof fauxAssistantMessage>[], prompt?: string) => Promise<void>;
 	readonly lastText: () => string;
 };
@@ -128,15 +138,17 @@ function workerTools(t: TestServer, h: TestHarness): WorkerTools {
 			try {
 				const read = withTicks(ref, "read");
 				if (read === undefined) throw new Error("projects: no read tick");
-				const [outbox, notices, trace, verified, admissions, notes] = await Promise.all([
+				const [outbox, notices, trace, verified, admissions, notes, nudged, refusals] = await Promise.all([
 					until(read.outbox!, (value) => value !== undefined, within("outbox", ctx)),
 					until(read.notices!, (value) => value !== undefined, within("notices", ctx)),
 					until(read.trace!, (value) => value !== undefined, within("trace", ctx)),
 					until(read.verified!, (value) => value !== undefined, within("verified", ctx)),
 					until(read.admissions!, (value) => value !== undefined, within("admissions", ctx)),
 					until(read.notes!, (value) => value !== undefined, within("notes", ctx)),
+					until(read.nudged!, (value) => value !== undefined, within("nudged", ctx)),
+					until(read.refusals!, (value) => value !== undefined, within("refusals", ctx)),
 				]);
-				return { outbox, notices, trace, verified, admissions, notes };
+				return { outbox, notices, trace, verified, admissions, notes, nudged, refusals };
 			} finally {
 				ref.release();
 			}
@@ -164,11 +176,20 @@ function workerTools(t: TestServer, h: TestHarness): WorkerTools {
 			if (agentThing === undefined) throw new Error("projects: no agent thing");
 			const agent = await ctx.get(AgentKind.contract, { workspace: h.workspace, thing: agentThing });
 			try {
-				const [open, archived] = await Promise.all([
+				const [open, archived, conversations] = await Promise.all([
 					until(agent.subagents, (value) => value !== undefined, within("the subagents", ctx)),
 					until(agent.archivedSubagents, (value) => value !== undefined, within("the archived subagents", ctx)),
+					until(agent.conversations, (value) => value !== undefined, within("the conversations", ctx)),
 				]);
-				return { open: open.rows, archived: archived.rows };
+				return {
+					open: open.rows,
+					archived: archived.rows,
+					conversations: conversations.rows.map((one) => ({
+						conversation: one.conversation,
+						lastActivityAt: one.lastActivityAt,
+						run: { kind: one.run.kind },
+					})),
+				};
 			} finally {
 				agent.release();
 			}
@@ -183,6 +204,44 @@ function workerTools(t: TestServer, h: TestHarness): WorkerTools {
 			}
 		});
 	};
+	const setRoles = async (thing: string, roles: readonly ModelRole[]) => {
+		await asOwner(async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+			try {
+				await withTicks(ref, "edit")!.setRoles({ roles: [...roles] }, ctx);
+			} finally {
+				ref.release();
+			}
+		});
+		await h.held(
+			thing as never,
+			({ ref }) => {
+				const held = (ref as { effectiveRoles?: { value: readonly ModelRole[] } }).effectiveRoles?.value ?? [];
+				return held.length === roles.length && held.every((one, at) => one.name === roles[at]?.name);
+			},
+			context,
+		);
+	};
+	const setClassify = async (thing: string, on: boolean) => {
+		await asOwner(async (ctx) => {
+			const ref = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: thing as never });
+			try {
+				await withTicks(ref, "edit")!.setClassifierRouting!({ classifierRouting: on }, ctx);
+			} finally {
+				ref.release();
+			}
+		});
+		await h.held(
+			thing as never,
+			({ ref }) => (ref as { classifierRouting?: { value: boolean } }).classifierRouting?.value === on,
+			context,
+		);
+	};
+	const offeredRows = async (): Promise<readonly ProviderRows[]> => {
+		const held = await t.host.get(SessionModels, { workspace: h.workspace, agents: "own" }, context);
+		await until(held.complete, (now) => now === true, within("the models", context));
+		return held.list === undefined ? [] : await held.list({}, context);
+	};
 	const turn: WorkerTools["turn"] = async (responses, prompt = "Go.") => {
 		h.respond([...responses]);
 		const status = await h.ask(prompt, context);
@@ -196,6 +255,9 @@ function workerTools(t: TestServer, h: TestHarness): WorkerTools {
 		writeProject,
 		agentRows,
 		setLimit,
+		setRoles,
+		setClassify,
+		offeredRows,
 		turn,
 		lastText: () => h.results().at(-1)?.text ?? "",
 	};
@@ -217,6 +279,17 @@ async function projectWhen(
 			);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
+}
+
+/** The committed transcript of one conversation as JSON text (the real recipient side of a notice). */
+async function conversationTranscript(
+	h: TestHarness,
+	conversation: ConversationKey = "1" as ConversationKey,
+): Promise<string> {
+	const open = await h.harness(context);
+	const conv = await open.durable.conversation(conversationId(conversation), context);
+	if (conv === undefined) return "";
+	return JSON.stringify((await conv.context(context)).messages);
 }
 
 /** Polls a predicate driven by the worker until it holds or five seconds pass. */
@@ -286,7 +359,11 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 				);
 			});
 			const pending = await readProject(thing);
-			const pendingBefore = pending.outbox[0]?.state;
+			const signalsBefore = {
+				pendingBefore: pending.outbox[0]?.state ?? "missing",
+				noticesBefore: pending.notices.length,
+				traceNoticesBefore: pending.trace.events.filter((one) => one.kind === "notice").length,
+			};
 			h.respond([said("Got the report.")]);
 			await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
 			const state = await projectWhen(readProject, thing, (now) => now.outbox[0]?.state === "sent");
@@ -294,7 +371,7 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 			const final = await readProject(thing);
 			const notices = final.trace.events.filter((one) => one.kind === "notice");
 			const signals = {
-				pendingBefore: pendingBefore ?? "missing",
+				...signalsBefore,
 				outboxState: state.outbox[0]?.state ?? "missing",
 				notices: final.notices.length,
 				traceNotices: notices.length,
@@ -302,6 +379,9 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 				traceNoticeAttempts: notices.map((one) => one.attempt),
 			};
 			const ok =
+				signals.pendingBefore === "pending" &&
+				signals.noticesBefore === 0 &&
+				signals.traceNoticesBefore === 0 &&
 				signals.outboxState === "sent" &&
 				signals.notices === 1 &&
 				signals.traceNotices === 1 &&
@@ -320,63 +400,62 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 			const outboxId = inputs.outboxId as string;
 			const conversation = inputs.conversation as ConversationKey;
 			const text = inputs.text as string;
+			const author = { kind: "conversation" as const, conversation, name: "Cut it" };
 			await writeProject(thing, async (write, ctx) => {
 				await write.enqueueOutbox!(
-					{
-						id: outboxId,
-						kind: "report",
-						conversation,
-						text,
-						author: { kind: "conversation", conversation, name: "Cut it" },
-						whenBusy: "steer",
-					},
+					{ id: outboxId, kind: "report", conversation, text, author, whenBusy: "steer" },
 					ctx,
 				);
 			});
-			// A send that succeeded before the acknowledgement was recorded: same author and wire request id.
+			// A send that reached the recipient before the acknowledgement was recorded: the recipient's durable
+			// admission takes the input once under the outbox row's stable request id.
+			const open = await h.harness(context);
+			const requestId = outboxSubmissionRequestId(author, outboxId);
+			const submit = () =>
+				open.submit("1" as ConversationKey, { text, requestId, author, whenBusy: "steer" }, context);
 			h.respond([said("Got it once.")]);
-			await t.host.root(
-				async (ctx) => {
-					const control = await ctx.get(SessionControl, { session: h.session });
-					try {
-						await control.send(
-							{
-								conversation: "1" as ConversationKey,
-								text,
-								author: { kind: "conversation", conversation, name: "Cut it" },
-								requestId: outboxWireRequestId(outboxId),
-								whenBusy: "steer",
-							},
-							ctx,
-						);
-					} finally {
-						control.release();
-					}
-				},
-				context,
-				{ principal: { kind: "server" } },
+			await submit();
+			const pendingAfterFirstSend = (await readProject(thing)).outbox[0]?.state ?? "missing";
+			const copiesAfterFirst = await eventually(
+				async () => (await conversationTranscript(h)).split(text).length - 1,
+				(count) => count >= 1,
 			);
-			const afterSend = await readProject(thing);
+			// A retry with the same request id (the crash-after-send duplicate) adds no second recipient action.
+			await submit();
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			const recipientCopies = (await conversationTranscript(h)).split(text).length - 1;
+			// The sweep acknowledges the pending row and remembers the notice once.
 			await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
-			await projectWhen(readProject, thing, (now) => now.outbox[0]?.state === "sent");
-			await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
-			const final = await projectWhen(readProject, thing, (now) => now.notices.length === 1);
+			const final = await projectWhen(
+				readProject,
+				thing,
+				(now) => now.outbox[0]?.state === "sent" && now.trace.events.some((one) => one.kind === "notice"),
+			);
 			const notices = final.trace.events.filter((one) => one.kind === "notice");
 			const signals = {
-				pendingAfterUnackedSend: afterSend.outbox[0]?.state ?? "missing",
+				pendingAfterUnackedSend: pendingAfterFirstSend,
+				copiesAfterFirst,
+				recipientCopies,
 				outboxState: final.outbox[0]?.state ?? "missing",
 				notices: final.notices.length,
 				traceNotices: notices.length,
 				traceNoticeOutcomes: notices.map((one) => one.outcome),
 			};
 			const ok =
+				signals.pendingAfterUnackedSend === "pending" &&
+				signals.copiesAfterFirst === 1 &&
+				signals.recipientCopies === 1 &&
 				signals.outboxState === "sent" &&
 				signals.notices === 1 &&
 				signals.traceNotices === 1 &&
 				signals.traceNoticeOutcomes[0] === "sent";
 			return ok
 				? { signals }
-				: { signals, orchestrationFailure: "the retry duplicated a notice or did not trace one" };
+				: {
+						signals,
+						orchestrationFailure:
+							"a duplicate send reached the recipient twice or the sweep did not settle the row once",
+					};
 		});
 	},
 
@@ -441,20 +520,51 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 			: { signals, orchestrationFailure: "a transient failure was dropped or retried immediately" };
 	},
 
-	async "handoff-fresh-unlimited-nudge"(inputs) {
-		const thread = inputs.thread as { conversation: string; name: string; run: string; lastActivityAt: number };
-		const nudges = missedRuns({
-			main: { run: inputs.mainRun as string, lastActivityAt: inputs.mainLastActivityAt as number },
-			subagents: [{ ...thread, conversation: thread.conversation as ConversationKey }],
-			nudged: {},
+	async "handoff-fresh-unlimited-nudge"() {
+		// The quiet fast path the study found: a fresh default project (nudged empty, limit 0: unlimited, no refusals,
+		// no questions, no notices) must still be read and processed by the real server sweep.
+		return await withWorkerEnv(async ({ t, h, makeProject, readProject, writeProject, turn }) => {
+			const thing = await makeProject();
+			await turn([said("Hello.")], "Hi");
+			const fresh = await readProject(thing);
+			const freshBefore =
+				Object.keys(fresh.nudged).length === 0 &&
+				fresh.notices.length === 0 &&
+				fresh.refusals.length === 0 &&
+				fresh.admissions.queue.length === 0;
+			await writeProject(thing, async (write, ctx) => {
+				await write.enqueueOutbox!(
+					{
+						id: "report:77:fresh",
+						kind: "report",
+						conversation: "77" as ConversationKey,
+						text: "Thread report (progress): Fresh project",
+						author: { kind: "conversation", conversation: "77" as ConversationKey, name: "Fresh" },
+						whenBusy: "steer",
+					},
+					ctx,
+				);
+			});
+			h.respond([said("Got the fresh report.")]);
+			await t.host.root(async (ctx) => await sweepPass(ctx), context, { principal: { kind: "server" } });
+			const state = await projectWhen(
+				readProject,
+				thing,
+				(now) => now.outbox[0]?.state === "sent" && now.trace.events.some((one) => one.kind === "notice"),
+			);
+			const traceNotice = state.trace.events.find((one) => one.kind === "notice")!;
+			const signals = {
+				freshBefore,
+				outboxState: state.outbox[0]?.state ?? "missing",
+				notices: state.notices.length,
+				traceNoticeSent: traceNotice.outcome === "sent" && traceNotice.notice === "report",
+			};
+			const ok =
+				signals.freshBefore && signals.outboxState === "sent" && signals.notices === 1 && signals.traceNoticeSent;
+			return ok
+				? { signals }
+				: { signals, orchestrationFailure: "the real sweep skipped or missed a fresh unlimited project" };
 		});
-		const signals = {
-			nudges: nudges.length,
-			conversation: nudges[0]?.conversation ?? null,
-			at: nudges[0]?.at ?? null,
-		};
-		const ok = signals.nudges === 1 && signals.conversation === "5" && signals.at === 20;
-		return ok ? { signals } : { signals, orchestrationFailure: "a fresh unlimited project missed a rested thread" };
 	},
 
 	// ── person in the loop ──
@@ -821,21 +931,84 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 		return ok ? { signals } : { signals, incorrectOutput: "the role's offered backup or playbook was wrong" };
 	},
 
-	async "route-classifier-abstain"(inputs) {
-		const roles = inputs.roles as readonly { readonly name: string }[];
-		const results = inputs.results as readonly unknown[];
-		const verdicts = results.map((result) => classifierVerdict(result as never, roles));
-		const signals = {
-			categories: verdicts.map((one) => one.category),
-			roles: verdicts.map((one) => one.role ?? null),
-		};
-		const ok =
-			signals.categories.join(",") ===
-				"classifier_uncertain,classifier_other,classifier_error,classifier_timeout,none" &&
-			signals.roles.join(",") === ",,,,research";
-		return ok
-			? { signals }
-			: { signals, incorrectOutput: "a classifier answer was mapped to the wrong bounded category" };
+	async "route-classifier-abstain"() {
+		// Real Decision plugin and real classifier deadline: a confident pick, an unsure answer, `other`, a provider
+		// rejection (HTTP 500), a provider that hangs past the deadline, and no model selected.
+		return await withClassifierEnv(
+			async ({ turn, waitTrace, answer, failProvider, hangProvider, clearSelection }) => {
+				answer("research", 0.86, { coding: 0.08, research: 0.86, other: 0.06 });
+				await turn([spawnScript("Picked", "Read the docs."), said("Read."), said("Started.")]);
+				answer("research", 0.4, { research: 0.5, coding: 0.4, other: 0.1 });
+				await turn([spawnScript("Unsure", "Maybe code?"), said("Ok."), said("Started.")]);
+				answer("other", 0.9, { other: 0.86, research: 0.09, coding: 0.05 });
+				await turn([spawnScript("Chat", "Say hello."), said("Hi."), said("Started.")]);
+				failProvider();
+				await turn([spawnScript("Rejected", "Do it anyway."), said("Done."), said("Started.")]);
+				hangProvider(true);
+				const hungAt = Date.now();
+				await turn([spawnScript("Slow", "Take a while."), said("Done."), said("Started.")]);
+				const hungFor = Date.now() - hungAt;
+				hangProvider(false);
+				await clearSelection();
+				await turn([spawnScript("Unset", "Go."), said("Done."), said("Started.")]);
+				const ledger = await waitTrace(
+					(now) => now.events.filter((one) => one.kind === "spawn_routed").length >= 6,
+					8_000,
+				);
+				const routes = ledger.events
+					.filter((one) => one.kind === "spawn_routed")
+					.map((one) => `${one.route}:${one.outcome}:${one.fallback}`);
+				const signals = { routes, boundedTimeout: hungFor >= 500 && hungFor < 8_000 };
+				const expected = [
+					"classifier:routed:none",
+					"default:routed:classifier_uncertain",
+					"default:routed:classifier_other",
+					"default:routed:classifier_error",
+					"default:routed:classifier_timeout",
+					"default:routed:classifier_unconfigured",
+				];
+				const ok = signals.routes.join(",") === expected.join(",") && signals.boundedTimeout;
+				return ok
+					? { signals }
+					: { signals, incorrectOutput: "a real classifier outcome was routed or categorised wrongly" };
+			},
+		);
+	},
+
+	async "route-classifier-missing"() {
+		// The Decision plugin is not installed at all: the spawn still runs on the default role and is traced as
+		// classifier_unavailable (distinct from a rejected remote, an unconfigured classifier and a genuine timeout).
+		return await withWorkerEnv(async ({ makeProject, readProject, offeredRows, setRoles, setClassify, turn }) => {
+			const thing = await makeProject();
+			const rows = await offeredRows();
+			const pickModel = (id: string): ModelChoice => {
+				for (const row of rows)
+					for (const info of row.models)
+						if (info.model === id)
+							return {
+								provider: row.provider,
+								model: info.model,
+								thinking: info.thinkingLevels[1] ?? info.thinkingLevels[0] ?? "off",
+							};
+				throw new Error(`no offered model ${id}`);
+			};
+			await setRoles(thing, [
+				{ name: "coding", description: "Write code", model: pickModel("faux-thinking"), default: true },
+				{ name: "research", description: "Read docs", model: pickModel("faux-1") },
+			]);
+			await setClassify(thing, true);
+			await turn([spawnScript("NoDecision", "Read the docs."), said("Ok."), said("Started.")]);
+			const state = await projectWhen(readProject, thing, (now) =>
+				now.trace.events.some((one) => one.kind === "spawn_routed"),
+			);
+			const route = state.trace.events.find((one) => one.kind === "spawn_routed")!;
+			const signals = { route: route.route, outcome: route.outcome, fallback: route.fallback };
+			const ok =
+				route.route === "default" && route.outcome === "routed" && route.fallback === "classifier_unavailable";
+			return ok
+				? { signals }
+				: { signals, orchestrationFailure: "a missing Decision plugin was not traced as classifier_unavailable" };
+		});
 	},
 
 	async "billing-unknown-usage"() {
@@ -872,14 +1045,18 @@ const drivers: Record<string, (inputs: Readonly<Record<string, unknown>>) => Pro
 			summaryKnown: summary.usage.known,
 			summaryUnknown: summary.usage.unknown,
 			totalTokens: summary.usage.total,
-			costMicros: summary.usage.costMicros,
+			costMeasured: summary.usage.costMeasured,
+			costUnknown: summary.usage.costUnknown,
+			costPresent: "costMicros" in summary.usage,
 		};
 		const ok =
 			signals.partialUsageKnown === false &&
 			signals.summaryKnown === 1 &&
 			signals.summaryUnknown === 1 &&
 			signals.totalTokens === 12 &&
-			signals.costMicros === 0;
+			signals.costMeasured === 0 &&
+			signals.costUnknown === 1 &&
+			signals.costPresent === false;
 		return ok ? { signals } : { signals, incorrectOutput: "unknown usage was zero-filled or invented" };
 	},
 

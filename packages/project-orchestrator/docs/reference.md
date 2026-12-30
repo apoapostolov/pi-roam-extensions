@@ -473,43 +473,69 @@ idempotent upsert that replaces the stored event in place):
 | `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
 | `spawn_settled` | Durable settles the spawn call | `outcome`: `started`, `queued` (blocked as an admission intent), `blocked` (a hook refused it) or `failed`; `subject` = the new thread's conversation when started; `cause` = the `spawn_requested` event |
 | `run_settled` | Durable's `GenerationTask.onRunEnd` reports a run end | `conversation`; `task` and `run` = the generation task id; `outcome`: `answered` or `unanswered`; `reason`: the bounded failure reason (`model_error`, `no_model`, `aborted`, `reset`, `faulted`, `orphaned`, `interrupted`, `restart_limit`, `nothing_to_answer`, `turn_limit`); `responses`; `durationMs`; `usage` |
-| `notice` | One notice delivery attempt: the outbox acknowledgement (`sent`) or failure (`transient_failure`, `permanent_failure`, `dead`), a recorded notice (`notice`, one sent attempt), or a sweep send that threw (`transient_failure`) | `notice` = the notice kind (`report`, `nudge`, `room`, `question`, `verify`, `review`); `attempt` (1-based); `task` = the notice/outbox id; `conversation` = the thread it is about when there is one |
-| `question_settled` | `questionSettled` removes the exact question id whose generation matches (a wrong id or generation removes and records nothing) | `conversation` = the asking thread; `task` = the question id; `durationMs` = how long it waited |
+| `notice` | One notice delivery attempt: the outbox acknowledgement (`sent`) or failure (`transient_failure`, `permanent_failure`, `dead`), a recorded notice (`notice`, the sent attempt), or a sweep send that threw (`transient_failure`). The next attempt number is one past the attempts already recorded for that notice (outbox rows count their own attempts), so a retry adds a new attempt event and never overwrites an earlier failure with the later success | `notice` = the notice kind (`report`, `nudge`, `room`, `question`, `verify`, `review`); `attempt` (1-based); `task` = the notice/outbox id's canonical reference; `conversation` = the thread it is about when there is one |
+| `question_settled` | `questionSettled` removes the exact question id whose generation matches (a wrong id or older generation removes and records nothing); the event id includes the exact fenced generation (`at`), so a re-asked same request id settles as its own event and never overwrites an older generation's | `conversation` = the asking thread; `task` = the question id's canonical reference; `durationMs` = how long it waited |
 | `verify_invalidated` | The resolve gate finds a passed verdict stale for the thread's current revision, or a new verdict replaces a passed verdict bound to another fingerprint | `conversation` = the acting conversation (orchestrator or new verifier); `subject` = the thread whose pass went stale |
 | `stop_refused` | The resolve gate refuses `stop` with `archive: true` | `outcome`: `none` (never verified), `stale` or `failed`; `conversation` = the orchestrator; `subject` = the thread; `cause` = the `verify_invalidated` event when stale |
 
 **Usage and charge are measurements, never guesses.** `run_settled.usage` is `{ known, input, output, cacheRead,
-cacheWrite, reasoning?, total, costBasis, costMicros? }`. `known: false` means no response was measured (a run that
-failed before any response, or a worker that restarted before its hook ran): no token or cost number is present and
-none is inferred, never zero. When it is known, `input`/`output`/`cacheRead`/`cacheWrite`/`total` are the sum of the
-tokens the provider reported over the run's terminal responses (and `responses` counts them); a missing or malformed
-field makes the whole usage unknown, and a run with one unmeasured response is unknown rather than partially reported.
-`costBasis` is `billed` only when the provider reported the billed total (`totalFromProvider: true`), `estimated` when
-it is the catalog estimate, and `unknown` when no cost was reported (`costMicros` is then absent).
+cacheWrite, reasoning?, total, costBasis, costMicros? }`. `known: false` means no complete measurement was available (a
+run that failed before any response, a worker that restarted, a resumed or partial run, or a provider error/abort that
+carried only an all-zero default `usage` — that is not a measured zero): no token or cost number is present and none is
+inferred, never zero. Usage is accumulated per generation attempt (keyed by conversation and generation task id, with
+a replayed terminal message counted once) and only when `onRunEnd` can verify that the number of measured responses
+equals the number of committed assistant responses in the run's history (bounded to 256 entries; longer or unreadable
+history stays unknown) is the sum recorded as known. A run with one unmeasured or malformed response is unknown rather
+than partially reported. `costBasis` is `billed` only when the provider reported the billed total (`totalFromProvider:
+true`), `estimated` when it is the catalog estimate, and `unknown` when no cost was reported (`costMicros` is then
+absent). `summarizeTrace` reports `costMeasured`, `costUnknown`, `costBilled` and `costEstimated` coverage counts and
+omits `costMicros` (and the billed/estimated sums with no runs of that basis) when no cost was measured, never a zero
+standing in for "none measured".
 
-**Durable hook limits, stated plainly.** `GenerationTask.afterResponse` observes each terminal provider response to sum
-usage into a bounded process-local map; `GenerationTask.onRunEnd` records the `run_settled` event. Both are
-post-commit, unawaited observation only: `onRunEnd` is never replayed after a crash, can be lost when the process stops
-before the call, and is not durable delivery. Nothing here claims exactly-once usage, and hidden provider retries,
-the Decision classifier's own token usage and nested tool usage are not captured (they stay unknown, not zero).
+**Classifier routing categories, stated plainly.** The Decision remote is resolved in its own short stage (750 ms): a
+missing or unavailable Decision plugin leaves that resolution waiting unbound and reads as `classifier_unavailable`,
+never as the provider's timeout. Once resolved, a call that throws is `classifier_error`; a Decision result of
+`stopReason: error` maps `no-model-selected`/`selection-invalid`/`unknown-model`/`provider-not-ready` to
+`classifier_unconfigured` and other errors to `classifier_error`; `timeout`/`aborted` (including the classifier's own
+2 s timeout) and the outer 3 s spawn deadline map to `classifier_timeout`; an unsure answer, `other` or an unknown
+label map to `classifier_uncertain`, `classifier_other` or `classifier_unknown_role`; a confident pick whose model
+is offered routes by the classifier, and one whose role has no offered model falls through as
+`classifier_role_unoffered`.
+
+**Durable hook limits, stated plainly.** `GenerationTask.afterResponse` runs for each terminal provider response
+before classification: it only sums the measured usage into a bounded process-local per-attempt map (no I/O and no
+await there). `GenerationTask.onRunEnd` is the post-commit, unawaited observation that reads the run's committed
+history (for the response count) and records the `run_settled` event in the background; it is never replayed after a
+crash, can be lost when the process stops before the call, and is not durable delivery. Nothing here claims
+exactly-once usage, and hidden provider retries, the Decision classifier's own token usage and nested tool usage are
+not captured (they stay unknown, not zero).
 
 **Retention, cap and drops.** The ledger keeps at most `TRACE_EVENT_MAX` (400) events, the newest by time then id;
 events older than `TRACE_TTL_MS` (7 days) are dropped when the next event is recorded (an idle project's last events
 stay until one is recorded or the project is deleted). Every drop increments a counter in `trace.drops`: `expired`,
 `capped` or `rejected` (a schema-valid but semantically malformed event, e.g. a kind with the wrong outcome). Nothing
 is dropped silently; `summarizeTrace(ledger)` reports the counters and the counts by kind, outcome, route, fallback,
-spawn, notice, settled question, stop refusal and usage (measured sums beside the unknown run count).
+spawn, notice, settled question, stop refusal and usage (measured sums and coverage counts beside the unknown run
+count).
 
 **Privacy by construction, not by masking.** An event has no field for prompt or task text, file paths, tool arguments
-or results, headers, shell traces, error messages or secrets. Every string field is an internal id bounded and
-validated by `traceRef` (at most 200 characters, no whitespace or control characters; a longer internal id keeps a
-stable hash suffix) or a bounded enum; the closed Chord schema refuses unknown fields at the boundary, and
+or results, headers, shell traces, error messages or secrets. Every stored reference (`id`, `task`, `run`, `cause`) is
+a canonical safe internal id or opaque hash only: `h:<16 hex>`, a short numeric id (up to 20 digits) or a lowercase
+UUID; `traceEventProblem` rejects anything else. Builders map every variable or caller-provided string through
+`traceRef`, which keeps a canonical safe reference and hashes everything else (paths, URLs, raw words and
+secret-shaped values become opaque `h:` hashes; a crafted value in a notice, outbox, question or request id or a
+`recordTrace` event's reference fields is never stored raw), and the server canonicalises every reference field of a
+`recordTrace` event before storing it. `conversation`/`subject` are ConversationKey values (numeric keys only;
+anything else is refused by the schema). The closed Chord schema refuses unknown fields at the boundary, and
 `traceEventProblem` refuses malformed combinations before storage. Caller text (a notice's text, a report's details, a
-question, verification evidence, names) is never copied into an event; the canary tests inject it and assert the
-stored ledger and summary do not contain it. The trace is per project and follows the project's access: people with
-Viewer or Editor read it, only the session's agents (write tick) and the server record events, and another session has
-no access. Trace recording is diagnostic: `traceNow` (worker) and `appendTrace` (server) swallow every failure, so a
-refused tick, a Chord error or a full ledger can never block or fail the orchestration it describes.
+question, verification evidence, names) is never copied into an event; the canary tests inject text, paths, URLs and
+secret-shaped values (in text and in reference ids) and assert the stored ledger and summary do not contain them. The
+trace is per project and follows the project's access: people with Viewer or Editor read it, only the session's agents
+(write tick) and the server record events, and another session has no access. Trace recording is diagnostic and never
+blocks orchestration: the worker's `traceNow` starts its write in the background on a detached worker-host context
+with a bounded timeout, the server's `appendTrace` starts an unawaited update and swallows errors, and `recordTrace`
+is never awaited by orchestration; a slow, refused or failing trace write cannot delay or fail a spawn, report send,
+stop or server transition (`PROJECT_ORCHESTRATOR_TRACE_WRITE_MS` and `..._FAIL` are diagnostic test knobs).
 
 The trace can answer questions about routing and fallback rates, notice attempts, question waits, stale
 verification passes and measured token/latency usage (with an explicit unknown count); it is not a cost ledger, not a
@@ -882,13 +908,17 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 `test/fixtures/eval/corpus.json` is a frozen, deterministic, no-network behavioral regression corpus: each scenario
 names a family, inputs and an oracle (its expected classification and signals), and a driver in
 `test/eval-corpus.test.ts` runs it against the real plugin — `kindServer` for server transitions, `testServer` +
-`testHarness` with the real subagents plugin and the fixture's faux model provider for worker flows, fake sinks
-(enqueued outbox rows, a manually sent request then the sweep), or a pure function for routing, skills, budget and
-usage math. Nothing calls a model or a remote service. The six families are handoff and recovery (crash after
-enqueue, duplicate retry, dead-letter, transient backoff, fresh unlimited nudge), person in the loop (exact
-question generation, stale id), verification (self refused, stale refused, fresh resolves), context/skills/admission
-(small-window cheap routing, escaped exact skill names, admission queue), route and billing (role backup index,
-classifier abstention categories, unknown usage) and access/privacy (canary-free ledger, cross-session refusal).
+`testHarness` with the real subagents plugin, the fixture's faux model provider and (for classifier scenarios) the
+real Decision plugin with a scripted fetch stand-in for a confident pick, an unsure answer, an HTTP 500 reject, a
+hang past the real deadline, an unconfigured selection and the plugin missing entirely, fake sinks/durable state
+(enqueued outbox rows before and after the sweep, recipient copies in the orchestrator's committed transcript under
+one stable request id), or a pure function for routing, skills, budget and usage math. Nothing calls a model or a
+remote service. The six families (19 scenarios) are handoff and recovery (crash after enqueue with durable pending
+state, duplicate retry deduped at the recipient's committed transcript, dead-letter, transient backoff, fresh
+unlimited project sweep bootstrap), person in the loop (exact question generation, stale id), verification (self
+refused, stale refused, fresh resolves), context/skills/admission (small-window cheap routing, escaped exact skill
+names, admission queue), route and billing (role backup index, real classifier outcomes and missing plugin, unknown
+usage with cost coverage) and access/privacy (canary-free ledger, cross-session refusal).
 
 Every run classifies each scenario as `policy_pass`, `incorrect_output`, `stale`, `orchestration_failure` or
 `invalid_environment` (in that priority order; see `classifyOutcome` in `test/eval-corpus.ts`), compares the observed
