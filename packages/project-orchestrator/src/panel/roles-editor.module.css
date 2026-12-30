@@ -152,12 +152,18 @@
 	inline-size: 100%;
 }
 
-/* The autocomplete popup: an in-flow-width list anchored under the skill entry, above the rows below it. */
+/* The autocomplete popup: an in-flow-width panel anchored under the skill entry, above the rows below it. Its
+   top padding is the visible gap and part of the pointer path, so moving from the field into the popup never leaves
+   the hover area. */
 .skillPopup {
 	position: absolute;
 	z-index: var(--semantic-number-layer-floating);
 	inset-inline: 0;
-	inset-block-start: calc(100% + var(--semantic-dimension-space-gap-xx-small));
+	inset-block-start: 100%;
+	padding-block-start: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.skillPopupPanel {
 	max-block-size: calc(var(--semantic-dimension-size-x-large) * 6);
 	overflow-y: auto;
 	padding: var(--semantic-dimension-space-padding-x-small);

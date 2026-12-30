@@ -51,6 +51,9 @@ const press = async (page: Awaited<ReturnType<typeof componentPage>>, element: E
 	await page.user.click(element);
 };
 
+/** Waits in real time for pointer-close timers and paint. */
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 it("edits roles in the shared editor: stable rows, backup order, default exclusivity, skills chips and validation", async () => {
 	const page = await componentPage({
 		as: "owner",
@@ -681,6 +684,125 @@ it("enforces the skill max and hides suggestions once the limit is reached", asy
 	assert.equal(entry.disabled, true, "the entry is disabled at the max");
 	assert.equal(document.querySelector('[role="listbox"]'), null);
 	assert.equal(document.querySelector("[data-projects-role-skill-no-match]"), null);
+});
+
+it("keeps hover-only suggestions open across the popup gap and preserves keyboard dismissal", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const suggestions = [
+		{ name: "review", description: "Review a change" },
+		{ name: "systematic-debugging", description: "Debug systematically" },
+	];
+	page.render(
+		<div>
+			<button data-outside="" type="button">
+				Outside
+			</button>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={suggestions}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const outside = document.querySelector<HTMLElement>("[data-outside]")!;
+	const popup = () => document.querySelector("[data-projects-role-skill-suggestions]") !== null;
+	const option = () => document.querySelector<HTMLElement>('[data-projects-role-skill-option="systematic-debugging"]');
+	await page.user.hover(entry);
+	await page.loaded();
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "hover opens the popup");
+	assert.ok(popup());
+	const entryRect = entry.getBoundingClientRect();
+	const optionRect = option()!.getBoundingClientRect();
+	const gapPoint = {
+		x: entryRect.left + entryRect.width / 2,
+		y: entryRect.bottom + Math.max(1, (optionRect.top - entryRect.bottom) / 2),
+	};
+	await page.user.mouse.move(gapPoint);
+	await pause(220);
+	assert.ok(popup(), "the popup stays open while the pointer crosses the gap to it");
+	assert.equal(entry.getAttribute("aria-expanded"), "true");
+	await page.user.mouse.move(option()!);
+	await pause(60);
+	assert.ok(popup(), "the popup stays open when the pointer reaches an option");
+	const outsideRect = outside.getBoundingClientRect();
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	await waitFor(() => assert.equal(entry.getAttribute("aria-expanded"), "false"));
+	assert.ok(!popup(), "leaving the field closes the hover-only list");
+	// Clicking an option adds it and focuses the field for keyboard use.
+	await page.user.hover(entry);
+	await page.loaded();
+	await page.user.click(option()!);
+	await waitFor(() => assert.ok(document.querySelector('[data-projects-role-skill="systematic-debugging"]') !== null));
+	// Keyboard dismissal stays closed even when the pointer re-enters the field.
+	assert.equal(entry.getAttribute("aria-expanded"), "true");
+	await page.user.keyboard("{Escape}");
+	await waitFor(() => assert.equal(entry.getAttribute("aria-expanded"), "false"));
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	await pause(40);
+	await page.user.hover(entry);
+	await pause(200);
+	assert.equal(entry.getAttribute("aria-expanded"), "false", "hovering does not undo Escape");
+	assert.ok(!popup());
+});
+
+it("scrolls the highlighted option into view in an overflowing list without moving the document", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const suggestions = Array.from({ length: 24 }, (_, at) => ({
+		name: `skill-${String(at).padStart(2, "0")}`,
+		description: `Description for skill number ${at}`,
+	}));
+	page.render(
+		<div style={{ height: "2200px", paddingBlockStart: "300px" }}>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={suggestions}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	await page.user.click(entry);
+	await page.loaded();
+	const panel = document.querySelector<HTMLElement>("[data-projects-role-skill-panel]");
+	assert.ok(panel !== null, "the suggestions draw inside a capped panel");
+	assert.ok(panel.scrollHeight > panel.clientHeight, "the clipped list overflows its panel");
+	// Park the pointer away from the list so only the keyboard drives the active option.
+	await page.user.mouse.move({ x: 1, y: 1 });
+	await pause(180);
+	window.scrollTo(0, 180);
+	await pause(40);
+	const documentBefore = window.scrollY;
+	assert.equal(documentBefore, 180);
+	for (let at = 0; at < 19; at += 1) await page.user.keyboard("{ArrowDown}");
+	await pause(50);
+	const selected = [...document.querySelectorAll('[data-projects-role-skill-option][aria-selected="true"]')].map(
+		(option) => option.getAttribute("data-projects-role-skill-option"),
+	);
+	assert.deepEqual(selected, ["skill-18"], `selected option after 19 ArrowDown: ${selected.join(",")}`);
+	const active = document.querySelector<HTMLElement>('[data-projects-role-skill-option="skill-18"]')!;
+	const panelRect = panel.getBoundingClientRect();
+	const activeRect = active.getBoundingClientRect();
+	assert.ok(panel.scrollTop > 0, "the panel scrolled to reveal the highlighted option");
+	assert.ok(
+		activeRect.top >= panelRect.top - 1 && activeRect.bottom <= panelRect.bottom + 1,
+		"the highlighted option is visible inside the capped panel",
+	);
+	assert.equal(window.scrollY, documentBefore, "highlighting suggestions leaves the document scroll untouched");
 });
 
 it("offers Save for an unchanged or empty project copy only when allowUnchangedSave is set", async () => {

@@ -16,7 +16,15 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, type SessionModelsHold } from "@earendil-works/pi-roam/v1/web/providers";
-import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+	type KeyboardEvent as ReactKeyboardEvent,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	MODEL_ROLES_KEPT,
 	type ModelRole,
@@ -60,6 +68,9 @@ export type SkillSuggestion = {
 	/** Its description, when known. */
 	readonly description?: string;
 };
+
+/** How long a hover-only suggestion popup stays open after the pointer leaves, so crossing to it can cancel the close. */
+const HOVER_CLOSE_MS = 140;
 
 /** The next draft row's key. */
 let drafts = 0;
@@ -569,6 +580,8 @@ function SkillEntry({
 	const id = useId();
 	const listId = `${id}-skills`;
 	const inputRef = useRef<HTMLInputElement>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
+	const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const [value, setValue] = useState("");
 	const [focused, setFocused] = useState(false);
 	const [hovered, setHovered] = useState(false);
@@ -616,15 +629,54 @@ function SkillEntry({
 
 	const wants = focused || hovered;
 	const showList = autocomplete && !disabled && inventory.length > 0 && wants && !dismissed;
-	const showNoMatch = showList && query !== "" && matches.length === 0;
-	const open = showList && (matches.length > 0 || showNoMatch);
-	const active = open && activeIndex >= 0 ? matches[activeIndex] : undefined;
+	const listboxOpen = showList && matches.length > 0;
+	const noMatchOpen = showList && query !== "" && matches.length === 0;
+	const popupOpen = listboxOpen || noMatchOpen;
+	const active = listboxOpen && activeIndex >= 0 ? matches[activeIndex] : undefined;
 
 	useEffect(() => {
 		setActiveIndex((at) => (at >= matches.length ? -1 : at));
 	}, [matches.length]);
 
+	useEffect(
+		() => () => {
+			if (closeTimer.current !== undefined) clearTimeout(closeTimer.current);
+		},
+		[],
+	);
+
+	// Keep the active option visible inside the capped panel without scrolling the document.
+	useLayoutEffect(() => {
+		if (!listboxOpen || activeIndex < 0) return;
+		const panel = panelRef.current;
+		const option = panel?.querySelectorAll<HTMLElement>("[data-projects-role-skill-option]")[activeIndex];
+		if (panel === null || panel === undefined || option === undefined) return;
+		const panelRect = panel.getBoundingClientRect();
+		const optionRect = option.getBoundingClientRect();
+		if (optionRect.top < panelRect.top) panel.scrollTop -= panelRect.top - optionRect.top;
+		else if (optionRect.bottom > panelRect.bottom) panel.scrollTop += optionRect.bottom - panelRect.bottom;
+	}, [listboxOpen, activeIndex]);
+
+	const cancelClose = () => {
+		if (closeTimer.current === undefined) return;
+		clearTimeout(closeTimer.current);
+		closeTimer.current = undefined;
+	};
+	const enterHover = () => {
+		cancelClose();
+		if (disabled) return;
+		setHovered(true);
+	};
+	const leaveHover = () => {
+		cancelClose();
+		closeTimer.current = setTimeout(() => {
+			closeTimer.current = undefined;
+			setHovered(false);
+			setActiveIndex(-1);
+		}, HOVER_CLOSE_MS);
+	};
 	const reset = () => {
+		cancelClose();
 		setActiveIndex(-1);
 		setDismissed(false);
 	};
@@ -651,9 +703,10 @@ function SkillEntry({
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
 		if (disabled) return;
 		if (event.key === "Escape") {
-			if (!open) return;
+			if (!popupOpen) return;
 			event.preventDefault();
 			event.stopPropagation();
+			cancelClose();
 			setDismissed(true);
 			setActiveIndex(-1);
 			return;
@@ -661,7 +714,7 @@ function SkillEntry({
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			if (!autocomplete || matches.length === 0) return;
 			event.preventDefault();
-			if (!open) {
+			if (!listboxOpen) {
 				setDismissed(false);
 				setActiveIndex(event.key === "ArrowDown" ? 0 : matches.length - 1);
 				return;
@@ -673,15 +726,7 @@ function SkillEntry({
 			});
 			return;
 		}
-		if (
-			event.key === "Tab" &&
-			!event.shiftKey &&
-			!event.metaKey &&
-			!event.ctrlKey &&
-			!event.altKey &&
-			open &&
-			matches.length > 0
-		) {
+		if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && listboxOpen) {
 			const first = matches[0]!;
 			const raw = value.trim();
 			// Complete only when there is something to complete to; the next Tab keeps its normal navigation.
@@ -708,27 +753,21 @@ function SkillEntry({
 			<div
 				className={styles.skillCombo}
 				data-projects-role-skill-field=""
-				onPointerEnter={() => {
-					if (disabled) return;
-					setHovered(true);
-					if (autocomplete && inventory.length > 0) setDismissed(false);
-				}}
-				onPointerLeave={() => {
-					setHovered(false);
-					setActiveIndex(-1);
-				}}
+				onPointerEnter={enterHover}
+				onPointerLeave={leaveHover}
 			>
 				<Input
 					ref={inputRef}
-					aria-activedescendant={active === undefined ? undefined : `${id}-option-${activeIndex}`}
+					aria-activedescendant={listboxOpen && active !== undefined ? `${id}-option-${activeIndex}` : undefined}
 					aria-autocomplete={autocomplete ? "list" : undefined}
-					aria-controls={open && matches.length > 0 ? listId : undefined}
-					aria-expanded={autocomplete ? open : undefined}
+					aria-controls={listboxOpen ? listId : undefined}
+					aria-expanded={autocomplete ? listboxOpen : undefined}
 					aria-haspopup={autocomplete ? "listbox" : undefined}
 					aria-label={label}
 					data-projects-role-skill-entry=""
 					disabled={disabled}
 					onBlur={() => {
+						cancelClose();
 						setFocused(false);
 						setActiveIndex(-1);
 						setDismissed(false);
@@ -738,7 +777,11 @@ function SkillEntry({
 						setActiveIndex(-1);
 						setDismissed(false);
 					}}
+					onClick={() => {
+						if (!disabled) setDismissed(false);
+					}}
 					onFocus={() => {
+						cancelClose();
 						setFocused(true);
 						setDismissed(false);
 					}}
@@ -747,42 +790,44 @@ function SkillEntry({
 					role={autocomplete ? "combobox" : undefined}
 					value={value}
 				/>
-				{open ? (
-					<div className={styles.skillPopup} data-projects-role-skill-suggestions="">
-						{matches.length > 0 ? (
-							<div
-								aria-label={t("roleSkillSuggestions")}
-								className={styles.skillList}
-								id={listId}
-								role="listbox"
-							>
-								{matches.map((suggestion, at) => (
-									<button
-										aria-selected={activeIndex === at}
-										className={styles.skillOption}
-										data-active={activeIndex === at ? "" : undefined}
-										data-projects-role-skill-option={suggestion.name}
-										id={`${id}-option-${at}`}
-										key={suggestion.name}
-										onClick={() => pick(suggestion.name)}
-										onMouseDown={(event) => event.preventDefault()}
-										onMouseEnter={() => setActiveIndex(at)}
-										role="option"
-										tabIndex={-1}
-										type="button"
-									>
-										<span className={styles.skillOptionName}>{suggestion.name}</span>
-										{suggestion.description === undefined || suggestion.description === "" ? null : (
-											<span className={styles.skillOptionDescription}>{suggestion.description}</span>
-										)}
-									</button>
-								))}
-							</div>
-						) : (
-							<output className={styles.skillNoMatch} data-projects-role-skill-no-match="">
-								{t("roleSkillNoMatch")}
-							</output>
-						)}
+				{popupOpen ? (
+					<div className={styles.skillPopup} data-projects-role-skill-suggestions="" onPointerEnter={enterHover}>
+						<div className={styles.skillPopupPanel} data-projects-role-skill-panel="" ref={panelRef}>
+							{listboxOpen ? (
+								<div
+									aria-label={t("roleSkillSuggestions")}
+									className={styles.skillList}
+									id={listId}
+									role="listbox"
+								>
+									{matches.map((suggestion, at) => (
+										<button
+											aria-selected={activeIndex === at}
+											className={styles.skillOption}
+											data-active={activeIndex === at ? "" : undefined}
+											data-projects-role-skill-option={suggestion.name}
+											id={`${id}-option-${at}`}
+											key={suggestion.name}
+											onClick={() => pick(suggestion.name)}
+											onMouseDown={(event) => event.preventDefault()}
+											onMouseEnter={() => setActiveIndex(at)}
+											role="option"
+											tabIndex={-1}
+											type="button"
+										>
+											<span className={styles.skillOptionName}>{suggestion.name}</span>
+											{suggestion.description === undefined || suggestion.description === "" ? null : (
+												<span className={styles.skillOptionDescription}>{suggestion.description}</span>
+											)}
+										</button>
+									))}
+								</div>
+							) : (
+								<output className={styles.skillNoMatch} data-projects-role-skill-no-match="">
+									{t("roleSkillNoMatch")}
+								</output>
+							)}
+						</div>
 					</div>
 				) : null}
 			</div>
