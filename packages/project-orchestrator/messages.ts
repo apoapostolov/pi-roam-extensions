@@ -372,16 +372,13 @@ export const messages = projectsPlugin.messages({
 			`Default role “${role}” has no offered model${backups > 0 ? ` or offered backup (${backups})` : ""}: spawns without a model are refused. Pick an available model or another default role.`,
 		roleHealthBrokenPi: (role: string, backups: number) =>
 			`Default role “${role}” has no offered model${backups > 0 ? ` or offered backup (${backups})` : ""}: projects using Pi defaults fall back to the cheapest offered model or refuse spawns, per their setting.`,
-		roleSettingsHeading: "Default model roles",
+		roleSettingsHeading: "Roles (Default Models)",
 		roleSettingsNote: "Projects using Pi defaults follow these roles; projects with their own roles are unaffected.",
-		roleSettingsWarn:
-			"Saved changes apply to projects using Pi defaults from their next routing decision; running threads keep their model.",
 		roleSettingsAuto:
 			"Saved list empty: projects using Pi defaults use suggested roles from each session's offered models automatically.",
-		classifierRoutingSettingsHeading: "Classifier routing for new projects",
+		classifierRoutingSettingsHeading: "Classification of Worker Roles",
 		classifierRoutingSettings: "Classify tasks into a model role in new projects",
-		classifierRoutingSettingsHint:
-			"Needs the Decision API plugin and a selected classifier model; sends task text and context to its provider (may cost money), otherwise routes normally.",
+		classifierRoutingSettingsHint: "Needs the Decision API and a selected classifier model.",
 		rolesProjectNote:
 			"This project uses its own roles. Saving an empty list disables roles; the orchestrator can then name models itself.",
 		rolesUsingPi:
@@ -419,6 +416,9 @@ export const messages = projectsPlugin.messages({
 		roleSkillRemove: (name: string) => `Remove skill ${name}`,
 		roleSkillsNote:
 			"Up to 12 exact names, matched where each thread runs; missing skills are reported to the orchestrator.",
+		roleSkillsNoteShort: "Up to 12 skills.",
+		roleSkillSuggestions: "Suggested skills",
+		roleSkillNoMatch: "No matching skills",
 		roleSuggestReplace: "Use suggested roles? This replaces the draft; nothing is saved until you save roles.",
 		roleSuggestConfirm: "Replace draft",
 		roleSuggestNone: "No suggested role's model is offered here.",

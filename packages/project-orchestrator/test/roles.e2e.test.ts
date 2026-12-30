@@ -3,7 +3,7 @@
 // a project following Pi's defaults live, editing a project copy, keeping its override, resetting to Pi; and a phone
 // layout with no sideways scroll.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
@@ -16,10 +16,14 @@ import {
 	until,
 	Workspace,
 	type WorkspaceId,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { SkillsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { SessionModels } from "@earendil-works/pi-roam/v1/providers";
 import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { SessionDefaultsKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	DESKTOP,
 	type OpenedPage,
@@ -142,6 +146,65 @@ async function setPiRoles(roles: readonly ModelRole[]): Promise<void> {
 	);
 }
 
+/** Makes new sessions at Pi start in `folder` on This device. */
+async function setNewSessionFolder(pi: WorkspaceId, folder: string): Promise<void> {
+	const device = await page.server.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: ThisDevice.name });
+		try {
+			return (await until(one.thing, (id) => id !== "", within("This device", ctx))) as ThingId;
+		} finally {
+			one.release();
+		}
+	}, context);
+	const defaults = await page.server.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: SessionDefaultsKind.name });
+		try {
+			return (await until(one.thing, (id) => id !== "", within("Pi's session defaults", ctx))) as ThingId;
+		} finally {
+			one.release();
+		}
+	}, context);
+	await page.server.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(SessionDefaultsKind.contract, { workspace: pi, thing: defaults as never });
+			try {
+				await withTicks(ref, "edit")!.setFields!(
+					{ location: { kind: "folder", location: { machine: device as never, folder: folder as never } } },
+					ctx,
+				);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: page.as },
+	);
+}
+
+/** Turns the project-skills switch of Pi's skills settings on or off as the page's person. */
+async function setProjectSkillsSwitch(pi: WorkspaceId, project: boolean): Promise<void> {
+	const skills = await page.server.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: SkillsKind.name });
+		try {
+			return (await until(one.thing, (id) => id !== "", within("Pi's skills settings", ctx))) as ThingId;
+		} finally {
+			one.release();
+		}
+	}, context);
+	await page.server.host.root(
+		async (ctx) => {
+			const ref = await ctx.get(SkillsKind.contract, { workspace: pi, thing: skills as never });
+			try {
+				await withTicks(ref, "edit")!.set!({ project }, ctx);
+			} finally {
+				ref.release();
+			}
+		},
+		context,
+		{ principal: page.as },
+	);
+}
+
 /** The first model the new-session offer at Pi lists. */
 async function offeredChoice(pi: WorkspaceId): Promise<ModelChoice> {
 	const held = await page.server.host.get(SessionModels, { workspace: pi, agents: "new" }, context);
@@ -251,16 +314,31 @@ it("edits, saves and reloads Pi's default model roles from the Settings page und
 	await browser.settled("[data-projects-general-settings] [data-roles-editor]");
 	const text = await browser.text("[data-projects-general-settings]");
 	for (const words of [
-		"Default model roles",
+		"Roles (Default Models)",
 		"Projects using Pi defaults follow these roles",
 		"projects with their own roles are unaffected",
 		"Saved list empty: projects using Pi defaults use suggested roles",
-		"Saved changes apply to projects using Pi defaults from their next routing decision",
-		"Classifier routing for new projects",
-		"Needs the Decision API plugin and a selected classifier model",
-		"otherwise routes normally",
+		"Classification of Worker Roles",
+		"Needs the Decision API and a selected classifier model.",
 	]) {
 		assert.ok(text.toLowerCase().includes(words.toLowerCase()), `the page says ${JSON.stringify(words)}`);
+	}
+	assert.deepEqual(
+		await browser.evaluate(
+			"[...document.querySelectorAll('[data-projects-general-settings] h2')].map((heading) => heading.textContent)",
+		),
+		["Roles (Default Models)", "Classification of Worker Roles"],
+		"both headings are semantic H2",
+	);
+	for (const stale of [
+		"Default model roles",
+		"Classifier routing for new projects",
+		"Saved changes apply to projects using Pi defaults",
+		"Default role",
+		"Up to 12 exact names",
+		"otherwise routes normally",
+	]) {
+		assert.ok(!text.toLowerCase().includes(stale.toLowerCase()), `the page no longer says ${JSON.stringify(stale)}`);
 	}
 	assert.ok(
 		await browser.evaluate("document.querySelector('[data-projects-auto-roles-preview]') !== null"),
@@ -321,7 +399,68 @@ it("edits, saves and reloads Pi's default model roles from the Settings page und
 		default: "true",
 		skills: ["requesting-code-review", "systematic-debugging"],
 	});
+	const reloaded = await browser.text("[data-projects-general-settings]");
+	assert.ok(reloaded.includes("Up to 12 skills."), "the Global Settings skill hint stays concise");
+	assert.ok(!reloaded.includes("Up to 12 exact names"), "the long skill hint is not shown in Global Settings");
+	assert.ok(
+		!reloaded.toLowerCase().includes("default role"),
+		"the default-role health hint is removed in Global Settings",
+	);
 	assert.deepEqual(browser.errors, []);
+});
+
+it("suggests Pi's visible skills in Global Settings and hides skills switched off there", async () => {
+	const { server, browser } = page;
+	const pi = await piOf();
+	await testModelProvider(server, { workspace: pi, by: page.as, script: [] }, context);
+	const base = await mkdtemp(join(tmpdir(), "pi-global-skills-"));
+	const first = "po-e2e-global-skill";
+	const hidden = "po-e2e-hidden-skill";
+	for (const name of [first, hidden]) {
+		const dir = join(base, ".pi", "skills", name);
+		await mkdir(dir, { recursive: true });
+		await writeFile(
+			join(dir, "SKILL.md"),
+			["---", `name: ${name}`, `description: ${name} description`, "---", "Body.", ""].join("\n"),
+		);
+	}
+	try {
+		await setNewSessionFolder(pi, base);
+		const settings = await settingsThing();
+		await page.open(`/w/${pi}/t/${settings}/settings`);
+		await browser.settled("[data-projects-general-settings] [data-roles-editor]");
+		await browser.click("[data-projects-roles-add]");
+		await browser.wait("document.querySelectorAll('[data-projects-role]').length === 1");
+		await browser.type('[data-projects-role] input[aria-label="Role name"]', "review");
+		await browser.wait("document.querySelector('[data-projects-role=\"review\"]') !== null");
+		const entry = '[data-projects-role="review"] [data-projects-role-skill-entry]';
+		await browser.click(entry);
+		await browser.wait(`document.querySelector('[data-projects-role-skill-option="${first}"]') !== null`);
+		assert.match(
+			await browser.text(`[data-projects-role-skill-option="${first}"]`),
+			new RegExp(`${first} description`),
+			"the real prompt inventory supplies the suggestion with its description",
+		);
+		await browser.type(entry, "po-e2e");
+		await browser.wait(`document.querySelector('[data-projects-role-skill-option="${first}"]') !== null`);
+		await browser.click(`[data-projects-role-skill-option="${first}"]`);
+		await browser.wait(`document.querySelector('[data-projects-role-skill="${first}"]') !== null`);
+		// Switching project skills off at Pi hides them from suggestions, and exact manual entry still works.
+		await setProjectSkillsSwitch(pi, false);
+		await browser.wait(`document.querySelector('[data-projects-role-skill-option="${hidden}"]') === null`);
+		await browser.type(entry, hidden);
+		await browser.wait(`document.querySelectorAll('[data-projects-role-skill-option]').length === 0`);
+		assert.equal(
+			await browser.evaluate(`document.querySelector('[data-projects-role-skill="${hidden}"]') === null`),
+			true,
+			"a switched-off project skill is not added by clicking or Tab",
+		);
+		await browser.enter();
+		await browser.wait(`document.querySelector('[data-projects-role-skill="${hidden}"]') !== null`);
+		assert.deepEqual(browser.errors, []);
+	} finally {
+		await rm(base, { recursive: true, force: true });
+	}
 });
 
 it("follows Pi defaults live, edits a project copy, keeps its own roles over later edits and resets to Pi", async () => {

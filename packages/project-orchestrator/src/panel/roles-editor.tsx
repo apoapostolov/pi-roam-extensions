@@ -16,7 +16,7 @@ import {
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { firstOffered, ModelPicker, type SessionModelsHold } from "@earendil-works/pi-roam/v1/web/providers";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
 	MODEL_ROLES_KEPT,
 	type ModelRole,
@@ -51,6 +51,14 @@ type DraftRole = {
 	readonly skills: readonly string[];
 	/** Its backup models, in the order they are tried. */
 	readonly fallbacks: readonly DraftBackup[];
+};
+
+/** One available skill suggested for a role's exact skill list. */
+export type SkillSuggestion = {
+	/** The exact Pi skill name. */
+	readonly name: string;
+	/** Its description, when known. */
+	readonly description?: string;
 };
 
 /** The next draft row's key. */
@@ -112,6 +120,12 @@ export type RolesEditorProps = {
 	readonly error?: string;
 	/** What a thread does when the default role has no offered model (project Settings); none on Pi's page. */
 	readonly unavailableDefault?: UnavailableDefault;
+	/** Whether the default role's health line is drawn; off on Pi's defaults page. */
+	readonly showDefaultHealth?: boolean;
+	/** Available skills suggested in the skill entry, by exact name; omitted: exact manual entry only. */
+	readonly skillSuggestions?: readonly SkillSuggestion[];
+	/** The skill limit note under the entry; omitted: the shared long note. */
+	readonly skillNote?: string;
 	/** Saves `roles`: the caller writes them (the project copy, or Pi's defaults). */
 	readonly onSave: (roles: readonly ModelRole[]) => void;
 	/**
@@ -132,6 +146,9 @@ export function RolesEditor({
 	pending,
 	error,
 	unavailableDefault,
+	showDefaultHealth = true,
+	skillSuggestions,
+	skillNote,
 	onSave,
 	allowUnchangedSave = false,
 }: RolesEditorProps) {
@@ -225,6 +242,7 @@ export function RolesEditor({
 		if (name === "") return;
 		const skills = draft[index]!.skills;
 		if (skills.length >= ROLE_SKILLS_MAX) return;
+		if (skillSuggestions !== undefined && skills.some((skill) => skill.trim() === name)) return;
 		change(index, { skills: [...skills, name] });
 	};
 	const dropSkill = (index: number, at: number) =>
@@ -256,11 +274,11 @@ export function RolesEditor({
 
 	return (
 		<div className={styles.editor} data-roles-editor="">
-			{healthLine === undefined ? null : (
+			{showDefaultHealth && healthLine !== undefined ? (
 				<Text className={styles.roleHealth} data-projects-default-health={health.state}>
 					{healthLine}
 				</Text>
-			)}
+			) : null}
 			{models.kind === "loading" ? (
 				<Text className={styles.note} data-roles-models="loading">
 					{t("rolesModelsLoading")}
@@ -453,12 +471,14 @@ export function RolesEditor({
 							<SkillEntry
 								addLabel={t("roleSkillAdd")}
 								disabled={role.skills.length >= ROLE_SKILLS_MAX}
+								existing={role.skills}
 								label={t("roleSkillsEntry", role.skills.length, ROLE_SKILLS_MAX)}
 								placeholder={t("roleSkillsPlaceholder")}
+								suggestions={skillSuggestions}
 								onAdd={(name) => addSkill(index, name)}
 							/>
 						) : null}
-						<Text className={styles.note}>{t("roleSkillsNote")}</Text>
+						<Text className={styles.note}>{skillNote ?? t("roleSkillsNote")}</Text>
 					</div>
 				</div>
 			))}
@@ -526,49 +546,252 @@ export function RolesEditor({
 	);
 }
 
-/** The name entry for one role's skills: Enter or the add button adds the trimmed name as a chip. */
+/** One exact skill name entry: an accessible autocomplete when suggestions are offered, Enter or the add button adds. */
 function SkillEntry({
 	label,
 	placeholder,
 	addLabel,
 	disabled,
+	existing,
+	suggestions,
 	onAdd,
 }: {
 	readonly label: string;
 	readonly placeholder: string;
 	readonly addLabel: string;
 	readonly disabled: boolean;
+	readonly existing: readonly string[];
+	/** Available skills to suggest; omitted: a plain exact-name entry with no autocomplete. */
+	readonly suggestions?: readonly SkillSuggestion[];
 	readonly onAdd: (name: string) => void;
 }) {
+	const { t } = useMessages(messages);
+	const id = useId();
+	const listId = `${id}-skills`;
+	const inputRef = useRef<HTMLInputElement>(null);
 	const [value, setValue] = useState("");
-	const add = () => {
+	const [focused, setFocused] = useState(false);
+	const [hovered, setHovered] = useState(false);
+	const [dismissed, setDismissed] = useState(false);
+	const [activeIndex, setActiveIndex] = useState(-1);
+	const autocomplete = suggestions !== undefined;
+
+	// Deduplicate the inventory by exact name, then leave out what this role already has.
+	const inventory = useMemo(() => {
+		if (suggestions === undefined) return [];
+		const seen = new Set<string>();
+		const out: SkillSuggestion[] = [];
+		for (const suggestion of suggestions) {
+			const name = suggestion.name.trim();
+			if (name === "" || seen.has(name)) continue;
+			seen.add(name);
+			out.push({ ...suggestion, name });
+		}
+		return out;
+	}, [suggestions]);
+	const available = useMemo(() => {
+		if (inventory.length === 0) return [];
+		const taken = new Set(existing.map((skill) => skill.trim()));
+		return inventory.filter((suggestion) => !taken.has(suggestion.name));
+	}, [inventory, existing]);
+
+	// Prefix matches come first, then alphabetically: stable, so the first visible match is predictable for Tab.
+	const query = value.trim().toLowerCase();
+	const matches = useMemo(() => {
+		if (available.length === 0) return [];
+		const filtered =
+			query === ""
+				? [...available]
+				: available.filter((suggestion) => suggestion.name.toLowerCase().includes(query));
+		filtered.sort((a, b) => {
+			const an = a.name.toLowerCase();
+			const bn = b.name.toLowerCase();
+			const ap = query !== "" && an.startsWith(query);
+			const bp = query !== "" && bn.startsWith(query);
+			if (ap !== bp) return ap ? -1 : 1;
+			return an < bn ? -1 : an > bn ? 1 : 0;
+		});
+		return filtered;
+	}, [available, query]);
+
+	const wants = focused || hovered;
+	const showList = autocomplete && !disabled && inventory.length > 0 && wants && !dismissed;
+	const showNoMatch = showList && query !== "" && matches.length === 0;
+	const open = showList && (matches.length > 0 || showNoMatch);
+	const active = open && activeIndex >= 0 ? matches[activeIndex] : undefined;
+
+	useEffect(() => {
+		setActiveIndex((at) => (at >= matches.length ? -1 : at));
+	}, [matches.length]);
+
+	const reset = () => {
+		setActiveIndex(-1);
+		setDismissed(false);
+	};
+	const taken = (name: string) => autocomplete && existing.some((skill) => skill.trim() === name.trim());
+	const pick = (raw: string) => {
 		if (disabled) return;
-		const name = value.trim();
-		if (name === "") return;
+		const name = raw.trim();
+		if (name === "" || taken(name)) return;
 		onAdd(name);
 		setValue("");
+		reset();
+		inputRef.current?.focus();
 	};
+	const addTyped = () => {
+		if (disabled) return;
+		const name = value.trim();
+		if (name === "" || taken(name)) return;
+		onAdd(name);
+		setValue("");
+		reset();
+	};
+	const duplicate = value.trim() !== "" && taken(value.trim());
+
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+		if (disabled) return;
+		if (event.key === "Escape") {
+			if (!open) return;
+			event.preventDefault();
+			event.stopPropagation();
+			setDismissed(true);
+			setActiveIndex(-1);
+			return;
+		}
+		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			if (!autocomplete || matches.length === 0) return;
+			event.preventDefault();
+			if (!open) {
+				setDismissed(false);
+				setActiveIndex(event.key === "ArrowDown" ? 0 : matches.length - 1);
+				return;
+			}
+			setDismissed(false);
+			setActiveIndex((at) => {
+				if (event.key === "ArrowDown") return at < 0 || at >= matches.length - 1 ? 0 : at + 1;
+				return at <= 0 ? matches.length - 1 : at - 1;
+			});
+			return;
+		}
+		if (
+			event.key === "Tab" &&
+			!event.shiftKey &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			open &&
+			matches.length > 0
+		) {
+			const first = matches[0]!;
+			const raw = value.trim();
+			// Complete only when there is something to complete to; the next Tab keeps its normal navigation.
+			if (raw !== "" && first.name !== raw && first.name !== value) {
+				event.preventDefault();
+				setValue(first.name);
+				setActiveIndex(-1);
+				setDismissed(false);
+			}
+			return;
+		}
+		if (event.key !== "Enter") return;
+		if (event.nativeEvent.isComposing) return;
+		event.preventDefault();
+		if (active !== undefined) {
+			pick(active.name);
+			return;
+		}
+		addTyped();
+	};
+
 	return (
 		<div className={styles.skillEntry}>
-			<Input
-				aria-label={label}
-				data-projects-role-skill-entry=""
-				disabled={disabled}
-				onChange={(event) => setValue(event.currentTarget.value)}
-				onKeyDown={(event) => {
-					if (event.key !== "Enter") return;
-					event.preventDefault();
-					add();
+			<div
+				className={styles.skillCombo}
+				data-projects-role-skill-field=""
+				onPointerEnter={() => {
+					if (disabled) return;
+					setHovered(true);
+					if (autocomplete && inventory.length > 0) setDismissed(false);
 				}}
-				placeholder={placeholder}
-				value={value}
-			/>
+				onPointerLeave={() => {
+					setHovered(false);
+					setActiveIndex(-1);
+				}}
+			>
+				<Input
+					ref={inputRef}
+					aria-activedescendant={active === undefined ? undefined : `${id}-option-${activeIndex}`}
+					aria-autocomplete={autocomplete ? "list" : undefined}
+					aria-controls={open && matches.length > 0 ? listId : undefined}
+					aria-expanded={autocomplete ? open : undefined}
+					aria-haspopup={autocomplete ? "listbox" : undefined}
+					aria-label={label}
+					data-projects-role-skill-entry=""
+					disabled={disabled}
+					onBlur={() => {
+						setFocused(false);
+						setActiveIndex(-1);
+						setDismissed(false);
+					}}
+					onChange={(event) => {
+						setValue(event.currentTarget.value);
+						setActiveIndex(-1);
+						setDismissed(false);
+					}}
+					onFocus={() => {
+						setFocused(true);
+						setDismissed(false);
+					}}
+					onKeyDown={onKeyDown}
+					placeholder={placeholder}
+					role={autocomplete ? "combobox" : undefined}
+					value={value}
+				/>
+				{open ? (
+					<div className={styles.skillPopup} data-projects-role-skill-suggestions="">
+						{matches.length > 0 ? (
+							<div
+								aria-label={t("roleSkillSuggestions")}
+								className={styles.skillList}
+								id={listId}
+								role="listbox"
+							>
+								{matches.map((suggestion, at) => (
+									<button
+										aria-selected={activeIndex === at}
+										className={styles.skillOption}
+										data-active={activeIndex === at ? "" : undefined}
+										data-projects-role-skill-option={suggestion.name}
+										id={`${id}-option-${at}`}
+										key={suggestion.name}
+										onClick={() => pick(suggestion.name)}
+										onMouseDown={(event) => event.preventDefault()}
+										onMouseEnter={() => setActiveIndex(at)}
+										role="option"
+										tabIndex={-1}
+										type="button"
+									>
+										<span className={styles.skillOptionName}>{suggestion.name}</span>
+										{suggestion.description === undefined || suggestion.description === "" ? null : (
+											<span className={styles.skillOptionDescription}>{suggestion.description}</span>
+										)}
+									</button>
+								))}
+							</div>
+						) : (
+							<output className={styles.skillNoMatch} data-projects-role-skill-no-match="">
+								{t("roleSkillNoMatch")}
+							</output>
+						)}
+					</div>
+				) : null}
+			</div>
 			<IconButton
 				aria-label={addLabel}
 				density="compact"
-				disabled={disabled || value.trim() === ""}
+				disabled={disabled || value.trim() === "" || duplicate}
 				hierarchy="tertiary"
-				onClick={add}
+				onClick={addTyped}
 			>
 				<AddIcon />
 			</IconButton>

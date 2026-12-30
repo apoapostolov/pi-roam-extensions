@@ -963,9 +963,9 @@ profile.
 
 ### Default role health and refusal
 
-Settings → **Model roles** (and Pi's Project Orchestrator defaults page, whose broken wording names projects following
-Pi defaults rather than a project's refusal setting) shows how the default role being edited stands against the models
-offered here right now (`defaultHealth` in `src/shared/roles.ts`):
+Settings → **Model roles** shows how the default role being edited stands against the models
+offered here right now (`defaultHealth` in `src/shared/roles.ts`); Pi's Project Orchestrator defaults page omits
+that health line:
 
 - **healthy** — its own model is offered; it runs the thread.
 - **backup in use** — its own model is not offered, but a backup is; the first offered backup runs the thread. Shown as
@@ -1002,9 +1002,8 @@ offered models are unknown the default role's own model is passed through as con
 Pi's general settings thing (`apo.project-orchestrator.settings`, version 2) also carries a Pi-wide classifier routing
 default (`classifierRouting`, a boolean in a version 1 `default-classifier-routing` thing value, default off), read
 and edited by people only (the same people-only read/edit ticks; `setClassifierRouting` on the edit tick) and shown on
-the same Pi settings page as the default roles: **Classifier routing for new projects** with a short hint saying
-that a configured Decision API plugin and selected classifier model are needed (otherwise spawns route normally) and
-warning that classification sends task text and context to the configured Decision provider and may incur charges. When a new
+the same Pi settings page as the default roles: **Classification of Worker Roles** with the short hint that
+the Decision API and a selected classifier model are needed. When a new
 project is made, `ProjectKind`'s `making` hook reads the current Pi value as the server (the `classifier-default`
 local service's `forNewProject` method reads the seeded settings thing through the root) and writes it into the new
 project's own stored `classifier-routing` value. So a project created while the Pi default is on starts with
