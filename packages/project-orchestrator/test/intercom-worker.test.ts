@@ -822,3 +822,209 @@ it("authenticates the remote boundary: forged sender, cross-session and due body
 	assert.doesNotMatch(dueError, /SECRET_DUE_BODY/);
 	assert.deepEqual(h.errors, []);
 });
+
+it("revalidates a pending same-body replay and does not wake a waiting or review-ready recipient", async () => {
+	// Keep the worker retry pass slow so this test exercises the tool replay/claim path deterministically.
+	process.env.PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS = "10000";
+	const thing = await makeProject();
+	const beta = await spawnThread("Beta", "Wait for replay check.");
+	const gamma = await spawnThread("Gamma", "Wait for replay check.");
+	await writeProject(thing, async (write, ctx) => {
+		await write.setNote({ conversation: beta.conversation, line: "Waiting on a build", status: "waiting" }, ctx);
+		await write.setNote({ conversation: gamma.conversation, line: "Ready for review", status: "ready" }, ctx);
+	});
+	await h.held(
+		thing as never,
+		({ ref }) => {
+			const outputs = (ref as { outputs?: { value: Record<string, { status?: string }> } }).outputs?.value;
+			return outputs?.[beta.conversation]?.status === "waiting" && outputs?.[gamma.conversation]?.status === "ready";
+		},
+		context,
+	);
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			for (const [batch, name, target, text] of [
+				["intercom:1:replay-wait", "Beta", beta.conversation, "Same waiting body"],
+				["intercom:1:replay-ready", "Gamma", gamma.conversation, "Same ready body"],
+			] as const) {
+				await store.enqueue(
+					{
+						session: h.session,
+						project: projectId as unknown as string,
+						batch,
+						sender: "1" as ConversationKey,
+						senderName: "main",
+						author: mainAuthor,
+						text,
+						targets: [{ to: name, target, refusal: null, wakes: true }],
+						maxExecuting: 0,
+						executingBase: 0,
+					},
+					ctx,
+				);
+			}
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	h.respond([
+		script(
+			'const out = {}; out.wait = await tools.apo__project_orchestrator__project__intercom_send({ to: ["Beta"], text: "Same waiting body", request_id: "replay-wait" }); out.ready = await tools.apo__project_orchestrator__project__intercom_send({ to: ["Gamma"], text: "Same ready body", request_id: "replay-ready" }); return out;',
+		),
+		fauxAssistantMessage([fauxText("ok")]),
+		fauxAssistantMessage([fauxText("ok")]),
+	]);
+	assert.equal((await h.ask("Replay while blocked.", context)).status, "done");
+	const out = lastOutput<{
+		readonly wait: { readonly results: readonly { readonly state: string; readonly reason: string | null }[] };
+		readonly ready: { readonly results: readonly { readonly state: string; readonly reason: string | null }[] };
+	}>();
+	assert.equal(out.wait.results[0]?.state, "failed");
+	assert.match(out.wait.results[0]?.reason ?? "", /waiting/);
+	assert.equal(out.ready.results[0]?.state, "failed");
+	assert.match(out.ready.results[0]?.reason ?? "", /ready for review/);
+	const betaTranscript = await transcriptOf(beta.conversation);
+	const gammaTranscript = await transcriptOf(gamma.conversation);
+	assert.doesNotMatch(betaTranscript, /Same waiting body/);
+	assert.doesNotMatch(gammaTranscript, /Same ready body/);
+	const status = await peerStatus("1" as ConversationKey);
+	assert.equal(status.results.find((row) => row.to === "Beta")?.state, "failed");
+	assert.equal(status.results.find((row) => row.to === "Gamma")?.state, "failed");
+});
+
+it("rechecks retry capacity per item after an ack releases the first wake slot at maxExecuting 1", async () => {
+	await makeProject();
+	const beta = await spawnThread("Beta", "Wait.");
+	const gamma = await spawnThread("Gamma", "Wait.");
+	const projectList = await asOwner(async (ctx) => {
+		const list = await ctx.get(ThingsList, { workspace: h.workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list.list, ({ rows }) => rows.length > 0, within("the project row", ctx))).rows;
+	});
+	const projectId = idOf(ProjectKind, projectList[0]!)!;
+	const mainAuthor = {
+		kind: "conversation" as const,
+		conversation: "1" as ConversationKey,
+		name: "main",
+		main: true as const,
+	};
+	const pending = await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			const first = await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:sweep-cap-beta",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "First wake",
+					targets: [{ to: "Beta", target: beta.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+			const second = await store.enqueue(
+				{
+					session: h.session,
+					project: projectId as unknown as string,
+					batch: "intercom:1:sweep-cap-gamma",
+					sender: "1" as ConversationKey,
+					senderName: "main",
+					author: mainAuthor,
+					text: "Second wake",
+					targets: [{ to: "Gamma", target: gamma.conversation, refusal: null, wakes: true }],
+					maxExecuting: 0,
+					executingBase: 0,
+				},
+				ctx,
+			);
+			return { firstId: first.results[0]!.id!, secondId: second.results[0]!.id! };
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	await t.host.root(
+		async (ctx) => {
+			const store = await ctx.get(IntercomService, {});
+			const claimed = await store.claimRetry(
+				{
+					session: h.session,
+					id: pending.firstId,
+					eligible: true,
+					reason: null,
+					wakes: true,
+					maxExecuting: 1,
+					executingBase: 0,
+				},
+				ctx,
+			);
+			assert.equal(claimed.ok, true);
+			await store.ack({ session: h.session, sender: "1" as ConversationKey, id: pending.firstId }, ctx);
+			// Fresh snapshot after the first thread starts: one executing slot is now busy.
+			const second = await store.claimRetry(
+				{
+					session: h.session,
+					id: pending.secondId,
+					eligible: true,
+					reason: null,
+					wakes: true,
+					maxExecuting: 1,
+					executingBase: 1,
+				},
+				ctx,
+			);
+			assert.equal(second.ok, false, "a second idle wake must not reuse the released slot from a stale snapshot");
+			assert.equal(second.state, "queued");
+			assert.match(second.reason ?? "", /executing limit/);
+		},
+		context,
+		{ principal: { kind: "server" } },
+	);
+	const status = await peerStatus("1" as ConversationKey);
+	assert.equal(status.results.find((row) => row.requestId?.includes("sweep-cap-beta"))?.state, "admitted");
+	assert.equal(status.results.find((row) => row.requestId?.includes("sweep-cap-gamma"))?.state, "queued");
+});
+
+it("migrates intercom document v1/v2 to v3 preserving wake reservations, binding and replay identity", async () => {
+	const { migrateIntercomDoc } = await import("../src/server/intercom.ts");
+	const v2 = migrateIntercomDoc(
+		{
+			messages: [
+				{ id: "intercom:1:op:2", batch: "intercom:1:op", bodyHash: "abc123", sender: "1", state: "refused" },
+			],
+			wakeReservations: [{ target: "2", rows: ["intercom:1:op:2"], at: 10, expiresAt: 20 }],
+			worker: { incarnation: "inc", secret: "sec" },
+		},
+		2,
+	);
+	assert.equal(v2.replay["intercom:1:op"]?.bodyHash, "abc123");
+	assert.equal(v2.replay["intercom:1:op"]?.sender, "1");
+	assert.equal(v2.wakeReservations.length, 1);
+	assert.equal(v2.worker?.secret, "sec");
+	const v1 = migrateIntercomDoc(
+		{
+			messages: [
+				{ id: "intercom:1:old:2", batch: "intercom:1:old", textHash: "oldhash", sender: "1", state: "pending" },
+			],
+		},
+		1,
+	);
+	assert.equal(v1.messages[0]?.bodyHash, "oldhash");
+	assert.equal(v1.messages[0]?.wakes, false);
+	assert.equal(v1.replay["intercom:1:old"]?.bodyHash, "oldhash");
+	assert.deepEqual(v1.wakeReservations, []);
+});

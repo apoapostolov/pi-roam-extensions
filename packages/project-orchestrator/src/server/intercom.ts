@@ -36,7 +36,7 @@ import {
 	until,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
+import { ConversationKey, type InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
@@ -65,7 +65,9 @@ import {
 	IntercomStatusResult,
 	intercomBatchId,
 	intercomExecutingBase,
+	intercomReceiptState,
 	intercomStatusOf,
+	intercomWakeFor,
 	isWildcardRecipient,
 	planIntercomTargets,
 	pruneWakeReservations,
@@ -103,9 +105,9 @@ function wakeTtlMs(): number | undefined {
 	return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
-	if (from > 2 || typeof old !== "object" || old === null || Array.isArray(old))
-		return { messages: [], wakeReservations: [] };
+export function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
+	const empty = { messages: [], wakeReservations: [], replay: {} };
+	if (from > 3 || typeof old !== "object" || old === null || Array.isArray(old)) return empty;
 	const record = old as { readonly [key: string]: unknown };
 	const messages = Array.isArray(record.messages) ? (record.messages as JsonValue[]) : [];
 	const nextMessages = messages.flatMap((raw) => {
@@ -121,16 +123,51 @@ function migrateIntercomDoc(old: JsonValue, from: number): IntercomDoc {
 			} as never,
 		];
 	});
-	return { messages: nextMessages, wakeReservations: [] };
+	const wakeReservations = Array.isArray(record.wakeReservations)
+		? (record.wakeReservations as IntercomDoc["wakeReservations"]).filter(
+				(one) => one !== null && typeof one === "object" && Array.isArray(one.rows),
+			)
+		: [];
+	const replay: Record<string, { sender: never; bodyHash: string; at: never }> = {};
+	if (from >= 3 && typeof record.replay === "object" && record.replay !== null && !Array.isArray(record.replay)) {
+		for (const [batch, raw] of Object.entries(record.replay as Record<string, unknown>)) {
+			if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+			const entry = raw as { readonly [key: string]: unknown };
+			if (typeof entry.sender !== "string" || typeof entry.bodyHash !== "string" || typeof entry.at !== "number")
+				continue;
+			replay[batch] = { sender: entry.sender as never, bodyHash: entry.bodyHash, at: entry.at as never };
+		}
+	} else {
+		for (const row of nextMessages as Array<{
+			sender?: string;
+			bodyHash?: string;
+			at?: number;
+			batch?: string;
+			createdAt?: number;
+		}>) {
+			if (row.batch === undefined || row.sender === undefined || row.bodyHash === undefined) continue;
+			replay[row.batch] = { sender: row.sender as never, bodyHash: row.bodyHash, at: (row.createdAt ?? 0) as never };
+		}
+	}
+	const worker =
+		record.worker !== null && typeof record.worker === "object" && !Array.isArray(record.worker)
+			? (record.worker as IntercomDoc["worker"])
+			: undefined;
+	return {
+		messages: nextMessages,
+		wakeReservations,
+		replay,
+		...(worker === undefined ? {} : { worker }),
+	};
 }
 
 /** One session's stored peer outbox (a keyed document, server-private). Version 2 adds wake reservations and binding. */
 const IntercomStore = projectsPlugin.document("intercom", {
-	version: 2,
+	version: 3,
 	schema: IntercomDoc,
 	keyed: true,
 	persist: true,
-	initial: () => ({ messages: [], wakeReservations: [] }),
+	initial: () => ({ messages: [], wakeReservations: [], replay: {} }),
 	migrate: migrateIntercomDoc,
 	checkpointWhen: () => true,
 });
@@ -148,6 +185,10 @@ export const IntercomService = projectsPlugin.local("intercom-store", {
 		secretFor: method(
 			obj({ session: SessionId, incarnation: str({ min: 1, max: 200 }) }),
 			union([str({ min: 1, max: 200 }), nul()]),
+		),
+		row: method(
+			obj({ session: SessionId, id: str({ min: 1, max: INTERCOM_ID_MAX }) }),
+			union([IntercomMessage, nul()]),
 		),
 		ack: method(
 			obj({
@@ -179,6 +220,7 @@ export const IntercomService = projectsPlugin.local("intercom-store", {
 		claimRetry: method(
 			obj({
 				session: SessionId,
+				sender: opt(ConversationKey),
 				id: str({ min: 1, max: INTERCOM_ID_MAX }),
 				eligible: bool(),
 				reason: union([str({ max: 300 }), nul()]),
@@ -361,10 +403,16 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 			enqueue: (request, ctx) =>
 				self.tx(async (tx) => {
 					const doc = await tx.draft(docs, request.session);
-					const outcome = enqueueIntercomBatch(doc.messages, doc.wakeReservations, request, Date.now(), {
-						wakeTtlMs: wakeTtlMs(),
-					});
+					const outcome = enqueueIntercomBatch(
+						doc.messages,
+						doc.wakeReservations,
+						request,
+						Date.now(),
+						{ wakeTtlMs: wakeTtlMs() },
+						doc.replay,
+					);
 					if (!outcome.ok) throw invalid("args", outcome.error);
+					doc.replay = outcome.replay;
 					if (outcome.changed) {
 						doc.messages = outcome.messages;
 						doc.wakeReservations = outcome.wakeReservations;
@@ -379,6 +427,12 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 					const secret = intercomNewSecret();
 					doc.worker = { incarnation, secret };
 					return { secret };
+				}, ctx),
+			row: async ({ session, id }, ctx) =>
+				await self.tx(async (tx) => {
+					const doc = await tx.draft(docs, session);
+					const found = doc.messages.find((row) => row.id === id);
+					return found === undefined ? null : ({ ...found, author: { ...found.author } } as IntercomMessage);
 				}, ctx),
 			secretFor: async ({ session, incarnation }, ctx) =>
 				await self.tx(async (tx) => {
@@ -432,19 +486,19 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 						}),
 					);
 				}, ctx),
-			claimRetry: async ({ session, id, eligible, reason, wakes, maxExecuting, executingBase }, ctx) =>
+			claimRetry: async ({ session, sender, id, eligible, reason, wakes, maxExecuting, executingBase }, ctx) =>
 				await self.tx(async (tx) => {
 					const doc = await tx.draft(docs, session);
 					const outcome = claimIntercomRetry(
 						doc.messages,
 						doc.wakeReservations,
-						{ id, eligible, reason, wakes, maxExecuting, executingBase },
+						{ id, sender, eligible, reason, wakes, maxExecuting, executingBase },
 						Date.now(),
 						{ wakeTtlMs: wakeTtlMs() },
 					);
 					doc.messages = outcome.messages;
 					doc.wakeReservations = outcome.wakeReservations;
-					return { ok: outcome.ok, row: outcome.row, reason: outcome.reason };
+					return { ok: outcome.ok, row: outcome.row, reason: outcome.reason, state: outcome.state };
 				}, ctx),
 			status: async ({ session, sender, batch, requestId }, ctx) =>
 				await self.tx(async (tx) => {
@@ -468,6 +522,7 @@ function serveIntercomStore(host: FacetHost<PiRoamPrincipal>): void {
 					const doc = await tx.draft(docs, session);
 					doc.messages = [];
 					doc.wakeReservations = [];
+					doc.replay = {};
 					if (doc.worker !== undefined) delete doc.worker;
 					return null;
 				}, ctx);
@@ -636,11 +691,53 @@ export function serveIntercom(host: FacetHost<PiRoamPrincipal>): void {
 					await authenticate(ctx, args.retryToken, { retry: true });
 					return await store.due({ session, project: args.project, now: Date.now(), limit: args.limit }, ctx);
 				},
+				claimDelivery: async (args, ctx) => {
+					await authenticate(ctx, args.senderToken, { sender: args.sender });
+					const row = await store.row({ session, id: args.id }, ctx);
+					if (row === null)
+						return { ok: false, row: null, reason: "intercom row was not found", state: "failed" as const };
+					if (row.sender !== args.sender)
+						return {
+							ok: false,
+							row: null,
+							reason: "intercom row belongs to another sender",
+							state: "refused" as const,
+						};
+					if (row.state !== "pending")
+						return {
+							ok: false,
+							row: null,
+							reason: row.state === "sent" ? null : "intercom row is no longer pending",
+							state: intercomReceiptState(row.state),
+						};
+					const agents = await readSessionAgents(session, ctx);
+					if (agents === undefined) throw invalid("args", "projects: this session's agent data isn't ready yet");
+					const project = await readServerProjectState(session, row.project, ctx);
+					const source = sourceOf(agents, row.sender, project, Date.now());
+					const wake =
+						row.target === undefined
+							? { eligible: false, reason: "recipient thread is no longer open", wakes: false }
+							: intercomWakeFor(source, row.target);
+					return await store.claimRetry(
+						{
+							session,
+							sender: row.sender,
+							id: row.id,
+							eligible: wake.eligible,
+							reason: wake.reason,
+							wakes: wake.wakes,
+							maxExecuting: source.maxExecuting,
+							executingBase: intercomExecutingBase(source),
+						},
+						ctx,
+					);
+				},
 				claimRetry: async (args, ctx) => {
 					await authenticate(ctx, args.retryToken, { retry: true });
 					return await store.claimRetry(
 						{
 							session,
+							sender: args.sender,
 							id: args.id,
 							eligible: args.eligible,
 							reason: args.reason,

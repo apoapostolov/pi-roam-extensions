@@ -104,8 +104,9 @@ function enqueue(
 	now: number,
 	limits?: Parameters<typeof enqueueIntercomBatch>[4],
 	reservations: Parameters<typeof enqueueIntercomBatch>[1] = [],
+	replay: Parameters<typeof enqueueIntercomBatch>[5] = {},
 ) {
-	return enqueueIntercomBatch(messages, reservations, req, now, limits);
+	return enqueueIntercomBatch(messages, reservations, req, now, limits, replay);
 }
 
 it("sanitizes summaries and messages and redacts credential-like text", () => {
@@ -696,4 +697,110 @@ it("keeps rate-window rows despite refusal floods and the settled history cap", 
 	if (!limited.ok) return;
 	assert.equal(limited.results[0]?.state, "refused");
 	assert.match(limited.results[0]?.reason ?? "", /sender rate limit/);
+});
+
+it("retains replay identity for refused-only batches across refused floods and accepted floods", () => {
+	let messages: readonly IntercomMessage[] = [];
+	let replay: NonNullable<Parameters<typeof enqueueIntercomBatch>[5]> = {};
+	const limits = { senderWindowMax: 1_000, sessionWindowMax: 1_000 };
+	// Refused-only batches: first one will be evicted from the row history by a 220-refusal flood.
+	const firstRefused = enqueue(
+		messages,
+		request(
+			"Refused replay",
+			[{ to: "Ghost", target: null, refusal: "no open thread named Ghost" }],
+			"intercom:2:ref-first",
+		),
+		20_000,
+		limits,
+		[],
+		replay,
+	);
+	assert.ok(firstRefused.ok);
+	if (!firstRefused.ok) return;
+	messages = firstRefused.messages;
+	replay = firstRefused.replay;
+	for (let at = 0; at < 220; at++) {
+		const out = enqueue(
+			messages,
+			request(
+				"Flood " + at,
+				[{ to: "Ghost", target: null, refusal: "no open thread named Ghost" }],
+				"intercom:2:ref-flood" + at,
+			),
+			20_001 + at,
+			limits,
+			[],
+			replay,
+		);
+		assert.ok(out.ok);
+		if (!out.ok) return;
+		messages = out.messages;
+		replay = out.replay;
+	}
+	const rowsBefore = messages.length;
+	const replaySame = enqueue(
+		messages,
+		request(
+			"Refused replay",
+			[{ to: "Ghost", target: null, refusal: "no open thread named Ghost" }],
+			"intercom:2:ref-first",
+		),
+		20_300,
+		limits,
+		[],
+		replay,
+	);
+	assert.ok(replaySame.ok);
+	if (!replaySame.ok) return;
+	assert.equal(replaySame.changed, false, "a refused-only batch replay never creates a new row");
+	assert.equal(replaySame.messages.length, rowsBefore);
+	assert.equal(replaySame.results[0]?.state, "refused");
+	assert.match(replaySame.results[0]?.reason ?? "", /already used/);
+	const mismatch = enqueue(
+		messages,
+		request(
+			"Different refused body",
+			[{ to: "Ghost", target: null, refusal: "no open thread named Ghost" }],
+			"intercom:2:ref-first",
+		),
+		20_301,
+		limits,
+		[],
+		replaySame.replay,
+	);
+	assert.equal(mismatch.ok, false);
+	if (!mismatch.ok) assert.match(mismatch.error, /different message/);
+
+	// Accepted flood: every accepted row and its replay identity stay usable within the window too.
+	let acceptedMessages: readonly IntercomMessage[] = [];
+	let acceptedReplay: typeof replay = {};
+	let reservations: Parameters<typeof enqueueIntercomBatch>[1] = [];
+	for (let at = 0; at < 320; at++) {
+		const out = enqueue(
+			acceptedMessages,
+			request("Accepted flood " + at, [{ to: "Beta", target: B, refusal: null }], "intercom:2:accepted" + at),
+			30_000 + at,
+			limits,
+			reservations,
+			acceptedReplay,
+		);
+		assert.ok(out.ok);
+		if (!out.ok) return;
+		const acked = ackIntercomMessage(out.messages, out.wakeReservations, out.results[0]!.id!, 30_000 + at);
+		acceptedMessages = acked.messages;
+		reservations = acked.wakeReservations;
+		acceptedReplay = out.replay;
+	}
+	const acceptedReplaySame = enqueue(
+		acceptedMessages,
+		request("Accepted flood 0", [{ to: "Beta", target: B, refusal: null }], "intercom:2:accepted0"),
+		31_000,
+		limits,
+		reservations,
+		acceptedReplay,
+	);
+	assert.ok(acceptedReplaySame.ok && !acceptedReplaySame.changed);
+	if (!acceptedReplaySame.ok) return;
+	assert.equal(acceptedReplaySame.results[0]?.state, "admitted", "the accepted row replay stays admitted");
 });

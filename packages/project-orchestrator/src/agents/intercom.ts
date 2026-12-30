@@ -312,16 +312,25 @@ export function intercomSendTool(deps: IntercomToolDeps) {
 					results.push(receipt);
 					continue;
 				}
-				const id = receipt.id;
-				const targetKey = receipt.conversation;
+				const claim = await chord(async (ctx) => {
+					const intercom = await ctx.get(Intercom, { session });
+					return await intercom.claimDelivery({ sender: caller, senderToken, id: receipt.id! }, ctx);
+				}, context);
+				const row = claim.row;
+				if (!claim.ok || row === null || row.target === undefined || row.text === undefined) {
+					results.push({ ...receipt, state: claim.state, reason: claim.reason ?? receipt.reason });
+					continue;
+				}
+				const id = row.id;
+				const targetKey = row.target;
 				try {
 					const target = await api.conversation(conversationId(targetKey), context);
 					if (target === undefined) throw new Error("no conversation");
 					await target.submit(
 						{
-							...inputDraft(sent.author, text, []),
+							...inputDraft(row.author, row.text, []),
 							whenBusy: "followUp",
-							requestId: outboxSubmissionRequestId(sent.author, id),
+							requestId: outboxSubmissionRequestId(row.author, id),
 						},
 						context,
 					);

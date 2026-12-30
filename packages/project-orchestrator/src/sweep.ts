@@ -270,8 +270,10 @@ async function project(
 				);
 				for (const entry of duePeer) {
 					try {
+						const fresh = await sessionNow(session, workspace, ctx);
+						if (fresh === undefined) continue;
 						const projectState = await readServerProjectState(session, thing, ctx);
-						const source = sourceOf(now, entry.sender, projectState, Date.now());
+						const source = sourceOf(fresh, entry.sender, projectState, Date.now());
 						const wake =
 							entry.target === undefined
 								? { eligible: false, reason: "recipient thread is no longer open", wakes: false }

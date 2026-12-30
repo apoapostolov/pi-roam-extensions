@@ -54,6 +54,7 @@ import {
 import {
 	IntercomAckArgs,
 	IntercomBindResult,
+	IntercomClaimDeliveryArgs,
 	IntercomDueArgs,
 	IntercomFailArgs,
 	IntercomMessage,
@@ -1421,6 +1422,8 @@ export const Intercom = projectsPlugin.remote("intercom", {
 		due: method(IntercomDueArgs, arr(IntercomMessage, { max: 50 })),
 		/** Atomically rechecks wake eligibility and reserves an idle slot for one due retry row. */
 		claimRetry: method(IntercomRetryArgs, IntercomRetryResult),
+		/** Revalidates current full wake eligibility and reserves atomically before the worker submits a queued/replayed row. */
+		claimDelivery: method(IntercomClaimDeliveryArgs, IntercomRetryResult),
 	},
 });
 

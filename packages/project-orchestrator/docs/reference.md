@@ -495,15 +495,20 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
   from that membership (`main` or the thread's name), never from a tool argument. The worker retry path uses a
   separate retry capability: `due` returns pending row bodies only to that authenticated retry caller, never to a
   forged or sender-scoped call. A request id replayed (same `request_id` or the tool task on a Durable replay) must
-  match the stored body; a mismatched body is refused, and a replay returns the stored batch's results and never
-  expands, retargets or pairs a new body with an old row id.
+  match the stored body (exact sanitized body hash kept in a time-based replay index for the live window, independent of
+  accepted/refused row history caps and flood volume); a mismatched body is refused, and a replay returns the stored
+  batch's results and never expands, retargets or pairs a new body with an old row id. A queued same-body replay goes
+  through the same fresh eligibility/atomic-reservation check before any submit: a thread that became waiting,
+  ready-for-review, failed, stopped, archived or over the cap is not woken, and the stored row body/recipient is used.
 - **Retry and idempotence.** A transient failure leaves the row pending with exponential full-jitter backoff (15 s
   doubling to 5 min, 5 attempts then dead-letter; `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_BASE_MS` and
   `PROJECT_ORCHESTRATOR_INTERCOM_BACKOFF_CAP_MS` override for tests). Both the server sweep (through `SessionControl`
   as the server principal) and the session worker's own retry pass every 2 seconds
   (`PROJECT_ORCHESTRATOR_INTERCOM_RETRY_MS`) re-run the full wake eligibility on fresh state before every delivery:
   the recipient must still be open and not ready for review, waiting (project status `waiting`, including waiting on
-  a person), failed or stopped; an idle wake must atomically claim/reserve a slot under `maxExecuting`. A recipient
+  a person), failed or stopped; an idle wake must atomically claim/reserve a slot under `maxExecuting`. The server
+  sweep re-reads the session's run/open inventory and project state per due item (never one batch snapshot), so an
+  acknowledged first wake cannot release capacity into a stale batch view for a second idle target. A recipient
   that is gone, archived or no longer eligible is dead-lettered (releasing its reservation) instead of retargeted; no
   capacity is retried later with backoff. An idle wake's slot reservation is held until the row is admitted,
   dead-lettered or expires (10 minutes; `PROJECT_ORCHESTRATOR_INTERCOM_WAKE_TTL_MS` for tests), and a concurrent send
