@@ -25,6 +25,8 @@
 
 ## What's new
 
+**Humanizer 0.1.0** — First release. The agent gets a `check` tool for the prose it writes for people (stock phrases, inflated claims, shape patterns, leftover template text) over text or files on the machine, and a `plan` tool for the 110-pattern catalog. One standing prompt line asks for a check before a README, CHANGELOG or docs page is finished. Settings hold the register, the prose em dash rule and your own words to flag.
+
 **Session Highlight 1.1.0** — Six new looks for highlighted sessions in the sidebar: Icon Inside, Underline, Glow, Frame, Beam, and Dot. Each one works with the Bold, Pill, and Chip shapes. The switches are now lined up in rows of thirds, and any saved highlights automatically migrate over.
 
 **Context Reminder 1.0.0** — This is the first release under Apo's plugins, renamed from `socaseinpoint.context-reminder`. A fresh install seeds its own reminder. When an agent's context reaches a mark you set, it gets one short message to save where it stopped and wrap up, and the main agent checks with you before handing off. You set the first reminder and step for large and standard windows, choose Early, Balanced or Late, and override per project or session.
