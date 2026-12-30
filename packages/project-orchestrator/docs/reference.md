@@ -55,7 +55,10 @@ clears it, and it ends on its own when the thread's work changes, another verifi
 thread is resolved. Open pull requests auto-ready the same way, except a failed review or settled record suppresses
 that auto-ready until the thread's work changes; these review records bind to the thread's work revision (run state,
 activity, output status, files, pull request addresses and note/report times — never external GitHub check state), so
-GitHub changing while a thread is held or sent back does not drop the hold or the failure.
+GitHub changing while a thread is held or sent back does not drop the hold or the failure. An explicit hold on a
+pull-request-only ready thread stays visible in Ready even after the open pull request closes externally, as long as
+the work revision is current; only an explicit removal (clear, new work, verdict, or resolving) takes it away. A
+`changes-requested` row and its receipt action likewise survive external pull request check drift.
 
 A blue dot means something new since you last opened the thread. Under a thread is what it made: pull requests with
 their state and checks, files, and small pictures. Press a thread to read it and reply in it. A thread at work or at
@@ -512,11 +515,20 @@ version 1 `reviews` thing value entry (`{ kind: "needs-person", reason?, by, fin
 200) through the worker write-tick `setReviewState` method, keeps the thread in Ready marked Needs your review, and is
 superseded by a new note, a verification verdict, settling or new work changing its bound work revision (which ignores
 external pull request check state). `settleReview` is the worker write-tick method that clears a ready output status
-and review record after an archive. Project kind version 8 evolves version 7 with the `reviews` state (a thread's
-needs-person, changes-requested or settled record), `setReviewState` and `settleReview` methods and the read-tick
-`reviews` member (fingerprint `0fb011ce166f859f`); versions 1 through 7 keep their exact fingerprints and `thingServer`
-accepts them (`7: {}` binds with no mapping). The panel's own Resolve button is a person's: it bypasses the worker's
-hook, so a person can resolve a thread without a verdict.
+and review record after an archive. Before auto-archiving, the verifier requires the fresh live revision fingerprint
+to equal the exact reviewed revision (`shouldAutoArchive`'s reviewed/current fence), only after the archive re-reads
+the archived row (failing closed and restoring it if the result changed), then clears the ready status and verifies
+the settled revision equals the reviewed revision with only its ready status cleared — derived from the reviewed
+input, never recomputed from changed work. The pass binds to that exact settled revision; if anything changed across
+the archive window it stays bound to the reviewed revision (stale for the changed work) and no settled record is
+written. Pi's `archiveAgent` has no compare-and-swap with a conversation's run activity, so a new run starting between
+the final exact-revision check and the archive flag write cannot be excluded atomically; the post-archive revision
+check and restore attempt are the best available fence, with that narrow boundary documented under Known limits.
+Project kind version 8 evolves version 7 with the `reviews` state (a thread's needs-person, changes-requested or
+settled record), `setReviewState` and `settleReview` methods and the read-tick `reviews` member (fingerprint
+`0fb011ce166f859f`); versions 1 through 7 keep their exact fingerprints and `thingServer` accepts them (`7: {}` binds
+with no mapping). The panel's own Resolve button is a person's: it bypasses the worker's hook, so a person can resolve
+a thread without a verdict.
 
 **Notices and the durable outbox.** Everything the plugin tells the orchestrator goes through one shape: an id, a
 kind (`report`, `nudge`, `room`, `question`, `verify`, `review`), the thread it is about when there is one, the text
@@ -1081,11 +1093,15 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 - **Verification revision limits**: the fingerprint binds to what Pi and this plugin expose (conversation, run state,
   last activity, output status/files/pulls and note/report times), not a Git commit SHA or PR head (the pull state
   this plugin reads has no head SHA). A new commit that leaves observed checks/state unchanged and adds no transcript
-  activity or note/report is not detected. The gate is checked before the subagents `stop` call and is not atomic
-  with Pi's archive mutation: concurrent new work between the check and the archive can still race, and the panel's
-  Resolve button (a person's) bypasses the worker gate by design. A legacy/unbound version 1 verdict is kept only as
-  history and is always stale; re-verify after upgrading. Tests use the harness whose fixture does not run the
-  sessions reporter, so thread rows there report zero activity; integration tests also drive result changes through
+  activity or note/report is not detected. The auto-archive path requires the exact reviewed revision immediately
+  before archiving and re-checks the archived revision afterwards; Pi's `archiveAgent` still has no compare-and-swap
+  with the conversation's run state, so a new run starting in the narrow window between the pre-archive check and the
+  archive flag write is not atomically excluded — the verifier fails closed (restores the thread if possible, keeps
+  the pass bound to the reviewed revision so it is stale for changed work, and writes no settled record). The gate
+  is checked before the subagents `stop` call and is not atomic with Pi's archive mutation, and the panel's Resolve
+  button (a person's) bypasses the worker gate by design. A legacy/unbound version 1 verdict is kept only as history
+  and is always stale; re-verify after upgrading. Tests use the harness whose fixture does not run the sessions
+  reporter, so thread rows there report zero activity; integration tests also drive result changes through
   notes/outputs.
 - **Outbox delivery limits**: Pi's `SessionControl.send` prefixes request ids with the author key, which the worker
   mirrors to dedupe direct submits with server retries; this couples to that prefix format. The server sweep retries

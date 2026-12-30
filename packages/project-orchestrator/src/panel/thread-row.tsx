@@ -251,6 +251,7 @@ export function ThreadRow({
 					files={thread.files}
 					group={thread.group}
 					hold={thread.hold}
+					review={thread.review}
 					location={thread.location}
 					model={thread.model}
 					onFile={onFile}

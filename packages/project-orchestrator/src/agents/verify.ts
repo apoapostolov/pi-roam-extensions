@@ -90,6 +90,16 @@ export function workFingerprint(input: RevisionInput): string {
 	return `w1:${sha256Hex(canonical)}`;
 }
 
+/**
+ * The exact revision after a passed review settles an archived thread: the reviewed revision with only a `ready` output
+ * status cleared. Derived from the reviewed revision itself, never from state re-read after the work may have changed.
+ */
+export function settledRevisionInput(reviewed: RevisionInput): RevisionInput {
+	if (reviewed.status !== "ready") return reviewed;
+	const { status: _ready, ...settled } = reviewed;
+	return settled;
+}
+
 /** A run's terminal key in a result revision fingerprint. */
 export function runKeyOf(run: { readonly kind: string; readonly reason?: string }): string {
 	if (run.kind === "failed") return `failed:${run.reason ?? ""}`;
@@ -185,15 +195,32 @@ export function shouldAutoArchive(args: {
 	readonly row: Pick<SubagentRow, "run">;
 	readonly output: Outputs[string] | undefined;
 	readonly pulls: Pulls;
+	/** The exact result fingerprint that was reviewed; when given with `currentFingerprint`, they must match. */
+	readonly reviewedFingerprint?: string;
+	readonly currentFingerprint?: string;
+	/** An explicit user hold keeps a pull-request-only thread in Ready even after its PR closes externally. */
+	readonly held?: boolean;
 }): boolean {
 	if (args.verdict !== "passed" || args.archived) return false;
+	// The archive fence: only the exact reviewed revision may auto-archive; any changed work fails closed.
+	if (args.reviewedFingerprint !== undefined || args.currentFingerprint !== undefined) {
+		if (
+			args.reviewedFingerprint === undefined ||
+			args.reviewedFingerprint === "" ||
+			args.currentFingerprint === undefined ||
+			args.currentFingerprint === "" ||
+			args.reviewedFingerprint !== args.currentFingerprint
+		)
+			return false;
+	}
 	// A row reporting no activity yet (0) is unknown in fixtures, not a reason to skip a verified ready claim.
 	if (args.row.run.kind === "failed" || args.row.run.kind === "busy") return false;
 	const status = args.output?.status;
 	if (status === "waiting") return false;
 	if (status === "ready") return true;
 	if (status !== undefined) return false;
-	return (args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open");
+	if ((args.output?.pulls ?? []).some((url) => args.pulls[url]?.is.state === "open")) return true;
+	return args.held === true;
 }
 
 /** The refusal of resolving a thread that has no fresh passed verification for its current result. */

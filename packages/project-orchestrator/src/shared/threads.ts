@@ -258,9 +258,11 @@ export function threadStanding(
 }
 
 /**
- * A resting thread's group and review state: what its run came to goes first; then a `waiting` status; then a ready
- * claim (status `ready`, or no status with an open pull request) that a failed verdict for the current result turns into
- * idle rework, and an active review hold keeps in Ready marked for the person; else idle.
+ * A resting thread's group and review state: what its run came to goes first; then a `waiting` status; then the active
+ * review record for the current work revision — a deliberate hold keeps the thread in Ready marked for the person even
+ * if a pull request that auto-readied it closes, changes-requested stays visible in idle, and settled inhibits re-ready
+ * — then a ready claim (status `ready`, or no status with an open pull request) with a failed-verdict fallback; else
+ * idle.
  */
 function restingStanding(
 	row: SubagentRow,
@@ -278,12 +280,12 @@ function restingStanding(
 	const own =
 		ownPulls ??
 		(output?.pulls ?? []).map((url) => ({ url, number: url.split("/").at(-1) ?? "", is: pulls[url]?.is }));
-	const wantsReady = status === "ready" || (status === undefined && own.some(({ is }) => is?.state === "open"));
-	if (!wantsReady) return { group: "idle", review: undefined, hold: undefined };
 	const record = activeReviewRecord(facts.record, facts.workRevision);
 	if (record?.kind === "needs-person") return { group: "ready", review: "needs-you", hold: record };
 	if (record?.kind === "changes-requested") return { group: "idle", review: "changes-requested", hold: undefined };
 	if (record?.kind === "settled") return { group: "idle", review: undefined, hold: undefined };
+	const wantsReady = status === "ready" || (status === undefined && own.some(({ is }) => is?.state === "open"));
+	if (!wantsReady) return { group: "idle", review: undefined, hold: undefined };
 	// Older data without a review record: a failed verdict for this exact result still moves it out of Ready.
 	if (failedAtRevision(facts.verified, facts.revision))
 		return { group: "idle", review: "changes-requested", hold: undefined };

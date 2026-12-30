@@ -433,6 +433,41 @@ it("treats an open pull request as awaiting review, and a failed review or hold 
 		record: failedRecord,
 	});
 	assert.deepEqual([failedAfter.group, failedAfter.review], ["idle", "changes-requested"]);
+	// An explicit hold on a pull-request-only ready thread stays visible in Ready after the PR closes externally while
+	// the work revision is unchanged; clearing the hold is an explicit removal transition and returns it to idle.
+	const closedPulls = {
+		[pull]: { is: { state: "closed" as const, checks: "passed" as const, title: "Export" }, at: 3 as EpochMs },
+	};
+	const closedInput = revisionOf({
+		conversation,
+		row: issued,
+		output,
+		pulls: closedPulls,
+		noteAt: undefined,
+		reportAt: undefined,
+	});
+	assert.equal(workFingerprint(closedInput), work, "PR closing is not thread work");
+	assert.notEqual(resultFingerprint(closedInput), revision, "but it changes the full result fingerprint");
+	const heldClosed = threadStanding(issued, output, closedPulls, {
+		revision: resultFingerprint(closedInput),
+		workRevision: workFingerprint(closedInput),
+		record: heldRecord,
+	});
+	assert.deepEqual(
+		[heldClosed.group, heldClosed.review, heldClosed.hold?.reason],
+		["ready", "needs-you", "Approve the copy"],
+	);
+	const clearedClosed = threadStanding(issued, output, closedPulls, {
+		revision: resultFingerprint(closedInput),
+		workRevision: workFingerprint(closedInput),
+	});
+	assert.deepEqual([clearedClosed.group, clearedClosed.review], ["idle", undefined]);
+	const failedClosed = threadStanding(issued, output, closedPulls, {
+		revision: resultFingerprint(closedInput),
+		workRevision: workFingerprint(closedInput),
+		record: failedRecord,
+	});
+	assert.deepEqual([failedClosed.group, failedClosed.review], ["idle", "changes-requested"]);
 	// A passed archive's settled record keeps a reopened open pull request out of Ready at the same work revision.
 	const settledAfter = threadStanding(issued, output, checksMoved, {
 		revision: resultFingerprint(movedInput),

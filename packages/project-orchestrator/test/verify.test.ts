@@ -13,6 +13,7 @@ import {
 	type RevisionInput,
 	resultFingerprint,
 	SELF_VERIFY,
+	settledRevisionInput,
 	shouldAutoArchive,
 	threadNamed,
 	type Verdict,
@@ -144,6 +145,8 @@ it("auto-archives only a passed, resting, unarchived ready-for-review thread", (
 	};
 	// No status and no pull request: idle, not ready for review.
 	assert.equal(shouldAutoArchive(base), false);
+	// An explicit user hold keeps it in Ready even after its PR closed, so a pass archives it (still an exact revision).
+	assert.equal(shouldAutoArchive({ ...base, held: true }), true);
 	// Status ready: a passed verdict archives it.
 	assert.equal(shouldAutoArchive({ ...base, output: { status: "ready", files: [], pulls: [] } }), true);
 	// An open pull request is ready for review too.
@@ -218,6 +221,60 @@ it("auto-archives only a passed, resting, unarchived ready-for-review thread", (
 		}),
 		true,
 	);
+});
+
+it("fails closed at the archive boundary when the reviewed revision is no longer exact", () => {
+	const reviewed = revision({ status: "ready" });
+	const reviewedFingerprint = resultFingerprint(reviewed);
+	const changed = revision({ status: "ready", noteAt: 2, lastActivityAt: 1_001 });
+	const changedFingerprint = resultFingerprint(changed);
+	assert.notEqual(changedFingerprint, reviewedFingerprint);
+	const row = (): SubagentRow =>
+		({
+			conversation: key("19"),
+			name: "Cut it",
+			model: null,
+			location: null,
+			run: { kind: "idle" },
+			lastActivityAt: 1_000 as SubagentRow["lastActivityAt"],
+			forked: false,
+		}) as SubagentRow;
+	const base = {
+		verdict: "passed" as const,
+		archived: false,
+		row: row(),
+		output: { status: "ready" as const, files: [], pulls: [] },
+		pulls: {},
+		reviewedFingerprint,
+	};
+	const newResult = revision({
+		status: "ready",
+		files: [{ machine: "m1", path: "/tmp/new.ts" }],
+		pulls: ["https://github.com/a/b/pull/9"],
+		pullStates: { "https://github.com/a/b/pull/9": { state: "open", checks: "running" } },
+	});
+	const newResultFingerprint = resultFingerprint(newResult);
+	assert.equal(
+		shouldAutoArchive({ ...base, currentFingerprint: reviewedFingerprint }),
+		true,
+		"exact reviewed revision",
+	);
+	assert.equal(shouldAutoArchive({ ...base, currentFingerprint: changedFingerprint }), false, "changed result");
+	assert.equal(shouldAutoArchive({ ...base, currentFingerprint: newResultFingerprint }), false, "new result");
+	assert.equal(shouldAutoArchive({ ...base, currentFingerprint: "" }), false, "missing current revision");
+	assert.equal(shouldAutoArchive({ ...base }), false, "missing current fingerprint fails closed");
+	// Settlement derives only from the reviewed revision (clearing its ready status), never from changed work.
+	const settled = settledRevisionInput(reviewed);
+	assert.equal(settled.status, undefined);
+	assert.deepEqual({ ...settled, status: reviewed.status }, reviewed);
+	assert.equal(
+		settledRevisionInput(changed).lastActivityAt,
+		1_001,
+		"changed input stays changed, not used for binding",
+	);
+	const expected = resultFingerprint(settledRevisionInput(reviewed));
+	assert.equal(resultFingerprint(settledRevisionInput(changed)), resultFingerprint({ ...changed, status: undefined }));
+	assert.notEqual(expected, resultFingerprint(settledRevisionInput(changed)));
 });
 
 it("names the author from the calling conversation and finds a thread by name, never main", () => {

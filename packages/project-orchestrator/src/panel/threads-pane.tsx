@@ -521,6 +521,7 @@ function ThreadView({
 						files={(output?.files ?? []).toReversed()}
 						group={group}
 						hold={hold}
+						review={review}
 						location={row.location}
 						model={row.model}
 						onFile={side === undefined ? undefined : (file) => side.open(FilePane, file, { pending: true })}

@@ -388,4 +388,27 @@ it("shows a compact summary and expands to provenance, authorization, dispatch, 
 	);
 	assert.match(text('[data-projects-receipt-section="action"]'), /Changes requested/);
 	assert.match(text('[data-projects-receipt-section="action"]'), /back in rework/);
+
+	page.render(null);
+	// External PR check drift changes the full verification fingerprint (the failed verdict reads for an earlier
+	// result) but the work-bound review state still names Changes requested for the row and the receipt action.
+	page.render(
+		<ReviewReceipt
+			{...baseProps}
+			group="idle"
+			key="changes-drift"
+			review="changes-requested"
+			verified={{ ...stale, verdict: "failed", evidence: "Tests failed.", fingerprint: "v1:old" }}
+			revision="v1:current"
+		/>,
+	);
+	await page.loaded();
+	await page.user.click(button()!);
+	await waitFor(() => assert.ok(document.querySelector("[data-projects-receipt-panel]") !== null));
+	assert.equal(
+		document.querySelector("[data-projects-receipt-action]")?.getAttribute("data-projects-receipt-action"),
+		"changes-requested",
+	);
+	assert.match(text('[data-projects-receipt-section="action"]'), /Changes requested/);
+	assert.match(text("[data-projects-receipt-verification]"), /failed — recorded for an earlier result \(stale\)/);
 });
