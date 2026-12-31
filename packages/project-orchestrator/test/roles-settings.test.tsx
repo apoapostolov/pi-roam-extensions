@@ -51,6 +51,9 @@ const press = async (page: Awaited<ReturnType<typeof componentPage>>, element: E
 	await page.user.click(element);
 };
 
+/** Waits in real time for pointer-close timers and paint. */
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 it("edits roles in the shared editor: stable rows, backup order, default exclusivity, skills chips and validation", async () => {
 	const page = await componentPage({
 		as: "owner",
@@ -366,7 +369,7 @@ it("surfaces an external edit to a dirty draft before replacing it, and reloads 
 	void stage;
 });
 
-it("draws Pi's Project Orchestrator defaults page from its seeded settings thing, without an open session", async () => {
+it("draws Pi's Project Orchestrator defaults page as semantic H2 sections with concise hints", async () => {
 	const page = await componentPage({
 		as: "owner",
 		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
@@ -378,18 +381,48 @@ it("draws Pi's Project Orchestrator defaults page from its seeded settings thing
 	draw();
 	await waitFor(() => assert.ok(document.querySelector("[data-projects-general-settings]") !== null));
 	assert.ok(document.querySelector("[data-roles-editor]") !== null, "the shared roles editor is drawn on the page");
+	const general = document.querySelector("[data-projects-general-settings]")!;
+	const headings = [...general.querySelectorAll<HTMLHeadingElement>("h2")];
+	assert.deepEqual(
+		headings.map((heading) => heading.textContent),
+		["Roles (Default Models)", "Classification of Worker Roles"],
+		"both section titles are semantic H2 headings with the requested wording",
+	);
+	assert.equal(general.querySelectorAll("h3").length, 0, "the old small h3 row headings are gone");
 	const text = document.body.textContent ?? "";
 	for (const words of [
-		"Default model roles",
+		"Roles (Default Models)",
 		"Projects using Pi defaults follow these roles",
 		"projects with their own roles are unaffected",
 		"saved list empty: projects using Pi defaults use suggested roles",
-		"Saved changes apply to projects using Pi defaults from their next routing decision",
-		"Classifier routing for new projects",
-		"Needs the Decision API plugin and a selected classifier model",
-		"otherwise routes normally",
+		"Classification of Worker Roles",
 	]) {
 		assert.ok(text.toLowerCase().includes(words.toLowerCase()), `the page says "${words}"`);
+	}
+	const classifierHint = [...general.querySelectorAll("span")].find(
+		(span) => span.textContent === "Needs the Decision API and a selected classifier model.",
+	);
+	assert.ok(classifierHint !== undefined, "the classifier hint is shortened to the exact sentence");
+	const note = [...general.querySelectorAll("span")].find(
+		(span) =>
+			span.textContent ===
+			"Projects using Pi defaults follow these roles; projects with their own roles are unaffected.",
+	);
+	assert.ok(note !== undefined);
+	const headingSize = parseFloat(getComputedStyle(headings[0]!).fontSize);
+	assert.ok(
+		headingSize > parseFloat(getComputedStyle(note).fontSize),
+		"the semantic H2 headings are larger than the row notes",
+	);
+	for (const stale of [
+		"Default model roles",
+		"Classifier routing for new projects",
+		"Saved changes apply to projects using Pi defaults",
+		"Default role",
+		"otherwise routes normally",
+		"Needs the Decision API plugin",
+	]) {
+		assert.ok(!text.toLowerCase().includes(stale.toLowerCase()), `the page no longer says "${stale}"`);
 	}
 	assert.equal(document.querySelectorAll("[data-projects-role]").length, 0, "Pi's defaults start empty");
 	assert.ok(
@@ -400,6 +433,462 @@ it("draws Pi's Project Orchestrator defaults page from its seeded settings thing
 		document.querySelector('[data-projects-general-settings] [role="checkbox"]') !== null,
 		"the page draws the classifier routing switch",
 	);
+});
+
+it("hides the default-role health line when asked and shows the short skill note override", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const coding = role("coding", { default: true });
+	const models = { kind: "ready" as const, rows: rowsWith("m-one") };
+	page.render(<RolesEditor canEdit models={models} onSave={() => {}} pending={false} roles={[coding]} />);
+	await page.loaded();
+	const shown = document.body.textContent ?? "";
+	assert.ok(
+		shown.includes("Default role \u201ccoding\u201d: model offered."),
+		"the shared editor keeps the health line",
+	);
+	assert.ok(
+		shown.includes("Up to 12 exact names, matched where each thread runs"),
+		"the project editor keeps the long note",
+	);
+	page.render(null);
+	page.render(
+		<RolesEditor
+			canEdit
+			key="global"
+			models={models}
+			onSave={() => {}}
+			pending={false}
+			roles={[coding]}
+			showDefaultHealth={false}
+			skillNote="Up to 12 skills."
+		/>,
+	);
+	await page.loaded();
+	const hidden = document.body.textContent ?? "";
+	assert.ok(!hidden.includes("Default role"), "the default-role health hint is omitted");
+	assert.ok(hidden.includes("Up to 12 skills."), "the short skill limit hint is shown");
+	assert.ok(!hidden.includes("Up to 12 exact names, matched where"), "the long skill limit hint is replaced");
+});
+
+it("suggests skills on focus with filtering, arrow keys, Escape and a non-trapping Tab completion", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const suggestions = [
+		{ name: "review", description: "Review a change" },
+		{ name: "requesting-code-review", description: "Request a review" },
+		{ name: "systematic-debugging", description: "Debug systematically" },
+		{ name: "review", description: "Duplicate names stay one suggestion" },
+		{ name: "already-taken", description: "Already on this role" },
+	];
+	const coding = role("coding", { skills: ["already-taken"] });
+	page.render(
+		<RolesEditor
+			canEdit
+			models={{ kind: "ready", rows: rowsWith("m-one") }}
+			onSave={() => {}}
+			pending={false}
+			roles={[coding]}
+			skillSuggestions={suggestions}
+		/>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	assert.equal(entry.getAttribute("role"), "combobox");
+	assert.equal(entry.getAttribute("aria-autocomplete"), "list");
+	assert.equal(entry.getAttribute("aria-expanded"), "false");
+	const options = () =>
+		[...document.querySelectorAll("[data-projects-role-skill-option]")].map((option) =>
+			option.getAttribute("data-projects-role-skill-option"),
+		);
+	await page.user.click(entry);
+	await page.loaded();
+	assert.equal(entry.getAttribute("aria-expanded"), "true");
+	const listbox = document.querySelector('[role="listbox"][aria-label="Suggested skills"]');
+	assert.ok(listbox !== null, "the suggestion listbox is labelled");
+	assert.deepEqual(options(), ["requesting-code-review", "review", "systematic-debugging"]);
+	await page.user.type(entry, "r");
+	await page.loaded();
+	assert.deepEqual(options(), ["requesting-code-review", "review"], "typing filters suggestions");
+	await page.user.keyboard("{ArrowDown}");
+	await waitFor(() =>
+		assert.equal(
+			entry.getAttribute("aria-activedescendant"),
+			document.querySelector('[data-projects-role-skill-option="requesting-code-review"]')?.id,
+		),
+	);
+	assert.equal(
+		document
+			.querySelector('[data-projects-role-skill-option="requesting-code-review"]')
+			?.getAttribute("aria-selected"),
+		"true",
+	);
+	await page.user.keyboard("{ArrowDown}");
+	await waitFor(() =>
+		assert.equal(
+			document.querySelector('[data-projects-role-skill-option="review"]')?.getAttribute("aria-selected"),
+			"true",
+		),
+	);
+	await page.user.keyboard("{ArrowUp}");
+	await waitFor(() =>
+		assert.equal(
+			document
+				.querySelector('[data-projects-role-skill-option="requesting-code-review"]')
+				?.getAttribute("aria-selected"),
+			"true",
+		),
+	);
+	await page.user.keyboard("{Escape}");
+	await waitFor(() => assert.equal(entry.getAttribute("aria-expanded"), "false"));
+	assert.equal(document.querySelector('[role="listbox"]'), null, "Escape closes the suggestion list");
+	await page.user.keyboard("{ArrowDown}");
+	await waitFor(() => assert.equal(entry.getAttribute("aria-expanded"), "true"));
+	assert.equal(entry.value, "r", "arrow keys reopen the list without changing the typed text");
+	await page.user.keyboard("{Tab}");
+	await waitFor(() => assert.equal(entry.value, "requesting-code-review"));
+	assert.equal(document.activeElement, entry, "the first Tab completes the first visible match in place");
+	await page.user.keyboard("{Enter}");
+	await waitFor(() =>
+		assert.ok(document.querySelector('[data-projects-role-skill="requesting-code-review"]') !== null),
+	);
+	assert.equal(entry.value, "", "Enter adds the completed skill and clears the field");
+	await page.user.type(entry, "sys");
+	await page.loaded();
+	assert.deepEqual(options(), ["systematic-debugging"]);
+	await page.user.keyboard("{Tab}");
+	await waitFor(() => assert.equal(entry.value, "systematic-debugging"));
+	assert.equal(document.activeElement, entry);
+	await page.user.keyboard("{Tab}");
+	await waitFor(() => assert.notEqual(document.activeElement, entry, "the next Tab navigates normally"));
+	assert.equal(
+		document.querySelector('[data-projects-role-skill="systematic-debugging"]'),
+		null,
+		"Tab completes only; Enter or the add button adds",
+	);
+});
+
+it("shows skills on hover, adds by click, keeps exact manual names on no match and never duplicates", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const suggestions = [
+		{ name: "systematic-debugging", description: "Debug systematically" },
+		{ name: "review", description: "Review a change" },
+	];
+	const coding = role("coding", { skills: ["review"] });
+	page.render(
+		<RolesEditor
+			canEdit
+			models={{ kind: "ready", rows: rowsWith("m-one") }}
+			onSave={() => {}}
+			pending={false}
+			roles={[coding]}
+			skillSuggestions={suggestions}
+		/>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const optionNames = () =>
+		[...document.querySelectorAll("[data-projects-role-skill-option]")].map((option) =>
+			option.getAttribute("data-projects-role-skill-option"),
+		);
+	await page.user.hover(entry);
+	await page.loaded();
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "hover shows the suggestions");
+	assert.deepEqual(optionNames(), ["systematic-debugging"], "already added skills are not suggested");
+	await page.user.click(document.querySelector('[data-projects-role-skill-option="systematic-debugging"]')!);
+	await waitFor(() => assert.ok(document.querySelector('[data-projects-role-skill="systematic-debugging"]') !== null));
+	assert.equal(entry.value, "", "clicking a suggestion adds it and clears the field");
+	await page.user.click(entry);
+	await page.user.type(entry, "custom-manual");
+	await page.loaded();
+	assert.equal(document.querySelector('[role="listbox"]'), null, "a non-matching query shows no suggestions");
+	assert.match(document.querySelector("[data-projects-role-skill-no-match]")?.textContent ?? "", /No matching skills/);
+	await page.user.keyboard("{Enter}");
+	await waitFor(() => assert.ok(document.querySelector('[data-projects-role-skill="custom-manual"]') !== null));
+	await page.user.type(entry, "review");
+	await page.loaded();
+	await page.user.keyboard("{Enter}");
+	await page.loaded();
+	assert.equal(
+		document.querySelectorAll('[data-projects-role-skill="review"]').length,
+		1,
+		"typing an existing skill does not add a duplicate",
+	);
+	assert.equal(document.querySelector("[data-roles-problem]"), null, "no duplicate validation problem appears");
+	// Without inventory, the field still accepts an intentional exact name.
+	page.render(null);
+	page.render(
+		<RolesEditor
+			canEdit
+			key="empty-inventory"
+			models={{ kind: "ready", rows: rowsWith("m-one") }}
+			onSave={() => {}}
+			pending={false}
+			roles={[role("plain")]}
+			skillSuggestions={[]}
+		/>,
+	);
+	await page.loaded();
+	const plainEntry = field('[data-projects-role="plain"] input[aria-label^="Skill name"]');
+	await page.user.click(plainEntry);
+	await page.user.hover(plainEntry);
+	await page.loaded();
+	assert.equal(document.querySelector('[role="listbox"]'), null);
+	assert.equal(document.querySelector("[data-projects-role-skill-no-match]"), null);
+	await page.user.type(plainEntry, "manual-only");
+	await page.user.keyboard("{Enter}");
+	await waitFor(() =>
+		assert.ok(
+			document.querySelector('[data-projects-role="plain"] [data-projects-role-skill="manual-only"]') !== null,
+		),
+	);
+});
+
+it("enforces the skill max and hides suggestions once the limit is reached", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const eleven = role("coding", {
+		skills: Array.from({ length: ROLE_SKILLS_MAX - 1 }, (_, at) => `skill-${at}`),
+	});
+	page.render(
+		<RolesEditor
+			canEdit
+			models={{ kind: "ready", rows: rowsWith("m-one") }}
+			onSave={() => {}}
+			pending={false}
+			roles={[eleven]}
+			skillSuggestions={[{ name: "twelfth", description: "The last allowed skill" }]}
+		/>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	await page.user.click(entry);
+	await page.loaded();
+	assert.deepEqual(
+		[...document.querySelectorAll("[data-projects-role-skill-option]")].map((option) =>
+			option.getAttribute("data-projects-role-skill-option"),
+		),
+		["twelfth"],
+	);
+	await page.user.click(document.querySelector('[data-projects-role-skill-option="twelfth"]')!);
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-projects-role-skill]").length, ROLE_SKILLS_MAX));
+	assert.equal(entry.disabled, true, "the entry is disabled at the max");
+	assert.equal(document.querySelector('[role="listbox"]'), null);
+	assert.equal(document.querySelector("[data-projects-role-skill-no-match]"), null);
+});
+
+it("keeps hover-only suggestions open across the popup gap and preserves keyboard dismissal", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const suggestions = [
+		{ name: "review", description: "Review a change" },
+		{ name: "systematic-debugging", description: "Debug systematically" },
+	];
+	page.render(
+		<div>
+			<button data-outside="" type="button">
+				Outside
+			</button>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={suggestions}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const outside = document.querySelector<HTMLElement>("[data-outside]")!;
+	const popup = () => document.querySelector("[data-projects-role-skill-suggestions]") !== null;
+	const option = () => document.querySelector<HTMLElement>('[data-projects-role-skill-option="systematic-debugging"]');
+	await page.user.hover(entry);
+	await page.loaded();
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "hover opens the popup");
+	assert.ok(popup());
+	const entryRect = entry.getBoundingClientRect();
+	const optionRect = option()!.getBoundingClientRect();
+	const gapPoint = {
+		x: entryRect.left + entryRect.width / 2,
+		y: entryRect.bottom + Math.max(1, (optionRect.top - entryRect.bottom) / 2),
+	};
+	await page.user.mouse.move(gapPoint);
+	await pause(220);
+	assert.ok(popup(), "the popup stays open while the pointer crosses the gap to it");
+	assert.equal(entry.getAttribute("aria-expanded"), "true");
+	await page.user.mouse.move(option()!);
+	await pause(60);
+	assert.ok(popup(), "the popup stays open when the pointer reaches an option");
+	const outsideRect = outside.getBoundingClientRect();
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	await waitFor(() => assert.equal(entry.getAttribute("aria-expanded"), "false"));
+	assert.ok(!popup(), "leaving the field closes the hover-only list");
+	// Clicking an option adds it and focuses the field for keyboard use.
+	await page.user.hover(entry);
+	await page.loaded();
+	await page.user.click(option()!);
+	await waitFor(() => assert.ok(document.querySelector('[data-projects-role-skill="systematic-debugging"]') !== null));
+	// Keyboard dismissal stays closed even when the pointer re-enters the field.
+	assert.equal(entry.getAttribute("aria-expanded"), "true");
+	await page.user.keyboard("{Escape}");
+	await waitFor(() => assert.equal(entry.getAttribute("aria-expanded"), "false"));
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	await pause(40);
+	await page.user.hover(entry);
+	await pause(200);
+	assert.equal(entry.getAttribute("aria-expanded"), "false", "hovering does not undo Escape");
+	assert.ok(!popup());
+});
+
+it("clears hover state when the field blurs within the hover-close grace", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	page.render(
+		<div>
+			<button data-outside="" type="button">
+				Outside
+			</button>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={[{ name: "review", description: "Review a change" }]}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const outside = document.querySelector<HTMLButtonElement>("[data-outside]")!;
+	await page.user.click(entry);
+	await page.loaded();
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "focus and hover open the popup");
+	const outsideRect = outside.getBoundingClientRect();
+	// Leave the field (starting the close grace) and blur to the outside control within that grace.
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	outside.focus();
+	assert.notEqual(document.activeElement, entry, "the field is blurred");
+	await pause(220);
+	assert.equal(entry.getAttribute("aria-expanded"), "false", "the popup closes after the blur");
+	assert.equal(document.querySelector("[data-projects-role-skill-suggestions]"), null);
+});
+
+it("keeps a keyboard highlight selected when hover closes after the pointer leaves", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	page.render(
+		<div>
+			<button data-outside="" type="button">
+				Outside
+			</button>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={[
+					{ name: "review", description: "Review a change" },
+					{ name: "requesting-code-review", description: "Request a review" },
+				]}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	const outside = document.querySelector<HTMLButtonElement>("[data-outside]")!;
+	await page.user.click(entry);
+	await page.user.type(entry, "rev");
+	await page.loaded();
+	const options = () =>
+		[...document.querySelectorAll("[data-projects-role-skill-option]")].map((option) =>
+			option.getAttribute("data-projects-role-skill-option"),
+		);
+	assert.deepEqual(options(), ["review", "requesting-code-review"]);
+	const outsideRect = outside.getBoundingClientRect();
+	// Pointer leaves (grace starts), then ArrowDown within the grace highlights review while focus remains.
+	await page.user.mouse.move({ x: outsideRect.left + 2, y: outsideRect.top + 2 });
+	await page.user.keyboard("{ArrowDown}");
+	await pause(220);
+	assert.equal(document.activeElement, entry, "the field remains focused");
+	const review = document.querySelector<HTMLElement>('[data-projects-role-skill-option="review"]');
+	assert.equal(review?.getAttribute("aria-selected"), "true", "the keyboard highlight survives the hover timeout");
+	assert.equal(entry.getAttribute("aria-activedescendant"), review?.id);
+	await page.user.keyboard("{Enter}");
+	await waitFor(() => assert.ok(document.querySelector('[data-projects-role-skill="review"]') !== null));
+	assert.equal(entry.value, "", "Enter adds the highlighted option, not the raw typed prefix");
+	assert.equal(document.querySelector('[data-projects-role-skill="rev"]'), null);
+	assert.equal(entry.getAttribute("aria-expanded"), "true", "focus keeps the remaining suggestions open");
+});
+
+it("scrolls the highlighted option into view in an overflowing list without moving the document", async () => {
+	const page = await componentPage({
+		as: "owner",
+		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
+	});
+	const suggestions = Array.from({ length: 24 }, (_, at) => ({
+		name: `skill-${String(at).padStart(2, "0")}`,
+		description: `Description for skill number ${at}`,
+	}));
+	page.render(
+		<div style={{ height: "2200px", paddingBlockStart: "300px" }}>
+			<RolesEditor
+				canEdit
+				models={{ kind: "ready", rows: rowsWith("m-one") }}
+				onSave={() => {}}
+				pending={false}
+				roles={[role("coding")]}
+				skillSuggestions={suggestions}
+			/>
+		</div>,
+	);
+	await page.loaded();
+	const entry = field('[data-projects-role="coding"] input[aria-label^="Skill name"]');
+	await page.user.click(entry);
+	await page.loaded();
+	const panel = document.querySelector<HTMLElement>("[data-projects-role-skill-panel]");
+	assert.ok(panel !== null, "the suggestions draw inside a capped panel");
+	assert.ok(panel.scrollHeight > panel.clientHeight, "the clipped list overflows its panel");
+	// Park the pointer away from the list so only the keyboard drives the active option.
+	await page.user.mouse.move({ x: 1, y: 1 });
+	await pause(180);
+	window.scrollTo(0, 180);
+	await pause(40);
+	const documentBefore = window.scrollY;
+	assert.equal(documentBefore, 180);
+	for (let at = 0; at < 19; at += 1) await page.user.keyboard("{ArrowDown}");
+	await pause(50);
+	const selected = [...document.querySelectorAll('[data-projects-role-skill-option][aria-selected="true"]')].map(
+		(option) => option.getAttribute("data-projects-role-skill-option"),
+	);
+	assert.deepEqual(selected, ["skill-18"], `selected option after 19 ArrowDown: ${selected.join(",")}`);
+	const active = document.querySelector<HTMLElement>('[data-projects-role-skill-option="skill-18"]')!;
+	const panelRect = panel.getBoundingClientRect();
+	const activeRect = active.getBoundingClientRect();
+	assert.ok(panel.scrollTop > 0, "the panel scrolled to reveal the highlighted option");
+	assert.ok(
+		activeRect.top >= panelRect.top - 1 && activeRect.bottom <= panelRect.bottom + 1,
+		"the highlighted option is visible inside the capped panel",
+	);
+	assert.equal(window.scrollY, documentBefore, "highlighting suggestions leaves the document scroll untouched");
 });
 
 it("offers Save for an unchanged or empty project copy only when allowUnchangedSave is set", async () => {

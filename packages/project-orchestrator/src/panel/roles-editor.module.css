@@ -6,6 +6,7 @@
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-medium);
 	min-inline-size: 0;
+	inline-size: 100%;
 }
 
 /* The default role's health: quiet when healthy or on a backup, a warning when no model of it is offered. */
@@ -160,9 +161,85 @@
 	min-inline-size: 0;
 }
 
-.skillEntry > input {
+.skillCombo {
+	position: relative;
 	flex: 1 1 auto;
 	min-inline-size: 0;
+}
+
+/* The autocomplete popup: an in-flow-width panel anchored under the skill entry, above the rows below it. Its
+   top padding is the visible gap and part of the pointer path, so moving from the field into the popup never leaves
+   the hover area. */
+.skillPopup {
+	position: absolute;
+	z-index: var(--semantic-number-layer-floating);
+	inset-inline: 0;
+	inset-block-start: 100%;
+	padding-block-start: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.skillPopupPanel {
+	max-block-size: calc(var(--semantic-dimension-size-x-large) * 6);
+	overflow-y: auto;
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+	box-shadow: var(--semantic-shadow-popup);
+}
+
+.skillList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+}
+
+.skillOption {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0;
+	inline-size: 100%;
+	min-inline-size: 0;
+	padding-block: var(--semantic-dimension-space-control-padding-block-small);
+	padding-inline: var(--semantic-dimension-space-control-padding-inline-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-small);
+	background: transparent;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.skillOption:hover,
+.skillOption[data-active] {
+	background: var(--semantic-color-background-fill-secondary-hover);
+}
+
+.skillOption:active {
+	background: var(--semantic-color-background-fill-secondary-active);
+}
+
+.skillOptionName,
+.skillOptionDescription {
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.skillOptionDescription {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.skillNoMatch {
+	display: block;
+	padding-block: var(--semantic-dimension-space-control-padding-block-small);
+	padding-inline: var(--semantic-dimension-space-control-padding-inline-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 }
 
 .skillEntry > button {
