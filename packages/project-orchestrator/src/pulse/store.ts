@@ -7,10 +7,12 @@ import {
 	eq,
 	type FacetHost,
 	gt,
+	inArray,
 	int,
 	json,
 	lte,
 	method,
+	not,
 	nul,
 	obj,
 	oneOf,
@@ -19,6 +21,7 @@ import {
 	type Static,
 	str,
 	ThingId,
+	type Tx,
 	union,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
@@ -26,7 +29,7 @@ import { projectsPlugin } from "../../plugin.ts";
 
 export const PULSE_LEASE_MS = 60_000;
 export const PULSE_RUNS_KEPT = 40;
-const DUE_PAGE_MAX = 32;
+const CONCURRENCY = 4;
 const OFF = 0;
 
 const ClockTime = int({ min: 0 });
@@ -52,7 +55,7 @@ const Plans = projectsPlugin.table("pulse-plans", {
 		leaseUntil: int(),
 	},
 	key: ["project", "card"],
-	indexes: { by_due: ["dispatchAt"] },
+	indexes: { by_due: ["dispatchAt"], by_lease: ["leaseUntil"] },
 });
 const Receipts = projectsPlugin.table("pulse-receipts", {
 	version: 1,
@@ -78,8 +81,8 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 			obj({ ...cardKey, expectedRevision: int({ min: 0 }), nextAt: ClockTime }),
 			union([Revision, nul()]),
 		),
-		nextWake: method(obj({}), union([ClockTime, nul()])),
-		due: method(obj({ now: ClockTime }), arr(OccurrenceKey, { max: DUE_PAGE_MAX })),
+		nextWake: method(obj({ now: ClockTime }), union([ClockTime, nul()])),
+		due: method(obj({ now: ClockTime }), arr(OccurrenceKey, { max: CONCURRENCY })),
 		claim: method(obj({ key: OccurrenceKey, now: ClockTime }), union([Token, nul()])),
 		renew: method(obj({ key: OccurrenceKey, token: Token, now: ClockTime }), bool()),
 		settle: method(
@@ -101,9 +104,17 @@ function matches(
 	return plan?.revision === key.revision && plan.slotAt === key.slotAt;
 }
 
-const armed = query(Plans)
-	.where((row) => gt(row.dispatchAt, OFF))
-	.orderBy((row) => row.dispatchAt, "asc");
+function dispatchOrder(excluded: readonly ThingId[], through?: number) {
+	return query(Plans)
+		.where((row) =>
+			and(
+				gt(row.dispatchAt, OFF),
+				...(through === undefined ? [] : [lte(row.dispatchAt, through)]),
+				...(excluded.length === 0 ? [] : [not(inArray(row.project, excluded))]),
+			),
+		)
+		.orderBy((row) => row.dispatchAt, "asc");
+}
 const byCardEnd = ({ project, card }: Static<typeof CardKey>) =>
 	query(Receipts)
 		.where((row) => and(eq(row.project, project), eq(row.card, card)))
@@ -113,6 +124,16 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PulseStore, (_params, self) => {
 		const plans = self.table(Plans);
 		const receipts = self.table(Receipts);
+		const active = async (tx: Tx, now: number) =>
+			(
+				await tx.page(
+					plans,
+					query(Plans)
+						.where((row) => gt(row.leaseUntil, now))
+						.orderBy((row) => row.leaseUntil, "asc"),
+					CONCURRENCY,
+				)
+			).items;
 		return {
 			replacePlan: ({ project, card, expectedRevision, nextAt }, ctx) =>
 				self.tx(async (tx) => {
@@ -130,25 +151,38 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					});
 					return revision;
 				}, ctx),
-			nextWake: (_args, ctx) =>
-				self.tx(async (tx) => (await tx.page(plans, armed, 1)).items[0]?.dispatchAt ?? null, ctx),
+			nextWake: ({ now }, ctx) =>
+				self.tx(async (tx) => {
+					const leases = await active(tx, now);
+					const expiry = leases[0]?.leaseUntil;
+					if (leases.length >= CONCURRENCY) return expiry ?? null;
+					const ready = (await tx.page(plans, dispatchOrder(leases.map(({ project }) => project)), 1)).items[0]
+						?.dispatchAt;
+					return ready === undefined ? (expiry ?? null) : Math.min(ready, expiry ?? ready);
+				}, ctx),
 			due: ({ now }, ctx) =>
 				self.tx(async (tx) => {
-					const ripe = query(Plans)
-						.where((row) => and(gt(row.dispatchAt, OFF), lte(row.dispatchAt, now)))
-						.orderBy((row) => row.dispatchAt, "asc");
-					return (await tx.page(plans, ripe, DUE_PAGE_MAX)).items.map(({ project, card, revision, slotAt }) => ({
-						project,
-						card,
-						revision,
-						slotAt,
-					}));
+					const excluded = (await active(tx, now)).map(({ project }) => project);
+					const free = CONCURRENCY - excluded.length;
+					const candidates: Static<typeof OccurrenceKey>[] = [];
+					// Offer one oldest slot per free project so a large project cannot occupy the entire bounded page.
+					for (let index = 0; index < free; index++) {
+						const row = (await tx.page(plans, dispatchOrder(excluded, now), 1)).items[0];
+						if (row === undefined) break;
+						const { project, card, revision, slotAt } = row;
+						candidates.push({ project, card, revision, slotAt });
+						excluded.push(project);
+					}
+					return candidates;
 				}, ctx),
 			claim: ({ key, now }, ctx) =>
 				self.tx(async (tx) => {
 					const pk = primary(key);
 					const plan = await tx.get(plans, pk);
 					if (!plan || !matches(plan, key) || plan.slotAt > now || plan.leaseUntil > now) return null;
+					// due() is advisory. Check both caps in the same writer transaction that acquires the lease.
+					const leases = await active(tx, now);
+					if (leases.length >= CONCURRENCY || leases.some(({ project }) => project === key.project)) return null;
 					const token = uuidv7();
 					const leaseUntil = now + PULSE_LEASE_MS;
 					tx.update(plans, pk, { token, leaseUntil, dispatchAt: leaseUntil });

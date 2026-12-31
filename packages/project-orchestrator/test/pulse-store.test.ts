@@ -35,19 +35,53 @@ it("selects ripe rows in due order and keeps a claimed row out of a second dispa
 		] as const) {
 			assert.equal(await store.replacePlan({ project, card, expectedRevision: 0, nextAt }, ctx), 1);
 		}
-		assert.equal(await store.nextWake({}, ctx), due - 10);
+		assert.equal(await store.nextWake({ now: due }, ctx), due - 10);
 		const keys = await store.due({ now: due }, ctx);
 		assert.deepEqual(
 			keys.map(({ card }) => card),
-			["first", "second"],
+			["first"],
 		);
 		const [key] = keys;
 		assert.ok(key);
 		const claims = await Promise.all([store.claim({ key, now: due }, ctx), store.claim({ key, now: due }, ctx)]);
 		assert.equal(claims.filter((claim) => claim !== null).length, 1);
-		assert.deepEqual(
-			(await store.due({ now: due }, ctx)).map(({ card }) => card),
-			["second"],
+		assert.equal(await store.claim({ key: { ...key, card: "second", slotAt: due }, now: due }, ctx), null);
+		assert.deepEqual(await store.due({ now: due }, ctx), []);
+		assert.equal(await store.nextWake({ now: due }, ctx), due + PULSE_LEASE_MS);
+	}, context);
+});
+
+it("reserves capacity across projects atomically and admits another project after a claim releases", async () => {
+	const projects = [project, ...(await Promise.all(Array.from({ length: 5 }, () => k.thingIn(k.pi))))];
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PulseStore, {});
+		const keys = projects.map((project, index) => ({ project, card: "one", revision: 1, slotAt: due + index }));
+		for (const key of keys)
+			await store.replacePlan(
+				{ project: key.project, card: key.card, expectedRevision: 0, nextAt: key.slotAt },
+				ctx,
+			);
+		await store.replacePlan({ project, card: "same-project", expectedRevision: 0, nextAt: due }, ctx);
+		const now = due + 10;
+		const offered = await store.due({ now }, ctx);
+		assert.equal(new Set(offered.map(({ project }) => project)).size, 4);
+		const outcomes = await Promise.all(
+			keys.map(async (key) => ({ key, token: await store.claim({ key, now }, ctx) })),
+		);
+		assert.equal(outcomes.filter(({ token }) => token !== null).length, 4);
+		assert.deepEqual(await store.due({ now }, ctx), []);
+		assert.equal(await store.nextWake({ now }, ctx), now + PULSE_LEASE_MS);
+		const taken = outcomes.find(({ key, token }) => key.project !== project && token !== null);
+		assert.ok(taken?.token);
+		await store.settle({ key: taken.key, token: taken.token, now, nextAt: 0, outcome: "silent" }, ctx);
+		const candidates = await store.due({ now }, ctx);
+		assert.equal(candidates.length, 1);
+		const blocked = outcomes
+			.filter(({ key, token }) => key !== taken.key && token !== null)
+			.map(({ key }) => key.project);
+		assert.ok(
+			blocked.every((project) => project !== candidates[0]?.project),
+			"a project with a live lease cannot take the free global slot",
 		);
 	}, context);
 });
@@ -65,7 +99,7 @@ it("recovers an expired lease across facet reload and accepts only its successor
 	await k.host.root(async (ctx) => {
 		const store = await ctx.get(PulseStore, {});
 		const expiry = due + PULSE_LEASE_MS;
-		assert.equal(await store.nextWake({}, ctx), expiry);
+		assert.equal(await store.nextWake({ now: due }, ctx), expiry);
 		assert.equal(await store.claim({ key, now: expiry - 1 }, ctx), null);
 		const successor = await store.claim({ key, now: expiry }, ctx);
 		assert.ok(successor);
@@ -74,7 +108,7 @@ it("recovers an expired lease across facet reload and accepts only its successor
 		assert.equal(await store.settle({ ...settlement, token }, ctx), false);
 		assert.equal(await store.settle({ ...settlement, token: successor }, ctx), true);
 		assert.equal(await store.settle({ ...settlement, token: successor }, ctx), false);
-		assert.equal(await store.nextWake({}, ctx), null);
+		assert.equal(await store.nextWake({ now: expiry + 1 }, ctx), null);
 		assert.deepEqual(
 			(await store.history({ project, card: key.card }, ctx)).map(({ outcome }) => outcome),
 			["silent"],
@@ -91,7 +125,7 @@ it("renews only the live claim and fences revision changes including pause at th
 		assert.ok(token);
 		const now = due + PULSE_LEASE_MS - 1;
 		assert.equal(await store.renew({ key, token, now }, ctx), true);
-		assert.equal(await store.nextWake({}, ctx), now + PULSE_LEASE_MS);
+		assert.equal(await store.nextWake({ now }, ctx), now + PULSE_LEASE_MS);
 		assert.equal(await store.replacePlan({ project, card: key.card, expectedRevision: 0, nextAt: 0 }, ctx), null);
 		assert.equal(await store.replacePlan({ project, card: key.card, expectedRevision: 1, nextAt: 0 }, ctx), 2);
 		assert.equal(await store.replacePlan({ project, card: key.card, expectedRevision: 2, nextAt: due }, ctx), 3);
