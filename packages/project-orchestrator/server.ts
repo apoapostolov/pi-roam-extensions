@@ -257,6 +257,21 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 	return roles.slice(-MODEL_ROLES_KEPT);
 }
 
+/** Project the experimental role levels back onto the released one-role-per-name shape. */
+function migrateRoleLevels(old: JsonValue): ModelRole[] {
+	if (!Array.isArray(old)) return [];
+	const byName = new Map<string, { role: ModelRole; priority: number }>();
+	for (const raw of old) {
+		const [role] = migrateRoles([raw], 2);
+		if (role === undefined) continue;
+		const level =
+			raw !== null && typeof raw === "object" && !Array.isArray(raw) && "level" in raw ? raw.level : undefined;
+		const priority = role.default === true ? 2 : level === undefined || level === "standard" ? 1 : 0;
+		if ((byName.get(role.name)?.priority ?? -1) < priority) byName.set(role.name, { role, priority });
+	}
+	return [...byName.values()].slice(-MODEL_ROLES_KEPT).map(({ role }) => role);
+}
+
 /**
  * A stored roles value of version 1 or 2 (a plain array) as version 3: the roles through `migrateRoles`, wrapped with
  * their source — a nonempty project list stays the project's own (`project`), an empty one follows Pi (`pi`). Junk
@@ -645,10 +660,18 @@ function knowledgeAgentSession(principal: PiRoamPrincipal | undefined): AgentAut
  * a plain array: a nonempty list becomes the project's own roles, an empty one follows Pi.
  */
 const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
-	version: 3,
+	version: 5,
 	schema: obj({ source: RolesSource, roles: Roles }),
 	empty: { source: "pi", roles: [] },
-	migrate: migrateStoredRoles,
+	migrate: (old, from): StoredRolesValue => {
+		if (from < 3) return migrateStoredRoles(old, from);
+		if (typeof old !== "object" || old === null || Array.isArray(old) || !("source" in old) || !("roles" in old)) {
+			return { source: "pi", roles: [] };
+		}
+		return old.source === "project"
+			? { source: "project", roles: migrateRoleLevels(old.roles) }
+			: { source: "pi", roles: [] };
+	},
 });
 const Noticed = projectsPlugin.thingValue(ProjectKind, "noticed", {
 	version: 1,
@@ -883,9 +906,10 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 
 /** Pi's default model roles stored value: none until a person saves roles. */
 const SettingsRoles = projectsPlugin.thingValue(ProjectSettingsKind, "default-roles", {
-	version: 1,
+	version: 3,
 	schema: Roles,
 	empty: [],
+	migrate: migrateRoleLevels,
 });
 
 /** What the live projection of Pi's default roles shows: the roles and how the read stands. */
@@ -964,7 +988,8 @@ function serveProjectRolesDefaults(host: FacetHost<PiRoamPrincipal>): void {
 						}
 					}, DEFAULTS_RETRY_MS);
 				};
-				try {
+				// Default roles are optional. Let projects activate before the settings thing becomes readable.
+				const read = async () => {
 					const held = Promise.withResolvers<Watchable<readonly ModelRole[]>>();
 					const root = runtime.value.host.root(async (ctx) => {
 						const ref = await ctx.get(ProjectSettingsKind.contract, {
@@ -982,6 +1007,7 @@ function serveProjectRolesDefaults(host: FacetHost<PiRoamPrincipal>): void {
 					root.catch((error: unknown) => held.reject(error));
 					const watch = await (await held.promise).watch(lifetime);
 					let current: DefaultsShown = { roles: rolesOf(watch.value), state: "ready" };
+					observer.advance({ kind: "value", value: current, ops: [["r", current]], retired: false }, lifetime);
 					watch.start(async (call) => {
 						if (call.kind === "value") {
 							current = { roles: rolesOf(call.value), state: "ready" };
@@ -996,19 +1022,17 @@ function serveProjectRolesDefaults(host: FacetHost<PiRoamPrincipal>): void {
 						if (lifetime.abortSignal?.aborted === true) return;
 						observer.end(end);
 					});
-					return { value: current, detach };
-				} catch (error) {
-					cancel();
+				};
+				void read().catch((error: unknown) => {
+					if (lifetime.abortSignal?.aborted) return;
 					reportOnce(error, context);
+					observer.advance(
+						{ kind: "value", value: FAILED_DEFAULTS, ops: [["r", FAILED_DEFAULTS]], retired: false },
+						lifetime,
+					);
 					again();
-					return {
-						value: FAILED_DEFAULTS,
-						detach: () => {
-							if (retry !== undefined) clearTimeout(retry);
-							retry = undefined;
-						},
-					};
-				}
+				});
+				return { value: LOADING_DEFAULTS, detach };
 			},
 		);
 		return {

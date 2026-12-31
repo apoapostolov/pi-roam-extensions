@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.4]
+
+- Project panels no longer wait for Pi-wide role settings before opening. Experimental role levels are mapped back to one role per name; the thread-role contract remains v1.
+- The Skills list fills the pane and scrolls independently of its header and search field.
+
 ## [1.1.3]
 
 ### Fixed

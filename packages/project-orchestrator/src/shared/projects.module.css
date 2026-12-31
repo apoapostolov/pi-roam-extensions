@@ -87,6 +87,13 @@
 	block-size: 100%;
 }
 
+/* Pi's coding view normally has only a minimum height, so its children cannot size to the pane.
+   Skills owns its scroll area and needs a definite height. Keep the host sizing of the other views. */
+[data-coding-view]:has(> .panel > [data-projects-skills]) {
+	block-size: 100%;
+	padding-block-end: 0;
+}
+
 .panelHead {
 	display: flex;
 	flex: none;
