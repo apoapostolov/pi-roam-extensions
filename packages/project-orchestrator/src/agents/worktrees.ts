@@ -41,17 +41,26 @@ export function worktreeRemovalRenewMs(): number {
 }
 
 /**
- * Runs `work` while calling `renew` every `intervalMs` until it settles: a removal hold is renewed while git runs, so a
- * live git operation's hold cannot expire mid-flight. The timer is always cleared, on success and on failure.
+ * Renews the removal hold while `work` runs. Skip a tick if the previous renewal is still pending, and stop
+ * scheduling new renewals once the work settles.
  */
 export async function keepingAlive<R>(
 	work: () => Promise<R>,
 	renew: () => Promise<void>,
 	intervalMs: number,
 ): Promise<R> {
+	let renewing = false;
 	const timer = setInterval(
-		() => {
-			void renew().catch(() => undefined);
+		async () => {
+			if (renewing) return;
+			renewing = true;
+			try {
+				await renew();
+			} catch {
+				// The next tick retries; removal and its completion are fenced by the hold token.
+			} finally {
+				renewing = false;
+			}
 		},
 		Math.max(1, intervalMs),
 	);

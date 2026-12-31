@@ -22,7 +22,6 @@ import {
 	reportError,
 	SelectionList,
 	sessionOf,
-	sleep,
 	ThingsList,
 	until,
 	Workspace,
@@ -39,6 +38,7 @@ import {
 import { ProjectKind, Projects } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
 import { IntercomService, readServerProjectState, sourceOf } from "./server/intercom.ts";
+import { runProjectPasses } from "./server/project-passes.ts";
 import type { AdmissionEvent, AdmissionSnapshot } from "./shared/admission.ts";
 import { INTERCOM_PER_PASS, intercomBusyKeys, intercomExecutingBase, intercomWakeFor } from "./shared/intercom.ts";
 import {
@@ -82,12 +82,7 @@ async function outcomeOf(
 /** Serves the sweep on `host`. */
 export function serveSweep(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, projectsPlugin.id("sweep"), (self) => {
-		self.onLive(async (ctx) => {
-			for (;;) {
-				await sleep(EVERY_MS, ctx);
-				await pass(ctx);
-			}
-		});
+		self.onLive((ctx) => runProjectPasses("sweep", EVERY_MS, () => pass(ctx), ctx));
 		return {};
 	});
 }
