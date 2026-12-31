@@ -6,6 +6,7 @@ import {
 	type FacetHost,
 	gt,
 	inArray,
+	invalid,
 	lte,
 	not,
 	type PiRoamPrincipal,
@@ -14,6 +15,7 @@ import {
 	type Tx,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
+import { openPulseCalendar, preparePulseCalendar } from "./calendar.ts";
 import { determinePulseResult } from "./evaluate.ts";
 import {
 	Completions,
@@ -36,6 +38,7 @@ export { PULSE_CONCURRENCY, PULSE_LEASE_MS, PULSE_RUNS_KEPT, PulseStore } from "
 
 const NO_LEASE = { token: "", leaseUntil: OFF, leasedManual: false } as const;
 const NO_MANUAL = { manualAt: OFF, manualId: "" } as const;
+const RESET_PLAN = { ...NO_LEASE, ...NO_MANUAL, silentStreak: 0 } as const;
 
 function primary({ project, card }: PulseCardKey) {
 	return { project, card };
@@ -120,7 +123,9 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					const changed = new Map(replacements.map((plan) => [plan.card, plan]));
 					if (enabled) {
 						// An authorized lifecycle computes strictly future slots. The store will never replay off time.
-						const elapsed = rows.filter(({ slotAt }) => slotAt > OFF && slotAt <= now);
+						const elapsed = rows.filter(
+							({ rule, slotAt }) => rule === undefined && slotAt > OFF && slotAt <= now,
+						);
 						if (changed.size !== replacements.length || changed.size !== elapsed.length) return false;
 						for (const row of elapsed) {
 							const fresh = changed.get(row.card);
@@ -130,20 +135,20 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					}
 					tx.put(switches, { project, enabled });
 					for (const row of rows) {
-						const slotAt = changed.get(row.card)?.nextAt ?? row.slotAt;
-						tx.update(plans, primary(row), {
-							slotAt,
-							dispatchAt: enabled ? slotAt : OFF,
-							...NO_LEASE,
-							...NO_MANUAL,
-						});
+						let slotAt = changed.get(row.card)?.nextAt ?? row.slotAt;
+						if (enabled && row.rule !== undefined && slotAt !== OFF) {
+							const calendar = openPulseCalendar(row.rule);
+							if (calendar.kind === "refused") throw invalid("args", "Pulse could not resume a saved calendar");
+							slotAt = calendar.next(now)?.at ?? OFF;
+						}
+						tx.update(plans, primary(row), { slotAt, dispatchAt: enabled ? slotAt : OFF, ...RESET_PLAN });
 					}
 					return true;
 				}, ctx),
 			replacePlan: ({ project, card, expectedRevision, nextAt }, ctx) =>
 				self.tx(async (tx) => {
 					const plan = await tx.get(plans, { project, card });
-					if ((plan?.revision ?? 0) !== expectedRevision) return null;
+					if ((plan?.revision ?? 0) !== expectedRevision || plan?.rule !== undefined) return null;
 					if (plan === undefined && (await projectPlans(tx, project)).length >= PROJECT_PLANS_MAX) return null;
 					if (nextAt !== OFF && (await tx.get(completions, { project, card }))?.paused === true) return null;
 					const gate = await tx.get(switches, { project });
@@ -154,10 +159,54 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						revision,
 						slotAt: nextAt,
 						dispatchAt: gate?.enabled === true ? nextAt : OFF,
-						...NO_LEASE,
-						...NO_MANUAL,
+						...RESET_PLAN,
 					});
 					return revision;
+				}, ctx),
+			saveCalendar: ({ project, card, expectedRevision, now, schedule }, ctx) => {
+				const calendar = preparePulseCalendar(schedule, now);
+				if (calendar.kind === "refused") throw invalid("args", `Pulse ${calendar.field}: ${calendar.reason}`);
+				return self.tx(async (tx) => {
+					const plan = await tx.get(plans, { project, card });
+					if ((plan?.revision ?? OFF) !== expectedRevision) return null;
+					if (plan === undefined && (await projectPlans(tx, project)).length >= PROJECT_PLANS_MAX) return null;
+					const armed = plan !== undefined && plan.slotAt !== OFF;
+					const slotAt = armed ? (calendar.next(now)?.at ?? OFF) : OFF;
+					if (armed && slotAt === OFF) return null;
+					const enabled = (await tx.get(switches, { project }))?.enabled === true;
+					const revision = expectedRevision + 1;
+					tx.put(plans, {
+						project,
+						card,
+						revision,
+						rule: calendar.rule,
+						slotAt,
+						dispatchAt: enabled ? slotAt : OFF,
+						...RESET_PLAN,
+					});
+					return revision;
+				}, ctx);
+			},
+			armCalendar: ({ project, card, expectedRevision, now }, ctx) =>
+				self.tx(async (tx) => {
+					const pk = { project, card };
+					const plan = await tx.get(plans, pk);
+					if (plan?.revision !== expectedRevision || plan.rule === undefined || plan.slotAt !== OFF) return null;
+					if ((await tx.get(switches, { project }))?.enabled !== true) return null;
+					const calendar = openPulseCalendar(plan.rule);
+					const slotAt = calendar.kind === "ready" ? calendar.next(now)?.at : undefined;
+					if (slotAt === undefined) return null;
+					const revision = expectedRevision + 1;
+					if ((await tx.get(completions, pk))?.paused === true) tx.update(completions, pk, { paused: false });
+					tx.update(plans, pk, { revision, slotAt, dispatchAt: slotAt, ...RESET_PLAN });
+					return revision;
+				}, ctx),
+			calendarState: (card, ctx) =>
+				self.tx(async (tx) => {
+					const plan = await tx.get(plans, card);
+					if (plan?.rule === undefined) return null;
+					const { revision, rule, slotAt, silentStreak } = plan;
+					return { revision, rule, slotAt, silentStreak };
 				}, ctx),
 			requestCheck: ({ project, card, revision, now }, ctx) =>
 				self.tx(async (tx) => {
@@ -223,14 +272,39 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.update(plans, pk, { leaseUntil, dispatchAt: leaseUntil });
 					return true;
 				}, ctx),
-			settle: ({ key, token, now, outcome, nextAt, evidence }, ctx) =>
+			claimedCalendar: ({ key, token, now }, ctx) =>
+				self.tx(async (tx) => {
+					const plan = await tx.get(plans, primary(key));
+					if (plan === undefined || !owns(plan, key, token, now)) return null;
+					const { rule, slotAt, silentStreak } = plan;
+					return rule === undefined ? { kind: "raw" } : { kind: "calendar", rule, slotAt, silentStreak };
+				}, ctx),
+			settle: ({ key, token, now, outcome, nextAt, evidence, silentStreak = 0, catchUp }, ctx) =>
 				self.tx(async (tx) => {
 					const pk = primary(key);
 					const plan = await tx.get(plans, pk);
 					if (!plan || !owns(plan, key, token, now)) return false;
 					const manual = "requestId" in key;
 					const preview = manual && plan.slotAt === OFF;
-					if (nextAt !== OFF && (manual || nextAt <= now || nextAt <= key.slotAt)) return false;
+					if (
+						catchUp !== undefined &&
+						(manual ||
+							plan.rule === undefined ||
+							plan.rule.kind === "once" ||
+							catchUp.from <= key.slotAt ||
+							catchUp.through < catchUp.from ||
+							catchUp.through > now)
+					)
+						return false;
+					if (nextAt !== OFF) {
+						if (nextAt <= now) return false;
+						if (
+							manual
+								? plan.rule === undefined || outcome !== "active" || nextAt >= plan.slotAt
+								: nextAt <= key.slotAt
+						)
+							return false;
+					}
 					const result = evidence === undefined ? undefined : determinePulseResult(evidence);
 					if (result !== undefined && result.outcome !== outcome) return false;
 					const pause = result?.completed === true && !preview;
@@ -244,15 +318,27 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						...receipt,
 						...(evidence === undefined ? {} : { evidence }),
 						...(preview ? { preview } : {}),
+						...(catchUp === undefined ? {} : { catchUp }),
 					});
 					if (pause && evidence !== undefined) {
 						tx.put(completions, { ...pk, revision: key.revision, ...receipt, evidence, paused: true });
 					}
-					const slotAt = pause ? OFF : manual ? plan.slotAt : nextAt;
+					const slotAt = pause ? OFF : manual && nextAt === OFF ? plan.slotAt : nextAt;
+					const quiet =
+						slotAt === OFF
+							? 0
+							: manual
+								? outcome === "active"
+									? 0
+									: plan.silentStreak
+								: outcome === "silent"
+									? silentStreak
+									: 0;
 					const clearManual = manual || pause;
 					tx.update(plans, pk, {
 						slotAt,
 						dispatchAt: nextDispatch(slotAt, clearManual ? OFF : plan.manualAt),
+						silentStreak: quiet,
 						...NO_LEASE,
 						...(clearManual ? NO_MANUAL : {}),
 					});
@@ -270,7 +356,12 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (nextAt <= now || (await tx.get(switches, { project }))?.enabled !== true) return null;
 					const pk = { project, card };
 					const plan = await tx.get(plans, pk);
-					if (plan?.revision !== expectedRevision || (await tx.get(completions, pk))?.paused !== true) return null;
+					if (
+						plan?.revision !== expectedRevision ||
+						plan.rule !== undefined ||
+						(await tx.get(completions, pk))?.paused !== true
+					)
+						return null;
 					const revision = plan.revision + 1;
 					tx.update(completions, pk, { paused: false });
 					tx.update(plans, pk, { revision, slotAt: nextAt, dispatchAt: nextAt, ...NO_LEASE, ...NO_MANUAL });
@@ -279,16 +370,19 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 			history: (key, ctx) =>
 				self.tx(async (tx) => {
 					const page = await tx.page(runs, byCardEnd(key), PULSE_RUNS_KEPT);
-					return page.items.map(({ project, card, revision, origin, finishedAt, outcome, evidence, preview }) => ({
-						project,
-						card,
-						revision,
-						...origin,
-						finishedAt,
-						outcome,
-						...(evidence === undefined ? {} : { evidence }),
-						...(preview === true ? { preview } : {}),
-					}));
+					return page.items.map(
+						({ project, card, revision, origin, finishedAt, outcome, evidence, preview, catchUp }) => ({
+							project,
+							card,
+							revision,
+							...origin,
+							finishedAt,
+							outcome,
+							...(evidence === undefined ? {} : { evidence }),
+							...(preview === true ? { preview } : {}),
+							...(catchUp === undefined ? {} : { catchUp }),
+						}),
+					);
 				}, ctx),
 		};
 	});

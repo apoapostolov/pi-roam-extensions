@@ -80,7 +80,7 @@ it("keeps Standard strict and resets Smart when the first base slot already pass
 			outcome: "silent",
 			next,
 		}),
-		{ nextAt: at(15), silentStreak: 0 },
+		{ nextAt: at(15), silentStreak: 0, catchUp: { from: at(5), through: at(12) } },
 	);
 });
 

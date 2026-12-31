@@ -17,6 +17,8 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { projectsPlugin } from "../../plugin.ts";
+import { PULSE_QUIET_STREAK_MAX } from "./cadence.ts";
+import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
 import { PulseEvidence } from "./evaluate.ts";
 
 export const PULSE_LEASE_MS = 60_000;
@@ -39,12 +41,18 @@ const Token = str({ min: 1, max: 64 });
 const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
 const CardKey = obj(cardKey);
 const DispatchWindow = obj({ now: ClockTime, exclude: opt(arr(ThingId, { max: PULSE_CONCURRENCY })) });
+const SilentStreak = int({ min: 0, max: PULSE_QUIET_STREAK_MAX });
+const cursor = { rule: PulseCalendarRule, slotAt: ClockTime, silentStreak: SilentStreak };
+const CalendarState = obj({ revision: Revision, ...cursor });
+const CatchUp = obj({ from: SlotTime, through: SlotTime });
+const ClaimedCalendar = union([obj({ kind: oneOf("raw") }), obj({ kind: oneOf("calendar"), ...cursor })]);
 const result = {
 	...revisionKey,
 	finishedAt: ClockTime,
 	outcome: Outcome,
 	evidence: opt(PulseEvidence),
 	preview: opt(bool()),
+	catchUp: opt(CatchUp),
 };
 const Receipt = union([obj({ ...result, ...scheduled }), obj({ ...result, ...manual })]);
 const CompletionState = obj({
@@ -80,11 +88,14 @@ const PlansV1 = projectsPlugin.table("pulse-plans", {
 	key: ["project", "card"],
 	indexes: { by_due: ["dispatchAt"], by_lease: ["leaseUntil"] },
 });
-export const Plans = evolveTable(PlansV1, (table) =>
+const PlansV2 = evolveTable(PlansV1, (table) =>
 	table
 		.add("manualAt", int({ default: OFF }))
 		.add("manualId", str({ default: "" }))
 		.add("leasedManual", bool({ default: false })),
+);
+export const Plans = evolveTable(PlansV2, (table) =>
+	table.add("rule", opt(json(PulseCalendarRule, { version: 1 }))).add("silentStreak", int({ default: 0 })),
 );
 export type Plan = RowOf<ColumnsOf<typeof Plans>>;
 
@@ -104,9 +115,10 @@ const RunsV1 = projectsPlugin.table("pulse-runs", {
 	indexes: { by_card_end: ["project", "card", "finishedAt"] },
 });
 
-export const Runs = evolveTable(RunsV1, (table) =>
+const RunsV2 = evolveTable(RunsV1, (table) =>
 	table.add("evidence", opt(json(PulseEvidence, { version: 1 }))).add("preview", opt(bool())),
 );
+export const Runs = evolveTable(RunsV2, (table) => table.add("catchUp", opt(json(CatchUp, { version: 1 }))));
 
 /** The latest completion survives history pruning and is retained after explicit resume. */
 export const Completions = projectsPlugin.table("pulse-completions", {
@@ -126,7 +138,7 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 3,
+	version: 4,
 	params: {},
 	members: {
 		setEnabled: method(
@@ -144,11 +156,21 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 			obj({ ...cardKey, expectedRevision: int({ min: 0 }), nextAt: ClockTime }),
 			union([Revision, nul()]),
 		),
+		saveCalendar: method(
+			obj({ ...cardKey, expectedRevision: int({ min: 0 }), now: SlotTime, schedule: PulseScheduleInput }),
+			union([Revision, nul()]),
+		),
+		armCalendar: method(obj({ ...cardKey, expectedRevision: Revision, now: SlotTime }), union([Revision, nul()])),
+		calendarState: method(CardKey, union([CalendarState, nul()])),
 		requestCheck: method(obj({ ...revisionKey, now: SlotTime }), union([RequestId, nul()])),
 		nextWake: method(DispatchWindow, union([ClockTime, nul()])),
 		due: method(DispatchWindow, arr(OccurrenceKey, { max: PULSE_CONCURRENCY })),
 		claim: method(obj({ key: OccurrenceKey, now: ClockTime }), union([Token, nul()])),
 		renew: method(obj({ key: OccurrenceKey, token: Token, now: ClockTime }), bool()),
+		claimedCalendar: method(
+			obj({ key: OccurrenceKey, token: Token, now: ClockTime }),
+			union([ClaimedCalendar, nul()]),
+		),
 		settle: method(
 			obj({
 				key: OccurrenceKey,
@@ -157,6 +179,8 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 				outcome: Outcome,
 				nextAt: ClockTime,
 				evidence: opt(PulseEvidence),
+				silentStreak: opt(SilentStreak),
+				catchUp: opt(CatchUp),
 			}),
 			bool(),
 		),
