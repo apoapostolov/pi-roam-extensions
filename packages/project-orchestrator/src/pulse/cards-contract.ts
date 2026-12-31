@@ -6,6 +6,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	PersonId,
 	Server,
 	type Static,
@@ -23,7 +24,7 @@ export const PULSE_CARDS_MAX = 32;
 const Name = str({ min: 1, max: 100 });
 const CardId = str({ min: 1, max: 80 });
 const Revision = int({ min: 1 });
-const EditFields = { name: Name, goal: PulseGoal, schedule: PulseScheduleInput };
+const EditFields = { name: Name, goal: PulseGoal, schedule: PulseScheduleInput, handoff: opt(bool()) };
 const CardRevision = obj({ card: CardId, revision: Revision });
 const SaveCard = union([
 	obj({ kind: oneOf("create"), ...EditFields }),
@@ -38,6 +39,7 @@ const Card = obj({
 	revision: Revision,
 	name: Name,
 	goal: PulseGoal,
+	handoff: bool(),
 	rule: PulseCalendarRule,
 	slotAt: int({ min: 0 }),
 });
@@ -46,7 +48,7 @@ export type PulseCardList = Static<typeof PulseCardList>;
 
 /** A separate server surface: using Pulse does not change the ProjectKind or ThreadRoles fingerprints. */
 export const PulseCards = projectsPlugin.remote("pulse-cards", {
-	version: 1,
+	version: 2,
 	params: { workspace: WorkspaceId, project: ThingId },
 	hostAddress: () => Server(),
 	admission: obj({}),

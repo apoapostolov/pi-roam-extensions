@@ -90,6 +90,7 @@ it("stores only granted Active intents, including final completion, and never re
 		assert.ok(intent);
 		assert.equal(intent.pull, pull);
 		assert.deepEqual(intent.grant, grant);
+		assert.equal(await store.deliveryValid({ key: intent.key, token: intent.token, now }, ctx), true);
 		assert.equal(await store.takeDelivery({ now }, ctx), null);
 		const later = now + 60_001;
 		const recovered = await store.takeDelivery({ now: later }, ctx);
@@ -102,6 +103,10 @@ it("stores only granted Active intents, including final completion, and never re
 		);
 		await store.setEnabled({ project, enabled: false, now: later, replacements: [] }, ctx);
 		await store.setEnabled({ project, enabled: true, now: later + 1, replacements: [] }, ctx);
+		assert.equal(
+			await store.deliveryValid({ key: recovered.key, token: recovered.token, now: later + 1 }, ctx),
+			false,
+		);
 		assert.equal(await store.takeDelivery({ now: later + 60_001 }, ctx), null);
 		assert.equal((await store.history({ project, card: "final" }, ctx))[0]?.delivery, "blocked");
 	}, context);

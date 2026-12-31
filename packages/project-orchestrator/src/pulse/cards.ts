@@ -11,6 +11,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ProjectKind } from "../../contract.ts";
+import { resolvePulseHandoffGrant } from "./authority.ts";
 import { PulseCards } from "./cards-contract.ts";
 import { PulseStore, servePulseStore } from "./store.ts";
 
@@ -44,6 +45,9 @@ export function servePulseCards(host: FacetHost<PiRoamPrincipal>): void {
 					if (name === "") throw invalid("args", "Pulse name is required");
 					const goal = { ...args.goal, instruction: args.goal.instruction.trim() };
 					if (goal.instruction === "") throw invalid("args", "Pulse goal is required");
+					const grant = args.handoff === true ? await resolvePulseHandoffGrant({ project, workspace }, ctx) : null;
+					if (args.handoff === true && grant === null)
+						throw forbidden("Pulse handoff requires permission to send to this project's orchestrator");
 					const card = args.kind === "create" ? uuidv7() : args.card;
 					const revision = await store.saveCalendar(
 						{
@@ -53,6 +57,7 @@ export function servePulseCards(host: FacetHost<PiRoamPrincipal>): void {
 							expectedRevision: args.kind === "create" ? 0 : args.expectedRevision,
 							schedule: args.schedule,
 							config: { workspace, name, goal },
+							...(grant === null ? {} : { grant }),
 						},
 						ctx,
 					);

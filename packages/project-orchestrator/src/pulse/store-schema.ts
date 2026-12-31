@@ -175,9 +175,10 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 6,
+	version: 7,
 	params: {},
 	members: {
+		deliveryValid: method(obj({ key: obj(deliveryKey), token: Token, now: SlotTime }), bool()),
 		takeDelivery: method(obj({ now: SlotTime }), union([DeliveryClaim, nul()])),
 		deliveryWake: method(obj({}), union([SlotTime, nul()])),
 		finishDelivery: method(

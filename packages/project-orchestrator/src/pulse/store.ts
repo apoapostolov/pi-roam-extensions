@@ -139,6 +139,16 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 			tx.update(runs, key, { delivery });
 		};
 		return {
+			deliveryValid: ({ key, token, now }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(deliveries, key);
+					return (
+						row !== undefined &&
+						row.token === token &&
+						now < row.tryAt &&
+						(await deliveryPlan(tx, row))?.grant !== undefined
+					);
+				}, ctx),
 			deliveryWake: (_args, ctx) =>
 				self.tx(async (tx) => (await tx.page(deliveries, deliveryOrder, 1)).items[0]?.tryAt ?? null, ctx),
 			takeDelivery: ({ now }, ctx) =>
@@ -181,10 +191,20 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(
 					async (tx) => ({
 						enabled: (await tx.get(switches, { project }))?.enabled === true,
-						cards: (await projectPlans(tx, project)).flatMap(({ card, revision, config, rule, slotAt }) =>
+						cards: (await projectPlans(tx, project)).flatMap(({ card, revision, config, grant, rule, slotAt }) =>
 							config === undefined || rule === undefined
 								? []
-								: [{ card, revision, name: config.name, goal: config.goal, rule, slotAt }],
+								: [
+										{
+											card,
+											revision,
+											name: config.name,
+											goal: config.goal,
+											handoff: grant !== undefined,
+											rule,
+											slotAt,
+										},
+									],
 						),
 					}),
 					ctx,
