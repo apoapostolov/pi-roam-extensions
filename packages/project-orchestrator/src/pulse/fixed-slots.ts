@@ -2,7 +2,7 @@
 // c67028500948c8c5cafb14057df8142e53a0e43c. See AUTOMATION-LICENSE for the upstream notice.
 
 export const PULSE_MIN_INTERVAL_MINUTES = 5;
-const MINUTES_MAX = 365 * 24 * 60;
+export const PULSE_MAX_INTERVAL_MINUTES = 365 * 24 * 60;
 const MINUTE_MS = 60_000;
 
 export type FixedSchedule =
@@ -21,7 +21,7 @@ export function nextFixedSlot(schedule: FixedSchedule, after: number): number | 
 		!Number.isSafeInteger(anchorAt) ||
 		!Number.isInteger(minutes) ||
 		minutes < PULSE_MIN_INTERVAL_MINUTES ||
-		minutes > MINUTES_MAX
+		minutes > PULSE_MAX_INTERVAL_MINUTES
 	) {
 		throw new RangeError("Pulse interval needs a valid anchor and a whole interval from 5 minutes to 365 days");
 	}

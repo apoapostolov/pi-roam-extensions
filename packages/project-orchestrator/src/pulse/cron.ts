@@ -1,6 +1,6 @@
 import type { BaseSlot } from "./cadence.ts";
 import { PULSE_MIN_INTERVAL_MINUTES } from "./fixed-slots.ts";
-import { firstPulseInstant, pulseZone } from "./zoned-time.ts";
+import { firstPulseInstant, pulseOffsetWindow, pulseZone } from "./zoned-time.ts";
 
 const MINUTE_MS = 60_000;
 const MIN_SPACING_MS = PULSE_MIN_INTERVAL_MINUTES * MINUTE_MS;
@@ -25,8 +25,8 @@ type DayRules = {
 	readonly weekdayWildcard: boolean;
 };
 
-/** Compile a numeric five-field cron expression and check the cadence against the product floor. */
-export function parseCron(expression: string, timeZone: string, asOf: number): ParseResult {
+/** Compile cron with the spacing floor. Save also checks upcoming transitions when given an epoch cutoff. */
+export function parseCron(expression: string, timeZone: string, validateFrom?: number): ParseResult {
 	const text = expression.trim();
 	const fields = text.split(/\s+/);
 	if (text.length > EXPRESSION_MAX || fields.length !== 5) return { kind: "refused", reason: "fields" };
@@ -63,7 +63,8 @@ export function parseCron(expression: string, timeZone: string, asOf: number): P
 	}
 
 	const rawNext = (after: number) => nextZonedCron(after, zone, rules, times);
-	if (hasCrowdedTransition(rawNext, zone, asOf)) return { kind: "refused", reason: "too-frequent" };
+	if (validateFrom !== undefined && hasCrowdedTransition(rawNext, zone, validateFrom))
+		return { kind: "refused", reason: "too-frequent" };
 	return {
 		kind: "cron",
 		schedule: {
@@ -72,14 +73,14 @@ export function parseCron(expression: string, timeZone: string, asOf: number): P
 				const slot = rawNext(after);
 				if (slot === undefined) return undefined;
 				const at = slot.epochMilliseconds;
-				const previousChange = slot.add({ milliseconds: 1 }).getTimeZoneTransition("previous")?.epochMilliseconds;
+				const { id, since: previousChange } = pulseOffsetWindow(slot);
 				if (previousChange !== undefined && at - previousChange < MIN_SPACING_MS) {
 					const neighbor = rawNext(at - MIN_SPACING_MS);
 					if (neighbor !== undefined && neighbor.epochMilliseconds < at) {
 						throw new RangeError("Pulse cron slots fall below the minimum spacing across a time-zone transition");
 					}
 				}
-				return { at, window: `${zone}:${previousChange ?? "origin"}` };
+				return { at, window: id };
 			},
 		},
 	};

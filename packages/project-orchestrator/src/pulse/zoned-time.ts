@@ -19,6 +19,15 @@ export function firstPulseInstant(local: Temporal.PlainDateTime, zone: string): 
 	return earlier.toPlainDateTime().equals(local) ? earlier : undefined;
 }
 
+/** Distinguish transitions even if the offset later returns to its former value. */
+export function pulseOffsetWindow(slot: Temporal.ZonedDateTime): {
+	readonly id: string;
+	readonly since: number | undefined;
+} {
+	const since = slot.add({ milliseconds: 1 }).getTimeZoneTransition("previous")?.epochMilliseconds;
+	return { id: `${slot.timeZoneId}:${since ?? "origin"}`, since };
+}
+
 type DatedOccurrence = { readonly at: number; readonly offset: string };
 
 type PulseDate =
