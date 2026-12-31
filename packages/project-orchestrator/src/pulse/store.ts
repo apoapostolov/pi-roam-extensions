@@ -16,6 +16,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	type PiRoamPrincipal,
 	query,
 	type Static,
@@ -29,7 +30,7 @@ import { projectsPlugin } from "../../plugin.ts";
 
 export const PULSE_LEASE_MS = 60_000;
 export const PULSE_RUNS_KEPT = 40;
-const CONCURRENCY = 4;
+export const PULSE_CONCURRENCY = 4;
 const PROJECT_PLANS_MAX = 32;
 const OFF = 0;
 
@@ -41,6 +42,9 @@ const CardKey = obj(cardKey);
 const OccurrenceKey = obj(occurrenceKey);
 const Token = str({ min: 1, max: 64 });
 const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
+export type PulseOccurrence = Static<typeof OccurrenceKey>;
+export type PulseOutcome = Static<typeof Outcome>;
+const DispatchWindow = obj({ now: ClockTime, exclude: opt(arr(ThingId, { max: PULSE_CONCURRENCY })) });
 const receiptColumns = { ...occurrenceKey, finishedAt: ClockTime, outcome: Outcome };
 const Receipt = obj(receiptColumns);
 
@@ -98,8 +102,8 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 			obj({ ...cardKey, expectedRevision: int({ min: 0 }), nextAt: ClockTime }),
 			union([Revision, nul()]),
 		),
-		nextWake: method(obj({ now: ClockTime }), union([ClockTime, nul()])),
-		due: method(obj({ now: ClockTime }), arr(OccurrenceKey, { max: CONCURRENCY })),
+		nextWake: method(DispatchWindow, union([ClockTime, nul()])),
+		due: method(DispatchWindow, arr(OccurrenceKey, { max: PULSE_CONCURRENCY })),
 		claim: method(obj({ key: OccurrenceKey, now: ClockTime }), union([Token, nul()])),
 		renew: method(obj({ key: OccurrenceKey, token: Token, now: ClockTime }), bool()),
 		settle: method(
@@ -157,7 +161,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					query(Plans)
 						.where((row) => gt(row.leaseUntil, now))
 						.orderBy((row) => row.leaseUntil, "asc"),
-					CONCURRENCY,
+					PULSE_CONCURRENCY,
 				)
 			).items;
 		return {
@@ -208,19 +212,20 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					});
 					return revision;
 				}, ctx),
-			nextWake: ({ now }, ctx) =>
+			nextWake: ({ now, exclude = [] }, ctx) =>
 				self.tx(async (tx) => {
 					const leases = await active(tx, now);
 					const expiry = leases[0]?.leaseUntil;
-					if (leases.length >= CONCURRENCY) return expiry ?? null;
-					const ready = (await tx.page(plans, dispatchOrder(leases.map(({ project }) => project)), 1)).items[0]
-						?.dispatchAt;
+					if (leases.length >= PULSE_CONCURRENCY) return expiry ?? null;
+					const skipped = [...exclude, ...leases.map(({ project }) => project)];
+					const ready = (await tx.page(plans, dispatchOrder(skipped), 1)).items[0]?.dispatchAt;
 					return ready === undefined ? (expiry ?? null) : Math.min(ready, expiry ?? ready);
 				}, ctx),
-			due: ({ now }, ctx) =>
+			due: ({ now, exclude = [] }, ctx) =>
 				self.tx(async (tx) => {
-					const excluded = (await active(tx, now)).map(({ project }) => project);
-					const free = CONCURRENCY - excluded.length;
+					const leases = await active(tx, now);
+					const excluded = [...exclude, ...leases.map(({ project }) => project)];
+					const free = PULSE_CONCURRENCY - leases.length;
 					const candidates: Static<typeof OccurrenceKey>[] = [];
 					// Offer one oldest slot per free project so a large project cannot occupy the entire bounded page.
 					for (let index = 0; index < free; index++) {
@@ -239,7 +244,8 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (!plan || !matches(plan, key) || plan.dispatchAt === OFF || plan.dispatchAt > now) return null;
 					// due() is advisory. Check both caps in the same writer transaction that acquires the lease.
 					const leases = await active(tx, now);
-					if (leases.length >= CONCURRENCY || leases.some(({ project }) => project === key.project)) return null;
+					if (leases.length >= PULSE_CONCURRENCY || leases.some(({ project }) => project === key.project))
+						return null;
 					const token = uuidv7();
 					const leaseUntil = now + PULSE_LEASE_MS;
 					tx.update(plans, pk, { token, leaseUntil, dispatchAt: leaseUntil });

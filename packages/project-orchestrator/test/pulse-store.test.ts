@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context, defineFacet, type ThingId } from "@earendil-works/pi-roam/v1";
 import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectKind } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
 import server from "../server.ts";
+import { createPulseDispatcher } from "../src/pulse/dispatch.ts";
 import { PULSE_LEASE_MS, PULSE_RUNS_KEPT, PulseStore, servePulseStore } from "../src/pulse/store.ts";
 
 // Exercise the real store and real facet reload, without registering a Pulse clock or public methods.
@@ -195,6 +197,143 @@ it("defaults a project off and fences in-flight work when disabled, even after r
 		assert.deepEqual(await store.due({ now: due + 2 }, ctx), []);
 		assert.deepEqual(await store.history({ project: disabled, card: key.card }, ctx), []);
 		assert.equal(await store.nextWake({ now: due + 2 }, ctx), due + 10);
+	}, context);
+});
+
+async function observe<T>(read: () => Promise<T | undefined>): Promise<T> {
+	const deadline = Date.now() + 2_500;
+	for (;;) {
+		const found = await read();
+		if (found !== undefined) return found;
+		if (Date.now() >= deadline) assert.fail("Pulse dispatch did not settle");
+		await delay(10);
+	}
+}
+
+it("runs through the real clock and store while a slow project leaves another project free", async () => {
+	const other = await k.thingIn(k.pi);
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PulseStore, {});
+		const evaluation = Promise.withResolvers<"silent">();
+		const entered = Promise.withResolvers<void>();
+		const errors: unknown[] = [];
+		const dispatcher = createPulseDispatcher({
+			store,
+			ctx,
+			async check(key) {
+				if (key.project !== project) return "silent";
+				entered.resolve();
+				return evaluation.promise;
+			},
+			nextSlot() {
+				return 0;
+			},
+			onError(error) {
+				errors.push(error);
+			},
+		});
+		try {
+			const now = Date.now();
+			await store.replacePlan({ project, card: "slow", expectedRevision: 0, nextAt: now }, ctx);
+			dispatcher.request();
+			await entered.promise;
+			await store.setEnabled({ project: other, enabled: true, now, replacements: [] }, ctx);
+			await store.replacePlan({ project: other, card: "quick", expectedRevision: 0, nextAt: now }, ctx);
+			dispatcher.request();
+			assert.equal(
+				(await observe(async () => (await store.history({ project: other, card: "quick" }, ctx))[0])).outcome,
+				"silent",
+			);
+			assert.deepEqual(await store.history({ project, card: "slow" }, ctx), []);
+			evaluation.resolve("silent");
+			await observe(async () => (await store.history({ project, card: "slow" }, ctx))[0]);
+			assert.deepEqual(errors, []);
+		} finally {
+			dispatcher.close();
+			evaluation.resolve("silent");
+		}
+	}, context);
+});
+
+it("drops a late evaluation after disable and re-enable, then dispatches fresh work", async () => {
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PulseStore, {});
+		const entered = Promise.withResolvers<void>();
+		const late = Promise.withResolvers<"active">();
+		const errors: unknown[] = [];
+		const dispatcher = createPulseDispatcher({
+			store,
+			ctx,
+			async check(key) {
+				if (key.card === "fresh") return "silent";
+				entered.resolve();
+				return late.promise;
+			},
+			nextSlot() {
+				return 0;
+			},
+			onError(error) {
+				errors.push(error);
+			},
+		});
+		try {
+			const now = Date.now();
+			await store.replacePlan({ project, card: "stale", expectedRevision: 0, nextAt: now }, ctx);
+			dispatcher.request();
+			await entered.promise;
+			assert.equal(await store.setEnabled({ project, enabled: false, now, replacements: [] }, ctx), true);
+			assert.equal(
+				await store.setEnabled(
+					{ project, enabled: true, now, replacements: [{ card: "stale", revision: 1, nextAt: now + 300_000 }] },
+					ctx,
+				),
+				true,
+			);
+			await store.replacePlan({ project, card: "fresh", expectedRevision: 0, nextAt: now }, ctx);
+			dispatcher.request();
+			late.resolve("active");
+			await observe(async () => (await store.history({ project, card: "fresh" }, ctx))[0]);
+			assert.deepEqual(await store.history({ project, card: "stale" }, ctx), []);
+			assert.deepEqual(errors, []);
+		} finally {
+			dispatcher.close();
+			late.resolve("active");
+		}
+	}, context);
+});
+
+it("records a bounced check as Failed and leaves advancement to the original schedule", async () => {
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PulseStore, {});
+		const now = Date.now();
+		const errors: unknown[] = [];
+		const failure = new Error("snapshot temporarily unavailable");
+		const dispatcher = createPulseDispatcher({
+			store,
+			ctx,
+			async check() {
+				throw failure;
+			},
+			nextSlot(key, outcome) {
+				assert.equal(outcome, "failed");
+				return key.slotAt + 300_000;
+			},
+			onError(error) {
+				errors.push(error);
+			},
+		});
+		try {
+			await store.replacePlan({ project, card: "flaky", expectedRevision: 0, nextAt: now }, ctx);
+			dispatcher.request();
+			assert.equal(
+				(await observe(async () => (await store.history({ project, card: "flaky" }, ctx))[0])).outcome,
+				"failed",
+			);
+			assert.equal(await store.nextWake({ now }, ctx), now + 300_000);
+			assert.equal(errors.length, 1);
+		} finally {
+			dispatcher.close();
+		}
 	}, context);
 });
 
