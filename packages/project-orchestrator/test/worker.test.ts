@@ -2841,6 +2841,17 @@ it("resolves role families by complexity level, falls back within the family and
 	assert.equal(resolved.fallback.role, "coding");
 	assert.equal(resolved.fallback.level, "high", "minimal falls back to the configured high level");
 	assert.deepEqual(resolved.fallback.model, resolved.high.model);
+	// The longest valid family name must still fit with the longest level suffix.
+	const longName = "a".repeat(30);
+	await setRoles(thing, [{ ...codingStandard, name: longName }]);
+	h.respond([
+		script(`return await tools.apo__project_orchestrator__project__resolve_role({ name: "${longName}/standard" });`),
+		fauxAssistantMessage([fauxText("Read the long role name.")]),
+	]);
+	assert.equal((await h.ask("Resolve the long role name.", context)).status, "done");
+	const longRole = lastOutput<{ readonly role: string; readonly level: string }>();
+	assert.equal(longRole.role, longName);
+	assert.equal(longRole.level, "standard");
 	// An unknown family with a level is refused with the role identifier named.
 	h.respond([
 		script(

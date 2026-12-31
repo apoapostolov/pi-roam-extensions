@@ -2897,7 +2897,8 @@ function resolveRoleTool(snapshot: (context: Context) => Promise<RoleSnapshot>) 
 		name: RESOLVE_ROLE,
 		description:
 			"Reads one of the project's model roles as a delegation profile, without starting a thread. `name` is the role's family name or `name/level` (for example `coding/high`); `level` (`minimal`, `standard` or `high`) picks a level when the family has several, falling back within the family when that level is not configured. Answers `{ role, level, description, default, model, offered, fallbacks, tools, prompt, skills }`: `role` is the family name and `level` the level of the entry used; `model` is the model a thread given this role would run on now — the role's own model when the session offers it, else the first backup it offers, thinking clamped to a level the model has — or null when the session offers none of the role's models (`offered: false`, and a spawn given the role by name is refused); `fallbacks` are its backup models in order, each clamped where offered; `tools` is the allowlist to give the thread (null: inherit all of yours); `prompt` is the role's playbook (null: none); `skills` are the exact skill names the role's threads are told to load first (empty: none). The plugin sends a role's playbook and skill instruction with the thread itself: do not copy skill paths into the task. An unknown role is refused with the project's role identifiers listed.",
-		parameters: obj({ name: str({ min: 1, max: 30 }), level: opt(Complexity) }),
+		// A role family allows 30 characters; the longest accepted suffix is `/standard`.
+		parameters: obj({ name: str({ min: 1, max: 39 }), level: opt(Complexity) }),
 		structuredOutputSchema: obj({
 			role: str(),
 			level: Complexity,
