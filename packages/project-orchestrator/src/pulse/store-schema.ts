@@ -15,11 +15,13 @@ import {
 	str,
 	ThingId,
 	union,
+	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { PullUrl } from "../../contract.ts";
 import { projectsPlugin } from "../../plugin.ts";
 import { PULSE_QUIET_STREAK_MAX } from "./cadence.ts";
 import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
-import { PULSE_CARDS_MAX, PulseCardConfig, PulseCardList } from "./cards-contract.ts";
+import { PULSE_CARDS_MAX, PulseCardConfig, PulseCardList, PulseHandoffGrant } from "./cards-contract.ts";
 import { PulseEvidence } from "./evaluate.ts";
 
 export const PULSE_LEASE_MS = 60_000;
@@ -47,6 +49,16 @@ const cursor = { rule: PulseCalendarRule, slotAt: ClockTime, silentStreak: Silen
 const CalendarState = obj({ revision: Revision, ...cursor });
 const CatchUp = obj({ from: SlotTime, through: SlotTime });
 const ClaimedCalendar = union([obj({ kind: oneOf("raw") }), obj({ kind: oneOf("calendar"), ...cursor })]);
+const DeliveryState = oneOf("pending", "blocked", "admitted", "expired");
+const deliveryKey = { ...revisionKey, runId: str({ min: 1, max: 100 }) };
+const DeliveryClaim = obj({
+	key: obj(deliveryKey),
+	token: Token,
+	resultId: RequestId,
+	pull: PullUrl,
+	grant: PulseHandoffGrant,
+	workspace: WorkspaceId,
+});
 const result = {
 	...revisionKey,
 	finishedAt: ClockTime,
@@ -54,6 +66,7 @@ const result = {
 	evidence: opt(PulseEvidence),
 	preview: opt(bool()),
 	catchUp: opt(CatchUp),
+	delivery: opt(DeliveryState),
 };
 const Receipt = union([obj({ ...result, ...scheduled }), obj({ ...result, ...manual })]);
 const CompletionState = obj({
@@ -70,11 +83,12 @@ export type PulseOccurrence = Static<typeof OccurrenceKey>;
 export type ScheduledOccurrence = Extract<PulseOccurrence, { slotAt: number }>;
 export type PulseOutcome = Static<typeof Outcome>;
 
-export const Enabled = projectsPlugin.table("pulse-enabled", {
+const EnabledV1 = projectsPlugin.table("pulse-enabled", {
 	version: 1,
 	columns: { project: ThingId, enabled: bool() },
 	key: ["project"],
 });
+export const Enabled = evolveTable(EnabledV1, (table) => table.add("generation", int({ default: 0 })));
 const PlansV1 = projectsPlugin.table("pulse-plans", {
 	version: 1,
 	columns: {
@@ -98,7 +112,8 @@ const PlansV2 = evolveTable(PlansV1, (table) =>
 const PlansV3 = evolveTable(PlansV2, (table) =>
 	table.add("rule", opt(json(PulseCalendarRule, { version: 1 }))).add("silentStreak", int({ default: 0 })),
 );
-export const Plans = evolveTable(PlansV3, (table) => table.add("config", opt(json(PulseCardConfig, { version: 1 }))));
+const PlansV4 = evolveTable(PlansV3, (table) => table.add("config", opt(json(PulseCardConfig, { version: 1 }))));
+export const Plans = evolveTable(PlansV4, (table) => table.add("grant", opt(json(PulseHandoffGrant, { version: 1 }))));
 export type Plan = RowOf<ColumnsOf<typeof Plans>>;
 
 // Pulse has never served a production store. Do not import the experimental scheduled-only receipts.
@@ -120,7 +135,27 @@ const RunsV1 = projectsPlugin.table("pulse-runs", {
 const RunsV2 = evolveTable(RunsV1, (table) =>
 	table.add("evidence", opt(json(PulseEvidence, { version: 1 }))).add("preview", opt(bool())),
 );
-export const Runs = evolveTable(RunsV2, (table) => table.add("catchUp", opt(json(CatchUp, { version: 1 }))));
+const RunsV3 = evolveTable(RunsV2, (table) => table.add("catchUp", opt(json(CatchUp, { version: 1 }))));
+export const Runs = evolveTable(RunsV3, (table) => table.add("delivery", opt(json(DeliveryState, { version: 1 }))));
+
+export const Deliveries = projectsPlugin.table("pulse-deliveries", {
+	version: 1,
+	columns: {
+		project: ThingId,
+		card: str(),
+		revision: int(),
+		runId: str(),
+		resultId: str(),
+		pull: str(),
+		generation: int(),
+		expiresAt: int(),
+		tryAt: int(),
+		token: str(),
+	},
+	key: ["project", "card", "revision", "runId"],
+	indexes: { by_try: ["tryAt"] },
+});
+export type Delivery = RowOf<ColumnsOf<typeof Deliveries>>;
 
 /** The latest completion survives history pruning and is retained after explicit resume. */
 export const Completions = projectsPlugin.table("pulse-completions", {
@@ -140,9 +175,15 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
+		takeDelivery: method(obj({ now: SlotTime }), union([DeliveryClaim, nul()])),
+		deliveryWake: method(obj({}), union([SlotTime, nul()])),
+		finishDelivery: method(
+			obj({ key: obj(deliveryKey), token: Token, now: SlotTime, outcome: oneOf("admitted", "blocked", "retry") }),
+			bool(),
+		),
 		listCards: method(obj({ project: ThingId }), PulseCardList),
 		setEnabled: method(
 			obj({
@@ -166,6 +207,7 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 				now: SlotTime,
 				schedule: PulseScheduleInput,
 				config: opt(PulseCardConfig),
+				grant: opt(PulseHandoffGrant),
 			}),
 			union([Revision, nul()]),
 		),

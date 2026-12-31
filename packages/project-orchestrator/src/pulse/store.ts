@@ -19,6 +19,8 @@ import { openPulseCalendar, preparePulseCalendar } from "./calendar.ts";
 import { determinePulseResult } from "./evaluate.ts";
 import {
 	Completions,
+	Deliveries,
+	type Delivery,
 	Enabled,
 	OFF,
 	type Plan,
@@ -39,6 +41,11 @@ export { PULSE_CONCURRENCY, PULSE_LEASE_MS, PULSE_RUNS_KEPT, PulseStore } from "
 const NO_LEASE = { token: "", leaseUntil: OFF, leasedManual: false } as const;
 const NO_MANUAL = { manualAt: OFF, manualId: "" } as const;
 const RESET_PLAN = { ...NO_LEASE, ...NO_MANUAL, silentStreak: 0 } as const;
+const DELIVERY_TTL_MS = 3 * 60_000;
+const DELIVERY_RETRY_MS = 30_000;
+const DELIVERY_PAGE = 16;
+const deliveryOrder = query(Deliveries).orderBy((row) => row.tryAt, "asc");
+const deliveryKey = ({ project, card, revision, runId }: Delivery) => ({ project, card, revision, runId });
 
 function primary({ project, card }: PulseCardKey) {
 	return { project, card };
@@ -94,6 +101,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 		const plans = self.table(Plans);
 		const runs = self.table(Runs);
 		const completions = self.table(Completions);
+		const deliveries = self.table(Deliveries);
 		const switches = self.table(Enabled);
 		const projectPlans = async (tx: Tx, project: ThingId) =>
 			(
@@ -113,7 +121,62 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					PULSE_CONCURRENCY,
 				)
 			).items;
+		const deliveryPlan = async (tx: Tx, delivery: Delivery) => {
+			const gate = await tx.get(switches, { project: delivery.project });
+			const plan = await tx.get(plans, primary(delivery));
+			return gate?.enabled === true &&
+				gate.generation === delivery.generation &&
+				plan?.revision === delivery.revision
+				? plan
+				: undefined;
+		};
+		const closeDelivery = (
+			tx: Tx,
+			key: ReturnType<typeof deliveryKey>,
+			delivery: "admitted" | "blocked" | "expired",
+		) => {
+			tx.delete(deliveries, key);
+			tx.update(runs, key, { delivery });
+		};
 		return {
+			deliveryWake: (_args, ctx) =>
+				self.tx(async (tx) => (await tx.page(deliveries, deliveryOrder, 1)).items[0]?.tryAt ?? null, ctx),
+			takeDelivery: ({ now }, ctx) =>
+				self.tx(async (tx) => {
+					const due = await tx.page(
+						deliveries,
+						deliveryOrder.where((row) => lte(row.tryAt, now)),
+						DELIVERY_PAGE,
+					);
+					for (const row of due.items) {
+						const key = deliveryKey(row);
+						const plan = await deliveryPlan(tx, row);
+						if (plan?.grant === undefined || plan.config === undefined || now >= row.expiresAt) {
+							closeDelivery(tx, key, plan?.grant === undefined ? "blocked" : "expired");
+							continue;
+						}
+						const token = uuidv7();
+						tx.update(deliveries, key, { token, tryAt: Math.min(now + PULSE_LEASE_MS, row.expiresAt) });
+						return {
+							key,
+							token,
+							resultId: row.resultId,
+							pull: row.pull,
+							grant: plan.grant,
+							workspace: plan.config.workspace,
+						};
+					}
+					return null;
+				}, ctx),
+			finishDelivery: ({ key, token, now, outcome }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(deliveries, key);
+					if (row === undefined || row.token !== token || now >= row.tryAt) return false;
+					if (outcome !== "retry") closeDelivery(tx, key, outcome);
+					else if ((await deliveryPlan(tx, row))?.grant === undefined) closeDelivery(tx, key, "blocked");
+					else tx.update(deliveries, key, { token: "", tryAt: Math.min(now + DELIVERY_RETRY_MS, row.expiresAt) });
+					return true;
+				}, ctx),
 			listCards: ({ project }, ctx) =>
 				self.tx(
 					async (tx) => ({
@@ -145,7 +208,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 								return false;
 						}
 					}
-					tx.put(switches, { project, enabled });
+					tx.put(switches, { project, enabled, generation: (before?.generation ?? 0) + 1 });
 					for (const row of rows) {
 						let slotAt = changed.get(row.card)?.nextAt ?? row.slotAt;
 						if (enabled && row.rule !== undefined && slotAt !== OFF) {
@@ -175,7 +238,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					});
 					return revision;
 				}, ctx),
-			saveCalendar: ({ project, card, expectedRevision, now, schedule, config }, ctx) => {
+			saveCalendar: ({ project, card, expectedRevision, now, schedule, config, grant }, ctx) => {
 				const calendar = preparePulseCalendar(schedule, now);
 				if (calendar.kind === "refused") throw invalid("args", `Pulse ${calendar.field}: ${calendar.reason}`);
 				return self.tx(async (tx) => {
@@ -193,6 +256,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						revision,
 						rule: calendar.rule,
 						config: config ?? plan?.config,
+						grant,
 						slotAt,
 						dispatchAt: enabled ? slotAt : OFF,
 						...RESET_PLAN,
@@ -324,11 +388,34 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					const identity = { ...pk, revision: key.revision, runId: runId(key) };
 					if ((await tx.get(runs, identity)) !== undefined) return false;
 					const old = (await tx.page(runs, byCardEnd(pk), PULSE_RUNS_KEPT)).items.at(PULSE_RUNS_KEPT - 1);
-					if (old !== undefined) tx.delete(runs, { ...pk, revision: old.revision, runId: old.runId });
+					const gate = await tx.get(switches, { project: key.project });
+					const eligible = outcome === "active" && !preview;
+					const authorized =
+						eligible &&
+						result?.goal.verdict === "pass" &&
+						plan.grant !== undefined &&
+						plan.config?.goal.condition.url === result.goal.url &&
+						gate?.enabled === true;
+					if (old !== undefined) {
+						const oldKey = { ...pk, revision: old.revision, runId: old.runId };
+						tx.delete(runs, oldKey);
+						if (old.delivery === "pending") tx.delete(deliveries, oldKey);
+					}
+					if (authorized)
+						tx.put(deliveries, {
+							...identity,
+							pull: result.goal.url,
+							resultId: uuidv7(),
+							generation: gate.generation,
+							expiresAt: now + DELIVERY_TTL_MS,
+							tryAt: now,
+							token: "",
+						});
 					const receipt = { origin: originOf(key), finishedAt: now, outcome };
 					tx.put(runs, {
 						...identity,
 						...receipt,
+						delivery: authorized ? "pending" : eligible ? "blocked" : undefined,
 						...(evidence === undefined ? {} : { evidence }),
 						...(preview ? { preview } : {}),
 						...(catchUp === undefined ? {} : { catchUp }),
@@ -384,7 +471,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const page = await tx.page(runs, byCardEnd(key), PULSE_RUNS_KEPT);
 					return page.items.map(
-						({ project, card, revision, origin, finishedAt, outcome, evidence, preview, catchUp }) => ({
+						({ project, card, revision, origin, finishedAt, outcome, evidence, preview, catchUp, delivery }) => ({
 							project,
 							card,
 							revision,
@@ -394,6 +481,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 							...(evidence === undefined ? {} : { evidence }),
 							...(preview === true ? { preview } : {}),
 							...(catchUp === undefined ? {} : { catchUp }),
+							...(delivery === undefined ? {} : { delivery }),
 						}),
 					);
 				}, ctx),

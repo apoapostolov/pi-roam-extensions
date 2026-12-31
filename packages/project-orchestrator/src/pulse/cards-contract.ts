@@ -6,6 +6,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	PersonId,
 	Server,
 	type Static,
 	str,
@@ -13,6 +14,7 @@ import {
 	union,
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { projectsPlugin } from "../../plugin.ts";
 import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
 import { PulseGoal } from "./evaluate.ts";
@@ -29,6 +31,7 @@ const SaveCard = union([
 ]);
 
 // Stored in the same revision as the calendar and dispatch cursor, not in ProjectKind.
+export const PulseHandoffGrant = obj({ person: PersonId, destination: ConversationKey });
 export const PulseCardConfig = obj({ workspace: WorkspaceId, name: Name, goal: PulseGoal });
 const Card = obj({
 	card: CardId,
