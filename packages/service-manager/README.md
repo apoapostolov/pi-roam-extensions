@@ -11,7 +11,6 @@ view's header carries a dropdown to switch to its siblings.
 
 ![A Service panel in a session: the header shows the green status dot, Web, Version 1, the service dropdown and its controls; below it the running Waymark page with two hero cards and Ridge loop and Lake trail rows](docs/screenshot-panel.png)
 
-![A stopped Service panel: the Web Version 1 header, the command npm run dev and the Start service button](docs/screenshot-stopped.png)
 
 ![The session's + tab menu: Session info, Files, Terminals and Changes, then the session's Web and API service artifacts and New…](docs/screenshot-artifacts.png)
 
