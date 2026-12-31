@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.3]
+
+### Fixed
+
+- **Restore the stable release after 1.2.0 was withdrawn**: this release returns to the established 1.1.0 implementation after the 1.2.0 schema/data issue.
+
 ## [1.1.0]
 
 ### Added
