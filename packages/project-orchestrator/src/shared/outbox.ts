@@ -4,7 +4,7 @@
 // pending rows and the newest settled ones. Pure: the server's methods, the worker's report tool and the tests share
 // it.
 
-import { arr, type EpochMs, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, type EpochMs, int, isChordError, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import { NoticeKind } from "./notices.ts";
 
@@ -155,23 +155,20 @@ export function outboxErrorMessage(error: unknown): string {
 	return text.length <= OUTBOX_ERROR_MAX ? text : `${text.slice(0, OUTBOX_ERROR_MAX - 1)}…`;
 }
 
-const PERMANENT_ERRORS = [
-	"work ended",
-	"ended",
-	"no conversation",
-	"unknown conversation",
-	"no session",
-	"removed",
-	"forbidden",
-	"invalid",
-	"not found",
-	"closed",
-];
+// Older send paths throw plain errors for a missing target. A closed link or ended hold is not a missing target.
+const MISSING_TARGET = /\b(?:session(?:'s)? work ended|(?:no|unknown) (?:conversation|session))\b/i;
 
-/** Whether a send failure is permanent for this row (gone target/session, invalid) rather than transient. */
+/** Whether a send failure is permanent for this row (gone target, denied, or invalid) rather than transient. */
 export function classifyOutboxError(error: unknown): "permanent" | "transient" {
-	const text = outboxErrorMessage(error).toLowerCase();
-	return PERMANENT_ERRORS.some((word) => text.includes(word)) ? "permanent" : "transient";
+	if (isChordError(error)) {
+		return error.code === "gone" ||
+			error.code === "forbidden" ||
+			error.code === "invalid" ||
+			error.code === "too_large"
+			? "permanent"
+			: "transient";
+	}
+	return MISSING_TARGET.test(outboxErrorMessage(error)) ? "permanent" : "transient";
 }
 
 /**

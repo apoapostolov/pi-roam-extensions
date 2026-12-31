@@ -1561,7 +1561,10 @@ export default defineFacet((host, facet) => {
 						return state !== "merged" && state !== "closed";
 					});
 					if (open.length === 0) return [];
-					const now = await readPulls(open.map(([url]) => url));
+					const now = await readPulls(
+						open.map(([url]) => url),
+						ctx.abortSignal,
+					);
 					const at = Date.now() as EpochMs;
 					const read = Object.fromEntries([...now].map(([url, { is }]) => [url, { is, at }]));
 					await pulls.update((before) => ({ ...before, ...read }), ctx);
@@ -1585,7 +1588,9 @@ export default defineFacet((host, facet) => {
 						return known === undefined || (known.is.state !== "merged" && now - known.at >= PULL_LASTS_MS);
 					});
 					if (due.length === 0) return null;
-					const read = [...(await readPulls(due))].map(([url, { is }]) => [url, { is, at: now }] as const);
+					const read = [...(await readPulls(due, ctx.abortSignal))].map(
+						([url, { is }]) => [url, { is, at: now }] as const,
+					);
 					await pulls.update((before) => {
 						const kept = Object.entries(before).filter(([url]) => named.has(url));
 						return { ...Object.fromEntries(kept), ...Object.fromEntries(read) };

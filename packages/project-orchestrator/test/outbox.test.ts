@@ -3,6 +3,7 @@
 // classification, and the request-id derivation shared with Pi's SessionControl.
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { ChordError } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey, InputAuthor } from "@earendil-works/pi-roam/v1/harness";
 import {
 	classifyOutboxError,
@@ -207,6 +208,15 @@ it("classifies permanent and transient send errors and bounds the stored message
 	const long = outboxErrorMessage(new Error("x".repeat(OUTBOX_ERROR_MAX + 20)));
 	assert.equal(long.length, OUTBOX_ERROR_MAX);
 	assert.ok(long.endsWith("…"));
+});
+
+it("retries interrupted links and uses structured codes before message text", () => {
+	assert.equal(classifyOutboxError(new Error("the link closed during reload")), "transient");
+	assert.equal(
+		classifyOutboxError(new ChordError({ code: "unavailable", reason: "reload_cycle", message: "the hold ended" })),
+		"transient",
+	);
+	assert.equal(classifyOutboxError(new ChordError({ code: "gone", message: "cannot deliver" })), "permanent");
 });
 
 it("derives the wire and durable request ids so the worker submit and server SessionControl retry dedupe together", () => {

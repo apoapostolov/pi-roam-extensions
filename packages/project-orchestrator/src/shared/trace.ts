@@ -64,10 +64,6 @@ const NUMERIC_REF = /^[0-9]{1,20}$/;
 const UUID_REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CONVERSATION_REF = /^[1-9][0-9]{0,19}$/;
 
-/** The schema pattern of a canonical stored reference (hash, short numeric id or UUID). */
-export const TRACE_REF_PATTERN =
-	"^(?:h:[0-9a-f]{16}|[0-9]{1,20}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
-
 /**
  * A reference field as the method schema accepts it: bounded text, never stored raw. The server's `recordTrace` and
  * `canonicalTraceEvent` hash any caller string that is not already a canonical safe reference before storage, and
@@ -590,11 +586,6 @@ export function recordTraceEvent(
 	return { ledger: { v: TRACE_SCHEMA_VERSION, events: kept, drops }, recorded: true, dropped: undefined };
 }
 
-/** The events of `kind` in `ledger`, in ledger order. */
-export function traceEventsOf<K extends TraceKind>(ledger: TraceLedger, kind: K): TraceEvent[] {
-	return ledger.events.filter((one) => one.kind === kind);
-}
-
 /** A read-only summary of a ledger for diagnostics (never raw events' extra fields, never text). */
 export type TraceSummary = {
 	readonly v: number;
@@ -915,13 +906,3 @@ export function questionSettledEvent(args: {
 		durationMs: Math.max(0, Math.min(86_400_000, Math.round(args.at - args.askedAt))),
 	};
 }
-
-/**
- * How a classifier call ended, as a bounded fallback category and the role when it chose one. `unavailable` is a
- * classifier that could not be reached at all (the Decision plugin is missing or refused the call); `unknown`
- * results and results without a stop reason are treated as errors.
- */
-export type ClassifierVerdict = {
-	readonly role?: string;
-	readonly category: TraceFallback;
-};

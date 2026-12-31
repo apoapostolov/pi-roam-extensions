@@ -12,23 +12,12 @@ const FIELDS = "state,isDraft,title,statusCheckRollup,headRefOid,mergeable,autho
 const TIMEOUT_MS = 15_000;
 const TITLE_MAX = 300;
 
-/** What `gh pr view` answers of what is asked: untrusted, each field checked as it is read. */
-type Answer = {
-	readonly state?: unknown;
-	readonly isDraft?: unknown;
-	readonly title?: unknown;
-	readonly statusCheckRollup?: unknown;
-	readonly headRefOid?: unknown;
-	readonly mergeable?: unknown;
-	readonly author?: unknown;
-	readonly comments?: unknown;
-	readonly reviews?: unknown;
-};
-
 /** The state of the pull request at `url` (one `PullUrl` takes), or `unknown`. */
-async function readPull(url: string): Promise<PullNow> {
+async function readPull(url: string, signal?: AbortSignal): Promise<PullNow> {
 	for (const program of PLACES) {
-		const answer = await run(program, ["pr", "view", url, "--json", FIELDS]);
+		signal?.throwIfAborted();
+		const answer = await run(program, ["pr", "view", url, "--json", FIELDS], signal);
+		signal?.throwIfAborted();
 		if (answer.kind === "answered") return pullNow(answer.text);
 		if (answer.kind === "failed") return UNKNOWN;
 	}
@@ -39,11 +28,12 @@ async function readPull(url: string): Promise<PullNow> {
 const AT_ONCE = 6;
 
 /** The states of the pull requests at `urls`. */
-export async function readPulls(urls: readonly string[]): Promise<ReadonlyMap<string, PullNow>> {
+export async function readPulls(urls: readonly string[], signal?: AbortSignal): Promise<ReadonlyMap<string, PullNow>> {
+	signal?.throwIfAborted();
 	const left = [...urls];
 	const read = new Map<string, PullNow>();
 	const next = async () => {
-		for (let url = left.shift(); url !== undefined; url = left.shift()) read.set(url, await readPull(url));
+		for (let url = left.shift(); url !== undefined; url = left.shift()) read.set(url, await readPull(url, signal));
 	};
 	await Promise.all(Array.from({ length: Math.min(AT_ONCE, urls.length) }, next));
 	return read;
@@ -58,12 +48,13 @@ const UNKNOWN: PullNow = {
 
 /** `gh`'s answer, read. */
 export function pullNow(text: string): PullNow {
-	let answer: Answer;
+	let answer: unknown;
 	try {
-		answer = JSON.parse(text) as Answer;
+		answer = JSON.parse(text);
 	} catch {
 		return UNKNOWN;
 	}
+	if (!isRecord(answer)) return UNKNOWN;
 	const { state, isDraft, title, statusCheckRollup, headRefOid, mergeable, author, comments, reviews } = answer;
 	const is: PullState = {
 		state:
@@ -76,23 +67,26 @@ export function pullNow(text: string): PullNow {
 						: isDraft === true
 							? "draft"
 							: "open",
-		checks: checksOf(Array.isArray(statusCheckRollup) ? statusCheckRollup : []),
+		checks: checksOf(recordsOf(statusCheckRollup)),
 		title: typeof title === "string" ? title.slice(0, TITLE_MAX) : "",
 	};
 	return {
 		is,
 		head: typeof headRefOid === "string" ? headRefOid : "",
 		conflict: mergeable === "CONFLICTING",
-		said: newestWord(loginOf(author), [...listOf(comments), ...listOf(reviews)]),
+		said: newestWord(loginOf(author), [...recordsOf(comments), ...recordsOf(reviews)]),
 	};
 }
 
-type Word = {
-	readonly author?: unknown;
-	readonly authorAssociation?: unknown;
-	readonly createdAt?: unknown;
-	readonly submittedAt?: unknown;
-};
+type DataRecord = Readonly<Record<string, unknown>>;
+
+function isRecord(value: unknown): value is DataRecord {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function recordsOf(value: unknown): readonly DataRecord[] {
+	return Array.isArray(value) ? value.filter(isRecord) : [];
+}
 
 /** Who may write to a repository, as GitHub says how someone belongs to it. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -101,32 +95,29 @@ const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
  * The newest review or comment by someone trusted who isn't the pull request's author: threads answer there as that
  * author, and must not wake themselves.
  */
-function newestWord(author: string, words: readonly Word[]): PullNow["said"] {
+function newestWord(author: string, words: readonly DataRecord[]): PullNow["said"] {
 	return words
 		.flatMap((word) => {
 			const by = loginOf(word.author);
 			const at = word.submittedAt ?? word.createdAt;
 			if (typeof at !== "string" || by === "" || by === author) return [];
-			return TRUSTED.has(String(word.authorAssociation)) ? [{ at, by }] : [];
+			return typeof word.authorAssociation === "string" && TRUSTED.has(word.authorAssociation) ? [{ at, by }] : [];
 		})
 		.sort((a, b) => b.at.localeCompare(a.at))[0];
 }
 
-function listOf(value: unknown): readonly Word[] {
-	return Array.isArray(value) ? value : [];
-}
-
 function loginOf(author: unknown): string {
-	const login = (author as { readonly login?: unknown } | null | undefined)?.login;
-	return typeof login === "string" ? login.slice(0, 100) : "";
+	return isRecord(author) && typeof author.login === "string" ? author.login.slice(0, 100) : "";
 }
 
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED", "CANCELLED", "STALE"]);
 
 /** A check run ends with a conclusion; a commit status has a state alone. One failure is a failure. */
-function checksOf(checks: readonly { readonly conclusion?: unknown; readonly state?: unknown }[]): PullState["checks"] {
-	const ends = checks.map(({ conclusion, state }) => String(conclusion || state || ""));
+function checksOf(checks: readonly DataRecord[]): PullState["checks"] {
+	const ends = checks.map(({ conclusion, state }) =>
+		typeof conclusion === "string" && conclusion !== "" ? conclusion : typeof state === "string" ? state : "",
+	);
 	if (ends.length === 0) return "none";
 	if (ends.some((end) => FAILED.has(end))) return "failed";
 	return ends.every((end) => PASSED.has(end)) ? "passed" : "running";
@@ -134,9 +125,9 @@ function checksOf(checks: readonly { readonly conclusion?: unknown; readonly sta
 
 type Run = { readonly kind: "answered"; readonly text: string } | { readonly kind: "missing" | "failed" };
 
-function run(program: string, args: readonly string[]): Promise<Run> {
+function run(program: string, args: readonly string[], signal?: AbortSignal): Promise<Run> {
 	return new Promise((done) => {
-		execFile(program, [...args], { timeout: TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+		execFile(program, [...args], { timeout: TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, signal }, (error, stdout) => {
 			if (error === null) done({ kind: "answered", text: stdout });
 			else done({ kind: error.code === "ENOENT" ? "missing" : "failed" });
 		});
