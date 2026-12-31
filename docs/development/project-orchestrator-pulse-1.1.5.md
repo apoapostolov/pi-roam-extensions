@@ -2,7 +2,7 @@
 
 **Baseline:** shipped `project-orchestrator-v1.1.4` (`0b73ffc`). **Branch:** `feat/project-orchestrator-pulse-1.1.5`. Start from the consolidated Pulse handoff. The withdrawn Pulse experiments and unshipped review-lifecycle work are not dependencies. Keep the 1.1.4 live source unchanged during development. Do not tag 1.1.5 just because the UI is ready.
 
-**Checkpoint:** The isolated fixed-slot and Smart selection tests pass. Zoned cron parsing, validation, and DST fixtures are next. Nothing is registered with the runtime yet.
+**Checkpoint:** The isolated calendar and cadence slice passes. Numeric five-field cron and dated runs use the Node 26 server's Temporal API. Save validates DST spacing over the next two years, and runtime checks enforce the spacing floor again at later transitions. Durable scheduler work is next. Nothing is registered with the runtime yet.
 
 ## 1. Calendar and policy, without runtime registration
 
