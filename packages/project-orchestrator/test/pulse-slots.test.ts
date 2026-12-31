@@ -33,41 +33,30 @@ const next = (after: number) => {
 	return time === undefined ? undefined : { at: time, window: "morning" };
 };
 
-it("relaxes five-minute Smart only after three Silent scheduled checks and resets after Active", () => {
-	const first = planAfterScheduledCheck({
-		mode: "smart",
-		due: at(0),
-		settledAt: at(0),
-		silentStreak: 0,
-		outcome: "silent",
-		next,
-	});
-	const second = planAfterScheduledCheck({
-		mode: "smart",
-		due: at(5),
-		settledAt: at(5),
-		silentStreak: first.silentStreak,
-		outcome: "silent",
-		next,
-	});
-	const third = planAfterScheduledCheck({
-		mode: "smart",
-		due: at(10),
-		settledAt: at(10),
-		silentStreak: second.silentStreak,
-		outcome: "silent",
-		next,
-	});
-	assert.deepEqual([first.nextAt, second.nextAt, third.nextAt], [at(5), at(10), at(25)]);
-	const active = planAfterScheduledCheck({
-		mode: "smart",
-		due: at(25),
-		settledAt: at(25),
-		silentStreak: third.silentStreak,
-		outcome: "active",
-		next,
-	});
-	assert.deepEqual(active, { nextAt: at(30), silentStreak: 0 });
+it("progressively relaxes a quiet five-minute schedule on its original grid, saturates, and resets on Active", () => {
+	let due = anchor;
+	let silentStreak = 0;
+	const waits: number[] = [];
+	for (let run = 0; run < 10; run++) {
+		const plan = planAfterScheduledCheck({
+			mode: "smart",
+			due,
+			settledAt: due,
+			silentStreak,
+			outcome: "silent",
+			next,
+		});
+		assert.notEqual(plan.nextAt, undefined);
+		if (plan.nextAt === undefined) throw new Error("Expected a repeating slot");
+		waits.push((plan.nextAt - due) / minute);
+		silentStreak = plan.silentStreak;
+		due = plan.nextAt;
+	}
+	assert.deepEqual(waits, [5, 10, 10, 15, 15, 15, 15, 20, 20, 20]);
+	assert.deepEqual(
+		planAfterScheduledCheck({ mode: "smart", due, settledAt: due, silentStreak, outcome: "active", next }),
+		{ nextAt: due + 5 * minute, silentStreak: 0 },
+	);
 });
 
 it("keeps Standard strict and resets Smart when the first base slot already passed", () => {
@@ -101,19 +90,27 @@ it("limits relaxation to the first slot's window and the earlier relative and ab
 			const slot = slots.find(({ offset }) => at(offset) > after);
 			return slot === undefined ? undefined : { at: at(slot.offset), window: slot.window };
 		};
-	const choose = (slots: ReadonlyArray<{ readonly offset: number; readonly window: string }>) =>
+	const choose = (
+		slots: ReadonlyArray<{ readonly offset: number; readonly window: string }>,
+		maxAddedWaitMs?: number,
+	) =>
 		planAfterScheduledCheck({
 			mode: "smart",
 			due: at(0),
 			settledAt: at(0),
-			silentStreak: 2,
+			silentStreak: 100,
 			outcome: "silent",
 			next: candidate(slots),
+			...(maxAddedWaitMs === undefined ? {} : { maxAddedWaitMs }),
 		}).nextAt;
 	const sameWindow = (offsets: readonly number[]) => offsets.map((offset) => ({ offset, window: "morning" }));
-	assert.equal(choose(sameWindow([5, 20, 25])), at(5));
-	assert.equal(choose(sameWindow([15, 30, 45])), at(45));
-	assert.equal(choose(sameWindow([60, 120, 180])), at(60));
+	assert.equal(choose(sameWindow([5, 25, 30])), at(5));
+	assert.equal(choose(sameWindow([15, 30, 45, 60, 75])), at(60));
+	assert.equal(choose(sameWindow([60, 120, 180, 240])), at(180));
+	assert.equal(choose(sameWindow([5, 10, 15, 20]), 7 * minute), at(10));
+	assert.equal(choose(sameWindow([5, 10, 15, 20]), 0), at(5));
+	// The deferred first slot after a closure doesn't justify skipping another long gap.
+	assert.equal(choose(sameWindow([150, 195, 205, 215, 225, 235])), at(150));
 	assert.equal(
 		choose([
 			{ offset: 5, window: "morning" },
@@ -121,6 +118,32 @@ it("limits relaxation to the first slot's window and the earlier relative and ab
 		]),
 		at(5),
 	);
+});
+
+it("never goes off-grid or exceeds the band across short and long schedules", () => {
+	for (const length of [5, 7, 15, 37, 60, 120, 24 * 60]) {
+		const schedule = interval(length);
+		let previous = 0;
+		for (const silentStreak of [0, 1, 2, 3, 5, 7, 9, 10_000]) {
+			const plan = planAfterScheduledCheck({
+				mode: "smart",
+				due: anchor,
+				settledAt: anchor,
+				silentStreak,
+				outcome: "silent",
+				next(after) {
+					const time = nextFixedSlot(schedule, after);
+					return time === undefined ? undefined : { at: time, window: "continuous" };
+				},
+			});
+			if (plan.nextAt === undefined) throw new Error("Expected a repeating slot");
+			const wait = (plan.nextAt - anchor) / minute;
+			assert.equal(wait % length, 0);
+			assert.ok(wait >= Math.max(previous, length));
+			assert.ok(wait <= length + Math.min(length * 3, 120));
+			previous = wait;
+		}
+	}
 });
 
 it("does not treat a failed or inconclusive scheduled check as Silent", () => {
