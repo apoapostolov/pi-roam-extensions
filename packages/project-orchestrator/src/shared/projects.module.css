@@ -1203,6 +1203,19 @@
 	font: var(--semantic-typography-ui-label);
 }
 
+/* The page fills the panel; the editor stretches with it. */
+.rolesSettings {
+	inline-size: 100%;
+	min-inline-size: 0;
+}
+
+/* Pi's Project Orchestrator settings sections: larger semantic H2 headings with the row headings' air. */
+.rolesSettingsHeading {
+	margin: 0;
+	padding-block: var(--semantic-dimension-space-padding-xxx-large) var(--semantic-dimension-space-padding-x-small);
+	padding-inline: var(--semantic-dimension-space-padding-small);
+}
+
 /* The default role's health: quiet when healthy or on a backup, a warning when no model of it is offered. */
 .roleHealth {
 	color: var(--semantic-color-text-secondary);
