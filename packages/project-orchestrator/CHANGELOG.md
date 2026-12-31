@@ -2,7 +2,8 @@
 
 ## [1.1.4]
 
-- Project panels no longer wait for Pi-wide role settings before opening. Experimental role levels are mapped back to one role per name; the thread-role contract remains v1.
+- Project panels no longer wait for Pi-wide role settings before opening; the thread-role contract remains v1.
+- Restores Decision classifier routing and minimal, standard, and high model choices for each role. Set the default for new projects in Pi’s Project Orchestrator settings.
 - The Skills list fills the pane and scrolls independently of its header and search field.
 
 ## [1.1.3]

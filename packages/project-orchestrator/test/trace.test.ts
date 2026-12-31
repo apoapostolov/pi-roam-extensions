@@ -561,6 +561,7 @@ it("classifies a classifier's failure as one bounded fallback category", () => {
 	});
 	assert.deepEqual(classifierVerdict(choice("research", 0.9, { research: 0.86, coding: 0.08, other: 0.06 }), roles), {
 		role: "research",
+		level: "standard",
 		category: "none",
 	});
 });

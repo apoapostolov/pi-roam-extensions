@@ -71,6 +71,7 @@ import {
 	MODEL_ROLES_KEPT,
 	type ModelRole,
 	type ModelRoleV1,
+	type ModelRoleV4,
 	Notes,
 	OUTPUTS_KEPT,
 	Outputs,
@@ -86,7 +87,12 @@ import {
 	Projects,
 	PULLS_KEPT,
 	Pulls,
+	type Receipt,
+	type ReceiptDispatch,
+	type ReceiptDispatchV6,
 	Receipts,
+	type ReceiptsV6,
+	type ReceiptV6,
 	type Refusal,
 	Reports,
 	RoleDefaultsState,
@@ -150,7 +156,7 @@ import {
 } from "./src/shared/outbox.ts";
 import { planned } from "./src/shared/plan.ts";
 import { keepReceipt, withDispatch, withReviewRequest } from "./src/shared/receipts.ts";
-import { normaliseRoles, roleProblem } from "./src/shared/roles.ts";
+import { complexityOf, normaliseRoles, roleProblem } from "./src/shared/roles.ts";
 import { patchProjectSkills } from "./src/shared/skills.ts";
 import {
 	allocateNoticeAttempt,
@@ -162,7 +168,9 @@ import {
 	rejectTraceEvent,
 	TRACE_SCHEMA_VERSION,
 	type TraceEvent,
+	type TraceEventLegacy,
 	TraceLedger,
+	type TraceLedgerLegacy,
 	traceEventProblem,
 	traceRef,
 } from "./src/shared/trace.ts";
@@ -224,14 +232,21 @@ const Places = projectsPlugin.thingValue(ProjectKind, "places", { version: 1, sc
 const Views = projectsPlugin.thingValue(ProjectKind, "views", { version: 1, schema: arr(View), empty: [] });
 
 /**
- * A stored roles value of an older version as the roles of version 2: every role as it was (version 1 roles carry only
- * name, description, model and default) and its delegation profile — playbook, tools, backup models — when it has
- * one. An entry that is no role at all is dropped.
+ * A stored roles value of an older version as the roles of version 4: every role as it was (version 1 roles carry only
+ * name, description, model and default) and its delegation profile — playbook, tools, backup models, skills — when
+ * it has one, with its complexity level (a missing or invalid level becomes standard). A version 3 value is the
+ * wrapped `{ source, roles }` shape. An entry that is no role at all is dropped.
  */
 export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
-	if (from > 2 || !Array.isArray(old)) return [];
+	if (from > 5) return [];
+	let list: readonly JsonValue[] = [];
+	if (Array.isArray(old)) list = old;
+	else if (typeof old === "object" && old !== null) {
+		const wrapped = old as { readonly [key: string]: unknown };
+		if (Array.isArray(wrapped.roles)) list = wrapped.roles as JsonValue[];
+	}
 	const roles: ModelRole[] = [];
-	for (const entry of old) {
+	for (const entry of list) {
 		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
 		const role = entry as { readonly [key: string]: unknown };
 		if (typeof role.name !== "string" || typeof role.description !== "string" || !isChoice(role.model)) continue;
@@ -247,6 +262,7 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 			name: role.name,
 			description: role.description,
 			model: role.model,
+			level: complexityOf(role.level),
 			...(role.default === true ? { default: true } : {}),
 			...prompt,
 			...(tools.length === 0 ? {} : { tools }),
@@ -257,45 +273,108 @@ export function migrateRoles(old: JsonValue, from: number): ModelRole[] {
 	return roles.slice(-MODEL_ROLES_KEPT);
 }
 
-/** Project the experimental role levels back onto the released one-role-per-name shape. */
-function migrateRoleLevels(old: JsonValue): ModelRole[] {
-	if (!Array.isArray(old)) return [];
-	const byName = new Map<string, { role: ModelRole; priority: number }>();
-	for (const raw of old) {
-		const [role] = migrateRoles([raw], 2);
-		if (role === undefined) continue;
-		const level =
-			raw !== null && typeof raw === "object" && !Array.isArray(raw) && "level" in raw ? raw.level : undefined;
-		const priority = role.default === true ? 2 : level === undefined || level === "standard" ? 1 : 0;
-		if ((byName.get(role.name)?.priority ?? -1) < priority) byName.set(role.name, { role, priority });
-	}
-	return [...byName.values()].slice(-MODEL_ROLES_KEPT).map(({ role }) => role);
-}
-
-/**
- * A stored roles value of version 1 or 2 (a plain array) as version 3: the roles through `migrateRoles`, wrapped with
- * their source — a nonempty project list stays the project's own (`project`), an empty one follows Pi (`pi`). Junk
- * and anything newer than this code's version becomes empty Pi defaults.
- */
+/** Versions 1–2 stored a list; versions 3–5 keep the source even for an explicitly empty project list. */
 export function migrateStoredRoles(old: JsonValue, from: number): StoredRolesValue {
-	if (from > 2) return { source: "pi", roles: [] };
+	if (from > 5) return { source: "pi", roles: [] };
+	if (from >= 3) {
+		if (typeof old !== "object" || old === null || Array.isArray(old)) return { source: "pi", roles: [] };
+		const wrapped = old as { readonly [key: string]: unknown };
+		const roles = migrateRoles(old, from);
+		const source =
+			wrapped.source === "project"
+				? "project"
+				: wrapped.source === "pi"
+					? "pi"
+					: roles.length === 0
+						? "pi"
+						: "project";
+		return { source, roles };
+	}
 	const roles = migrateRoles(old, from);
 	return { source: roles.length === 0 ? "pi" : "project", roles };
 }
 
-/** Roles as versions 1 through 3 of the project kind carry them: each without its `skills` list (for `accepts`). */
+/** Keep existing default role levels; the v1 and fixed-preview v3 shapes default to standard. */
+export function migrateSettingsRoles(old: JsonValue, from: number): ModelRole[] {
+	return from <= 3 ? migrateRoles(old, from) : [];
+}
+
+/** Stored dispatch/result receipts of version 1 as version 2: the shapes are unchanged (level fields are optional). */
+export function migrateReceipts(old: JsonValue, from: number): Receipts {
+	if (from > 1 || typeof old !== "object" || old === null || Array.isArray(old)) return {};
+	return old as Receipts;
+}
+
+/** Stored trace ledger of version 1 as version 2: events keep their fields (the level fields are optional). */
+export function migrateTrace(old: JsonValue, from: number): TraceLedger {
+	if (from > 1 || typeof old !== "object" || old === null || Array.isArray(old)) return EMPTY_TRACE;
+	const ledger = old as { readonly [key: string]: unknown };
+	if (!Array.isArray(ledger.events) || typeof ledger.drops !== "object" || ledger.drops === null) return EMPTY_TRACE;
+	return old as TraceLedger;
+}
+
+/** Roles as versions 1 through 3 of the project kind carry them: each without its `skills` list or level (for `accepts`). */
 function withoutRoleSkills(roles: readonly ModelRole[]): ModelRoleV1[] {
-	return roles.map(({ skills: _skills, ...rest }) => rest);
+	return roles.map(({ skills: _skills, level: _level, ...rest }) => rest);
 }
 
-/** `setRoles`'s arguments as versions 1 through 3 carried them, mapped to version 4's (a role may carry skills). */
-function acceptedSetRoles(old: { readonly roles: readonly ModelRoleV1[] }): { readonly roles: ModelRole[] } {
-	return { roles: old.roles.map((role) => ({ ...role })) };
+/** Roles as versions 4 through 7 of the project kind and versions 1 and 2 of the settings kind carry them: without their level. */
+function withoutRoleLevel(roles: readonly ModelRole[]): ModelRoleV4[] {
+	return roles.map(({ level: _level, ...rest }) => rest);
 }
 
-/** `setRoles`'s result (null) mapped back for versions 1 through 3. */
+/** `setRoles`'s arguments as older versions carried them, mapped to the current shape with an explicit standard level. */
+function acceptedSetRoles(old: { readonly roles: readonly (ModelRoleV1 | ModelRoleV4)[] }): {
+	readonly roles: ModelRole[];
+} {
+	return { roles: old.roles.map((role) => ({ ...role, level: "standard" as const })) };
+}
+
+/** `setRoles`'s result (null) mapped back for versions 1 through 7. */
 function acceptedSetRolesResult(value: null): null {
 	return value;
+}
+
+/** Receipts as versions 6 and 7 of the project kind read them: routes without the level fields. */
+function withoutReceiptLevels(all: Readonly<Record<string, Receipt>>): ReceiptsV6 {
+	const out: Record<string, ReceiptV6> = {};
+	for (const [key, receipt] of Object.entries(all)) {
+		const { route, ...rest } = receipt;
+		if (route === undefined) {
+			out[key] = rest;
+			continue;
+		}
+		const { level: _level, requestedLevel: _requested, levelFallback: _fallback, ...routeRest } = route;
+		out[key] = { ...rest, route: routeRest };
+	}
+	return out;
+}
+
+/** Receipt dispatch arguments written by versions 6 and 7 holders, mapped to the current shape. */
+function acceptedRecordReceipt(old: { readonly conversation: ConversationKey; readonly dispatch: ReceiptDispatchV6 }): {
+	readonly conversation: ConversationKey;
+	readonly dispatch: ReceiptDispatch;
+} {
+	return {
+		conversation: old.conversation,
+		dispatch: old.dispatch as unknown as ReceiptDispatch,
+	};
+}
+
+/** Trace events written by version 7 holders, mapped to the current shape (the level fields stay absent). */
+function acceptedRecordTrace(old: { readonly event: TraceEventLegacy }): { readonly event: TraceEvent } {
+	return { event: old.event as unknown as TraceEvent };
+}
+
+/** Trace ledgers as version 7 of the project kind reads them: events without the level fields. */
+function withoutTraceLevels(ledger: TraceLedger): TraceLedgerLegacy {
+	return {
+		...ledger,
+		events: ledger.events.map((event) => {
+			const { requestedLevel: _requested, resolvedLevel: _resolved, levelFallback: _fallback, ...rest } = event;
+			return rest;
+		}),
+	};
 }
 
 /** Whether `value` has a model choice's shape: a provider, a model and a thinking level, each text. */
@@ -656,22 +735,16 @@ function knowledgeAgentSession(principal: PiRoamPrincipal | undefined): AgentAut
 
 /**
  * The model roles a project keeps: version 2 added each role's delegation profile (playbook, tools, backup models);
- * version 3 wraps the list with its source (`pi` or `project`) and allows each role's skills. Versions 1 and 2 stored
- * a plain array: a nonempty list becomes the project's own roles, an empty one follows Pi.
+ * version 3 wraps the list with its source (`pi` or `project`) and allows each role's skills; version 4 adds each
+ * role's complexity level (missing becomes standard). Versions 1 and 2 stored a plain array: a nonempty list becomes
+ * the project's own roles, an empty one follows Pi.
  */
 const StoredRoles = projectsPlugin.thingValue(ProjectKind, "roles", {
-	version: 5,
+	// The fixed preview served v5 without levels; do not reuse that fingerprint.
+	version: 6,
 	schema: obj({ source: RolesSource, roles: Roles }),
 	empty: { source: "pi", roles: [] },
-	migrate: (old, from): StoredRolesValue => {
-		if (from < 3) return migrateStoredRoles(old, from);
-		if (typeof old !== "object" || old === null || Array.isArray(old) || !("source" in old) || !("roles" in old)) {
-			return { source: "pi", roles: [] };
-		}
-		return old.source === "project"
-			? { source: "project", roles: migrateRoleLevels(old.roles) }
-			: { source: "pi", roles: [] };
-	},
+	migrate: migrateStoredRoles,
 });
 const Noticed = projectsPlugin.thingValue(ProjectKind, "noticed", {
 	version: 1,
@@ -730,11 +803,12 @@ const StoredOutbox = projectsPlugin.thingValue(ProjectKind, "outbox", {
 	schema: Outbox,
 	empty: [],
 });
-/** A project's compact dispatch/result receipts by thread conversation: version 1, structured metadata only. */
+/** A project's compact dispatch/result receipts by thread conversation: version 2 adds role complexity levels, structured metadata only. */
 const StoredReceipts = projectsPlugin.thingValue(ProjectKind, "receipts", {
-	version: 1,
+	version: 2,
 	schema: Receipts,
 	empty: {},
+	migrate: migrateReceipts,
 });
 /** A project's verification verdicts: version 2 binds a verdict to the reviewed result revision and its verifier. */
 const Verified = projectsPlugin.thingValue(ProjectKind, "verified", {
@@ -780,11 +854,12 @@ const StoredSkills = projectsPlugin.thingValue(ProjectKind, "skills", {
 	schema: ProjectSkills,
 	empty: [],
 });
-/** A project's local, metadata-only trace ledger: trace schema version 1, bounded events and drop counters. */
+/** A project's local, metadata-only trace ledger: version 2 adds role complexity levels to spawn_routed events; trace schema version 1, bounded events and drop counters. */
 const StoredTrace = projectsPlugin.thingValue(ProjectKind, "trace", {
-	version: 1,
+	version: 2,
 	schema: TraceLedger,
 	empty: EMPTY_TRACE,
+	migrate: migrateTrace,
 });
 /** Diagnostic/test knobs for the non-blocking trace writes: delay before the write (ms) and forced failure. */
 const traceWriteDelayMs = (): number => {
@@ -904,12 +979,19 @@ function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 	});
 }
 
-/** Pi's default model roles stored value: none until a person saves roles. */
+/** Pi's default roles, with levels restored after the fixed preview's flat v3 shape. */
 const SettingsRoles = projectsPlugin.thingValue(ProjectSettingsKind, "default-roles", {
-	version: 3,
+	version: 4,
 	schema: Roles,
 	empty: [],
-	migrate: migrateRoleLevels,
+	migrate: migrateSettingsRoles,
+});
+
+/** Pi's default for classifier routing on a new project: off until a person turns it on. */
+const SettingsClassifierRouting = projectsPlugin.thingValue(ProjectSettingsKind, "default-classifier-routing", {
+	version: 1,
+	schema: bool(),
+	empty: false,
 });
 
 /** What the live projection of Pi's default roles shows: the roles and how the read stands. */
@@ -939,6 +1021,43 @@ const ProjectRolesDefaults = projectsPlugin.local("role-defaults", {
 /** The roles a followed setting value holds, or none for a malformed value. */
 function rolesOf(value: unknown): ModelRole[] {
 	return Array.isArray(value) ? (value as ModelRole[]).map((role) => role) : [];
+}
+
+/**
+ * The classifier-routing default Pi's general settings hold now, read on demand for a new project's `making` hook.
+ * A local method rather than a followed projection: project creation needs the current value once, before its
+ * commit, and the settings thing may be seeded, changed or reloaded at any time. A missing seed, a failed read or an
+ * unreadable value reads off (the legacy behaviour), never failing the make.
+ */
+const ProjectClassifierDefault = projectsPlugin.local("classifier-default", {
+	version: 1,
+	params: {},
+	members: { forNewProject: method(obj({}), bool()) },
+});
+
+/** Serves `ProjectClassifierDefault` on `host` by reading the seeded settings thing as the server. */
+function serveProjectClassifierDefault(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(ProjectClassifierDefault, (_params, self) => {
+		const runtime = self.registry(ServerRuntime);
+		return {
+			forNewProject: async (_args, ctx) => {
+				try {
+					return await runtime.value.host.root(async (root) => {
+						const seeded = await root.get(OneThing, { kind: ProjectSettingsKind.name });
+						const id = seeded.thing.value as string;
+						if (id === "") return false;
+						const ref = await root.get(ProjectSettingsKind.contract, {
+							workspace: PI_WORKSPACE,
+							thing: id as ThingId,
+						});
+						return ref.classifierRouting !== undefined && ref.classifierRouting.value === true;
+					}, ctx);
+				} catch {
+					return false;
+				}
+			},
+		};
+	});
 }
 
 /** Serves `ProjectRolesDefaults` on `host`: OneThing followed, the seed read as the server at `PI_WORKSPACE`. */
@@ -1050,6 +1169,7 @@ export default defineFacet((host, facet) => {
 	serveIntercom(host);
 	serveThreadRoles(host);
 	serveProjectRolesDefaults(host);
+	serveProjectClassifierDefault(host);
 	host.serve(
 		ThreadRoles,
 		({ session }, principal, _admitted, self) => {
@@ -1072,12 +1192,14 @@ export default defineFacet((host, facet) => {
 		await (await ctx.get(IntercomService, {})).clear({ session }, ctx);
 	});
 	thingServer(host, ProjectKind, {
-		// Versions 1 through 6 holders bind: version 4 changed the `roles` state's role schema (each role may carry
+		// Versions 1 through 7 holders bind: version 4 changed the `roles` state's role schema (each role may carry
 		// skills) and `setRoles`'s arguments to match, version 5 changed the worktree records (spawn claim and
-		// removal hold), their methods' arguments and results, version 6 adds the `receipts` state and `recordReceipt`
-		// method, and version 7 adds the `trace` state and `recordTrace` method (nothing existing changed in either,
-		// so a version 5 or 6 holder binds with no mapping). Versions 1 to 3 map both roles and worktrees; version 4
-		// maps the worktree members only.
+		// removal hold), their methods' arguments and results, version 6 added the `receipts` state and `recordReceipt`
+		// method, version 7 added the `trace` state and `recordTrace` method, and version 8 added each role's
+		// complexity level plus the level fields on receipts and spawn-routed traces. Roles are mapped without the
+		// level for versions 4 to 7 and without skills or level for versions 1 to 3; receipts are mapped without the
+		// level fields for versions 6 and 7, trace events for version 7; versions 1 to 4 also map the worktree
+		// records. Version 5 sees neither receipts nor trace, so it needs only its roles mapping.
 		accepts: {
 			1: {
 				state: { roles: withoutRoleSkills, worktrees: worktreeAccepts.state.worktrees },
@@ -1101,12 +1223,44 @@ export default defineFacet((host, facet) => {
 				},
 			},
 			4: {
-				state: { worktrees: worktreeAccepts.state.worktrees },
-				methods: { ...worktreeAccepts.methods },
+				state: {
+					roles: withoutRoleLevel,
+					effectiveRoles: withoutRoleLevel,
+					worktrees: worktreeAccepts.state.worktrees,
+				},
+				methods: {
+					setRoles: { args: acceptedSetRoles },
+					...worktreeAccepts.methods,
+				},
 			},
-			5: {},
-			// Version 7 only adds the `trace` state and `recordTrace` method, which a version 6 holder does not see.
-			6: {},
+			5: {
+				state: { roles: withoutRoleLevel, effectiveRoles: withoutRoleLevel },
+				methods: { setRoles: { args: acceptedSetRoles } },
+			},
+			6: {
+				state: {
+					roles: withoutRoleLevel,
+					effectiveRoles: withoutRoleLevel,
+					receipts: withoutReceiptLevels,
+				},
+				methods: {
+					setRoles: { args: acceptedSetRoles },
+					recordReceipt: { args: acceptedRecordReceipt },
+				},
+			},
+			7: {
+				state: {
+					roles: withoutRoleLevel,
+					effectiveRoles: withoutRoleLevel,
+					receipts: withoutReceiptLevels,
+					trace: withoutTraceLevels,
+				},
+				methods: {
+					setRoles: { args: acceptedSetRoles },
+					recordReceipt: { args: acceptedRecordReceipt },
+					recordTrace: { args: acceptedRecordTrace },
+				},
+			},
 		},
 		values: [
 			Goal,
@@ -1142,6 +1296,13 @@ export default defineFacet((host, facet) => {
 			StoredWorktrees,
 			StoredTrace,
 		],
+		making: async ({ thing }, ctx) => {
+			// A new project starts with the Pi-wide classifier default as it is at creation: the value is written into
+			// the project's own stored value, so changing the Pi default later never flips an existing project.
+			const defaults = await ctx.get(ProjectClassifierDefault, {});
+			const on = await defaults.forNewProject({}, ctx);
+			await ClassifierRouting.start(thing, on, ctx);
+		},
 		implement: ({ thing, workspace, self }) => {
 			const goal = Goal.at(self, thing);
 			const instructions = StoredInstructions.at(self, thing);
@@ -2521,11 +2682,23 @@ export default defineFacet((host, facet) => {
 		},
 	});
 	thingServer(host, ProjectSettingsKind, {
-		values: [SettingsRoles],
+		values: [SettingsRoles, SettingsClassifierRouting],
+		accepts: {
+			1: {
+				state: { roles: withoutRoleLevel },
+				methods: { setRoles: { args: acceptedSetRoles } },
+			},
+			2: {
+				state: { roles: withoutRoleLevel },
+				methods: { setRoles: { args: acceptedSetRoles } },
+			},
+		},
 		implement: ({ thing, self }) => {
 			const roles = SettingsRoles.at(self, thing);
+			const classifierRouting = SettingsClassifierRouting.at(self, thing);
 			return {
 				roles: () => roles.value,
+				classifierRouting: () => classifierRouting.value,
 				setRoles: async ({ roles: given }, ctx) => {
 					const normalised = normaliseRoles(given);
 					const problem = roleProblem(normalised);
@@ -2533,10 +2706,15 @@ export default defineFacet((host, facet) => {
 					await roles.update(() => normalised, ctx);
 					return null;
 				},
+				setClassifierRouting: async ({ classifierRouting: on }, ctx) => {
+					await classifierRouting.update(() => on, ctx);
+					return null;
+				},
 			};
 		},
 		making: async ({ thing }, ctx) => {
 			await SettingsRoles.start(thing, [], ctx);
+			await SettingsClassifierRouting.start(thing, false, ctx);
 		},
 	});
 });

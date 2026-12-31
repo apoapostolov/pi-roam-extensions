@@ -29,7 +29,10 @@ import {
 	ProjectKindV4,
 	ProjectKindV5,
 	ProjectKindV6,
+	ProjectKindV7,
 	ProjectSettingsKind,
+	ProjectSettingsKindV1,
+	ProjectSettingsKindV2,
 	VIEWS_KEPT,
 	WORKTREE_REMOVAL_TTL_MS,
 	type Worktree,
@@ -39,15 +42,19 @@ import server, {
 	migrateAsked,
 	migrateKnowledge,
 	migrateNotices,
+	migrateReceipts,
 	migrateRefusals,
 	migrateRoles,
+	migrateSettingsRoles,
 	migrateStoredRoles,
+	migrateTrace,
 	migrateVerified,
 	migrateWorktrees,
 } from "../server.ts";
 import { GIT_TIMEOUT_SECONDS, worktreeRemovalRenewMs } from "../src/agents/worktrees.ts";
 import { counts as countsOf } from "../src/shared/admission.ts";
 import { invariantsChars, knowledgeLineText } from "../src/shared/context-budget.ts";
+import oldSettingsV1Server from "./old-settings-v1-server.ts";
 import oldV2Server from "./old-v2-server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -266,17 +273,35 @@ it("migrates stored roles of version 1 to the profile shape, keeping their field
 			1,
 		),
 		[
-			{ name: "coding", description: "Write code", model, default: true },
-			{ name: "writing", description: "Docs", model },
-			{ name: "design", description: "Design", model, tools: [" read "], fallbacks: [model] },
+			{ name: "coding", description: "Write code", model, level: "standard", default: true },
+			{ name: "writing", description: "Docs", model, level: "standard" },
+			{
+				name: "design",
+				description: "Design",
+				model,
+				level: "standard",
+				tools: [" read "],
+				fallbacks: [model],
+			},
 		],
 	);
 	assert.deepEqual(migrateRoles([], 2), []);
 	assert.deepEqual(migrateRoles("junk", 1), []);
 	assert.deepEqual(
-		migrateRoles([{ name: "coding", description: "Write code", model }], 3),
+		migrateRoles([{ name: "coding", description: "Write code", model }], 6),
 		[],
 		"a value newer than this code's version migrates to none",
+	);
+	// An explicit valid level survives; an invalid one becomes standard (fail-open).
+	assert.deepEqual(
+		migrateRoles(
+			[
+				{ name: "coding", description: "Write code", model, level: "high" },
+				{ name: "coding", description: "Small", model, level: "extreme" },
+			],
+			2,
+		).map((one) => one.level),
+		["high", "standard"],
 	);
 });
 
@@ -1850,13 +1875,13 @@ it("curates the project's skills by exact name, sorted, idempotent, with atomic 
 	});
 });
 
-it("evolves the project kind to version 7 so versions 1 through 6 holders keep working after reload", async () => {
+it("evolves the project kind to version 8 so versions 1 through 7 holders keep working after reload", async () => {
 	// Version 1 is the contract shipped at base 1e8bd6f (its exact fingerprint), version 2 the skills release
 	// (51a61601724133f4), version 3 the admission queue (d0cdb195810306f6), version 4 the general settings release
 	// (4f1b7d9f1f4fc7d0), version 5 the worktree hardening (2d6f5ce4f296ec53), version 6 the live review receipts
-	// (12fc65097cbad246); version 7 evolves live version 6 with the metadata-only trace ledger and never rewrites any
-	// earlier shape. Roles-with-skills and the worktree claim/removal fields are mapped for older holders with
-	// `accepts`, so old members keep their exact shapes; version 6 simply does not see the added trace state/method.
+	// (12fc65097cbad246), version 7 the metadata-only trace ledger (2fc6536b19a8c35e); version 8 evolves live version 7
+	// with role complexity levels and never rewrites any earlier shape. Roles, receipts and trace events are mapped
+	// without the level fields for older holders with `accepts`, so old members keep their exact shapes.
 	assert.equal(ProjectKindV1.contract.version, 1);
 	assert.equal(ProjectKindV1.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKindV2.contract.version, 2);
@@ -1869,16 +1894,19 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	assert.equal(ProjectKindV5.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKindV6.contract.version, 6);
 	assert.equal(ProjectKindV6.contract.fingerprint, "12fc65097cbad246");
-	assert.equal(ProjectKind.contract.version, 7);
-	assert.equal(ProjectKind.contract.fingerprint, "2fc6536b19a8c35e");
-	assert.equal(ProjectKind.info.versions.length, 7);
+	assert.equal(ProjectKindV7.contract.version, 7);
+	assert.equal(ProjectKindV7.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.contract.version, 8);
+	assert.equal(ProjectKind.contract.fingerprint, "e940ddf0aeee8265");
+	assert.equal(ProjectKind.info.versions.length, 8);
 	assert.equal(ProjectKind.info.versions[0]?.contract.fingerprint, "d5185cb727958890");
 	assert.equal(ProjectKind.info.versions[1]?.contract.fingerprint, "51a61601724133f4");
 	assert.equal(ProjectKind.info.versions[2]?.contract.fingerprint, "d0cdb195810306f6");
 	assert.equal(ProjectKind.info.versions[3]?.contract.fingerprint, "4f1b7d9f1f4fc7d0");
 	assert.equal(ProjectKind.info.versions[4]?.contract.fingerprint, "2d6f5ce4f296ec53");
 	assert.equal(ProjectKind.info.versions[5]?.contract.fingerprint, "12fc65097cbad246");
-	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, ProjectKind.contract.fingerprint);
+	assert.equal(ProjectKind.info.versions[6]?.contract.fingerprint, "2fc6536b19a8c35e");
+	assert.equal(ProjectKind.info.versions[7]?.contract.fingerprint, ProjectKind.contract.fingerprint);
 
 	const ann = await k.person("Ann");
 	const project = await k.thingIn(k.pi);
@@ -1928,6 +1956,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 				const seen = v3.roles!.value;
 				assert.equal(seen.length, 1);
 				assert.equal("skills" in (seen[0] ?? {}), false, "a version 3 holder reads roles without skills");
+				assert.equal("level" in (seen[0] ?? {}), false, "a version 3 holder reads roles without level");
 				const loose = v3 as unknown as { readonly effectiveRoles?: unknown; readonly usePiRoles?: unknown };
 				assert.equal(loose.effectiveRoles, undefined, "the version 4 members are not given to an older holder");
 				assert.equal(loose.usePiRoles, undefined);
@@ -1942,6 +1971,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 	await k.holding(ann, k.pi, project, async (ref, ctx) => {
 		await until(ref.roles!, (roles) => roles[0]?.name === "writing", within("the version 3 holder's roles", ctx));
 		assert.equal(ref.roles!.value[0]?.skills, undefined);
+		assert.equal(ref.roles!.value[0]?.level, "standard", "a role written without a level reads back standard");
 		assert.equal(ref.rolesSource!.value, "project");
 	});
 	// A holder built against version 2 (skills) reads and writes as before; the version 3 members are live for it too.
@@ -2063,6 +2093,7 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 			(roles) => roles[0]?.name === "coding" && roles[0]?.skills?.[0] === "requesting-code-review",
 			within("the version 4 holder's role", ctx),
 		);
+		assert.equal(ref.roles!.value[0]?.level, "standard");
 	});
 	const v4Record = {
 		id: "wt-v4",
@@ -2175,7 +2206,34 @@ it("evolves the project kind to version 7 so versions 1 through 6 holders keep w
 			(roles) => roles[0]?.skills?.[0] === "requesting-code-review",
 			within("the v6 holder's roles", ctx),
 		);
+		assert.equal(ref.roles!.value[0]?.level, "standard");
 		assert.equal(ref.receipts!.value["9"], undefined, "a person reads the receipts map");
+	});
+	// A holder built against version 7 (trace ledger) reads roles without the complexity level and sees its own
+	// receipts and trace shapes; level fields are mapped out for it.
+	await k.host.root(
+		async (ctx) => {
+			const v7 = await ctx.get(ProjectKindV7.contract, { workspace: k.pi, thing: project as never });
+			try {
+				const seen = v7.roles!.value;
+				assert.equal(seen[0]?.name, "coding");
+				assert.equal("level" in (seen[0] ?? {}), false, "a version 7 holder reads roles without level");
+				assert.notEqual(v7.trace, undefined, "a version 7 holder reads its trace state");
+				assert.deepEqual(v7.trace!.value.events, []);
+				await v7.setRoles!(
+					{ roles: [{ name: "writing", description: "Docs", model, skills: ["requesting-code-review"] }] },
+					ctx,
+				);
+			} finally {
+				v7.release();
+			}
+		},
+		context,
+		{ principal: ann },
+	);
+	await k.holding(ann, k.pi, project, async (ref) => {
+		await until(ref.roles!, (roles) => roles[0]?.name === "writing", within("the v7 holder's roles", context));
+		assert.equal(ref.roles!.value[0]?.level, "standard");
 	});
 	await k.host.root(
 		async (ctx) => {
@@ -2380,7 +2438,9 @@ it("upgrades a persisted version 2 server to version 7 while a version 2 holder 
 							{ name: "v2-after-upgrade", delivery: "suggested" },
 							{ name: "v2-skill", delivery: "worker-start" },
 						]);
-						assert.deepEqual(ref.roles!.value, [{ name: "coding", description: "Write code", model }]);
+						assert.deepEqual(ref.roles!.value, [
+							{ name: "coding", description: "Write code", model, level: "standard" },
+						]);
 						assert.equal(ref.rolesSource!.value, "project");
 						assert.deepEqual(ref.effectiveRoles!.value, ref.roles!.value);
 						await until(ref.piRolesState!, (state) => state === "ready", within("Pi's defaults", ctx));
@@ -3098,7 +3158,7 @@ async function withPiSettings<T>(
 const roleModel = (id: string): ModelChoice =>
 	({ provider: "prov", model: id, thinking: "high" }) as unknown as ModelChoice;
 
-it("migrates stored roles of versions 1 and 2 to version 3: a nonempty list stays the project's, an empty one follows Pi", () => {
+it("migrates stored roles of versions 1 through 3 to version 4: a nonempty list stays the project's, an empty one follows Pi, levels become explicit", () => {
 	const model = roleModel("deepseek-v4.1-flash");
 	const coding = { name: "coding", description: "Write code", model, default: true };
 	const review = {
@@ -3109,20 +3169,113 @@ it("migrates stored roles of versions 1 and 2 to version 3: a nonempty list stay
 		tools: ["read"],
 		fallbacks: [model],
 	};
-	assert.deepEqual(migrateStoredRoles([coding, review], 2), { source: "project", roles: [coding, review] });
-	assert.deepEqual(migrateStoredRoles([coding], 1), { source: "project", roles: [coding] });
+	assert.deepEqual(migrateStoredRoles([coding, review], 2), {
+		source: "project",
+		roles: [
+			{ ...coding, level: "standard" },
+			{ ...review, level: "standard" },
+		],
+	});
+	assert.deepEqual(migrateStoredRoles([coding], 1), {
+		source: "project",
+		roles: [{ ...coding, level: "standard" }],
+	});
 	assert.deepEqual(migrateStoredRoles([], 2), { source: "pi", roles: [] });
 	assert.deepEqual(migrateStoredRoles("junk", 1), { source: "pi", roles: [] });
 	assert.deepEqual(migrateStoredRoles([{ name: "", description: "not a role" }, "junk"], 1), {
 		source: "pi",
 		roles: [],
 	});
-	assert.deepEqual(migrateStoredRoles([coding], 3), { source: "pi", roles: [] }, "newer than this code's version");
-	// Skills already present in a stored role survive the role migration.
+	assert.deepEqual(migrateStoredRoles([coding], 6), { source: "pi", roles: [] }, "newer than this code's version");
+	assert.deepEqual(
+		migrateStoredRoles(
+			{
+				source: "project",
+				roles: [
+					{ ...coding, level: "high" },
+					{ ...coding, level: "minimal" },
+				],
+			},
+			4,
+		),
+		{
+			source: "project",
+			roles: [
+				{ ...coding, level: "high" },
+				{ ...coding, level: "minimal" },
+			],
+		},
+	);
+	assert.deepEqual(migrateStoredRoles({ source: "project", roles: [coding] }, 5), {
+		source: "project",
+		roles: [{ ...coding, level: "standard" }],
+	});
+	// Version 3 wraps the list with its source and may carry skills; an explicit empty project list stays project mode.
 	const withSkills = { name: "review", description: "Check work", model, skills: ["requesting-code-review", " "] };
+	assert.deepEqual(migrateStoredRoles({ source: "project", roles: [withSkills] }, 3), {
+		source: "project",
+		roles: [
+			{ name: "review", description: "Check work", model, level: "standard", skills: ["requesting-code-review"] },
+		],
+	});
+	assert.deepEqual(migrateStoredRoles({ source: "project", roles: [] }, 3), { source: "project", roles: [] });
+	assert.deepEqual(migrateStoredRoles({ source: "pi", roles: [withSkills] }, 3), {
+		source: "pi",
+		roles: [
+			{ name: "review", description: "Check work", model, level: "standard", skills: ["requesting-code-review"] },
+		],
+	});
+	// Skills and levels already present survive the role migration; the wrapped v3 shape is read too.
 	assert.deepEqual(migrateRoles([withSkills], 2), [
-		{ name: "review", description: "Check work", model, skills: ["requesting-code-review"] },
+		{ name: "review", description: "Check work", model, level: "standard", skills: ["requesting-code-review"] },
 	]);
+	assert.deepEqual(migrateRoles({ source: "project", roles: [{ ...coding, level: "high" }] }, 3), [
+		{ ...coding, level: "high" },
+	]);
+});
+
+it("migrates stored settings roles, receipts and trace ledgers to their level-aware versions", () => {
+	const model = roleModel("deepseek-v4.1-flash");
+	const oldRole = {
+		name: "coding",
+		description: "Write code",
+		model,
+		default: true,
+		skills: ["requesting-code-review"],
+	};
+	assert.deepEqual(migrateSettingsRoles([oldRole], 1), [{ ...oldRole, level: "standard" }]);
+	assert.deepEqual(migrateSettingsRoles([{ ...oldRole, level: "minimal" }], 2), [{ ...oldRole, level: "minimal" }]);
+	assert.deepEqual(migrateSettingsRoles([oldRole], 3), [{ ...oldRole, level: "standard" }]);
+	assert.deepEqual(migrateSettingsRoles([oldRole], 4), [], "newer than this code's version");
+	const route = {
+		via: "explicit-role",
+		role: "coding",
+		requested: model,
+		chosen: model,
+		inventory: "known",
+	};
+	const oldReceipts = {
+		"19": {
+			dispatch: "spawn",
+			requester: { conversation: "1", kind: "orchestrator" },
+			route,
+			at: 100,
+		},
+	};
+	assert.deepEqual(migrateReceipts(oldReceipts, 1), oldReceipts, "version 1 receipts keep their shape");
+	assert.deepEqual(migrateReceipts("junk", 1), {});
+	const event = {
+		v: 1,
+		id: "1",
+		at: 100,
+		kind: "spawn_routed",
+		outcome: "routed",
+		route: "explicit",
+		fallback: "none",
+	};
+	const oldTrace = { v: 1, events: [event], drops: { expired: 0, capped: 0, rejected: 0 } };
+	assert.deepEqual(migrateTrace(oldTrace, 1), oldTrace, "version 1 trace events keep their shape");
+	assert.deepEqual(migrateTrace("junk", 1), { v: 1, events: [], drops: { expired: 0, capped: 0, rejected: 0 } });
 });
 
 it("seeds Pi's Project Orchestrator default roles empty, editable by people only and validated like project roles", async () => {
@@ -3150,6 +3303,7 @@ it("seeds Pi's Project Orchestrator default roles empty, editable by people only
 				name: "coding",
 				description: "Write, change and fix code",
 				model: roleModel("deepseek-v4.1-flash"),
+				level: "standard",
 				default: true,
 				prompt: "Run the tests first.",
 				tools: ["read", "bash"],
@@ -3216,11 +3370,22 @@ it("gives a project Pi's default roles live while it follows them, saves its own
 		name: "coding",
 		description: "Write code",
 		model: roleModel("deepseek-v4.1-flash"),
+		level: "standard",
 		default: true,
 		skills: ["requesting-code-review"],
 	};
-	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
-	const writing: ModelRole = { name: "writing", description: "Docs", model: roleModel("hy4-flash") };
+	const review: ModelRole = {
+		name: "review",
+		description: "Check work",
+		model: roleModel("deepseek-v4.1-pro"),
+		level: "standard",
+	};
+	const writing: ModelRole = {
+		name: "writing",
+		description: "Docs",
+		model: roleModel("hy4-flash"),
+		level: "standard",
+	};
 	await withPiSettings(ann, async (ref, ctx) => {
 		await ref.setRoles!({ roles: [coding, review] }, ctx);
 		await until(ref.roles!, (roles) => roles.length === 2, within("Pi's default roles", ctx));
@@ -3272,6 +3437,294 @@ it("gives a project Pi's default roles live while it follows them, saves its own
 	});
 });
 
+it("stores Pi's classifier routing default in settings version 3, preserves saved roles and keeps both people-only", async () => {
+	const thing = await piSettingsThing();
+	const ann = await k.person("Ann");
+	const vic = await k.person("Vic");
+	await k.role(k.pi, thing, { kind: "person", person: ann.person }, "editor");
+	await k.role(k.pi, thing, { kind: "person", person: vic.person }, "viewer");
+	// The kind evolved from its version 1 shape, keeping that version's contract and version 2's fingerprint.
+	assert.equal(ProjectSettingsKindV1.info.versions.length, 1);
+	assert.equal(ProjectSettingsKindV2.contract.version, 2);
+	assert.equal(ProjectSettingsKindV2.contract.fingerprint, "0b7e38cb3c485b62");
+	assert.equal(ProjectSettingsKind.contract.version, 3);
+	assert.equal(ProjectSettingsKind.contract.fingerprint, "3913c7735f1e1fba");
+	assert.equal(ProjectSettingsKind.info.versions.length, 3);
+	assert.equal(ProjectSettingsKind.info.versions[0]?.contract.fingerprint, ProjectSettingsKindV1.contract.fingerprint);
+	assert.equal(ProjectSettingsKind.info.versions[1]?.contract.fingerprint, ProjectSettingsKindV2.contract.fingerprint);
+	assert.equal(ProjectSettingsKind.info.versions[2]?.contract.fingerprint, ProjectSettingsKind.contract.fingerprint);
+	const coding: ModelRole = {
+		name: "coding",
+		description: "Write code",
+		model: roleModel("deepseek-v4.1-flash"),
+		level: "standard",
+		default: true,
+	};
+	await withPiSettings(ann, async (ref, ctx) => {
+		assert.equal(ref.classifierRouting!.value, false, "the classifier default starts off");
+		assert.equal(ref.roles!.value.length, 0, "the roles start empty");
+		await ref.setRoles!({ roles: [coding] }, ctx);
+		await until(ref.roles!, (roles) => roles.length === 1, within("the saved roles", ctx));
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("the classifier default", ctx));
+		// Saving the roles again does not change the classifier default, and vice versa.
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("the classifier default off", ctx));
+		assert.deepEqual(ref.roles!.value, [coding]);
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("the classifier default on", ctx));
+	});
+	// A viewer reads both values and cannot write either; an agent has no access to the seed at all.
+	await withPiSettings(vic, async (ref) => {
+		assert.equal(ref.classifierRouting!.value, true);
+		assert.equal(ref.roles!.value.length, 1);
+		assert.equal(ref.setRoles, undefined);
+		assert.equal(ref.setClassifierRouting, undefined);
+	});
+	const session = "01999999-0000-7000-8000-000000000132";
+	const { principal } = await agentOf(session);
+	const agent = { ...principal, kind: "worker" } as unknown as PiRoamPrincipal;
+	await assert.rejects(
+		withPiSettings(agent, async () => "read"),
+		/nothing given here|no access/,
+	);
+	await k.role(k.pi, thing, { kind: "agent", session: session as SessionId }, "editor");
+	await assert.rejects(
+		withPiSettings(agent, async (ref, ctx) => {
+			await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		}),
+		/nothing given here|no access/,
+	);
+	// Both values survive a server reload (the saved roles keep their stored value's shape).
+	await k.reload();
+	await withPiSettings(ann, async (ref) => {
+		assert.deepEqual(ref.roles!.value, [coding]);
+		assert.equal(ref.classifierRouting!.value, true);
+	});
+});
+
+it("starts new projects with Pi's classifier routing default as it is at creation, never flipping existing projects", async () => {
+	const ann = await k.person("Ann");
+	const settings = await piSettingsThing();
+	await k.role(k.pi, settings, { kind: "person", person: ann.person }, "editor");
+	const classifyOf = async (project: ThingId): Promise<boolean> => {
+		await k.role(k.pi, project, { kind: "person", person: ann.person }, "editor");
+		return await k.holding(ann, k.pi, project, async (ref) => ref.classifierRouting!.value);
+	};
+	// Created while Pi's default is off: starts off, and turning Pi's default on later does not flip it.
+	const first = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(first), false);
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("Pi's classifier default on", ctx));
+	});
+	assert.equal(await classifyOf(first), false, "an existing project keeps its stored setting");
+	// A new project created while Pi's default is on starts on without any project write.
+	const second = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(second), true);
+	// Turning Pi's default off later does not flip the project created while it was on.
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("Pi's classifier default off", ctx));
+	});
+	assert.equal(await classifyOf(second), true);
+	// A new project created after turning it off starts off.
+	const third = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(third), false);
+	// A person can still toggle any project's own switch both ways.
+	await k.holding(ann, k.pi, second, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: false }, ctx);
+		await until(ref.classifierRouting!, (on) => on === false, within("the project's classifier routing off", ctx));
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("the project's classifier routing on", ctx));
+	});
+	// A server reload keeps both the Pi default and the existing projects' stored choices, and new projects follow it.
+	await withPiSettings(ann, async (ref, ctx) => {
+		await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+		await until(ref.classifierRouting!, (on) => on === true, within("Pi's classifier default on again", ctx));
+	});
+	await k.reload();
+	await withPiSettings(ann, async (ref) => {
+		assert.equal(ref.classifierRouting!.value, true);
+	});
+	assert.equal(await classifyOf(second), true);
+	const fourth = await k.thingIn(k.pi);
+	assert.equal(await classifyOf(fourth), true);
+});
+
+it("reloads a persisted version 1 settings seed into version 2 while an open version 1 holder stays alive", async () => {
+	const settled = async <T>(work: () => Promise<T>): Promise<T> => {
+		const deadline = Date.now() + 5_000;
+		for (;;) {
+			try {
+				return await work();
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (!message.includes("being read again") || Date.now() > deadline) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		}
+	};
+	const oldK = await kindServer(
+		{ name: projectsPlugin.name, root: ROOT, server: oldSettingsV1Server },
+		ProjectSettingsKindV1,
+		context,
+	);
+	try {
+		const ann = await settled(() => oldK.person("Ann"));
+		const seed = await settled(() =>
+			oldK.host.root(async (ctx) => {
+				const one = await ctx.get(OneThing, { kind: ProjectSettingsKind.name });
+				try {
+					return (await until(one.thing, (id) => id !== "", within("the v1 settings seed", ctx))) as ThingId;
+				} finally {
+					one.release();
+				}
+			}, context),
+		);
+		await settled(() => oldK.role(oldK.pi, seed, { kind: "person", person: ann.person }, "editor"));
+		const coding: ModelRole = {
+			name: "coding",
+			description: "Write code",
+			model: roleModel("deepseek-v4.1-flash"),
+			default: true,
+		};
+		const review: ModelRole = { name: "review", description: "Check work", model: roleModel("hy4-flash") };
+		// The v1 code writes its roles before the swap; the persisted seed holds the v1 roles value.
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const holder = await ctx.get(ProjectSettingsKindV1.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						assert.equal(holder.roles!.value.length, 0);
+						await holder.setRoles!({ roles: [coding] }, ctx);
+						await until(holder.roles!, (roles) => roles.length === 1, within("the v1 roles", ctx));
+						assert.equal(
+							(holder as unknown as { readonly classifierRouting?: unknown }).classifierRouting,
+							undefined,
+							"the v1 contract has no classifier default",
+						);
+					} finally {
+						holder.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		// Keep a v1 holder open across the server reload, as a page holding the v1 seed would.
+		const reached = Promise.withResolvers<void>();
+		const proceed = Promise.withResolvers<void>();
+		let held: Promise<void> = Promise.resolve();
+		for (;;) {
+			held = oldK.host.root(
+				async (ctx) => {
+					const holder = await ctx.get(ProjectSettingsKindV1.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						reached.resolve();
+						await proceed.promise;
+						await settled(() => holder.setRoles!({ roles: [review] }, ctx));
+					} finally {
+						holder.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			);
+			try {
+				await Promise.race([reached.promise, held]);
+				break;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (!message.includes("being read again")) throw error;
+			}
+		}
+		try {
+			await settled(() => oldK.world.reload(projectsPlugin.name, context, server));
+			proceed.resolve();
+			await held;
+		} finally {
+			proceed.resolve();
+		}
+		// The current v2 holder reads the roles the open v1 holder wrote after the upgrade and the new classifier
+		// default starts off (no stored value was invented from the v1 seed).
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectSettingsKind.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						await until(ref.roles!, (roles) => roles.length === 1, within("the migrated settings roles", ctx));
+						assert.deepEqual(ref.roles!.value, [{ ...review, level: "standard" }]);
+						assert.equal(ref.classifierRouting!.value, false);
+						await ref.setRoles!({ roles: [coding, review] }, ctx);
+						await ref.setClassifierRouting!({ classifierRouting: true }, ctx);
+						await until(ref.roles!, (roles) => roles.length === 2, within("the v2 holder's roles", ctx));
+						await until(ref.classifierRouting!, (on) => on === true, within("the v2 classifier default", ctx));
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		// A v1 holder opened after the reload still reads and writes its exact v1 shape: roles without classifier
+		// default, and its write keeps the current v2 holder's classifier setting.
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const old = await ctx.get(ProjectSettingsKindV1.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						assert.equal(
+							(old as unknown as { readonly classifierRouting?: unknown }).classifierRouting,
+							undefined,
+						);
+						assert.deepEqual(old.roles!.value, [coding, review]);
+						await old.setRoles!({ roles: [coding] }, ctx);
+						await until(old.roles!, (roles) => roles.length === 1, within("the v1 holder's roles", ctx));
+					} finally {
+						old.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+		await settled(() =>
+			oldK.host.root(
+				async (ctx) => {
+					const ref = await ctx.get(ProjectSettingsKind.contract, {
+						workspace: oldK.pi,
+						thing: seed as never,
+					});
+					try {
+						assert.deepEqual(ref.roles!.value, [{ ...coding, level: "standard" }]);
+						assert.equal(ref.classifierRouting!.value, true, "the v2 classifier default stays");
+					} finally {
+						ref.release();
+					}
+				},
+				context,
+				{ principal: ann },
+			),
+		);
+	} finally {
+		await oldK.close();
+	}
+});
+
 it("keeps Pi's defaults live across a server reload and refuses removing the fixed seed", async () => {
 	const thing = await piSettingsThing();
 	const ann = await k.person("Ann");
@@ -3282,10 +3735,16 @@ it("keeps Pi's defaults live across a server reload and refuses removing the fix
 		name: "coding",
 		description: "Write code",
 		model: roleModel("deepseek-v4.1-flash"),
+		level: "standard",
 		default: true,
 		skills: ["requesting-code-review"],
 	};
-	const review: ModelRole = { name: "review", description: "Check work", model: roleModel("deepseek-v4.1-pro") };
+	const review: ModelRole = {
+		name: "review",
+		description: "Check work",
+		model: roleModel("deepseek-v4.1-pro"),
+		level: "standard",
+	};
 	await withPiSettings(ann, async (ref, ctx) => {
 		await ref.setRoles!({ roles: [coding] }, ctx);
 		await until(ref.roles!, (roles) => roles.length === 1, within("Pi's default roles", ctx));

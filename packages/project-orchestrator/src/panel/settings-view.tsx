@@ -11,7 +11,7 @@ import type { ModelRole } from "../../contract.ts";
 import { messages } from "../../messages.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
-import { roleLine } from "../shared/roles.ts";
+import { roleLine, suggestedRoles, usesAutomaticRoles } from "../shared/roles.ts";
 import { NotProject } from "./not-project.tsx";
 import { RolesEditor } from "./roles-editor.tsx";
 import { Tick } from "./tick.tsx";
@@ -58,6 +58,11 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 		maxExecuting: 0,
 		admissions: { reservations: [], queue: [] },
 	};
+	// While the project follows Pi and Pi's saved list is empty, suggested roles from this session's offered models
+	// are the automatic defaults; offered models loading or unavailable is said honestly, never guessed.
+	const automatic = usesAutomaticRoles(rolesSource, effectiveRoles, piRolesState);
+	const autoRoles = automatic && offered.kind === "ready" ? suggestedRoles(offered.rows) : [];
+	const inheritedRoles = effectiveRoles.length > 0 ? effectiveRoles : autoRoles;
 	const executingCount = admissions.reservations.filter(
 		(one) => one.state === "reserved" || one.state === "attached",
 	).length;
@@ -170,7 +175,9 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								? t("rolesDefaultsLoading")
 								: piRolesState === "failed"
 									? t("rolesDefaultsFailed")
-									: t("rolesUsingPi")}
+									: effectiveRoles.length > 0
+										? t("rolesUsingPi")
+										: t("rolesUsingAuto")}
 						</Text>
 						{editingCopy ? (
 							<>
@@ -182,7 +189,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 									models={offered}
 									onSave={saveRoles}
 									pending={action.pending}
-									roles={effectiveRoles}
+									roles={inheritedRoles}
 									unavailableDefault={unavailableDefault}
 								/>
 								<Stack direction="row" gap="small">
@@ -194,16 +201,47 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 						) : (
 							<>
 								{piRolesState === "ready" ? (
-									effectiveRoles.length === 0 ? (
-										<Text className={styles.hint} data-projects-roles-preview="">
-											{t("roleEmpty")}
-										</Text>
+									automatic ? (
+										offered.kind === "loading" ? (
+											<Text className={styles.hint} data-projects-roles-preview="">
+												{t("rolesAutoModelsLoading")}
+											</Text>
+										) : offered.kind === "failed" ? (
+											<Text className={styles.hint} data-projects-roles-preview="">
+												{t("rolesAutoModelsFailed", offered.error)}
+											</Text>
+										) : offered.kind === "unavailable" ? (
+											<Text className={styles.hint} data-projects-roles-preview="">
+												{t("rolesAutoModelsUnavailable", offered.why)}
+											</Text>
+										) : autoRoles.length === 0 ? (
+											<Text className={styles.hint} data-projects-roles-preview="">
+												{t("rolesAutoNone")}
+											</Text>
+										) : (
+											<>
+												<Text className={styles.hint}>{t("rolesAutoPreviewLabel")}</Text>
+												<ul className={styles.rolePreview} data-projects-roles-preview="">
+													{autoRoles.map((role) => (
+														<li
+															className={styles.rolePreviewRow}
+															key={`${role.name}:${role.level ?? "standard"}`}
+														>
+															{roleLine(role)}
+														</li>
+													))}
+												</ul>
+											</>
+										)
 									) : (
 										<>
 											<Text className={styles.hint}>{t("rolesPreviewLabel")}</Text>
 											<ul className={styles.rolePreview} data-projects-roles-preview="">
 												{effectiveRoles.map((role) => (
-													<li className={styles.rolePreviewRow} key={role.name}>
+													<li
+														className={styles.rolePreviewRow}
+														key={`${role.name}:${role.level ?? "standard"}`}
+													>
 														{roleLine(role)}
 													</li>
 												))}
@@ -213,7 +251,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								) : effectiveRoles.length > 0 ? (
 									<ul className={styles.rolePreview} data-projects-roles-preview="">
 										{effectiveRoles.map((role) => (
-											<li className={styles.rolePreviewRow} key={role.name}>
+											<li className={styles.rolePreviewRow} key={`${role.name}:${role.level ?? "standard"}`}>
 												{roleLine(role)}
 											</li>
 										))}

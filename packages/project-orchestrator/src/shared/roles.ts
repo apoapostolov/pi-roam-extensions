@@ -6,12 +6,15 @@
 import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import {
+	type Complexity,
 	type ModelRole,
 	ROLE_FALLBACKS_MAX,
 	ROLE_PROMPT_MAX,
 	ROLE_SKILLS_MAX,
 	ROLE_TOOL_MAX,
 	ROLE_TOOLS_MAX,
+	type RoleDefaultsState,
+	type RolesSource,
 } from "../../contract.ts";
 import type { ClassifyInput } from "./decision-contract.ts";
 import { canonicalSkillName, skillNameProblem } from "./skills.ts";
@@ -22,6 +25,27 @@ const THINKING: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "
 
 /** A role name's pattern (as `RoleName` in the contract). */
 const ROLE_NAME = /^[a-z][a-z0-9_-]*$/;
+
+/** The complexity levels a role may carry, in schema order. */
+export const COMPLEXITY_LEVELS: readonly Complexity[] = ["minimal", "standard", "high"];
+
+/** How demanding each level is, for floors and comparisons. */
+const COMPLEXITY_RANK: Readonly<Record<Complexity, number>> = { minimal: 0, standard: 1, high: 2 };
+
+/** Whether `value` is a known complexity level. */
+export function isComplexity(value: unknown): value is Complexity {
+	return value === "minimal" || value === "standard" || value === "high";
+}
+
+/** A role's complexity level: its stored `level`, or standard when absent or invalid. */
+export function roleLevel(role: Pick<ModelRole, "level">): Complexity {
+	return isComplexity(role.level) ? role.level : "standard";
+}
+
+/** A complexity level from raw stored data: a known level, else standard (fail-open). */
+export function complexityOf(value: unknown): Complexity {
+	return isComplexity(value) ? value : "standard";
+}
 
 /**
  * `roles` as stored: role names and descriptions, playbook, tool names and skill names trimmed; blank playbooks, empty
@@ -37,6 +61,7 @@ export function normaliseRole(role: ModelRole): ModelRole {
 		name: role.name.trim(),
 		description: role.description.trim(),
 		model: role.model,
+		level: role.level ?? "standard",
 		...(role.default === true ? { default: true } : {}),
 		...(prompt === "" ? {} : { prompt }),
 		...(tools.length === 0 ? {} : { tools }),
@@ -48,6 +73,60 @@ export function normaliseRole(role: ModelRole): ModelRole {
 /** `roles` through `normaliseRole`, a new array (see `normaliseRole`). */
 export function normaliseRoles(roles: readonly ModelRole[]): ModelRole[] {
 	return roles.map(normaliseRole);
+}
+
+/** How a role is named in a prompt, error and `model` string: `coding` for standard, `coding/high` or `coding/minimal` otherwise. */
+export function roleIdentifier(role: ModelRole): string {
+	const level = roleLevel(role);
+	return level === "standard" ? role.name : `${role.name}/${level}`;
+}
+
+/** A role reference as a person or agent writes it: a base name, or `name/level` for one level. */
+export function parseRoleSpec(raw: string): { readonly name: string; readonly level?: Complexity } {
+	const text = raw.trim();
+	const slash = text.lastIndexOf("/");
+	if (slash > 0) {
+		const suffix = text
+			.slice(slash + 1)
+			.trim()
+			.toLowerCase();
+		if (isComplexity(suffix)) return { name: text.slice(0, slash).trim(), level: suffix };
+	}
+	return { name: text };
+}
+
+/** The order a missing level of a role family falls back in: requested first, then standard, high and minimal. */
+export const ROLE_LEVEL_FALLBACK: readonly Complexity[] = ["standard", "high", "minimal"];
+
+/** A role entry resolved from a base name and complexity level. */
+export type RoleResolution = {
+	readonly role: ModelRole;
+	/** The level asked for (standard when none was named). */
+	readonly requestedLevel: Complexity;
+	/** True when the family had no entry at the requested level and another level of it was used. */
+	readonly levelFallback: boolean;
+};
+
+/**
+ * The role entry of family `name` at `level`, or the first entry of the same family in fallback order (requested,
+ * standard, high, minimal); undefined when no role has that name. Case-insensitive on the name.
+ */
+export function resolveRoleEntry(
+	roles: readonly ModelRole[],
+	name: string,
+	level: Complexity = "standard",
+): RoleResolution | undefined {
+	const wanted = name.trim().toLowerCase();
+	const family = roles.filter((one) => one.name.trim().toLowerCase() === wanted);
+	if (family.length === 0) return undefined;
+	const exact = family.find((one) => roleLevel(one) === level);
+	if (exact !== undefined) return { role: exact, requestedLevel: level, levelFallback: false };
+	for (const candidate of ROLE_LEVEL_FALLBACK) {
+		if (candidate === level) continue;
+		const found = family.find((one) => roleLevel(one) === candidate);
+		if (found !== undefined) return { role: found, requestedLevel: level, levelFallback: true };
+	}
+	return { role: family[0]!, requestedLevel: level, levelFallback: true };
 }
 
 /** What is wrong with one of a role's skill names, or none (the shared skill-name rule, worded for a role). */
@@ -72,8 +151,11 @@ export function roleProblem(roles: readonly ModelRole[]): string | undefined {
 	for (const role of roles) {
 		const name = role.name.trim();
 		if (!ROLE_NAME.test(name)) return `projects: "${name}" is not a role name (lowercase letters, digits, - and _)`;
-		const key = name.toLowerCase();
-		if (seen.has(key)) return `projects: two model roles are called "${name}"`;
+		if (role.level !== undefined && !isComplexity(role.level))
+			return `projects: the model role "${name}" has an unknown level "${String(role.level)}" (use minimal, standard or high)`;
+		const level = roleLevel(role);
+		const key = `${name.toLowerCase()}:${level}`;
+		if (seen.has(key)) return `projects: two model roles are called "${name}" at the ${level} level`;
 		seen.add(key);
 		if (role.description.trim() === "") return `projects: the model role "${name}" needs a description`;
 		if ((role.prompt ?? "").length > ROLE_PROMPT_MAX)
@@ -193,8 +275,10 @@ export function defaultModel(role: ModelRole, rows: readonly ProviderRows[] | un
 
 /** A role's delegation profile, resolved against the models a session offers: what `resolve_role` answers. */
 export type RoleProfile = {
-	/** The role's name. */
+	/** The role's name (its family name). */
 	readonly role: string;
+	/** The role entry's complexity level (standard when missing). */
+	readonly level: Complexity;
 	/** What the role is for. */
 	readonly description: string;
 	/** Whether it is the project's default role. */
@@ -227,6 +311,7 @@ export function roleProfile(role: ModelRole, rows: readonly ProviderRows[] | und
 	const fallbacks = role.fallbacks ?? [];
 	const base = {
 		role: role.name,
+		level: roleLevel(role),
 		description: role.description,
 		default: role.default === true,
 		tools,
@@ -243,8 +328,10 @@ export function roleProfile(role: ModelRole, rows: readonly ProviderRows[] | und
 	};
 }
 
-/** The classifier question's id: the one question a role classification asks. */
+/** The classifier question's id for the role family. */
 export const CLASSIFY_QUESTION = "role";
+/** The classifier question's id for the task's complexity level. */
+export const CLASSIFY_COMPLEXITY_QUESTION = "complexity";
 /** The option meaning no configured role fits: the spawn keeps today's default or cheapest model. */
 export const CLASSIFY_OTHER = "other";
 /** How long one classification may take: short, because role routing is advisory and must not hold a spawn. */
@@ -253,6 +340,32 @@ export const CLASSIFY_TIMEOUT_MS = 2_000;
 export const CLASSIFY_MIN_CONFIDENCE = 0.55;
 /** How far ahead of the next option the chosen role's probability must be. */
 export const CLASSIFY_MIN_LEAD = 0.1;
+
+/** What each complexity choice means to the classifier (the criteria descriptions it reads). */
+export const CLASSIFY_COMPLEXITY_CRITERIA: Readonly<Record<Complexity, string>> = {
+	high: "Deep or risky work: design, multi-file changes, tricky debugging, careful review, planning or a subtle fix.",
+	standard: "The usual work: a clear task of moderate size, normal code changes, routine research, docs or tests.",
+	minimal: "Small or quick work: a one-line fix, a quick lookup, a simple rename or a short answer.",
+};
+
+/** A role family's minimum level: review and planning are never routed below standard. */
+const ROLE_COMPLEXITY_FLOOR: Readonly<Record<string, Complexity>> = {
+	review: "standard",
+	planning: "standard",
+	plan: "standard",
+};
+
+/** The floor level for role family `role`, or undefined when it has none. */
+export function complexityFloor(role: string): Complexity | undefined {
+	return ROLE_COMPLEXITY_FLOOR[role.trim().toLowerCase()];
+}
+
+/** `level` raised to the role family's floor when it is below it. */
+export function applyComplexityFloor(role: string, level: Complexity): Complexity {
+	const floor = complexityFloor(role);
+	if (floor === undefined) return level;
+	return COMPLEXITY_RANK[level] < COMPLEXITY_RANK[floor] ? floor : level;
+}
 
 /** What a classification is asked about: the smallest useful state, never the transcript or the person's message. */
 export type ClassifySubject = {
@@ -263,20 +376,36 @@ export type ClassifySubject = {
 };
 
 /**
- * The `Classifiers.classify` request for `subject`: one `choice` question over the project's configured roles plus
- * `other`, a short timeout, and the task, thread name, project goal and role descriptions as its state.
+ * The `Classifiers.classify` request for `subject`: two `choice` questions — the project's configured role families
+ * plus `other`, and the task's complexity (high, standard or minimal) — a short timeout, and the task, thread name,
+ * project goal and role descriptions (with their configured levels) as its state.
  */
 export function classifierRequest(subject: ClassifySubject): ClassifyInput {
 	const { task, name = "", goal = "", roles } = subject;
+	const families = new Map<
+		string,
+		{ readonly name: string; readonly description: string; readonly levels: Complexity[] }
+	>();
+	for (const role of roles) {
+		const key = role.name.toLowerCase();
+		const level = roleLevel(role);
+		const family = families.get(key);
+		if (family === undefined) families.set(key, { name: role.name, description: role.description, levels: [level] });
+		else if (!family.levels.includes(level)) family.levels.push(level);
+	}
 	const criteria: Record<string, string> = {};
-	for (const role of roles) criteria[role.name] = role.description;
+	for (const family of families.values()) criteria[family.name] = family.description;
 	criteria[CLASSIFY_OTHER] = "No suitable role, ordinary conversation, or insufficient information.";
 	return {
 		state: {
 			task,
 			threadName: name,
 			projectGoal: goal,
-			roles: roles.map(({ name: roleName, description }) => ({ name: roleName, description })),
+			roles: [...families.values()].map(({ name: roleName, description, levels }) => ({
+				name: roleName,
+				description,
+				levels: [...levels],
+			})),
 		},
 		questions: {
 			[CLASSIFY_QUESTION]: {
@@ -284,6 +413,16 @@ export function classifierRequest(subject: ClassifySubject): ClassifyInput {
 				instructions:
 					"Which configured role best fits the delegated task? Choose other for chitchat, unclear, or no suitable role.",
 				criteria,
+			},
+			[CLASSIFY_COMPLEXITY_QUESTION]: {
+				type: "choice",
+				instructions:
+					"How demanding is the delegated task? Choose high for deep or risky work, standard for usual work, minimal for small or quick tasks.",
+				criteria: {
+					high: CLASSIFY_COMPLEXITY_CRITERIA.high,
+					standard: CLASSIFY_COMPLEXITY_CRITERIA.standard,
+					minimal: CLASSIFY_COMPLEXITY_CRITERIA.minimal,
+				},
 			},
 		},
 		timeoutMs: CLASSIFY_TIMEOUT_MS,
@@ -313,27 +452,30 @@ export type ClassifyTolerance = {
 	readonly minLead?: number;
 };
 
-/**
- * The configured role a classification picked, or `undefined` for no override: one the provider answered (`stop`),
- * a `choice` naming a configured role in any case, confidence at least `minConfidence`, and its probability at
- * least `minLead` above the next-highest option's. `other`, an unknown label, a missing probability, a tie or a
- * failed call all mean none: the spawn keeps the default role or the cheapest model.
- */
-export function classifiedRole(
-	result: Classification | undefined,
-	roles: readonly ModelRole[],
-	tolerance: ClassifyTolerance = {},
+/** A confident classifier role pick: its base name and complexity level (with the role family's floor applied). */
+export type ClassifiedRole = {
+	readonly role: string;
+	readonly level: Complexity;
+};
+
+/** Whether one choice answer is confident enough and ahead enough of its runner-up. */
+function confidentChoice(
+	answer:
+		| {
+				readonly type?: string;
+				readonly choice?: unknown;
+				readonly probabilities?: unknown;
+				readonly confidence?: unknown;
+		  }
+		| undefined,
+	minConfidence: number,
+	minLead: number,
+	match: (label: string, choice: string) => boolean,
 ): string | undefined {
-	const minConfidence = tolerance.minConfidence ?? CLASSIFY_MIN_CONFIDENCE;
-	const minLead = tolerance.minLead ?? CLASSIFY_MIN_LEAD;
-	if (result?.stopReason !== "stop") return undefined;
-	const answer = result.answers?.[CLASSIFY_QUESTION];
 	if (answer === undefined || answer.type !== "choice") return undefined;
 	if (typeof answer.choice !== "string") return undefined;
 	const picked = answer.choice.trim();
-	if (picked === "" || picked.toLowerCase() === CLASSIFY_OTHER) return undefined;
-	const role = roles.find((one) => one.name.toLowerCase() === picked.toLowerCase());
-	if (role === undefined) return undefined;
+	if (picked === "") return undefined;
 	const confidence = answer.confidence;
 	if (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < minConfidence) return undefined;
 	const probabilities = answer.probabilities;
@@ -344,24 +486,70 @@ export function classifiedRole(
 	let runnerUp = 0;
 	for (const [label, value] of entries) {
 		if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-		if (label === answer.choice) winner = value;
+		if (match(label, picked)) winner = value;
 		else runnerUp = Math.max(runnerUp, value);
 	}
 	if (winner === undefined || winner - runnerUp < minLead) return undefined;
-	return role.name;
+	return picked;
+}
+
+/** The complexity answer, or standard when it is missing, unsure, malformed or unknown (backward compatible, fail-open). */
+function chosenComplexity(result: Classification, tolerance: ClassifyTolerance): Complexity {
+	const minConfidence = tolerance.minConfidence ?? CLASSIFY_MIN_CONFIDENCE;
+	const minLead = tolerance.minLead ?? CLASSIFY_MIN_LEAD;
+	const answer = result.answers?.[CLASSIFY_COMPLEXITY_QUESTION];
+	const picked = confidentChoice(
+		answer,
+		minConfidence,
+		minLead,
+		(label, choice) => label.toLowerCase() === choice.toLowerCase(),
+	);
+	const level = picked?.toLowerCase();
+	return isComplexity(level) ? level : "standard";
 }
 
 /**
- * The classifier's verdict for a spawn as one bounded fallback category, and the configured role it picked when it
- * picked one: `none` when a role was chosen, the reason otherwise (`classifier_other`, `classifier_unknown_role`,
- * `classifier_uncertain`), or a failure category when the call did not answer (`classifier_timeout`,
- * `classifier_unconfigured`, `classifier_error`). Pure: the worker's routing and the tests share it.
+ * The configured role and complexity a classification picked, or `undefined` for no override: one the provider
+ * answered (`stop`), a `choice` naming a configured role family in any case with confidence at least
+ * `minConfidence` and its probability at least `minLead` above the next-highest option's. The complexity question is
+ * read when present with the same confidence and lead checks; a missing, unsure, malformed or unknown complexity
+ * answer falls back to standard, and role families with a floor (review, planning) are raised to it. `other`, an
+ * unknown label, a missing probability, a tie or a failed call all mean none: the spawn keeps the default role or the
+ * cheapest model.
+ */
+export function classifiedRole(
+	result: Classification | undefined,
+	roles: readonly { readonly name: string }[],
+	tolerance: ClassifyTolerance = {},
+): ClassifiedRole | undefined {
+	const minConfidence = tolerance.minConfidence ?? CLASSIFY_MIN_CONFIDENCE;
+	const minLead = tolerance.minLead ?? CLASSIFY_MIN_LEAD;
+	if (result?.stopReason !== "stop") return undefined;
+	const answer = result.answers?.[CLASSIFY_QUESTION];
+	if (answer === undefined || answer.type !== "choice") return undefined;
+	if (typeof answer.choice !== "string") return undefined;
+	const picked = answer.choice.trim();
+	if (picked === "" || picked.toLowerCase() === CLASSIFY_OTHER) return undefined;
+	const role = roles.find((one) => one.name.toLowerCase() === picked.toLowerCase());
+	if (role === undefined) return undefined;
+	const choice = confidentChoice(answer, minConfidence, minLead, (label) => label === answer.choice);
+	if (choice === undefined) return undefined;
+	const level = applyComplexityFloor(role.name, chosenComplexity(result, tolerance));
+	return { role: role.name, level };
+}
+
+/**
+ * The classifier's verdict for a spawn as one bounded fallback category, and the configured role and complexity it
+ * picked when it picked one: `none` when a role was chosen, the reason otherwise (`classifier_other`,
+ * `classifier_unknown_role`, `classifier_uncertain`), or a failure category when the call did not answer
+ * (`classifier_timeout`, `classifier_unconfigured`, `classifier_error`). Pure: the worker's routing and the tests
+ * share it.
  */
 export function classifierVerdict(
 	result: (Classification & { readonly errorKind?: unknown }) | undefined,
 	roles: readonly { readonly name: string }[],
 	tolerance: ClassifyTolerance = {},
-): { readonly role?: string; readonly category: TraceFallback } {
+): { readonly role?: string; readonly level?: Complexity; readonly category: TraceFallback } {
 	if (result === undefined) return { category: "classifier_timeout" };
 	if (result.stopReason !== "stop") {
 		if (result.stopReason === "aborted") return { category: "classifier_timeout" };
@@ -376,8 +564,8 @@ export function classifierVerdict(
 			return { category: "classifier_unconfigured" };
 		return { category: "classifier_error" };
 	}
-	const picked = classifiedRole(result, roles as never, tolerance);
-	if (picked !== undefined) return { role: picked, category: "none" };
+	const picked = classifiedRole(result, roles, tolerance);
+	if (picked !== undefined) return { role: picked.role, level: picked.level, category: "none" };
 	const answer = result.answers?.[CLASSIFY_QUESTION];
 	const choice = answer?.type === "choice" && typeof answer.choice === "string" ? answer.choice.trim() : "";
 	if (choice === "" || choice.toLowerCase() === CLASSIFY_OTHER) return { category: "classifier_other" };
@@ -386,7 +574,10 @@ export function classifierVerdict(
 	return { category: "classifier_uncertain" };
 }
 
-/** A role as the prompt lists it: its name, what it is for, its backups, skills, and whether it is the default. */
+/**
+ * A role as the prompt lists it: its identifier (name, or name/level when not standard), what it is for, its backups,
+ * skills, and whether it is the default.
+ */
 export function roleLine(role: ModelRole): string {
 	const backups = role.fallbacks?.length ?? 0;
 	const more = backups === 0 ? "" : ` (+${backups} backup${backups === 1 ? "" : "s"})`;
@@ -396,7 +587,7 @@ export function roleLine(role: ModelRole): string {
 	// Never the model id here: the orchestrator gives a thread its role by name, and the plugin resolves the model
 	// (resolve_role reports it when the orchestrator needs to know). A model id in the prompt could be copied into a
 	// spawn and go stale when a person changes the role in Settings.
-	return `${role.name} — ${role.description}${more}${skillWords}${fallback}`;
+	return `${roleIdentifier(role)} — ${role.description}${more}${skillWords}${fallback}`;
 }
 
 /**
@@ -435,7 +626,7 @@ export function roleTask(role: ModelRole): string | undefined {
 	const skillLines = roleSkillsLines(role.skills ?? []);
 	const tools = role.tools === undefined || role.tools.length === 0 ? "" : role.tools.join(", ");
 	if (prompt === "" && skillLines.length === 0 && tools === "") return undefined;
-	const lines = ["", "", "---", `Your role: ${role.name} — ${role.description}`];
+	const lines = ["", "", "---", `Your role: ${roleIdentifier(role)} — ${role.description}`];
 	if (prompt !== "") lines.push(prompt);
 	lines.push(...skillLines);
 	if (tools !== "") lines.push(`Tools this role reaches for: ${tools}`);
@@ -453,7 +644,7 @@ export function roleSkillsPrompt(role: ModelRole): string | undefined {
 	const data = skillNamesJson(role.skills ?? []);
 	if (data === "[]") return undefined;
 	return [
-		`Your assigned role: ${role.name} — ${role.description}`,
+		`Your assigned role: ${roleIdentifier(role)} — ${role.description}`,
 		`Required skills for this assignment (JSON array of exact names): ${data}`,
 		"Read any required skills not yet loaded for this assignment, and re-check when your location changes.",
 		...ROLE_SKILLS_NOTE.split("\n"),
@@ -466,60 +657,129 @@ export function withRoleTask(task: string, role: ModelRole): string {
 	return section === undefined ? task : `${task}${section}`;
 }
 
-/** One suggested role: its name and description, the model id and thinking, and whether it is the default. */
+/** One suggested role: its family, level and description, candidate models in order, and whether it is the default. */
 const SUGGESTED: readonly {
 	readonly name: string;
+	readonly level: Complexity;
 	readonly description: string;
-	readonly model: string;
-	readonly thinking: ThinkingLevel;
+	readonly models: readonly { readonly model: string; readonly thinking: ThinkingLevel }[];
 	readonly default?: true;
 }[] = [
 	{
 		name: "coding",
-		description: "Write, change and fix code",
-		model: "deepseek-v4.1-flash",
-		thinking: "high",
+		level: "high",
+		description: "Write, change and fix code: design, multi-file changes and tricky fixes",
+		models: [{ model: "deepseek-v4.1-flash", thinking: "high" }],
 		default: true,
 	},
 	{
+		name: "coding",
+		level: "standard",
+		description: "Write, change and fix code",
+		models: [
+			{ model: "deepseek-v4.1-flash", thinking: "low" },
+			{ model: "qwen3.8-flash", thinking: "low" },
+		],
+	},
+	{
+		name: "coding",
+		level: "minimal",
+		description: "Small, simple code changes and quick fixes",
+		models: [
+			{ model: "qwen3.8-flash", thinking: "minimal" },
+			{ model: "hy4-flash", thinking: "off" },
+			{ model: "deepseek-v4.1-flash", thinking: "low" },
+		],
+	},
+	{
 		name: "research",
+		level: "standard",
 		description: "Read code and docs, investigate, find out",
-		model: "gpt-5.6-luna",
-		thinking: "medium",
+		models: [{ model: "gpt-5.6-luna", thinking: "medium" }],
 	},
 	{
 		name: "review",
+		level: "standard",
 		description: "Check another thread's work and evidence",
-		model: "deepseek-v4-pro",
-		thinking: "high",
+		models: [{ model: "deepseek-v4-pro", thinking: "high" }],
 	},
-	{ name: "writing", description: "Docs, summaries, reports", model: "hy4-flash", thinking: "off" },
-	{ name: "testing", description: "Write and run tests", model: "qwen3.8-flash", thinking: "low" },
+	{
+		name: "writing",
+		level: "standard",
+		description: "Docs, summaries, reports",
+		models: [{ model: "hy4-flash", thinking: "off" }],
+	},
+	{
+		name: "testing",
+		level: "standard",
+		description: "Write and run tests",
+		models: [{ model: "qwen3.8-flash", thinking: "low" }],
+	},
 ];
 
 /**
- * The roles to start from, built from the models `rows` offer: coding on DeepSeek V4.1 Flash 1214 (the default),
- * research on GPT-5.6 Luna, review on DeepSeek V4 Pro, writing on Hy4.1 Flash, testing on Qwen3.8 Flash. A role whose
- * model no offered provider lists is left out.
+ * Whether a project's roles are the automatic suggested defaults: it follows Pi and Pi's saved default list is
+ * empty. A person's saved defaults, a project's own list (including an explicit empty one) and unknown Pi defaults
+ * are never automatic.
+ */
+export function usesAutomaticRoles(
+	source: RolesSource,
+	piRoles: readonly ModelRole[],
+	piState: RoleDefaultsState | undefined = "ready",
+): boolean {
+	return source === "pi" && piRoles.length === 0 && (piState === undefined || piState === "ready");
+}
+
+/**
+ * The roles a project routes with: its own saved list when it uses its own (including an explicit empty list that
+ * disables roles); Pi's saved defaults when it follows Pi and they are nonempty; otherwise, while it follows Pi and
+ * the saved list is empty, the suggested roles built from `rows`, the session's offered models (none while the
+ * offered models are unknown, or when no suggested model is offered). `piState` is the server's live read of Pi's
+ * defaults: while loading or failed the automatic list is not guessed. Derived, never stored.
+ */
+export function resolveEffectiveRoles(
+	source: RolesSource,
+	projectRoles: readonly ModelRole[],
+	piRoles: readonly ModelRole[],
+	piState: RoleDefaultsState | undefined,
+	rows: readonly ProviderRows[] | undefined,
+): readonly ModelRole[] {
+	if (source === "project") return projectRoles;
+	if (piRoles.length > 0) return piRoles;
+	if (piState !== undefined && piState !== "ready") return [];
+	return rows === undefined ? [] : suggestedRoles(rows);
+}
+
+/**
+ * The roles to start from, built from the models `rows` offer: coding at high (DeepSeek V4.1 Flash, the default when
+ * offered), standard and minimal (a free or cheap model when one is offered), research on GPT-5.6 Luna, review on
+ * DeepSeek V4 Pro, writing on Hy4.1 Flash and testing on Qwen3.8 Flash. A role whose candidate models no offered
+ * provider lists is left out.
  */
 export function suggestedRoles(rows: readonly ProviderRows[]): ModelRole[] {
 	const roles: ModelRole[] = [];
 	for (const want of SUGGESTED) {
-		for (const row of rows) {
-			const info = row.models.find(({ model }) => model === want.model);
-			if (info === undefined) continue;
-			roles.push({
-				name: want.name,
-				description: want.description,
-				model: {
-					provider: row.provider,
-					model: info.model,
-					thinking: nearestThinking(info.thinkingLevels, want.thinking),
-				},
-				...(want.default === true ? { default: true } : {}),
-			});
-			break;
+		let chosen: ModelRole | undefined;
+		for (const candidate of want.models) {
+			for (const row of rows) {
+				const info = row.models.find(({ model }) => model === candidate.model);
+				if (info === undefined) continue;
+				chosen = {
+					name: want.name,
+					description: want.description,
+					model: {
+						provider: row.provider,
+						model: info.model,
+						thinking: nearestThinking(info.thinkingLevels, candidate.thinking),
+					},
+					level: want.level,
+					...(want.default === true ? { default: true } : {}),
+				};
+				break;
+			}
+			if (chosen !== undefined) break;
 		}
+		if (chosen !== undefined) roles.push(chosen);
 	}
 	return roles;
 }
