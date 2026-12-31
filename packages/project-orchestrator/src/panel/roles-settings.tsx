@@ -115,7 +115,7 @@ export function RolesSettings({ held, workspace, readOnly }: ThingSettingsProps<
 			data-projects-general-settings=""
 			gap="xxSmall"
 		>
-			<Heading className={styles.rolesSettingsHeading} level={2} size={5}>
+			<Heading className={styles.settingsHeading} level={2} size={5}>
 				{t("roleSettingsHeading")}
 			</Heading>
 			<RowNote>{t("roleSettingsNote")}</RowNote>
@@ -165,7 +165,7 @@ export function RolesSettings({ held, workspace, readOnly }: ThingSettingsProps<
 				skillNote={t("roleSkillsNoteShort")}
 				skillSuggestions={skillSuggestions}
 			/>
-			<Heading className={styles.rolesSettingsHeading} level={2} size={5}>
+			<Heading className={styles.settingsHeading} level={2} size={5}>
 				{t("classifierRoutingSettingsHeading")}
 			</Heading>
 			<div className={styles.machineLine}>

@@ -652,6 +652,12 @@ it("says saved-empty uses automatic roles and enables classifier routing for new
 	const session = (await browser.evaluate("location.pathname.split('/')[3]")) as WorkspaceId;
 	await browser.click("[data-projects-gear]");
 	await browser.wait("document.querySelector('[data-projects-settings]') !== null");
+	assert.deepEqual(
+		await browser.evaluate(
+			`[...document.querySelectorAll('[data-projects-settings] h2')].map((heading) => heading.textContent.trim())`,
+		),
+		["Classification of Worker Roles", "Model roles", "Concurrency"],
+	);
 	const projectSwitch = '[data-projects-classifier] [role="checkbox"]';
 	await browser.wait(`document.querySelector('${projectSwitch}') !== null`);
 	assert.equal(
