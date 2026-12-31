@@ -1,5 +1,6 @@
 import type { Ctx, PiRoamPrincipal, Reference, ThingId } from "@earendil-works/pi-roam/v1";
 import { createPulseClock } from "./clock.ts";
+import { determinePulseResult, type PulseEvidence } from "./evaluate.ts";
 import {
 	PULSE_CONCURRENCY,
 	PULSE_LEASE_MS,
@@ -22,7 +23,7 @@ export function createPulseDispatcher({
 }: {
 	readonly store: Reference<typeof PulseStore>;
 	readonly ctx: Ctx<PiRoamPrincipal>;
-	readonly check: (key: PulseOccurrence, signal: AbortSignal) => Promise<PulseOutcome>;
+	readonly check: (key: PulseOccurrence, signal: AbortSignal) => Promise<PulseEvidence>;
 	readonly nextSlot: (key: ScheduledOccurrence, outcome: PulseOutcome, now: number) => number;
 	readonly onError: (error: unknown) => void;
 }): { readonly request: () => void; readonly close: () => void } {
@@ -53,8 +54,12 @@ export function createPulseDispatcher({
 
 	async function run(key: PulseOccurrence, token: string, owner: AbortSignal): Promise<void> {
 		let outcome: PulseOutcome;
+		let evidence: PulseEvidence | undefined;
+		let completed = false;
 		try {
-			outcome = await checkBeforeDeadline(owner, (signal) => check(key, signal));
+			const { goal, review, completion } = await checkBeforeDeadline(owner, (signal) => check(key, signal));
+			evidence = { goal, review, completion };
+			({ outcome, completed } = determinePulseResult(evidence));
 		} catch (error) {
 			if (owner.aborted) return;
 			onError(error);
@@ -63,7 +68,7 @@ export function createPulseDispatcher({
 		if (owner.aborted) return;
 		const now = Date.now();
 		let nextAt = 0;
-		if ("slotAt" in key) {
+		if ("slotAt" in key && !completed) {
 			try {
 				nextAt = nextSlot(key, outcome, now);
 				if (nextAt !== 0 && (!Number.isSafeInteger(nextAt) || nextAt <= now || nextAt <= key.slotAt)) {
@@ -73,10 +78,11 @@ export function createPulseDispatcher({
 				// A broken calendar must not re-arm the same occurrence on every pass.
 				onError(error);
 				outcome = "failed";
+				evidence = undefined;
 				nextAt = 0;
 			}
 		}
-		await store.settle({ key, token, now, outcome, nextAt }, ctx);
+		await store.settle({ key, token, now, outcome, nextAt, ...(evidence === undefined ? {} : { evidence }) }, ctx);
 	}
 
 	function close() {
@@ -88,7 +94,7 @@ export function createPulseDispatcher({
 	return { request: clock.request, close };
 }
 
-async function checkBeforeDeadline(owner: AbortSignal, check: (signal: AbortSignal) => Promise<PulseOutcome>) {
+async function checkBeforeDeadline(owner: AbortSignal, check: (signal: AbortSignal) => Promise<PulseEvidence>) {
 	const signal = AbortSignal.any([owner, AbortSignal.timeout(CHECK_DEADLINE_MS)]);
 	signal.throwIfAborted();
 	const stopped = Promise.withResolvers<never>();

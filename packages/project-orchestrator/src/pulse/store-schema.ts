@@ -17,6 +17,7 @@ import {
 	union,
 } from "@earendil-works/pi-roam/v1";
 import { projectsPlugin } from "../../plugin.ts";
+import { PulseEvidence } from "./evaluate.ts";
 
 export const PULSE_LEASE_MS = 60_000;
 export const PULSE_RUNS_KEPT = 40;
@@ -38,8 +39,22 @@ const Token = str({ min: 1, max: 64 });
 const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
 const CardKey = obj(cardKey);
 const DispatchWindow = obj({ now: ClockTime, exclude: opt(arr(ThingId, { max: PULSE_CONCURRENCY })) });
-const result = { ...revisionKey, finishedAt: ClockTime, outcome: Outcome };
+const result = {
+	...revisionKey,
+	finishedAt: ClockTime,
+	outcome: Outcome,
+	evidence: opt(PulseEvidence),
+	preview: opt(bool()),
+};
 const Receipt = union([obj({ ...result, ...scheduled }), obj({ ...result, ...manual })]);
+const CompletionState = obj({
+	revision: Revision,
+	finishedAt: ClockTime,
+	outcome: Outcome,
+	origin: Origin,
+	evidence: PulseEvidence,
+	paused: bool(),
+});
 
 export type PulseCardKey = Static<typeof CardKey>;
 export type PulseOccurrence = Static<typeof OccurrenceKey>;
@@ -74,7 +89,7 @@ export const Plans = evolveTable(PlansV1, (table) =>
 export type Plan = RowOf<ColumnsOf<typeof Plans>>;
 
 // Pulse has never served a production store. Do not import the experimental scheduled-only receipts.
-export const Runs = projectsPlugin.table("pulse-runs", {
+const RunsV1 = projectsPlugin.table("pulse-runs", {
 	version: 1,
 	columns: {
 		project: ThingId,
@@ -89,9 +104,29 @@ export const Runs = projectsPlugin.table("pulse-runs", {
 	indexes: { by_card_end: ["project", "card", "finishedAt"] },
 });
 
+export const Runs = evolveTable(RunsV1, (table) =>
+	table.add("evidence", opt(json(PulseEvidence, { version: 1 }))).add("preview", opt(bool())),
+);
+
+/** The latest completion survives history pruning and is retained after explicit resume. */
+export const Completions = projectsPlugin.table("pulse-completions", {
+	version: 1,
+	columns: {
+		project: ThingId,
+		card: str(),
+		revision: int(),
+		origin: json(Origin, { version: 1 }),
+		finishedAt: int(),
+		outcome: json(Outcome, { version: 1 }),
+		evidence: json(PulseEvidence, { version: 1 }),
+		paused: bool(),
+	},
+	key: ["project", "card"],
+});
+
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		setEnabled: method(
@@ -115,8 +150,20 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 		claim: method(obj({ key: OccurrenceKey, now: ClockTime }), union([Token, nul()])),
 		renew: method(obj({ key: OccurrenceKey, token: Token, now: ClockTime }), bool()),
 		settle: method(
-			obj({ key: OccurrenceKey, token: Token, now: ClockTime, outcome: Outcome, nextAt: ClockTime }),
+			obj({
+				key: OccurrenceKey,
+				token: Token,
+				now: ClockTime,
+				outcome: Outcome,
+				nextAt: ClockTime,
+				evidence: opt(PulseEvidence),
+			}),
 			bool(),
+		),
+		completionState: method(CardKey, union([CompletionState, nul()])),
+		resumeCompleted: method(
+			obj({ ...cardKey, expectedRevision: Revision, now: ClockTime, nextAt: SlotTime }),
+			union([Revision, nul()]),
 		),
 		history: method(CardKey, arr(Receipt, { max: PULSE_RUNS_KEPT })),
 	},

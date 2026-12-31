@@ -1,5 +1,5 @@
-import { arr, obj, oneOf, type Static, str, union } from "@earendil-works/pi-roam/v1";
-import { type Outputs, type PullState, type Pulls, PullUrl } from "../../contract.ts";
+import { arr, int, obj, oneOf, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { type Outputs, type Pulls, PullUrl } from "../../contract.ts";
 
 export const PULSE_GATES_MAX = 8;
 /** Mutable PR facts older than this do not support either escalation or quiet evidence. */
@@ -27,27 +27,34 @@ export type PulseProjectSnapshot = {
 	readonly pulls: Pulls;
 };
 
-type UnknownReason =
-	| "not-tracked"
-	| "not-observed"
-	| "invalid-observation"
-	| "stale"
-	| "unknown-state"
-	| "checks-inconclusive";
-export type PulseDecision =
-	| { readonly verdict: "unknown"; readonly url: string; readonly reason: UnknownReason }
-	| {
-			readonly verdict: "pass" | "fail";
-			readonly url: string;
-			readonly observedAt: number;
-			readonly value: PullState["state" | "checks"];
-	  };
-export type PulseEvaluation = {
+const UnknownReason = oneOf(
+	"not-tracked",
+	"not-observed",
+	"invalid-observation",
+	"stale",
+	"unknown-state",
+	"checks-inconclusive",
+);
+type UnknownReason = Static<typeof UnknownReason>;
+const Decision = union([
+	obj({ verdict: oneOf("unknown"), url: PullUrl, reason: UnknownReason }),
+	obj({
+		verdict: oneOf("pass", "fail"),
+		url: PullUrl,
+		observedAt: int({ min: 1 }),
+		value: oneOf("open", "draft", "merged", "closed", "passed", "failed"),
+	}),
+]);
+export const PulseEvidence = obj({
+	goal: Decision,
+	review: arr(Decision, { max: PULSE_GATES_MAX }),
+	completion: arr(Decision, { max: PULSE_GATES_MAX }),
+});
+export type PulseDecision = Static<typeof Decision>;
+export type PulseEvidence = Static<typeof PulseEvidence>;
+export type PulseEvaluation = PulseEvidence & {
 	readonly outcome: "active" | "silent" | "needs-input";
-	readonly goal: PulseDecision;
-	readonly review: readonly PulseDecision[];
-	readonly completion: readonly PulseDecision[];
-	/** Completion eligibility only. This function neither pauses nor wakes anything. */
+	/** Eligibility only. The store decides whether the card may change state. */
 	readonly completed: boolean;
 };
 
@@ -71,12 +78,11 @@ function decide(
 	// The cache intentionally stops refreshing a merged PR. That state is final, but its check rollup is not fresh.
 	const immutable = condition.kind === "pull-state" && state === "merged";
 	if (!immutable && snapshot.now - observedAt > PULSE_PULL_FRESH_MS) return unknown("stale");
-	if (condition.kind === "pull-checks-failed" && (checks === "running" || checks === "none")) {
-		return unknown("checks-inconclusive");
+	if (condition.kind === "pull-state") {
+		return { verdict: state === condition.state ? "pass" : "fail", url, observedAt, value: state };
 	}
-	const value = condition.kind === "pull-state" ? state : checks;
-	const expected = condition.kind === "pull-state" ? condition.state : "failed";
-	return { verdict: value === expected ? "pass" : "fail", url, observedAt, value };
+	if (checks === "running" || checks === "none") return unknown("checks-inconclusive");
+	return { verdict: checks === "failed" ? "pass" : "fail", url, observedAt, value: checks };
 }
 
 /** Evaluate each configured predicate against the same snapshot. No prose, network, tools or delivery. */
@@ -91,18 +97,23 @@ export function evaluatePulseGoal(goal: PulseGoal, snapshot: PulseProjectSnapsho
 		for (const url of output.pulls) if (targets.delete(url)) tracked.add(url);
 		if (targets.size === 0) break;
 	}
-	const proposed = decide(goal.condition, snapshot, tracked);
-	const review = goal.review.map(({ condition }) => decide(condition, snapshot, tracked));
-	const completion = goal.completion.map(({ condition }) => decide(condition, snapshot, tracked));
+	return determinePulseResult({
+		goal: decide(goal.condition, snapshot, tracked),
+		review: goal.review.map(({ condition }) => decide(condition, snapshot, tracked)),
+		completion: goal.completion.map(({ condition }) => decide(condition, snapshot, tracked)),
+	});
+}
+
+export function determinePulseResult({ goal, review, completion }: PulseEvidence): PulseEvaluation {
 	let outcome: PulseEvaluation["outcome"];
-	if (proposed.verdict === "unknown") outcome = "needs-input";
+	if (goal.verdict === "unknown") outcome = "needs-input";
 	// An explicit veto is conclusive regardless of the other review gates. Without a veto, all must pass.
-	else if (proposed.verdict === "fail" || review.some(({ verdict }) => verdict === "fail")) outcome = "silent";
+	else if (goal.verdict === "fail" || review.some(({ verdict }) => verdict === "fail")) outcome = "silent";
 	else if (review.some(({ verdict }) => verdict === "unknown")) outcome = "needs-input";
 	else outcome = "active";
 	return {
 		outcome,
-		goal: proposed,
+		goal,
 		review,
 		completion,
 		completed: completion.length > 0 && completion.every(({ verdict }) => verdict === "pass"),

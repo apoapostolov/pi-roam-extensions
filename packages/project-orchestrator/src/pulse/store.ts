@@ -14,7 +14,9 @@ import {
 	type Tx,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
+import { determinePulseResult } from "./evaluate.ts";
 import {
+	Completions,
 	Enabled,
 	OFF,
 	type Plan,
@@ -88,6 +90,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PulseStore, (_params, self) => {
 		const plans = self.table(Plans);
 		const runs = self.table(Runs);
+		const completions = self.table(Completions);
 		const switches = self.table(Enabled);
 		const projectPlans = async (tx: Tx, project: ThingId) =>
 			(
@@ -142,6 +145,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					const plan = await tx.get(plans, { project, card });
 					if ((plan?.revision ?? 0) !== expectedRevision) return null;
 					if (plan === undefined && (await projectPlans(tx, project)).length >= PROJECT_PLANS_MAX) return null;
+					if (nextAt !== OFF && (await tx.get(completions, { project, card }))?.paused === true) return null;
 					const gate = await tx.get(switches, { project });
 					const revision = expectedRevision + 1;
 					tx.put(plans, {
@@ -219,37 +223,71 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.update(plans, pk, { leaseUntil, dispatchAt: leaseUntil });
 					return true;
 				}, ctx),
-			settle: ({ key, token, now, outcome, nextAt }, ctx) =>
+			settle: ({ key, token, now, outcome, nextAt, evidence }, ctx) =>
 				self.tx(async (tx) => {
 					const pk = primary(key);
 					const plan = await tx.get(plans, pk);
 					if (!plan || !owns(plan, key, token, now)) return false;
 					const manual = "requestId" in key;
+					const preview = manual && plan.slotAt === OFF;
 					if (nextAt !== OFF && (manual || nextAt <= now || nextAt <= key.slotAt)) return false;
+					const result = evidence === undefined ? undefined : determinePulseResult(evidence);
+					if (result !== undefined && result.outcome !== outcome) return false;
+					const pause = result?.completed === true && !preview;
 					const identity = { ...pk, revision: key.revision, runId: runId(key) };
 					if ((await tx.get(runs, identity)) !== undefined) return false;
 					const old = (await tx.page(runs, byCardEnd(pk), PULSE_RUNS_KEPT)).items.at(PULSE_RUNS_KEPT - 1);
 					if (old !== undefined) tx.delete(runs, { ...pk, revision: old.revision, runId: old.runId });
-					tx.put(runs, { ...identity, origin: originOf(key), finishedAt: now, outcome });
-					const slotAt = manual ? plan.slotAt : nextAt;
+					const receipt = { origin: originOf(key), finishedAt: now, outcome };
+					tx.put(runs, {
+						...identity,
+						...receipt,
+						...(evidence === undefined ? {} : { evidence }),
+						...(preview ? { preview } : {}),
+					});
+					if (pause && evidence !== undefined) {
+						tx.put(completions, { ...pk, revision: key.revision, ...receipt, evidence, paused: true });
+					}
+					const slotAt = pause ? OFF : manual ? plan.slotAt : nextAt;
+					const clearManual = manual || pause;
 					tx.update(plans, pk, {
 						slotAt,
-						dispatchAt: nextDispatch(slotAt, manual ? OFF : plan.manualAt),
+						dispatchAt: nextDispatch(slotAt, clearManual ? OFF : plan.manualAt),
 						...NO_LEASE,
-						...(manual ? NO_MANUAL : {}),
+						...(clearManual ? NO_MANUAL : {}),
 					});
 					return true;
+				}, ctx),
+			completionState: (card, ctx) =>
+				self.tx(async (tx) => {
+					const done = await tx.get(completions, card);
+					if (done === undefined) return null;
+					const { revision, origin, finishedAt, outcome, evidence, paused } = done;
+					return { revision, origin, finishedAt, outcome, evidence, paused };
+				}, ctx),
+			resumeCompleted: ({ project, card, expectedRevision, now, nextAt }, ctx) =>
+				self.tx(async (tx) => {
+					if (nextAt <= now || (await tx.get(switches, { project }))?.enabled !== true) return null;
+					const pk = { project, card };
+					const plan = await tx.get(plans, pk);
+					if (plan?.revision !== expectedRevision || (await tx.get(completions, pk))?.paused !== true) return null;
+					const revision = plan.revision + 1;
+					tx.update(completions, pk, { paused: false });
+					tx.update(plans, pk, { revision, slotAt: nextAt, dispatchAt: nextAt, ...NO_LEASE, ...NO_MANUAL });
+					return revision;
 				}, ctx),
 			history: (key, ctx) =>
 				self.tx(async (tx) => {
 					const page = await tx.page(runs, byCardEnd(key), PULSE_RUNS_KEPT);
-					return page.items.map(({ project, card, revision, origin, finishedAt, outcome }) => ({
+					return page.items.map(({ project, card, revision, origin, finishedAt, outcome, evidence, preview }) => ({
 						project,
 						card,
 						revision,
 						...origin,
 						finishedAt,
 						outcome,
+						...(evidence === undefined ? {} : { evidence }),
+						...(preview === true ? { preview } : {}),
 					}));
 				}, ctx),
 		};

@@ -15,6 +15,7 @@ import {
 	PulseStore,
 	servePulseStore,
 } from "../src/pulse/store.ts";
+import { observedGoal } from "./pulse-evidence-fixture.ts";
 
 const facet = defineFacet((host, self) => {
 	server.setup(host, self);
@@ -142,7 +143,8 @@ it("dispatches Check now through the clock without invoking scheduled advancemen
 			store,
 			ctx,
 			async check(key) {
-				return "requestId" in key ? "active" : "failed";
+				assert.ok("requestId" in key);
+				return observedGoal("pass");
 			},
 			nextSlot() {
 				advanced++;

@@ -9,6 +9,7 @@ import { projectsPlugin } from "../plugin.ts";
 import server from "../server.ts";
 import { createPulseDispatcher } from "../src/pulse/dispatch.ts";
 import { PULSE_LEASE_MS, PULSE_RUNS_KEPT, PulseStore, servePulseStore } from "../src/pulse/store.ts";
+import { observedGoal } from "./pulse-evidence-fixture.ts";
 
 // Exercise the real store and real facet reload, without registering a Pulse clock or public methods.
 const facet = defineFacet((host, self) => {
@@ -214,14 +215,14 @@ it("runs through the real clock and store while a slow project leaves another pr
 	const other = await k.thingIn(k.pi);
 	await k.host.root(async (ctx) => {
 		const store = await ctx.get(PulseStore, {});
-		const evaluation = Promise.withResolvers<"silent">();
+		const evaluation = Promise.withResolvers<ReturnType<typeof observedGoal>>();
 		const entered = Promise.withResolvers<void>();
 		const errors: unknown[] = [];
 		const dispatcher = createPulseDispatcher({
 			store,
 			ctx,
 			async check(key) {
-				if (key.project !== project) return "silent";
+				if (key.project !== project) return observedGoal("fail");
 				entered.resolve();
 				return evaluation.promise;
 			},
@@ -245,12 +246,12 @@ it("runs through the real clock and store while a slow project leaves another pr
 				"silent",
 			);
 			assert.deepEqual(await store.history({ project, card: "slow" }, ctx), []);
-			evaluation.resolve("silent");
+			evaluation.resolve(observedGoal("fail"));
 			await observe(async () => (await store.history({ project, card: "slow" }, ctx))[0]);
 			assert.deepEqual(errors, []);
 		} finally {
 			dispatcher.close();
-			evaluation.resolve("silent");
+			evaluation.resolve(observedGoal("fail"));
 		}
 	}, context);
 });
@@ -259,13 +260,13 @@ it("drops a late evaluation after disable and re-enable, then dispatches fresh w
 	await k.host.root(async (ctx) => {
 		const store = await ctx.get(PulseStore, {});
 		const entered = Promise.withResolvers<void>();
-		const late = Promise.withResolvers<"active">();
+		const late = Promise.withResolvers<ReturnType<typeof observedGoal>>();
 		const errors: unknown[] = [];
 		const dispatcher = createPulseDispatcher({
 			store,
 			ctx,
 			async check(key) {
-				if (key.card === "fresh") return "silent";
+				if (key.card === "fresh") return observedGoal("fail");
 				entered.resolve();
 				return late.promise;
 			},
@@ -291,13 +292,13 @@ it("drops a late evaluation after disable and re-enable, then dispatches fresh w
 			);
 			await store.replacePlan({ project, card: "fresh", expectedRevision: 0, nextAt: now }, ctx);
 			dispatcher.request();
-			late.resolve("active");
+			late.resolve(observedGoal("pass"));
 			await observe(async () => (await store.history({ project, card: "fresh" }, ctx))[0]);
 			assert.deepEqual(await store.history({ project, card: "stale" }, ctx), []);
 			assert.deepEqual(errors, []);
 		} finally {
 			dispatcher.close();
-			late.resolve("active");
+			late.resolve(observedGoal("pass"));
 		}
 	}, context);
 });
