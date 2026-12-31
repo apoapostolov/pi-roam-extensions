@@ -3,6 +3,13 @@ import { AddIcon, CloseSmallIcon, EditIcon, SheetFrame, useMessages, useSheet } 
 import { useId, useState } from "react";
 import { messages } from "../../messages.ts";
 import styles from "./pulse-preview.module.css";
+import {
+	newPreviewSchedule,
+	type PreviewSchedule,
+	PreviewScheduleText,
+	PulsePreviewSchedule,
+	previewScheduleComplete,
+} from "./pulse-preview-schedule.tsx";
 
 const EDITOR = "project-pulse-preview";
 type Gate = { readonly id: string; readonly kind: "review" | "completion"; readonly instruction: string };
@@ -10,11 +17,7 @@ type Draft = {
 	readonly id: string;
 	readonly name: string;
 	readonly goal: string;
-	readonly when: "cron" | "once";
-	readonly cron: string;
-	readonly date: string;
-	readonly zone: string;
-	readonly cadence: "standard" | "smart";
+	readonly schedule: PreviewSchedule;
 	readonly gates: readonly Gate[];
 };
 
@@ -23,11 +26,7 @@ function newDraft(): Draft {
 		id: crypto.randomUUID(),
 		name: "",
 		goal: "",
-		when: "cron",
-		cron: "*/5 * * * *",
-		date: "",
-		zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-		cadence: "standard",
+		schedule: newPreviewSchedule(),
 		gates: [],
 	};
 }
@@ -38,6 +37,7 @@ export function PulsePreview() {
 	const sheet = useSheet();
 	const [drafts, setDrafts] = useState<readonly Draft[]>([]);
 	const [opening, setOpening] = useState<Draft>();
+	const [view, setView] = useState<"pulses" | "history">("pulses");
 	const edit = (value: Draft) => {
 		setOpening(value);
 		sheet.open(EDITOR);
@@ -45,16 +45,34 @@ export function PulsePreview() {
 	return (
 		<section aria-label={t("pulse")} className={styles.pane} data-pulse-preview="">
 			<div className={styles.toolbar}>
-				<Chip.Root density="compact" variant="outline">
-					<Chip.Label>{t("pulsePreview")}</Chip.Label>
-				</Chip.Root>
-				<Button data-pulse-new="" density="compact" iconStart={<AddIcon />} onClick={() => edit(newDraft())}>
-					{t("pulseNew")}
-				</Button>
+				<SegmentedControl.Root
+					aria-label={t("pulse")}
+					density="compact"
+					value={[view]}
+					onValueChange={(next) => {
+						if (next[0] === "pulses" || next[0] === "history") setView(next[0]);
+					}}
+				>
+					<SegmentedControl.Item value="pulses" data-pulse-view="pulses">
+						{t("pulseList")}
+					</SegmentedControl.Item>
+					<SegmentedControl.Item value="history" data-pulse-view="history">
+						{t("pulseHistory")}
+					</SegmentedControl.Item>
+				</SegmentedControl.Root>
+				{view === "pulses" ? (
+					<Button data-pulse-new="" density="compact" iconStart={<AddIcon />} onClick={() => edit(newDraft())}>
+						{t("pulseNew")}
+					</Button>
+				) : null}
 			</div>
 			<div className={styles.body}>
 				<p className={styles.secondary}>{t("pulsePreviewNote")}</p>
-				{drafts.length === 0 ? (
+				{view === "history" ? (
+					<section aria-label={t("pulseHistory")} data-pulse-history="">
+						<p className={styles.secondary}>{t("pulseHistoryEmpty")}</p>
+					</section>
+				) : drafts.length === 0 ? (
 					<p className={styles.secondary}>{t("pulseEmpty")}</p>
 				) : (
 					<ul className={styles.rows}>
@@ -63,8 +81,7 @@ export function PulsePreview() {
 								<div className={styles.rowText}>
 									<strong>{draft.name}</strong>
 									<span className={styles.secondary}>
-										{draft.when === "once" ? draft.date : draft.cron} · {draft.zone} ·{" "}
-										{t(draft.cadence === "smart" ? "pulseSmart" : "pulseStandard")}
+										<PreviewScheduleText schedule={draft.schedule} />
 									</span>
 								</div>
 								<Chip.Root density="compact" variant="soft">
@@ -83,10 +100,6 @@ export function PulsePreview() {
 						))}
 					</ul>
 				)}
-				<section className={styles.history}>
-					<h3>{t("pulseHistory")}</h3>
-					<p className={styles.secondary}>{t("pulseHistoryEmpty")}</p>
-				</section>
 			</div>
 			{opening !== undefined && sheet.isOpen(EDITOR) ? (
 				<DraftSheet
@@ -127,11 +140,7 @@ function DraftSheet({
 		const gate = { id: crypto.randomUUID(), kind, instruction: "" };
 		setValue((previous) => ({ ...previous, gates: [...previous.gates, gate] }));
 	};
-	const ready =
-		value.name.trim() !== "" &&
-		value.goal.trim() !== "" &&
-		value.zone.trim() !== "" &&
-		(value.when === "cron" ? value.cron.trim() !== "" : value.date.trim() !== "");
+	const ready = value.name.trim() !== "" && value.goal.trim() !== "" && previewScheduleComplete(value.schedule);
 	return (
 		<SheetFrame title={t(existing ? "pulseEditDraft" : "pulseNew")} onClose={onClose}>
 			<form
@@ -170,64 +179,15 @@ function DraftSheet({
 						value={value.goal}
 					/>
 				</label>
-				<div className={styles.controlRow}>
-					<SegmentedControl.Root
-						aria-label={t("pulseWhen")}
-						density="compact"
-						value={[value.when]}
-						onValueChange={(next) => {
-							if (next[0] === "cron") update({ when: "cron" });
-							if (next[0] === "once") update({ when: "once", cadence: "standard" });
-						}}
-					>
-						<SegmentedControl.Item value="cron">{t("pulseCron")}</SegmentedControl.Item>
-						<SegmentedControl.Item value="once">{t("pulseOnce")}</SegmentedControl.Item>
-					</SegmentedControl.Root>
-					{value.when === "cron" ? (
-						<SegmentedControl.Root
-							aria-label={t("pulseCadence")}
-							density="compact"
-							value={[value.cadence]}
-							onValueChange={(next) => {
-								if (next[0] === "standard" || next[0] === "smart") update({ cadence: next[0] });
-							}}
-						>
-							<SegmentedControl.Item value="standard" data-pulse-mode="standard">
-								{t("pulseStandard")}
-							</SegmentedControl.Item>
-							<SegmentedControl.Item value="smart" data-pulse-mode="smart">
-								{t("pulseSmart")}
-							</SegmentedControl.Item>
-						</SegmentedControl.Root>
-					) : null}
-				</div>
-				<div className={styles.controlRow}>
-					<label className={styles.field} htmlFor={`${id}-when`}>
-						{t(value.when === "once" ? "pulseDate" : "pulseCron")}
-						{value.when === "once" ? (
-							<Input
-								id={`${id}-when`}
-								onChange={(event) => update({ date: event.currentTarget.value })}
-								placeholder="YYYY-MM-DD HH:MM"
-								value={value.date}
-							/>
-						) : (
-							<Input
-								id={`${id}-when`}
-								onChange={(event) => update({ cron: event.currentTarget.value })}
-								value={value.cron}
-							/>
-						)}
-					</label>
-					<label className={styles.field} htmlFor={`${id}-zone`}>
-						{t("pulseTimeZone")}
-						<Input
-							id={`${id}-zone`}
-							onChange={(event) => update({ zone: event.currentTarget.value })}
-							value={value.zone}
-						/>
-					</label>
-				</div>
+				<PulsePreviewSchedule
+					value={value.schedule}
+					update={(patch) =>
+						setValue((previous) => ({
+							...previous,
+							schedule: { ...previous.schedule, ...patch },
+						}))
+					}
+				/>
 				{value.gates.map((gate) => {
 					const label = t(gate.kind === "review" ? "pulseReviewGate" : "pulseCompletionGate");
 					return (

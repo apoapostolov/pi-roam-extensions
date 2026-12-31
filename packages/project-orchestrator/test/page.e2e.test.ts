@@ -373,7 +373,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.dataset.projectsTab).join(',')",
 		),
-		"threads,context,skills,files,machines",
+		"threads,context,skills,files,pulse,machines",
 	);
 	assert.equal(
 		await browser.evaluate(

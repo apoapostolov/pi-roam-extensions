@@ -33,12 +33,40 @@ it("opens Pulse from the project, previews a draft with gates, and never saves i
 	await browser.settled("[data-pulse-editor]");
 	await browser.type('[data-pulse-editor] input[aria-label="Name"]', "Release check");
 	await browser.type('[data-pulse-editor] textarea[aria-label="Goal"]', "Watch the release checks.");
+	await browser.settled("[data-pulse-period]");
+	await browser.evaluate(
+		`(() => { const field = document.querySelector('[data-pulse-period] input'); field.focus(); field.select(); })()`,
+	);
+	await browser.call("Input.insertText", { text: "2" });
+	await browser.click("[data-pulse-unit]");
+	await browser.click('[data-pulse-unit-option="hour"]');
+	await browser.click('[data-pulse-schedule="cron"]');
+	await browser.settled("[data-pulse-cron]");
+	assert.equal(
+		await browser.evaluate(
+			`Boolean(document.querySelector('[data-pulse-start]')?.compareDocumentPosition(document.querySelector('[data-pulse-cron]')) & Node.DOCUMENT_POSITION_FOLLOWING)`,
+		),
+		true,
+	);
+	assert.equal(
+		await browser.evaluate(
+			`Boolean(document.querySelector('[data-pulse-end]')?.compareDocumentPosition(document.querySelector('[data-pulse-zone]')) & Node.DOCUMENT_POSITION_FOLLOWING)`,
+		),
+		true,
+	);
+	await browser.click('[data-pulse-schedule="repeat"]');
 	await browser.click('[data-pulse-mode="smart"]');
 	await browser.click('[data-pulse-add-gate="completion"]');
 	await browser.type('[data-pulse-gate="completion"] textarea', "The release is published.");
 	await browser.click('[data-pulse-editor] button[type="submit"]');
 	await browser.settled("[data-pulse-draft]");
-	assert.match(await browser.text("[data-pulse-draft]"), /Release check.*Smart/s);
+	assert.match(await browser.text("[data-pulse-draft]"), /Release check.*Every 2 hours.*Smart/s);
+	await browser.click('[data-pulse-view="history"]');
+	await browser.settled("[data-pulse-history]");
+	assert.match(await browser.text("[data-pulse-history]"), /No runs yet/);
+	assert.doesNotMatch(await browser.text("[data-pulse-preview]"), /Release check/);
+	await browser.click('[data-pulse-view="pulses"]');
+	await browser.settled("[data-pulse-draft]");
 	await browser.click("[data-pulse-edit]");
 	await browser.settled('[data-pulse-gate="completion"]');
 	assert.equal(
