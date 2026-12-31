@@ -1786,6 +1786,7 @@ export type ProjectSettingsId = IdOf<typeof ProjectSettingsKind>;
 
 /** A thread's assigned model role by its conversation. */
 export const ThreadRolesMap = map(RoleName);
+export const ThreadRoleLevelsMap = map(Complexity);
 export type ThreadRolesMap = Static<typeof ThreadRolesMap>;
 
 /**
@@ -1805,6 +1806,22 @@ export const ThreadRoles = projectsPlugin.remote("thread-roles", {
 	},
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["roles"] },
+		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
+	},
+});
+
+/** Worker-only role assignments with complexity. Keep the public ThreadRoles v1 projection unchanged. */
+export const ThreadRoleAssignments = projectsPlugin.remote("thread-role-assignments", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { roles: ThreadRolesMap, levels: ThreadRoleLevelsMap },
+	methods: {
+		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName), level: opt(Complexity) }), nul()),
+	},
+	ticks: {
+		read: { label: messages.message("tickRead"), gives: ["roles", "levels"] },
 		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
 	},
 });

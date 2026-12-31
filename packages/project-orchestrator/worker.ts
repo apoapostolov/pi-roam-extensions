@@ -90,7 +90,7 @@ import {
 	type Reports,
 	STEPS_MAX,
 	Steps,
-	ThreadRoles,
+	ThreadRoleAssignments,
 	WORKTREE_CLAIM_MAX,
 	WORKTREE_REMOVAL_TOKEN_MAX,
 	type Worktree,
@@ -294,7 +294,7 @@ export default defineFacet((host) => {
 		/** The session's id, as the worker holds it (the project thing lives in a session workspace). */
 		let sessionNow: () => SessionId | undefined = () => undefined;
 		/** The role chosen for each in-flight `spawn`/`update` call, consumed once the tool settles. */
-		const pendingRoles = new Map<string, string | undefined>();
+		const pendingRoles = new Map<string, { readonly role: string; readonly level: Complexity } | undefined>();
 		/**
 		 * The dispatch receipt prepared for each in-flight `spawn`/`update` call, consumed once the tool settles and the
 		 * new (or updated) thread's conversation is known. Only admitted structured metadata: never task or prompt text.
@@ -616,7 +616,7 @@ export default defineFacet((host) => {
 			roles: [],
 		});
 		/** The session's thread-role assignments, held live while this session's project part is installed. */
-		let threadRoles: Reference<typeof ThreadRoles> | undefined;
+		let threadRoles: Reference<typeof ThreadRoleAssignments> | undefined;
 		/** The server-issued secret bound to this worker incarnation, and the bind in flight (never sent to models). */
 		let intercomSecret: string | undefined;
 		let intercomBind: Promise<string> | undefined;
@@ -943,7 +943,7 @@ export default defineFacet((host) => {
 					const resolved = roleModel(role, rows);
 					if ("block" in resolved)
 						return await refuseRoute(resolved.block, { route: "explicit", fallback: "role_primary_unoffered" });
-					pendingRoles.set(call.id, role.name);
+					pendingRoles.set(call.id, { role: role.name, level: roleLevel(role) });
 					await traceRoute({
 						route: "explicit",
 						outcome: "routed",
@@ -1012,7 +1012,7 @@ export default defineFacet((host) => {
 						const role = entry.role;
 						const resolved = roleModel(role, rows);
 						if ("model" in resolved) {
-							pendingRoles.set(call.id, role.name);
+							pendingRoles.set(call.id, { role: role.name, level: roleLevel(role) });
 							await traceRoute({
 								route: "classifier",
 								outcome: "routed",
@@ -1043,7 +1043,7 @@ export default defineFacet((host) => {
 				if (fallback !== undefined) {
 					const picked = roleModel(fallback, rows);
 					if ("model" in picked) {
-						pendingRoles.set(call.id, fallback.name);
+						pendingRoles.set(call.id, { role: fallback.name, level: roleLevel(fallback) });
 						await traceRoute({
 							route: "default",
 							outcome: "routed",
@@ -1127,10 +1127,9 @@ export default defineFacet((host) => {
 					const session = sessionNow();
 					if (session !== undefined)
 						await chord(async (ctx) => {
-							const held = await ctx.get(ThreadRoles, { session });
+							const held = await ctx.get(ThreadRoleAssignments, { session });
 							const write = withTicks(held, "write");
-							if (write !== undefined)
-								await write.setRole!({ conversation: key, ...(role === undefined ? {} : { role }) }, ctx);
+							if (write !== undefined) await write.setRole({ conversation: key, ...role }, ctx);
 						}, context);
 				}
 				const project = projectNow();
@@ -1908,7 +1907,7 @@ export default defineFacet((host) => {
 					// Read the session's offered models once before work resumes, so the sync prompt sections (which
 					// cannot await) already know the automatic suggested roles on the first turn and first spawn.
 					await offeredRows(context);
-					const ref = hold(ThreadRoles, { session: here.info.value.workspace as SessionId }, context);
+					const ref = hold(ThreadRoleAssignments, { session: here.info.value.workspace as SessionId }, context);
 					threadRoles = ref;
 					context.abortSignal?.addEventListener(
 						"abort",
@@ -2175,9 +2174,10 @@ export default defineFacet((host) => {
 							if (held === undefined) return undefined;
 							const assigned = withTicks(held, "read");
 							if (assigned === undefined) return undefined;
-							const name = assigned.roles.value[conversationKey(asking)];
+							const key = conversationKey(asking);
+							const name = assigned.roles.value[key];
 							if (name === undefined) return undefined;
-							const role = resolveRoleEntry(rolesNow(), name, "standard")?.role;
+							const role = resolveRoleEntry(rolesNow(), name, assigned.levels.value[key] ?? "standard")?.role;
 							return role === undefined ? undefined : roleSkillsPrompt(role);
 						},
 					},

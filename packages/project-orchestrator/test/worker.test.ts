@@ -2237,9 +2237,10 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 		name: "writing",
 		description: "Docs and summaries",
 		model,
+		level: "high",
 		skills: ["docs-style"],
 	};
-	await setRoles(thing, [review, writing]);
+	await setRoles(thing, [review, writing, { ...writing, level: "standard", skills: ["basic-notes"] }]);
 	const open = await h.harness(context);
 	h.respond([
 		script(
@@ -2273,7 +2274,7 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 
 	// Update the thread's role: its next turn carries the new role's skills, not the old ones, without rewriting the task.
 	h.respond([
-		script('return await tools.pi__subagents__tools__update({ name: "Reviewer", model: "writing" });'),
+		script('return await tools.pi__subagents__tools__update({ name: "Reviewer", model: "writing/high" });'),
 		fauxAssistantMessage([fauxText("Updated.")]),
 	]);
 	assert.equal((await h.ask("Switch it to writing.", context)).status, "done");
@@ -2300,7 +2301,7 @@ it("writes a role's exact skills into its spawn task and reminds the thread on l
 			systemOf(now).includes('Required skills for this assignment (JSON array of exact names): ["docs-style"]'),
 	);
 	const latestSystem = systemOf(updated);
-	assert.match(latestSystem, /Your assigned role: writing — Docs and summaries/);
+	assert.match(latestSystem, /Your assigned role: writing\/high — Docs and summaries/);
 	assert.match(latestSystem, /Required skills for this assignment \(JSON array of exact names\): \["docs-style"\]/);
 	assert.match(
 		latestSystem,
