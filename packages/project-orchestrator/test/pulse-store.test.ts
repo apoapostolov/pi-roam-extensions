@@ -21,6 +21,10 @@ let project: ThingId;
 beforeEach(async () => {
 	k = await kindServer({ name: projectsPlugin.name, root, server: facet }, ProjectKind, context);
 	project = await k.thingIn(k.pi);
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PulseStore, {});
+		assert.equal(await store.setEnabled({ project, enabled: true, now: due - 100, replacements: [] }, ctx), true);
+	}, context);
 });
 afterEach(() => k?.close());
 
@@ -56,11 +60,13 @@ it("reserves capacity across projects atomically and admits another project afte
 	await k.host.root(async (ctx) => {
 		const store = await ctx.get(PulseStore, {});
 		const keys = projects.map((project, index) => ({ project, card: "one", revision: 1, slotAt: due + index }));
-		for (const key of keys)
+		for (const key of keys) {
+			await store.setEnabled({ project: key.project, enabled: true, now: due - 100, replacements: [] }, ctx);
 			await store.replacePlan(
 				{ project: key.project, card: key.card, expectedRevision: 0, nextAt: key.slotAt },
 				ctx,
 			);
+		}
 		await store.replacePlan({ project, card: "same-project", expectedRevision: 0, nextAt: due }, ctx);
 		const now = due + 10;
 		const offered = await store.due({ now }, ctx);
@@ -133,6 +139,62 @@ it("renews only the live claim and fences revision changes including pause at th
 		assert.equal(await store.settle({ key, token, now, nextAt: 0, outcome: "active" }, ctx), false);
 		assert.deepEqual(await store.history({ project, card: key.card }, ctx), []);
 		assert.equal((await store.due({ now }, ctx))[0]?.revision, 3);
+	}, context);
+});
+
+it("defaults a project off and fences in-flight work when disabled, even after re-enable", async () => {
+	const disabled = await k.thingIn(k.pi);
+	await k.host.root(async (ctx) => {
+		const store = await ctx.get(PulseStore, {});
+		const key = { project: disabled, card: "gate", revision: 1, slotAt: due };
+		await store.replacePlan({ project: disabled, card: key.card, expectedRevision: 0, nextAt: due }, ctx);
+		assert.equal(await store.nextWake({ now: due }, ctx), null);
+		assert.equal(await store.claim({ key, now: due }, ctx), null);
+		assert.equal(
+			await store.setEnabled({ project: disabled, enabled: true, now: due - 1, replacements: [] }, ctx),
+			true,
+		);
+		const token = await store.claim({ key, now: due }, ctx);
+		assert.ok(token);
+		assert.equal(
+			await store.setEnabled({ project: disabled, enabled: false, now: due + 1, replacements: [] }, ctx),
+			true,
+		);
+		assert.equal(await store.nextWake({ now: due + 1 }, ctx), null);
+		assert.equal(await store.renew({ key, token, now: due + 1 }, ctx), false);
+		assert.equal(await store.settle({ key, token, now: due + 1, nextAt: 0, outcome: "active" }, ctx), false);
+		assert.equal(
+			await store.setEnabled({ project: disabled, enabled: true, now: due + 2, replacements: [] }, ctx),
+			false,
+		);
+		assert.equal(
+			await store.setEnabled(
+				{
+					project: disabled,
+					enabled: true,
+					now: due + 2,
+					replacements: [{ card: key.card, revision: 2, nextAt: due + 10 }],
+				},
+				ctx,
+			),
+			false,
+		);
+		assert.equal(await store.nextWake({ now: due + 2 }, ctx), null);
+		assert.equal(
+			await store.setEnabled(
+				{
+					project: disabled,
+					enabled: true,
+					now: due + 2,
+					replacements: [{ card: key.card, revision: 1, nextAt: due + 10 }],
+				},
+				ctx,
+			),
+			true,
+		);
+		assert.deepEqual(await store.due({ now: due + 2 }, ctx), []);
+		assert.deepEqual(await store.history({ project: disabled, card: key.card }, ctx), []);
+		assert.equal(await store.nextWake({ now: due + 2 }, ctx), due + 10);
 	}, context);
 });
 

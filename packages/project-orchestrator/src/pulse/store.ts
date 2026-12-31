@@ -30,6 +30,7 @@ import { projectsPlugin } from "../../plugin.ts";
 export const PULSE_LEASE_MS = 60_000;
 export const PULSE_RUNS_KEPT = 40;
 const CONCURRENCY = 4;
+const PROJECT_PLANS_MAX = 32;
 const OFF = 0;
 
 const ClockTime = int({ min: 0 });
@@ -43,6 +44,11 @@ const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
 const receiptColumns = { ...occurrenceKey, finishedAt: ClockTime, outcome: Outcome };
 const Receipt = obj(receiptColumns);
 
+const Enabled = projectsPlugin.table("pulse-enabled", {
+	version: 1,
+	columns: { project: ThingId, enabled: bool() },
+	key: ["project"],
+});
 const Plans = projectsPlugin.table("pulse-plans", {
 	version: 1,
 	columns: {
@@ -77,6 +83,17 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 	version: 1,
 	params: {},
 	members: {
+		setEnabled: method(
+			obj({
+				project: ThingId,
+				enabled: bool(),
+				now: ClockTime,
+				replacements: arr(obj({ card: cardKey.card, revision: Revision, nextAt: ClockTime }), {
+					max: PROJECT_PLANS_MAX,
+				}),
+			}),
+			bool(),
+		),
 		replacePlan: method(
 			obj({ ...cardKey, expectedRevision: int({ min: 0 }), nextAt: ClockTime }),
 			union([Revision, nul()]),
@@ -124,6 +141,15 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PulseStore, (_params, self) => {
 		const plans = self.table(Plans);
 		const receipts = self.table(Receipts);
+		const switches = self.table(Enabled);
+		const projectPlans = async (tx: Tx, project: ThingId) =>
+			(
+				await tx.page(
+					plans,
+					query(Plans).where((row) => eq(row.project, project)),
+					PROJECT_PLANS_MAX,
+				)
+			).items;
 		const active = async (tx: Tx, now: number) =>
 			(
 				await tx.page(
@@ -135,17 +161,48 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				)
 			).items;
 		return {
+			setEnabled: ({ project, enabled, now, replacements }, ctx) =>
+				self.tx(async (tx) => {
+					const before = await tx.get(switches, { project });
+					if ((before?.enabled ?? false) === enabled) return replacements.length === 0;
+					if (!enabled && replacements.length !== 0) return false;
+					const rows = await projectPlans(tx, project);
+					const changed = new Map(replacements.map((plan) => [plan.card, plan]));
+					if (enabled) {
+						// An authorized lifecycle computes strictly future slots. The store will never replay off time.
+						const elapsed = rows.filter(({ slotAt }) => slotAt > OFF && slotAt <= now);
+						if (changed.size !== replacements.length || changed.size !== elapsed.length) return false;
+						for (const row of elapsed) {
+							const fresh = changed.get(row.card);
+							if (fresh?.revision !== row.revision || (fresh.nextAt !== OFF && fresh.nextAt <= now))
+								return false;
+						}
+					}
+					tx.put(switches, { project, enabled });
+					for (const row of rows) {
+						const slotAt = changed.get(row.card)?.nextAt ?? row.slotAt;
+						tx.update(plans, primary(row), {
+							slotAt,
+							dispatchAt: enabled ? slotAt : OFF,
+							token: "",
+							leaseUntil: OFF,
+						});
+					}
+					return true;
+				}, ctx),
 			replacePlan: ({ project, card, expectedRevision, nextAt }, ctx) =>
 				self.tx(async (tx) => {
 					const plan = await tx.get(plans, { project, card });
 					if ((plan?.revision ?? 0) !== expectedRevision) return null;
+					if (plan === undefined && (await projectPlans(tx, project)).length >= PROJECT_PLANS_MAX) return null;
+					const gate = await tx.get(switches, { project });
 					const revision = expectedRevision + 1;
 					tx.put(plans, {
 						project,
 						card,
 						revision,
 						slotAt: nextAt,
-						dispatchAt: nextAt,
+						dispatchAt: gate?.enabled === true ? nextAt : OFF,
 						token: "",
 						leaseUntil: OFF,
 					});
@@ -179,7 +236,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const pk = primary(key);
 					const plan = await tx.get(plans, pk);
-					if (!plan || !matches(plan, key) || plan.slotAt > now || plan.leaseUntil > now) return null;
+					if (!plan || !matches(plan, key) || plan.dispatchAt === OFF || plan.dispatchAt > now) return null;
 					// due() is advisory. Check both caps in the same writer transaction that acquires the lease.
 					const leases = await active(tx, now);
 					if (leases.length >= CONCURRENCY || leases.some(({ project }) => project === key.project)) return null;
