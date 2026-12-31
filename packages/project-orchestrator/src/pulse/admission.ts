@@ -1,8 +1,52 @@
-import type { Context } from "@earendil-works/pi-roam/v1";
+import {
+	allow,
+	type Context,
+	constant,
+	deny,
+	type FacetHost,
+	forbidden,
+	type PiRoamPrincipal,
+} from "@earendil-works/pi-roam/v1";
 import { type ConversationKey, conversationId, inputDraft } from "@earendil-works/pi-roam/v1/harness";
-import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
+import { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { PULL_PATTERN } from "../../contract.ts";
 import { projectsPlugin } from "../../plugin.ts";
+import { PulseAdmission } from "./admission-contract.ts";
+
+export function servePulseAdmission(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(
+		PulseAdmission,
+		({ session }, _principal, _admitted, self) => {
+			const runtime = self.registry(WorkerRuntime);
+			const harness = self.registry(SessionHarness);
+			const settings = self.registry(SessionSettings);
+			return {
+				async admit(intent, ctx) {
+					if (ctx.principal?.kind !== "server" || runtime.value.session !== session)
+						throw forbidden("Pulse handoff is only available to the server on the destination worker");
+					const open = harness.value;
+					if (open === undefined) return { kind: "unavailable" };
+					return admitPulseHandoff(
+						open,
+						intent,
+						() => {
+							const current = settings.value;
+							return current?.known === true && !current.ended && harness.value === open
+								? current.main
+								: undefined;
+						},
+						ctx,
+					);
+				},
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(principal.kind === "server" ? allow({}) : deny("Pulse handoff is server-only")),
+		},
+	);
+}
 
 const pullUrl = new RegExp(`^(?:${PULL_PATTERN})(?![\\s\\S])`);
 

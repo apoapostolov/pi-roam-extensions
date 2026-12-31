@@ -140,6 +140,7 @@ import {
 	worktreeStructureProblem,
 } from "./src/agents/worktrees.ts";
 import { pullsIn } from "./src/pull-requests/pulls-in.ts";
+import { servePulseAdmission } from "./src/pulse/admission.ts";
 import {
 	ADMISSION_AFTER_MAX,
 	ADMISSION_ID_MAX,
@@ -241,6 +242,7 @@ type RoleSnapshot = {
 };
 
 export default defineFacet((host) => {
+	servePulseAdmission(host);
 	contribute(host, projectsPlugin.id("project-part"), (self) => {
 		// The orchestrator names a model role as `model` on the subagents' `spawn` and `update`. Their own schema takes
 		// a model choice or null and would refuse the name before the model hook below swaps it for the role's model, so
