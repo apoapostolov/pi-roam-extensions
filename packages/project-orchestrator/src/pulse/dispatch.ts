@@ -6,6 +6,7 @@ import {
 	type PulseOccurrence,
 	type PulseOutcome,
 	type PulseStore,
+	type ScheduledOccurrence,
 } from "./store.ts";
 
 // Keep the read-only evaluation deadline comfortably inside the durable lease. There is no model/tool execution here.
@@ -22,7 +23,7 @@ export function createPulseDispatcher({
 	readonly store: Reference<typeof PulseStore>;
 	readonly ctx: Ctx<PiRoamPrincipal>;
 	readonly check: (key: PulseOccurrence, signal: AbortSignal) => Promise<PulseOutcome>;
-	readonly nextSlot: (key: PulseOccurrence, outcome: PulseOutcome, now: number) => number;
+	readonly nextSlot: (key: ScheduledOccurrence, outcome: PulseOutcome, now: number) => number;
 	readonly onError: (error: unknown) => void;
 }): { readonly request: () => void; readonly close: () => void } {
 	const running = new Set<ThingId>();
@@ -61,17 +62,19 @@ export function createPulseDispatcher({
 		}
 		if (owner.aborted) return;
 		const now = Date.now();
-		let nextAt: number;
-		try {
-			nextAt = nextSlot(key, outcome, now);
-			if (nextAt !== 0 && (!Number.isSafeInteger(nextAt) || nextAt <= now || nextAt <= key.slotAt)) {
-				throw new RangeError("Pulse calendar did not advance to a future occurrence");
+		let nextAt = 0;
+		if ("slotAt" in key) {
+			try {
+				nextAt = nextSlot(key, outcome, now);
+				if (nextAt !== 0 && (!Number.isSafeInteger(nextAt) || nextAt <= now || nextAt <= key.slotAt)) {
+					throw new RangeError("Pulse calendar did not advance to a future occurrence");
+				}
+			} catch (error) {
+				// A broken calendar must not re-arm the same occurrence on every pass.
+				onError(error);
+				outcome = "failed";
+				nextAt = 0;
 			}
-		} catch (error) {
-			// A broken calendar must not re-arm the same occurrence on every pass.
-			onError(error);
-			outcome = "failed";
-			nextAt = 0;
 		}
 		await store.settle({ key, token, now, outcome, nextAt }, ctx);
 	}

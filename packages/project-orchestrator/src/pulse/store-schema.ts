@@ -1,0 +1,123 @@
+import {
+	arr,
+	bool,
+	type ColumnsOf,
+	evolveTable,
+	int,
+	json,
+	method,
+	nul,
+	obj,
+	oneOf,
+	opt,
+	type RowOf,
+	type Static,
+	str,
+	ThingId,
+	union,
+} from "@earendil-works/pi-roam/v1";
+import { projectsPlugin } from "../../plugin.ts";
+
+export const PULSE_LEASE_MS = 60_000;
+export const PULSE_RUNS_KEPT = 40;
+export const PULSE_CONCURRENCY = 4;
+export const PROJECT_PLANS_MAX = 32;
+export const OFF = 0;
+
+const ClockTime = int({ min: 0 });
+const SlotTime = int({ min: 1 });
+const Revision = int({ min: 1 });
+const cardKey = { project: ThingId, card: str({ min: 1, max: 80 }) };
+const revisionKey = { ...cardKey, revision: Revision };
+const RequestId = str({ min: 1, max: 64 });
+const scheduled = { slotAt: SlotTime };
+const manual = { requestId: RequestId };
+const Origin = union([obj(scheduled), obj(manual)]);
+const OccurrenceKey = union([obj({ ...revisionKey, ...scheduled }), obj({ ...revisionKey, ...manual })]);
+const Token = str({ min: 1, max: 64 });
+const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
+const CardKey = obj(cardKey);
+const DispatchWindow = obj({ now: ClockTime, exclude: opt(arr(ThingId, { max: PULSE_CONCURRENCY })) });
+const result = { ...revisionKey, finishedAt: ClockTime, outcome: Outcome };
+const Receipt = union([obj({ ...result, ...scheduled }), obj({ ...result, ...manual })]);
+
+export type PulseCardKey = Static<typeof CardKey>;
+export type PulseOccurrence = Static<typeof OccurrenceKey>;
+export type ScheduledOccurrence = Extract<PulseOccurrence, { slotAt: number }>;
+export type PulseOutcome = Static<typeof Outcome>;
+
+export const Enabled = projectsPlugin.table("pulse-enabled", {
+	version: 1,
+	columns: { project: ThingId, enabled: bool() },
+	key: ["project"],
+});
+const PlansV1 = projectsPlugin.table("pulse-plans", {
+	version: 1,
+	columns: {
+		project: ThingId,
+		card: str(),
+		revision: int(),
+		slotAt: int(),
+		dispatchAt: int(),
+		token: str(),
+		leaseUntil: int(),
+	},
+	key: ["project", "card"],
+	indexes: { by_due: ["dispatchAt"], by_lease: ["leaseUntil"] },
+});
+export const Plans = evolveTable(PlansV1, (table) =>
+	table
+		.add("manualAt", int({ default: OFF }))
+		.add("manualId", str({ default: "" }))
+		.add("leasedManual", bool({ default: false })),
+);
+export type Plan = RowOf<ColumnsOf<typeof Plans>>;
+
+// Pulse has never served a production store. Do not import the experimental scheduled-only receipts.
+export const Runs = projectsPlugin.table("pulse-runs", {
+	version: 1,
+	columns: {
+		project: ThingId,
+		card: str(),
+		revision: int(),
+		runId: str(),
+		origin: json(Origin, { version: 1 }),
+		finishedAt: int(),
+		outcome: json(Outcome, { version: 1 }),
+	},
+	key: ["project", "card", "revision", "runId"],
+	indexes: { by_card_end: ["project", "card", "finishedAt"] },
+});
+
+// Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
+export const PulseStore = projectsPlugin.local("pulse-store", {
+	version: 2,
+	params: {},
+	members: {
+		setEnabled: method(
+			obj({
+				project: ThingId,
+				enabled: bool(),
+				now: ClockTime,
+				replacements: arr(obj({ card: cardKey.card, revision: Revision, nextAt: ClockTime }), {
+					max: PROJECT_PLANS_MAX,
+				}),
+			}),
+			bool(),
+		),
+		replacePlan: method(
+			obj({ ...cardKey, expectedRevision: int({ min: 0 }), nextAt: ClockTime }),
+			union([Revision, nul()]),
+		),
+		requestCheck: method(obj({ ...revisionKey, now: SlotTime }), union([RequestId, nul()])),
+		nextWake: method(DispatchWindow, union([ClockTime, nul()])),
+		due: method(DispatchWindow, arr(OccurrenceKey, { max: PULSE_CONCURRENCY })),
+		claim: method(obj({ key: OccurrenceKey, now: ClockTime }), union([Token, nul()])),
+		renew: method(obj({ key: OccurrenceKey, token: Token, now: ClockTime }), bool()),
+		settle: method(
+			obj({ key: OccurrenceKey, token: Token, now: ClockTime, outcome: Outcome, nextAt: ClockTime }),
+			bool(),
+		),
+		history: method(CardKey, arr(Receipt, { max: PULSE_RUNS_KEPT })),
+	},
+});

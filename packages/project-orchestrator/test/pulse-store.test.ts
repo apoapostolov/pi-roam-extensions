@@ -351,7 +351,9 @@ it("caps retained history without making a completed slot eligible again", async
 		}
 		const history = await store.history({ project, card }, ctx);
 		assert.equal(history.length, PULSE_RUNS_KEPT);
-		assert.equal(history.at(-1)?.slotAt, due + 2 * 300_000);
+		const oldest = history.at(-1);
+		assert.ok(oldest && "slotAt" in oldest);
+		assert.equal(oldest.slotAt, due + 2 * 300_000);
 		assert.equal(
 			await store.claim({ key: { project, card, revision: 1, slotAt: due }, now: due + 99_000_000 }, ctx),
 			null,

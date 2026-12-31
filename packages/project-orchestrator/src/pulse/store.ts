@@ -2,127 +2,70 @@
 // c67028500948c8c5cafb14057df8142e53a0e43c. See AUTOMATION-LICENSE for the upstream notice.
 import {
 	and,
-	arr,
-	bool,
 	eq,
 	type FacetHost,
 	gt,
 	inArray,
-	int,
-	json,
 	lte,
-	method,
 	not,
-	nul,
-	obj,
-	oneOf,
-	opt,
 	type PiRoamPrincipal,
 	query,
-	type Static,
-	str,
-	ThingId,
+	type ThingId,
 	type Tx,
-	union,
 	uuidv7,
 } from "@earendil-works/pi-roam/v1";
-import { projectsPlugin } from "../../plugin.ts";
+import {
+	Enabled,
+	OFF,
+	type Plan,
+	Plans,
+	PROJECT_PLANS_MAX,
+	PULSE_CONCURRENCY,
+	PULSE_LEASE_MS,
+	PULSE_RUNS_KEPT,
+	type PulseCardKey,
+	type PulseOccurrence,
+	PulseStore,
+	Runs,
+} from "./store-schema.ts";
 
-export const PULSE_LEASE_MS = 60_000;
-export const PULSE_RUNS_KEPT = 40;
-export const PULSE_CONCURRENCY = 4;
-const PROJECT_PLANS_MAX = 32;
-const OFF = 0;
+export type { PulseOccurrence, PulseOutcome, ScheduledOccurrence } from "./store-schema.ts";
+export { PULSE_CONCURRENCY, PULSE_LEASE_MS, PULSE_RUNS_KEPT, PulseStore } from "./store-schema.ts";
 
-const ClockTime = int({ min: 0 });
-const Revision = int({ min: 1 });
-const cardKey = { project: ThingId, card: str({ min: 1, max: 80 }) };
-const occurrenceKey = { ...cardKey, revision: Revision, slotAt: int({ min: 1 }) };
-const CardKey = obj(cardKey);
-const OccurrenceKey = obj(occurrenceKey);
-const Token = str({ min: 1, max: 64 });
-const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
-export type PulseOccurrence = Static<typeof OccurrenceKey>;
-export type PulseOutcome = Static<typeof Outcome>;
-const DispatchWindow = obj({ now: ClockTime, exclude: opt(arr(ThingId, { max: PULSE_CONCURRENCY })) });
-const receiptColumns = { ...occurrenceKey, finishedAt: ClockTime, outcome: Outcome };
-const Receipt = obj(receiptColumns);
+const NO_LEASE = { token: "", leaseUntil: OFF, leasedManual: false } as const;
+const NO_MANUAL = { manualAt: OFF, manualId: "" } as const;
 
-const Enabled = projectsPlugin.table("pulse-enabled", {
-	version: 1,
-	columns: { project: ThingId, enabled: bool() },
-	key: ["project"],
-});
-const Plans = projectsPlugin.table("pulse-plans", {
-	version: 1,
-	columns: {
-		project: ThingId,
-		card: str(),
-		revision: int(),
-		slotAt: int(),
-		dispatchAt: int(),
-		token: str(),
-		leaseUntil: int(),
-	},
-	key: ["project", "card"],
-	indexes: { by_due: ["dispatchAt"], by_lease: ["leaseUntil"] },
-});
-const Receipts = projectsPlugin.table("pulse-receipts", {
-	version: 1,
-	columns: {
-		project: ThingId,
-		card: str(),
-		revision: int(),
-		slotAt: int(),
-		finishedAt: int(),
-		outcome: json(Outcome, { version: 1 }),
-	},
-	key: ["project", "card", "revision", "slotAt"],
-	indexes: { by_card_end: ["project", "card", "finishedAt"] },
-});
-
-// Server-private. An authorized project lifecycle will own replacePlan, and the scheduler will own claims.
-// A zero slot is disarmed. dispatchAt projects either the next slot or the current lease expiry into the due index.
-export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 1,
-	params: {},
-	members: {
-		setEnabled: method(
-			obj({
-				project: ThingId,
-				enabled: bool(),
-				now: ClockTime,
-				replacements: arr(obj({ card: cardKey.card, revision: Revision, nextAt: ClockTime }), {
-					max: PROJECT_PLANS_MAX,
-				}),
-			}),
-			bool(),
-		),
-		replacePlan: method(
-			obj({ ...cardKey, expectedRevision: int({ min: 0 }), nextAt: ClockTime }),
-			union([Revision, nul()]),
-		),
-		nextWake: method(DispatchWindow, union([ClockTime, nul()])),
-		due: method(DispatchWindow, arr(OccurrenceKey, { max: PULSE_CONCURRENCY })),
-		claim: method(obj({ key: OccurrenceKey, now: ClockTime }), union([Token, nul()])),
-		renew: method(obj({ key: OccurrenceKey, token: Token, now: ClockTime }), bool()),
-		settle: method(
-			obj({ key: OccurrenceKey, token: Token, now: ClockTime, outcome: Outcome, nextAt: ClockTime }),
-			bool(),
-		),
-		history: method(CardKey, arr(Receipt, { max: PULSE_RUNS_KEPT })),
-	},
-});
-
-function primary({ project, card }: Static<typeof CardKey>) {
+function primary({ project, card }: PulseCardKey) {
 	return { project, card };
 }
 
-function matches(
-	plan: { readonly revision: number; readonly slotAt: number } | undefined,
-	key: Static<typeof OccurrenceKey>,
-) {
-	return plan?.revision === key.revision && plan.slotAt === key.slotAt;
+/** A zero time is disarmed. The due index points at the lease expiry, or the oldest waiting occurrence. */
+function nextDispatch(slotAt: number, manualAt: number): number {
+	if (slotAt === OFF) return manualAt;
+	return manualAt === OFF ? slotAt : Math.min(slotAt, manualAt);
+}
+
+function occurrence(plan: Plan): PulseOccurrence {
+	const { project, card, revision, slotAt, manualAt, manualId, token, leasedManual } = plan;
+	// Reclaim an expired lease for its original occurrence even if another request was added in the meantime.
+	const manual = token !== "" ? leasedManual : manualAt !== OFF && (slotAt === OFF || manualAt < slotAt);
+	return manual ? { project, card, revision, requestId: manualId } : { project, card, revision, slotAt };
+}
+
+function originOf(key: PulseOccurrence) {
+	return "requestId" in key ? { requestId: key.requestId } : { slotAt: key.slotAt };
+}
+
+function runId(key: PulseOccurrence): string {
+	return "requestId" in key ? `manual:${key.requestId}` : `scheduled:${key.slotAt}`;
+}
+
+function matches(plan: Plan, key: PulseOccurrence): boolean {
+	return plan.revision === key.revision && runId(occurrence(plan)) === runId(key);
+}
+
+function owns(plan: Plan, key: PulseOccurrence, token: string, now: number): boolean {
+	return plan.token === token && plan.leaseUntil > now && matches(plan, key);
 }
 
 function dispatchOrder(excluded: readonly ThingId[], through?: number) {
@@ -136,15 +79,15 @@ function dispatchOrder(excluded: readonly ThingId[], through?: number) {
 		)
 		.orderBy((row) => row.dispatchAt, "asc");
 }
-const byCardEnd = ({ project, card }: Static<typeof CardKey>) =>
-	query(Receipts)
+const byCardEnd = ({ project, card }: PulseCardKey) =>
+	query(Runs)
 		.where((row) => and(eq(row.project, project), eq(row.card, card)))
 		.orderBy((row) => row.finishedAt, "desc");
 
 export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(PulseStore, (_params, self) => {
 		const plans = self.table(Plans);
-		const receipts = self.table(Receipts);
+		const runs = self.table(Runs);
 		const switches = self.table(Enabled);
 		const projectPlans = async (tx: Tx, project: ThingId) =>
 			(
@@ -188,8 +131,8 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						tx.update(plans, primary(row), {
 							slotAt,
 							dispatchAt: enabled ? slotAt : OFF,
-							token: "",
-							leaseUntil: OFF,
+							...NO_LEASE,
+							...NO_MANUAL,
 						});
 					}
 					return true;
@@ -207,10 +150,27 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						revision,
 						slotAt: nextAt,
 						dispatchAt: gate?.enabled === true ? nextAt : OFF,
-						token: "",
-						leaseUntil: OFF,
+						...NO_LEASE,
+						...NO_MANUAL,
 					});
 					return revision;
+				}, ctx),
+			requestCheck: ({ project, card, revision, now }, ctx) =>
+				self.tx(async (tx) => {
+					const plan = await tx.get(plans, { project, card });
+					if (plan?.revision !== revision || (await tx.get(switches, { project }))?.enabled !== true) return null;
+					if (plan.manualId !== "") return plan.manualId;
+					const manualId = uuidv7();
+					tx.update(
+						plans,
+						{ project, card },
+						{
+							manualAt: now,
+							manualId,
+							dispatchAt: plan.token === "" ? nextDispatch(plan.slotAt, now) : plan.leaseUntil,
+						},
+					);
+					return manualId;
 				}, ctx),
 			nextWake: ({ now, exclude = [] }, ctx) =>
 				self.tx(async (tx) => {
@@ -226,14 +186,13 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					const leases = await active(tx, now);
 					const excluded = [...exclude, ...leases.map(({ project }) => project)];
 					const free = PULSE_CONCURRENCY - leases.length;
-					const candidates: Static<typeof OccurrenceKey>[] = [];
+					const candidates: PulseOccurrence[] = [];
 					// Offer one oldest slot per free project so a large project cannot occupy the entire bounded page.
 					for (let index = 0; index < free; index++) {
 						const row = (await tx.page(plans, dispatchOrder(excluded, now), 1)).items[0];
 						if (row === undefined) break;
-						const { project, card, revision, slotAt } = row;
-						candidates.push({ project, card, revision, slotAt });
-						excluded.push(project);
+						candidates.push(occurrence(row));
+						excluded.push(row.project);
 					}
 					return candidates;
 				}, ctx),
@@ -248,14 +207,14 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						return null;
 					const token = uuidv7();
 					const leaseUntil = now + PULSE_LEASE_MS;
-					tx.update(plans, pk, { token, leaseUntil, dispatchAt: leaseUntil });
+					tx.update(plans, pk, { token, leaseUntil, dispatchAt: leaseUntil, leasedManual: "requestId" in key });
 					return token;
 				}, ctx),
 			renew: ({ key, token, now }, ctx) =>
 				self.tx(async (tx) => {
 					const pk = primary(key);
 					const plan = await tx.get(plans, pk);
-					if (!plan || !matches(plan, key) || plan.token !== token || plan.leaseUntil <= now) return false;
+					if (!plan || !owns(plan, key, token, now)) return false;
 					const leaseUntil = Math.max(plan.leaseUntil, now + PULSE_LEASE_MS);
 					tx.update(plans, pk, { leaseUntil, dispatchAt: leaseUntil });
 					return true;
@@ -264,18 +223,35 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const pk = primary(key);
 					const plan = await tx.get(plans, pk);
-					if (!plan || !matches(plan, key) || plan.token !== token || plan.leaseUntil <= now) return false;
-					if (nextAt !== OFF && (nextAt <= now || nextAt <= key.slotAt)) return false;
-					const already = await tx.get(receipts, key);
-					if (already !== undefined) return false;
-					const old = (await tx.page(receipts, byCardEnd(pk), PULSE_RUNS_KEPT)).items.at(PULSE_RUNS_KEPT - 1);
-					if (old !== undefined) tx.delete(receipts, { ...pk, revision: old.revision, slotAt: old.slotAt });
-					tx.put(receipts, { ...key, finishedAt: now, outcome });
-					tx.update(plans, pk, { slotAt: nextAt, dispatchAt: nextAt, token: "", leaseUntil: OFF });
+					if (!plan || !owns(plan, key, token, now)) return false;
+					const manual = "requestId" in key;
+					if (nextAt !== OFF && (manual || nextAt <= now || nextAt <= key.slotAt)) return false;
+					const identity = { ...pk, revision: key.revision, runId: runId(key) };
+					if ((await tx.get(runs, identity)) !== undefined) return false;
+					const old = (await tx.page(runs, byCardEnd(pk), PULSE_RUNS_KEPT)).items.at(PULSE_RUNS_KEPT - 1);
+					if (old !== undefined) tx.delete(runs, { ...pk, revision: old.revision, runId: old.runId });
+					tx.put(runs, { ...identity, origin: originOf(key), finishedAt: now, outcome });
+					const slotAt = manual ? plan.slotAt : nextAt;
+					tx.update(plans, pk, {
+						slotAt,
+						dispatchAt: nextDispatch(slotAt, manual ? OFF : plan.manualAt),
+						...NO_LEASE,
+						...(manual ? NO_MANUAL : {}),
+					});
 					return true;
 				}, ctx),
 			history: (key, ctx) =>
-				self.tx(async (tx) => (await tx.page(receipts, byCardEnd(key), PULSE_RUNS_KEPT)).items, ctx),
+				self.tx(async (tx) => {
+					const page = await tx.page(runs, byCardEnd(key), PULSE_RUNS_KEPT);
+					return page.items.map(({ project, card, revision, origin, finishedAt, outcome }) => ({
+						project,
+						card,
+						revision,
+						...origin,
+						finishedAt,
+						outcome,
+					}));
+				}, ctx),
 		};
 	});
 }
