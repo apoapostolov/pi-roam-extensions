@@ -368,7 +368,7 @@ it("runs a project from its first message to a resolved thread", async () => {
 		await browser.evaluate("document.querySelector('[aria-label=\"Remove notes.md from the project\"]')"),
 		null,
 	);
-	// No custom-view tabs: the panel shows its five tabs and the gear, with no + menu or view options.
+	// The panel shows only the built-in project tabs and gear, with no + menu or view options.
 	assert.equal(
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.dataset.projectsTab).join(',')",
@@ -427,13 +427,15 @@ it("runs a project from its first message to a resolved thread", async () => {
 	await browser.wait(
 		"document.querySelector('[data-projects-tab=\"machines\"]').getAttribute('aria-pressed') === 'true'",
 	);
-	assert.equal(
-		await browser.evaluate(
-			"(() => { const tabs = document.querySelector('[data-projects-tabs]'); const chosen = tabs.querySelector('[aria-pressed=\"true\"]'); const box = tabs.getBoundingClientRect(); const at = chosen.getBoundingClientRect(); return at.left >= box.left - 1 && at.right <= box.right + 1; })()",
-		),
-		true,
-		"the chosen tab is in sight",
-	);
+	const selectedTabInView = `(() => {
+		const tabs = document.querySelector('[data-projects-tabs]');
+		const chosen = tabs?.querySelector('[aria-pressed="true"]');
+		if (!chosen) return false;
+		const box = tabs.getBoundingClientRect();
+		const at = chosen.getBoundingClientRect();
+		return at.left >= box.left - 1 && at.right <= box.right + 1;
+	})()`;
+	await browser.wait(selectedTabInView);
 	assert.equal(
 		await browser.evaluate(
 			"(() => { const gear = document.querySelector('[data-projects-gear]')?.getBoundingClientRect(); return gear !== undefined && gear.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()",
@@ -442,9 +444,17 @@ it("runs a project from its first message to a resolved thread", async () => {
 	);
 	await shot("6d-tabs-phone");
 	await browser.size(DESKTOP);
-	await browser.click('[data-projects-tab="threads"]');
-	await browser.settled("[data-projects-thread]");
-	await browser.click('[data-projects-tab="threads"]');
+	// The viewport resize completes before the responsive pane moves back and scrolls Machines into view.
+	await browser.wait(
+		`document.querySelector('[data-projects-tabs]')?.getBoundingClientRect().left > innerWidth / 2 && ${selectedTabInView}`,
+	);
+	// Scroll the strip before clicking so pointer coordinates are sampled after the tab is visible.
+	const threadsTab = '[data-projects-tab="threads"]';
+	await browser.evaluate(
+		`document.querySelector('${threadsTab}').scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })`,
+	);
+	await browser.settled(threadsTab);
+	await browser.click(threadsTab);
 	await browser.settled("[data-projects-thread]");
 	// Resolved from the thread itself: it leaves the open groups and the question stops marking the project.
 	await browser.click("[data-projects-thread]");
