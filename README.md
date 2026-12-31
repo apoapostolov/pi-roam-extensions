@@ -25,6 +25,8 @@
 
 ## What's new
 
+**Inline Images 1.0.0** — Shows images right in the chat: the ones an answer names, the ones the agent read, generated or got from a tool, and the ones you attach or name with `@`. Two or more images render as an album with one large image on the left and a grid on the right, and a single image stays centered. Click any image to open a darkroom with zoom and pan, or right-click for Save, Save as, Copy to clipboard and Copy to prompt.
+
 **Humanizer 0.3.0** — A new `rewrite` tool runs one passage through the Hemmingway writing model and answers the rewritten text with what it cost in dollars. Save a Hemmingway API key (kept in Pi's vault) and turn on Allow rewriting on the new Hemmingway page: it lists your models, offers off/low/medium/extra-high thinking, and shows what you spent in the last 24 hours and 30 days. Off by default.
 
 **Session Highlight 1.1.0** — Six new looks for highlighted sessions in the sidebar: Icon Inside, Underline, Glow, Frame, Beam, and Dot. Each one works with the Bold, Pill, and Chip shapes. The switches are now lined up in rows of thirds, and any saved highlights automatically migrate over.
@@ -69,6 +71,7 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 | [Drag to Move](packages/drag-to-move/README.md) | Drag a session in the coding sidebar to move it between projects, out to the top level, or into a nested workspace, with spring-loaded folders, a live drop badge, a what-if review before anything is lost, and the row's mention drag still intact. | `pi-roam plugin install npm:@apoapostolov/pi-roam-drag-to-move` |
 | [GenUI](packages/genui/README.md) | Visual, interactive blocks under the reply — charts, tables, photos, checklists, forms, a calculator — with per-project switches for every block, a photo search (Wikimedia, Openverse, Unsplash with your key) and responses that come back as the next message. | `pi-roam plugin install npm:@apoapostolov/pi-roam-genui` |
 | [Idle Compact](packages/idle-compact/README.md) | Compacts an idle session before its prompt cache expires, summarizing through the cached conversation prefix at cache-read rates. | `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` |
+| [Inline Images](packages/inline-images/README.md) | Shows images right in the chat: the ones an answer names, the ones the agent read, generated or got from a tool in that turn, and the ones you attach, paste or name with `@`, with a full-screen viewer, zoom and download. | `pi-roam plugin install npm:@apoapostolov/pi-roam-inline-images` |
 | [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
 | [Coordinator](packages/coordinator/README.md) | One conversation that coordinates your work: it splits it into threads, each a session of its own, with a list of what every thread needs from you, questions answered in place, reports of finished runs with links to what threads made, a server-kept limit on working threads, and an agent tool that makes a coordinator. | `pi-roam plugin install npm:@apoapostolov/pi-roam-coordinator` |
 | [Project Orchestrator](packages/project-orchestrator/README.md) | One long-running session splits its work into threads (subagents) that run at the same time, each changing code in its own git worktree, in a Project panel beside the conversation; the sidebar lists your projects and which need you, and threads report progress, stalls and problems back to the orchestrator. | `pi-roam plugin install npm:@apoapostolov/pi-roam-project-orchestrator` |
@@ -168,6 +171,10 @@ Captures of the extensions' own surfaces from the running app, with scripted age
   <tr>
     <td align="center" valign="top" width="50%"><a href="packages/service-manager/README.md"><img src="packages/service-manager/docs/screenshot-artifacts.png" width="150" alt="The session's + tab menu: Session info, Files, Terminals and Changes, then the Web and API service artifacts and New…" /></a><br /><sub><a href="packages/service-manager/README.md"><strong>Service Manager</strong></a><br />The project's services as artifacts in the session's + menu</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/service-manager/README.md"><img src="packages/service-manager/docs/screenshot-stopped.png" width="190" alt="A stopped Service panel: the Web Version 1 header, the command npm run dev and the Start service button" /></a><br /><sub><a href="packages/service-manager/README.md"><strong>Service Manager</strong></a><br />A stopped service shows its command and Start</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%"><a href="packages/inline-images/README.md"><img src="packages/inline-images/docs/inline-images.png" width="260" alt="Inline image gallery in chat: one large image on the left and a grid of smaller images on the right" /></a><br /><sub><a href="packages/inline-images/README.md"><strong>Inline Images</strong></a><br />Image gallery in chat with darkroom viewer</sub></td>
+    <td align="center" valign="top" width="50%"></td>
   </tr>
 </table>
 </div>

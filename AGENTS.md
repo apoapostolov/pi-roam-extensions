@@ -159,6 +159,7 @@ of those originals and the procedure for regularly checking and ingesting them.
 | `packages/routines` (`apo.routines`) | [IgorWarzocha/howaboua-agent-stuff](https://github.com/IgorWarzocha/howaboua-agent-stuff) | `apo.routines` (`@howaboua/pi-roam-routines`) 0.1.0 | `@howaboua/pi-roam-routines` 0.1.0 → `bd19d19`; upstream HEAD `a18740f` on 2026-12-29 | 2026-12-29 |
 | `packages/context-reminder` (`apo.context-reminder`) | [socaseinpoint/pi-roam-context-reminder](https://github.com/socaseinpoint/pi-roam-context-reminder) | `socaseinpoint.context-reminder` 0.2.0 | `b997f31` → `f62ba5f` (release `context-reminder-v1.0.0`) | 2026-12-29 |
 | `packages/humanizer` (`apo.humanizer`) | [hermes-agent-awesome-plugins](https://github.com/apoapostolov/hermes-agent-awesome-plugins) (Apo's own Hermes pack) | `voice-gate` 1.5.0 (`public/voice-gate`, MIT) | upstream `1c3142c` → ported into `packages/humanizer` (rules engine, catalog and reader checks; the turn-time gate becomes a tool) | 2026-12-30 |
+| `packages/inline-images` (`apo.inline-images`) | [codyde/pi-roam-inline-images](https://github.com/codyde/pi-roam-inline-images) | `codyde.inline-images` 0.1.1 | upstream `7b10124` → adopted into `packages/inline-images` (renamed to `apo.inline-images`) | 2026-12-31 |
 
 ### Checking upstream regularly
 

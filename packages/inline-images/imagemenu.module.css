@@ -1,0 +1,44 @@
+.menu {
+	position: fixed;
+	z-index: 2000;
+	min-width: 220px;
+	padding: 6px;
+	border-radius: 12px;
+	background: var(--semantic-color-surface-raised, #2a2a2a);
+	color: var(--semantic-color-text-primary, #fff);
+	border: 1px solid color-mix(in oklab, var(--semantic-color-text-primary, #fff) 10%, transparent);
+	box-shadow:
+		0 8px 24px rgba(0, 0, 0, 0.18),
+		0 2px 6px rgba(0, 0, 0, 0.12);
+	font-size: 13px;
+	backdrop-filter: blur(12px);
+}
+
+.item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.item:hover,
+.item:focus-visible {
+	background: color-mix(in oklab, var(--semantic-color-text-primary, #fff) 8%, transparent);
+	outline: none;
+}
+
+.icon {
+	width: 16px;
+	display: inline-flex;
+	justify-content: center;
+	flex: 0 0 16px;
+	opacity: 0.9;
+}
