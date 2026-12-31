@@ -114,6 +114,18 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				)
 			).items;
 		return {
+			listCards: ({ project }, ctx) =>
+				self.tx(
+					async (tx) => ({
+						enabled: (await tx.get(switches, { project }))?.enabled === true,
+						cards: (await projectPlans(tx, project)).flatMap(({ card, revision, config, rule, slotAt }) =>
+							config === undefined || rule === undefined
+								? []
+								: [{ card, revision, name: config.name, goal: config.goal, rule, slotAt }],
+						),
+					}),
+					ctx,
+				),
 			setEnabled: ({ project, enabled, now, replacements }, ctx) =>
 				self.tx(async (tx) => {
 					const before = await tx.get(switches, { project });
@@ -163,7 +175,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					});
 					return revision;
 				}, ctx),
-			saveCalendar: ({ project, card, expectedRevision, now, schedule }, ctx) => {
+			saveCalendar: ({ project, card, expectedRevision, now, schedule, config }, ctx) => {
 				const calendar = preparePulseCalendar(schedule, now);
 				if (calendar.kind === "refused") throw invalid("args", `Pulse ${calendar.field}: ${calendar.reason}`);
 				return self.tx(async (tx) => {
@@ -180,6 +192,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						card,
 						revision,
 						rule: calendar.rule,
+						config: config ?? plan?.config,
 						slotAt,
 						dispatchAt: enabled ? slotAt : OFF,
 						...RESET_PLAN,

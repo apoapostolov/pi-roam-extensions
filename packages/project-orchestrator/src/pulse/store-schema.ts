@@ -19,12 +19,13 @@ import {
 import { projectsPlugin } from "../../plugin.ts";
 import { PULSE_QUIET_STREAK_MAX } from "./cadence.ts";
 import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
+import { PULSE_CARDS_MAX, PulseCardConfig, PulseCardList } from "./cards-contract.ts";
 import { PulseEvidence } from "./evaluate.ts";
 
 export const PULSE_LEASE_MS = 60_000;
 export const PULSE_RUNS_KEPT = 40;
 export const PULSE_CONCURRENCY = 4;
-export const PROJECT_PLANS_MAX = 32;
+export const PROJECT_PLANS_MAX = PULSE_CARDS_MAX;
 export const OFF = 0;
 
 const ClockTime = int({ min: 0 });
@@ -94,9 +95,10 @@ const PlansV2 = evolveTable(PlansV1, (table) =>
 		.add("manualId", str({ default: "" }))
 		.add("leasedManual", bool({ default: false })),
 );
-export const Plans = evolveTable(PlansV2, (table) =>
+const PlansV3 = evolveTable(PlansV2, (table) =>
 	table.add("rule", opt(json(PulseCalendarRule, { version: 1 }))).add("silentStreak", int({ default: 0 })),
 );
+export const Plans = evolveTable(PlansV3, (table) => table.add("config", opt(json(PulseCardConfig, { version: 1 }))));
 export type Plan = RowOf<ColumnsOf<typeof Plans>>;
 
 // Pulse has never served a production store. Do not import the experimental scheduled-only receipts.
@@ -138,9 +140,10 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 4,
+	version: 5,
 	params: {},
 	members: {
+		listCards: method(obj({ project: ThingId }), PulseCardList),
 		setEnabled: method(
 			obj({
 				project: ThingId,
@@ -157,7 +160,13 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 			union([Revision, nul()]),
 		),
 		saveCalendar: method(
-			obj({ ...cardKey, expectedRevision: int({ min: 0 }), now: SlotTime, schedule: PulseScheduleInput }),
+			obj({
+				...cardKey,
+				expectedRevision: int({ min: 0 }),
+				now: SlotTime,
+				schedule: PulseScheduleInput,
+				config: opt(PulseCardConfig),
+			}),
 			union([Revision, nul()]),
 		),
 		armCalendar: method(obj({ ...cardKey, expectedRevision: Revision, now: SlotTime }), union([Revision, nul()])),
