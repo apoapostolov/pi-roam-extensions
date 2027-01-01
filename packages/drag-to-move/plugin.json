@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "apo.drag-to-move",
+	"version": "1.0.0",
+	"title": "Drag to Move",
+	"description": "Drag sessions in the coding sidebar to move them between projects, out to the top level, or into a nested workspace, with spring-loaded folders, a drop preview and what-if warnings.",
+	"icon": "move_up"
+}

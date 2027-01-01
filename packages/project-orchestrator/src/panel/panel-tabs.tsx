@@ -1,5 +1,5 @@
-// The panel's head: its tabs (Threads, Context, Skills, Files, Pulse, Machines) and the settings' gear. In a narrow
-// panel the tabs scroll sideways; the gear stays.
+// The panel's head: its tabs (Threads, Context, Skills, Files, Machines) and the settings' gear. In a narrow panel the
+// tabs scroll sideways; the gear stays.
 
 import { Button, IconButton } from "@earendil-works/elanor-react";
 import { SettingsIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -42,9 +42,6 @@ export function PanelTabs({
 				</Tab>
 				<Tab name="files" on={shown === "files"} onGo={() => onGo({ kind: "files" })}>
 					{t("filesTab")}
-				</Tab>
-				<Tab name="pulse" on={shown === "pulse"} onGo={() => onGo({ kind: "pulse" })}>
-					{t("pulseTab")}
 				</Tab>
 				<Tab name="machines" on={shown === "machines"} onGo={() => onGo({ kind: "machines" })}>
 					{t("machines")}

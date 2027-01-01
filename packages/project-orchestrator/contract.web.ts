@@ -4,12 +4,11 @@ import { bool } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { plugin } from "@earendil-works/pi-roam/v1/web";
 
-/** What the panel shows: the list (none), the project's context, skills, files, pulse, machines or settings, or one thread. */
+/** What the panel shows: the list (none), the project's context, skills, files, machines or settings, or one thread. */
 export type ThreadsSpot =
 	| { readonly kind: "context" }
 	| { readonly kind: "skills" }
 	| { readonly kind: "files" }
-	| { readonly kind: "pulse" }
 	| { readonly kind: "machines" }
 	| { readonly kind: "settings" }
 	| { readonly kind: "thread"; readonly conversation: ConversationKey }

@@ -67,28 +67,7 @@ import {
 } from "./src/shared/intercom.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
-import {
-	PULSE_CARD_ID_MAX,
-	PULSE_CHANGE_MAX,
-	PULSE_CHANGES_MAX,
-	PULSE_FINGERPRINT_MAX,
-	PULSE_OP_MAX,
-	PULSE_RUN_ID_MAX,
-	PULSE_SLOT_MAX,
-	PULSE_SUMMARY_MAX,
-	PulseCardAdded,
-	PulseCardEdit,
-	PulseCardFields,
-	PulseClaimResult,
-	PulseConfigV1,
-	PulseCountsSchema,
-	PulseNowResult,
-	PulseRecordResult,
-	PulseRunTrigger,
-	PulseState,
-	PulseStateV1,
-} from "./src/shared/pulse.ts";
-import { TraceEvent, TraceEventLegacy, TraceLedger, TraceLedgerLegacy } from "./src/shared/trace.ts";
+import { TraceEvent, TraceLedger } from "./src/shared/trace.ts";
 
 export { messages } from "./messages.ts";
 
@@ -273,10 +252,6 @@ export type ProjectSkills = Static<typeof ProjectSkills>;
 
 export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
 
-/** How demanding a role's work is: minimal (small or quick work, cheap models), standard (the usual) or high (deep or tricky work). */
-export const Complexity = oneOf("minimal", "standard", "high");
-export type Complexity = Static<typeof Complexity>;
-
 /** One tool name a role's profile names (as subagents' `tools` takes them: a tool, `codemode`, or a namespace). */
 export const RoleTool = str({ min: 1, max: ROLE_TOOL_MAX });
 
@@ -306,41 +281,17 @@ export const ModelRoleV1 = obj({
 export type ModelRoleV1 = Static<typeof ModelRoleV1>;
 
 /**
- * A model role as versions 4 through 7 of the project kind and versions 1 and 2 of the Pi settings kind carry it, frozen
- * for their contract fingerprints: the same as `ModelRole` without the complexity level. Version 8 of the project kind
- * and version 3 of the settings kind use `ModelRole` below, which adds `level`.
- */
-export const ModelRoleV4 = obj({
-	name: RoleName,
-	description: str({ min: 1, max: 200 }),
-	model: ModelChoice,
-	default: opt(bool()),
-	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
-	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
-	fallbacks: opt(arr(ModelChoice, { min: 1, max: ROLE_FALLBACKS_MAX })),
-	skills: opt(arr(str({ min: 1, max: SKILL_NAME_MAX }), { min: 1, max: ROLE_SKILLS_MAX })),
-});
-export type ModelRoleV4 = Static<typeof ModelRoleV4>;
-
-/** The model roles as versions 4 through 7 of the project kind and versions 1 and 2 of the settings kind keep them: at most 12. */
-export const RolesV4 = arr(ModelRoleV4, { max: MODEL_ROLES_KEPT });
-export type RolesV4 = Static<typeof RolesV4>;
-
-/**
  * A model role: a kind of delegated work and how a thread given that role runs. Its `description` says what it is for;
  * its `model` is the model it runs on (today one of them is the default role, whose model a spawn without one uses).
- * Optional are its complexity `level` (minimal, standard or high; missing means standard), its playbook (`prompt`: how a
- * thread of this role should work, appended to the spawn's task), the tools it reaches for (`tools`: an allowlist the
- * orchestrator may give a thread, absent: inherit all), its backups (`fallbacks`: models tried in order when the
- * session does not offer the primary one) and the exact names of the skills its threads are told to read first
- * (`skills`: up to 12 exact Pi skill names, never paths or bodies). Several roles may share a name and differ by level;
- * `roleProblem` makes `(name, level)` unique.
+ * Optional are its playbook (`prompt`: how a thread of this role should work, appended to the spawn's task), the tools
+ * it reaches for (`tools`: an allowlist the orchestrator may give a thread, absent: inherit all), its backups
+ * (`fallbacks`: models tried in order when the session does not offer the primary one) and the exact names of the
+ * skills its threads are told to read first (`skills`: up to 12 exact Pi skill names, never paths or bodies).
  */
 export const ModelRole = obj({
 	name: RoleName,
 	description: str({ min: 1, max: 200 }),
 	model: ModelChoice,
-	level: opt(Complexity),
 	default: opt(bool()),
 	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
 	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
@@ -361,7 +312,7 @@ export type RolesSource = Static<typeof RolesSource>;
 export const RoleDefaultsState = oneOf("ready", "loading", "failed");
 export type RoleDefaultsState = Static<typeof RoleDefaultsState>;
 
-/** One atomic stored roles value (version 4): where they come from and the project's own list (empty when `pi`), each role with its explicit level. */
+/** One atomic stored roles value (version 3): where they come from and the project's own list (empty when `pi`). */
 export const StoredRolesValue = obj({ source: RolesSource, roles: Roles });
 export type StoredRolesValue = Static<typeof StoredRolesValue>;
 
@@ -589,8 +540,7 @@ export type Worktrees = Static<typeof Worktrees>;
 
 /**
  * One verification verdict of a thread's result. It binds to the exact result revision (`fingerprint`) and records the
- * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded (`at`, a
- * server-stamped monotonic write identity). A migrated
+ * trusted calling conversation (`verifier`), the derived display name (`by`) and when it was recorded. A migrated
  * version 1 record has `legacy: true` and no verifier or fingerprint: it is kept for history and is always stale.
  */
 export const VerifiedRecord = obj({
@@ -607,105 +557,6 @@ export type VerifiedRecord = Static<typeof VerifiedRecord>;
 /** Each thread's latest verification verdict by its conversation. */
 export const VerifiedMap = map(VerifiedRecord);
 export type VerifiedMap = Static<typeof VerifiedMap>;
-
-/**
- * Version 8 verification verdict: the same verdict fields plus the thread's work revision fingerprint (ignoring
- * external pull request check state), so a failed review can derive Changes requested across pull request drift while
- * the full result fingerprint still binds pass freshness and resolve authority. Versioned kind contracts 1–7 keep the
- * old `VerifiedRecord` schema and exact fingerprints.
- */
-export const VerifiedRecordV8 = obj({
-	verdict: oneOf("passed", "failed"),
-	evidence: str({ min: 1, max: 400 }),
-	by: str({ max: 200 }),
-	verifier: opt(ConversationKey),
-	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
-	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
-	at: int<EpochMs>({ min: 0 }),
-	legacy: opt(lit(true)),
-});
-export type VerifiedRecordV8 = Static<typeof VerifiedRecordV8>;
-
-/** Each thread's latest verification verdict by its conversation (version 8 schema). */
-export const VerifiedMapV8 = map(VerifiedRecordV8);
-export type VerifiedMapV8 = Static<typeof VerifiedMapV8>;
-
-/** The longest reason an orchestrator may give for holding a ready thread for the person's attention. */
-export const REVIEW_REASON_MAX = 300;
-
-/** How many review records a project keeps, the newest: old ones go as threads are forgotten. */
-export const REVIEWS_KEPT = 200;
-
-/**
- * How a thread's review was explicitly settled for its current work: `needs-person` is a deliberate orchestrator hold
- * for the person's attention (optional reason), `changes-requested` is a failed AI review sent back to idle rework, and
- * `settled` is a passed review that archived the thread (so a reopened, still-open pull request is not auto-ready). The
- * record binds to the thread's work revision (`fingerprint`, which ignores external pull request check changes), so new
- * work, a new note, another verdict, clearing or resolving ends it.
- */
-export const ReviewKind = oneOf("needs-person", "changes-requested", "settled");
-export type ReviewKind = Static<typeof ReviewKind>;
-
-/** One explicit review state record (see `ReviewKind`); `at` is its server-stamped monotonic write identity. */
-export const ReviewRecord = obj({
-	kind: ReviewKind,
-	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
-	by: str({ max: 200 }),
-	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
-	at: int<EpochMs>({ min: 0 }),
-});
-export type ReviewRecord = Static<typeof ReviewRecord>;
-
-/** The input of `setReviewState`: the kind, optional reason, author and work revision (the server stamps its time). */
-export const ReviewRecordInput = obj({
-	kind: ReviewKind,
-	reason: opt(str({ min: 1, max: REVIEW_REASON_MAX })),
-	by: str({ max: 200 }),
-	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
-});
-export type ReviewRecordInput = Static<typeof ReviewRecordInput>;
-
-/** Each thread's latest review state record by its conversation. */
-export const Reviews = map(ReviewRecord);
-export type Reviews = Static<typeof Reviews>;
-
-/** The write identity of a verification verdict as a guarded verdict commit expects to find it. */
-export const VerifiedWrite = obj({
-	at: int<EpochMs>({ min: 0 }),
-	verdict: oneOf("passed", "failed"),
-	fingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
-	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
-});
-export type VerifiedWrite = Static<typeof VerifiedWrite>;
-
-/** A verdict write carrying the full result revision and the thread's work revision. */
-export const VerdictInput = obj({
-	verdict: oneOf("passed", "failed"),
-	evidence: str({ min: 1, max: 400 }),
-	by: str({ max: 200 }),
-	verifier: ConversationKey,
-	fingerprint: str({ min: 1, max: VERIFY_FINGERPRINT_MAX }),
-	workFingerprint: opt(str({ min: 1, max: VERIFY_FINGERPRINT_MAX })),
-});
-export type VerdictInput = Static<typeof VerdictInput>;
-
-/** The guarded verdict commit's expected identities: current verdict and current review/hold record. */
-export const VerdictCommitExpectation = obj({
-	verified: union([VerifiedWrite, nul()]),
-	review: union([ReviewRecord, nul()]),
-});
-export type VerdictCommitExpectation = Static<typeof VerdictCommitExpectation>;
-
-export const CommitVerdictResult = obj({
-	committed: bool(),
-	reason: opt(oneOf("verdict-changed", "review-changed")),
-	/** The exact verdict write identity, when committed. */
-	verified: opt(VerifiedWrite),
-});
-export type CommitVerdictResult = Static<typeof CommitVerdictResult>;
-
-export const SetReviewStateResult = obj({ committed: bool() });
-export type SetReviewStateResult = Static<typeof SetReviewStateResult>;
 
 /** How many dispatch/result receipts a project keeps, the newest: old ones go as threads are forgotten. */
 export const RECEIPTS_KEPT = 200;
@@ -731,32 +582,14 @@ export const ReceiptRouteVia = oneOf(
 export type ReceiptRouteVia = Static<typeof ReceiptRouteVia>;
 
 /**
- * The model route as versions 6 and 7 of the project kind carried it, frozen for their contract fingerprints: the
- * same as `ReceiptRoute` below without the complexity level fields.
- */
-export const ReceiptRouteV6 = obj({
-	via: ReceiptRouteVia,
-	role: opt(RoleName),
-	requested: opt(ModelChoice),
-	chosen: opt(ModelChoice),
-	fallback: opt(int({ min: 0, max: ROLE_FALLBACKS_MAX - 1 })),
-	inventory: oneOf("known", "unknown"),
-});
-export type ReceiptRouteV6 = Static<typeof ReceiptRouteV6>;
-
-/**
- * The model route a thread actually got, as the worker resolved it: the role chosen (if one was), the complexity
- * level requested and the level of the role entry that ran (with `levelFallback` when another level of the same
- * family was used), the model the role or caller asked for, the model passed to the thread after offered fallback
- * resolution and thinking clamping, which backup was used when one was (0-based index into the role's fallbacks),
- * and whether the session's offered models were known (`unknown`: the configured model passed through unchecked).
+ * The model route a thread actually got, as the worker resolved it: the role chosen (if one was), the model the
+ * role or caller asked for, the model passed to the thread after offered fallback resolution and thinking clamping,
+ * which backup was used when one was (0-based index into the role's fallbacks), and whether the session's offered
+ * models were known (`unknown`: the configured model passed through unchecked).
  */
 export const ReceiptRoute = obj({
 	via: ReceiptRouteVia,
 	role: opt(RoleName),
-	level: opt(Complexity),
-	requestedLevel: opt(Complexity),
-	levelFallback: opt(bool()),
 	requested: opt(ModelChoice),
 	chosen: opt(ModelChoice),
 	fallback: opt(int({ min: 0, max: ROLE_FALLBACKS_MAX - 1 })),
@@ -793,18 +626,6 @@ export type ReviewRequest = Static<typeof ReviewRequest>;
 export const ReceiptDispatchKind = oneOf("spawn", "update");
 export type ReceiptDispatchKind = Static<typeof ReceiptDispatchKind>;
 
-/** The dispatch part of a receipt as versions 6 and 7 of the project kind carried it, frozen for their fingerprints. */
-export const ReceiptDispatchV6 = obj({
-	dispatch: opt(ReceiptDispatchKind),
-	requester: opt(ReceiptRequester),
-	route: opt(ReceiptRouteV6),
-	tools: opt(ReceiptTools),
-	skills: opt(ReceiptSkills),
-	playbook: opt(lit(true)),
-	location: opt(ReceiptLocation),
-});
-export type ReceiptDispatchV6 = Static<typeof ReceiptDispatchV6>;
-
 /** The dispatch part of a receipt: what the worker resolved and gave the thread, never prompt text or transcript. */
 export const ReceiptDispatch = obj({
 	dispatch: opt(ReceiptDispatchKind),
@@ -817,28 +638,14 @@ export const ReceiptDispatch = obj({
 });
 export type ReceiptDispatch = Static<typeof ReceiptDispatch>;
 
-/** One compact dispatch/result receipt as versions 6 and 7 of the project kind carried it, frozen for their fingerprints. */
-export const ReceiptV6 = obj({
-	dispatch: opt(ReceiptDispatchKind),
-	requester: opt(ReceiptRequester),
-	route: opt(ReceiptRouteV6),
-	tools: opt(ReceiptTools),
-	skills: opt(ReceiptSkills),
-	playbook: opt(lit(true)),
-	location: opt(ReceiptLocation),
-	review: opt(ReviewRequest),
-	at: int<EpochMs>({ min: 0 }),
-});
-export type ReceiptV6 = Static<typeof ReceiptV6>;
-
 /**
  * One compact dispatch/result receipt, bound to a thread's conversation and refreshed live. It keeps only admitted
  * structured metadata: what kind of dispatch it was (`spawn` or `update`), who asked (the calling conversation; a
- * dispatch's human actor is not provable), how the role and model were resolved (including the role's complexity
- * level, requested and resolved, and the offered backup actually used), what that dispatch actually delivered
- * (advisory tools and guidance-only skill names only on a spawn task, whether a playbook was appended on that spawn,
- * never its text), where it started and the last person review request (kept apart from the dispatch requester).
- * Verification, outputs, pull requests and the worktree are read live from their own records.
+ * dispatch's human actor is not provable), how the role and model were resolved (including the offered backup
+ * actually used), what that dispatch actually delivered (advisory tools and guidance-only skill names only on a spawn
+ * task, whether a playbook was appended on that spawn, never its text), where it started and the last person review
+ * request (kept apart from the dispatch requester). Verification, outputs, pull requests and the worktree are read live
+ * from their own records.
  */
 export const Receipt = obj({
 	dispatch: opt(ReceiptDispatchKind),
@@ -852,10 +659,6 @@ export const Receipt = obj({
 	at: int<EpochMs>({ min: 0 }),
 });
 export type Receipt = Static<typeof Receipt>;
-
-/** Each thread's receipt by its conversation as versions 6 and 7 of the project kind carried it. */
-export const ReceiptsV6 = map(ReceiptV6);
-export type ReceiptsV6 = Static<typeof ReceiptsV6>;
 
 /** Each thread's receipt by its conversation. */
 export const Receipts = map(Receipt);
@@ -1434,11 +1237,11 @@ export const ProjectKindV3 = ProjectKindV2.evolve((e) =>
  */
 export const ProjectKindV4 = ProjectKindV3.evolve((e) =>
 	e
-		.state("roles", RolesV4)
+		.state("roles", Roles)
 		.addState("rolesSource", RolesSource)
-		.addState("effectiveRoles", RolesV4)
+		.addState("effectiveRoles", Roles)
 		.addState("piRolesState", RoleDefaultsState)
-		.method("setRoles", obj({ roles: RolesV4 }), nul())
+		.method("setRoles", obj({ roles: Roles }), nul())
 		.addMethod("usePiRoles", obj({}), nul())
 		.changeTick("read", {
 			gives: [
@@ -1644,8 +1447,8 @@ export const ProjectKindV5 = ProjectKindV4.evolve((e) =>
  */
 export const ProjectKindV6 = ProjectKindV5.evolve((e) =>
 	e
-		.addState("receipts", ReceiptsV6)
-		.addMethod("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatchV6 }), nul())
+		.addState("receipts", Receipts)
+		.addMethod("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }), nul())
 		.changeTick("read", {
 			gives: [
 				"goal",
@@ -1739,10 +1542,10 @@ export const ProjectKindV6 = ProjectKindV5.evolve((e) =>
  * shape, fingerprint `12fc65097cbad246`), which keeps its exact contract; versions 1 to 6 holders are accepted
  * (`accepts` in the server) and simply do not see the added members.
  */
-export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
+export const ProjectKind = ProjectKindV6.evolve((e) =>
 	e
-		.addState("trace", TraceLedgerLegacy)
-		.addMethod("recordTrace", obj({ event: TraceEventLegacy }), obj({ recorded: bool() }))
+		.addState("trace", TraceLedger)
+		.addMethod("recordTrace", obj({ event: TraceEvent }), obj({ recorded: bool() }))
 		.changeTick("read", {
 			gives: [
 				"goal",
@@ -1827,341 +1630,6 @@ export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 				"renewWorktreeRemoval",
 				"recordReceipt",
 				"recordTrace",
-			],
-		}),
-);
-
-/**
- * Version 8 adds three things to live version 7 (the trace ledger, fingerprint `2fc6536b19a8c35e`), which keeps its
- * exact contract; versions 1 to 7 holders keep their exact shapes through `accepts` in the server:
- *
- * - Complexity levels on model roles: each role may carry a difficulty `level` (minimal, standard or high; missing
- *   still means standard) and the same name may appear at several levels; receipts and spawn-routed traces record the
- *   level requested and resolved.
- * - Pulse, the project's own gentle check clock: the `pulse` state member (whether it is on, whether it is paused,
- *   what and when to check, the scheduling runtime and a bounded ledger of finished and missed checks), the
- *   people-only methods on the edit tick (`setPulse`, `pausePulse`, `runPulseNow`) and the server's scheduling methods
- *   on the write tick (`claimPulseRun`, `completePulseRun`, `failPulseRun`, `missPulseRun`, `armPulse`).
- * - Metadata-only review states and a version 8 verdict schema: `reviews` holds explicit user-attention records
- *   (`needs-person`, metadata only, guarded by expected write identity; no output status is cleared or restored),
- *   `commitVerdict` writes the current verdict on the single `verified` value after checking expected verdict and
- *   review identities (one logically atomic value write, no provisional writes or cross-value rollback), and
- *   `setReviewState` guards hold set/clear writes. The read tick exposes `reviews` and the version 8 `verified` map.
- *
- * Roles, receipts and trace events are mapped without the level fields for older holders with `accepts`; versions 1
- * to 7 simply do not see the added members. A Pulse check in v1 is a deterministic, read-only project-state summary
- * recorded in the project's own history: no model call, no main-agent wake, no outbound message.
- *
- * Version 8 keeps its exact contract for holders built against it; the live kind evolved past it in version 9.
- */
-export const ProjectKindV8 = ProjectKindV7.evolve((e) =>
-	e
-		.state("roles", Roles)
-		.state("effectiveRoles", Roles)
-		.state("receipts", Receipts)
-		.state("trace", TraceLedger)
-		.args("setRoles", obj({ roles: Roles }))
-		.args("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }))
-		.args("recordTrace", obj({ event: TraceEvent }))
-		.state("verified", VerifiedMapV8)
-		.addState("reviews", Reviews)
-		.addMethod(
-			"setReviewState",
-			obj({
-				conversation: ConversationKey,
-				expected: union([ReviewRecord, nul()]),
-				state: union([ReviewRecordInput, nul()]),
-			}),
-			SetReviewStateResult,
-		)
-		.addMethod(
-			"commitVerdict",
-			obj({
-				conversation: ConversationKey,
-				expected: VerdictCommitExpectation,
-				verdict: VerdictInput,
-			}),
-			CommitVerdictResult,
-		)
-		.addState("pulse", PulseStateV1)
-		.addMethod("setPulse", obj({ enabled: bool(), config: PulseConfigV1 }), nul())
-		.addMethod("pausePulse", obj({ paused: bool() }), nul())
-		.addMethod("runPulseNow", obj({ op: opt(str({ min: 1, max: PULSE_OP_MAX })) }), PulseNowResult)
-		.addMethod(
-			"claimPulseRun",
-			obj({
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				trigger: PulseRunTrigger,
-				slot: str({ max: PULSE_SLOT_MAX }),
-				plannedAt: int({ min: 0 }),
-			}),
-			PulseClaimResult,
-		)
-		.addMethod(
-			"completePulseRun",
-			obj({
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				outcome: oneOf("quiet", "changed", "failed"),
-				summary: str({ max: PULSE_SUMMARY_MAX }),
-				changes: arr(str({ max: PULSE_CHANGE_MAX }), { max: PULSE_CHANGES_MAX }),
-				fingerprint: opt(str({ max: PULSE_FINGERPRINT_MAX })),
-				counts: opt(PulseCountsSchema),
-			}),
-			PulseRecordResult,
-		)
-		.addMethod(
-			"failPulseRun",
-			obj({
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				reason: str({ max: PULSE_SUMMARY_MAX }),
-			}),
-			PulseRecordResult,
-		)
-		.addMethod(
-			"missPulseRun",
-			obj({
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				slot: str({ max: PULSE_SLOT_MAX }),
-				plannedAt: int({ min: 0 }),
-			}),
-			nul(),
-		)
-		.addMethod("armPulse", obj({ now: int({ min: 0 }) }), nul())
-		.changeTick("read", {
-			gives: [
-				"goal",
-				"instructions",
-				"notes",
-				"plans",
-				"reports",
-				"files",
-				"pins",
-				"outputs",
-				"pulls",
-				"refreshPulls",
-				"memory",
-				"reacts",
-				"classifierRouting",
-				"unavailableDefault",
-				"places",
-				"views",
-				"roles",
-				"rolesSource",
-				"effectiveRoles",
-				"piRolesState",
-				"noticed",
-				"nudged",
-				"maxThreads",
-				"maxExecuting",
-				"admissions",
-				"refusals",
-				"asked",
-				"outbox",
-				"verified",
-				"knowledge",
-				"notices",
-				"worktrees",
-				"skills",
-				"receipts",
-				"trace",
-				"pulse",
-				"reviews",
-			],
-		})
-		.changeTick("write", {
-			gives: [
-				"read",
-				"setNote",
-				"setPlan",
-				"setReport",
-				"addFiles",
-				"addPulls",
-				"remember",
-				"editMemory",
-				"pullNews",
-				"newsTold",
-				"showArtifact",
-				"claimNotice",
-				"enqueueOutbox",
-				"outboxAck",
-				"outboxFail",
-				"nudgeTold",
-				"admitSpawn",
-				"attachAdmission",
-				"failAdmission",
-				"releaseAdmission",
-				"cancelIntent",
-				"promoteQueued",
-				"reconcileAdmission",
-				"claimStart",
-				"refuseThread",
-				"clearRefusal",
-				"asked",
-				"questionSettled",
-				"setVerified",
-				"learn",
-				"unlearn",
-				"notice",
-				"reserveWorktree",
-				"provisionedWorktree",
-				"bindWorktree",
-				"releasedWorktree",
-				"claimWorktree",
-				"releaseWorktreeClaim",
-				"beginWorktreeRemoval",
-				"cancelWorktreeRemoval",
-				"renewWorktreeRemoval",
-				"recordReceipt",
-				"recordTrace",
-				"setReviewState",
-				"commitVerdict",
-				"claimPulseRun",
-				"completePulseRun",
-				"failPulseRun",
-				"missPulseRun",
-				"armPulse",
-			],
-		})
-		.changeTick("edit", {
-			gives: [
-				"read",
-				"setGoal",
-				"setInstructions",
-				"addFiles",
-				"removeFile",
-				"setPin",
-				"setMemory",
-				"addKnowledge",
-				"correctKnowledge",
-				"archiveKnowledge",
-				"restoreKnowledge",
-				"setKnowledgeAlwaysInclude",
-				"setReacts",
-				"setClassifierRouting",
-				"setUnavailableDefault",
-				"setPlace",
-				"addView",
-				"setView",
-				"removeView",
-				"setRoles",
-				"usePiRoles",
-				"setThreadLimit",
-				"setExecutingLimit",
-				"reviewThread",
-				"setProjectSkill",
-				"setPulse",
-				"pausePulse",
-				"runPulseNow",
-			],
-		}),
-);
-
-/**
- * Version 9 makes Pulse a list of pulse cards: the `pulse` state member holds `{ enabled, paused, cards }`, where each
- * card has its own name, schedule (daily, anchored interval with active hours, or five-field cron in a named IANA
- * zone), optional instruction, runtime and bounded ledger. It evolves version 8 (`ProjectKindV8`, fingerprint
- * `e060b851db56edd8`), which keeps its exact single-pulse contract; version 8 holders are accepted (`accepts` in the
- * server) and read the first card as their version 1 pulse. Edited on the people-only edit tick: `setPulse` (now only
- * the project's on/off switch), `addPulseCard`, `setPulseCard`, `removePulseCard`, `pausePulse` and `runPulseNow` (one
- * card, or the first when an older caller names none). The write-tick scheduling methods take the card's id (an older
- * caller may omit it: the card holding that run or next slot, or the first card). A check is still a deterministic,
- * read-only project-state summary in the project's own ledger: no model call, no main-agent wake, no outbound message.
- */
-export const ProjectKind = ProjectKindV8.evolve((e) =>
-	e
-		.state("pulse", PulseState)
-		.args("setPulse", obj({ enabled: bool() }))
-		.addMethod("addPulseCard", PulseCardFields, PulseCardAdded)
-		.addMethod("setPulseCard", PulseCardEdit, nul())
-		.addMethod("removePulseCard", obj({ id: str({ min: 1, max: PULSE_CARD_ID_MAX }) }), nul())
-		.args(
-			"runPulseNow",
-			obj({
-				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
-				op: opt(str({ min: 1, max: PULSE_OP_MAX })),
-			}),
-		)
-		.args(
-			"claimPulseRun",
-			obj({
-				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				trigger: PulseRunTrigger,
-				slot: str({ max: PULSE_SLOT_MAX }),
-				plannedAt: int({ min: 0 }),
-			}),
-		)
-		.args(
-			"completePulseRun",
-			obj({
-				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				outcome: oneOf("quiet", "changed", "failed"),
-				summary: str({ max: PULSE_SUMMARY_MAX }),
-				changes: arr(str({ max: PULSE_CHANGE_MAX }), { max: PULSE_CHANGES_MAX }),
-				fingerprint: opt(str({ max: PULSE_FINGERPRINT_MAX })),
-				counts: opt(PulseCountsSchema),
-			}),
-		)
-		.args(
-			"failPulseRun",
-			obj({
-				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				reason: str({ max: PULSE_SUMMARY_MAX }),
-			}),
-		)
-		.args(
-			"missPulseRun",
-			obj({
-				card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })),
-				now: int({ min: 0 }),
-				runId: str({ min: 1, max: PULSE_RUN_ID_MAX }),
-				slot: str({ max: PULSE_SLOT_MAX }),
-				plannedAt: int({ min: 0 }),
-			}),
-		)
-		.args("armPulse", obj({ card: opt(str({ min: 1, max: PULSE_CARD_ID_MAX })), now: int({ min: 0 }) }))
-		.changeTick("edit", {
-			gives: [
-				"read",
-				"setGoal",
-				"setInstructions",
-				"addFiles",
-				"removeFile",
-				"setPin",
-				"setMemory",
-				"addKnowledge",
-				"correctKnowledge",
-				"archiveKnowledge",
-				"restoreKnowledge",
-				"setKnowledgeAlwaysInclude",
-				"setReacts",
-				"setClassifierRouting",
-				"setUnavailableDefault",
-				"setPlace",
-				"addView",
-				"setView",
-				"removeView",
-				"setRoles",
-				"usePiRoles",
-				"setThreadLimit",
-				"setExecutingLimit",
-				"reviewThread",
-				"setProjectSkill",
-				"setPulse",
-				"pausePulse",
-				"runPulseNow",
-				"addPulseCard",
-				"setPulseCard",
-				"removePulseCard",
 			],
 		}),
 );
@@ -2174,17 +1642,15 @@ export type ProjectId = IdOf<typeof ProjectKind>;
  * fixed there, holding the default model roles projects that use Pi defaults follow. Empty until a person saves
  * roles, so seeding changes no project's routing. Version 2 adds the Pi-wide default for classifier routing new
  * projects start with (`classifierRouting`, default off) and the people-only `setClassifierRouting` method; the saved
- * default roles are untouched (the stored roles value keeps its version 1 shape). Version 3 evolves the roles state
- * and `setRoles` to `ModelRole` with its complexity level (the stored `default-roles` value becomes version 2). Both
- * ticks stay people-only. Read by people (Viewer), edited with Edit; projects resolve the live values on the server.
- * No agent tool changes it.
+ * default roles are untouched (the stored roles value keeps its version 1 shape). Both ticks stay people-only. Read by
+ * people (Viewer), edited with Edit; projects resolve the live values on the server. No agent tool changes it.
  */
 export const ProjectSettingsKindV1 = projectsPlugin.thing("settings", {
 	version: 1,
-	state: { roles: RolesV4 },
+	state: { roles: Roles },
 	methods: {
 		/** Replaces Pi's default model roles. */
-		setRoles: method(obj({ roles: RolesV4 }), nul()),
+		setRoles: method(obj({ roles: Roles }), nul()),
 	},
 	ticks: {
 		// Both ticks are people-only: no agent (a session's worker, even granted a role on the seed) can read or edit
@@ -2206,7 +1672,7 @@ export const ProjectSettingsKindV1 = projectsPlugin.thing("settings", {
 	seed: { name: "Project Orchestrator", input: {} },
 });
 
-export const ProjectSettingsKindV2 = ProjectSettingsKindV1.evolve((e) =>
+export const ProjectSettingsKind = ProjectSettingsKindV1.evolve((e) =>
 	e
 		.addState("classifierRouting", bool())
 		.addMethod("setClassifierRouting", obj({ classifierRouting: bool() }), nul())
@@ -2214,41 +1680,30 @@ export const ProjectSettingsKindV2 = ProjectSettingsKindV1.evolve((e) =>
 		.changeTick("edit", { gives: ["read", "setRoles", "setClassifierRouting"] }),
 );
 
-/** Version 3 evolves the saved default roles to `ModelRole` with its complexity level; version 2 keeps its fingerprint. */
-export const ProjectSettingsKind = ProjectSettingsKindV2.evolve((e) =>
-	e.state("roles", Roles).args("setRoles", obj({ roles: Roles })),
-);
-
 /** A Pi-level settings thing's id. */
 export type ProjectSettingsId = IdOf<typeof ProjectSettingsKind>;
 
-/** A thread's assigned model role family by its conversation. */
+/** A thread's assigned model role by its conversation. */
 export const ThreadRolesMap = map(RoleName);
 export type ThreadRolesMap = Static<typeof ThreadRolesMap>;
 
-/** The complexity level of each thread's assigned role by its conversation (missing means standard). */
-export const ThreadRoleLevelsMap = map(Complexity);
-export type ThreadRoleLevelsMap = Static<typeof ThreadRoleLevelsMap>;
-
 /**
  * The project's assigned model roles per thread, keyed by session: what the worker records when it spawns or updates a
- * thread with a role, and what the composer's profile field reads for that conversation. Version 2 adds each
- * thread's role complexity level (`levels`) and the optional `level` on `setRole`, so a later-turn role reminder and
- * the intercom roster keep a non-standard level such as `coding/minimal`; version 1 holders read `roles` unchanged.
- * Served on the server; the canonical declaration, with agent-profiles keeping a local copy to read it.
+ * thread with a role, and what the composer's profile field reads for that conversation. Version 1, served on the
+ * server. The canonical declaration; agent-profiles keeps a local copy of this contract to read it.
  */
 export const ThreadRoles = projectsPlugin.remote("thread-roles", {
-	version: 2,
+	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { roles: ThreadRolesMap, levels: ThreadRoleLevelsMap },
+	state: { roles: ThreadRolesMap },
 	methods: {
-		/** Assigns the model role `role` and its `level` to `conversation`, or clears it when `role` is left out. */
-		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName), level: opt(Complexity) }), nul()),
+		/** Assigns the model role `role` to `conversation`, or clears it when `role` is left out. */
+		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName) }), nul()),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["roles", "levels"] },
+		read: { label: messages.message("tickRead"), gives: ["roles"] },
 		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
 	},
 });

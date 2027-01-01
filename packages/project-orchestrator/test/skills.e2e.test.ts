@@ -169,12 +169,12 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 	const opened = page!;
 	const { browser, server } = opened;
 	const session = await newProject("Skills films");
-	// Tabs order: Skills sits between Context and Files (Pulse after Files); the old add-by-name UI is gone.
+	// Tabs order: Skills sits between Context and Files; the old add-by-name UI is gone.
 	assert.equal(
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.textContent).join('|')",
 		),
-		"Threads|Context|Skills|Files|Pulse|Machines",
+		"Threads|Context|Skills|Files|Machines",
 	);
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-tab=\"skills\"]').getAttribute('aria-pressed')"),

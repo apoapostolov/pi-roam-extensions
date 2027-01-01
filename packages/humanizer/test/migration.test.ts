@@ -4,9 +4,17 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { DEFAULT_REGISTERS } from "../contract.ts";
 import { DEFAULT_SETTINGS_VALUE, migrateSettings, migrateSwitches } from "../server.ts";
 
-const DEFAULTS = { context: "auto", proseEmDash: false, bannedWords: [], off: [], exceptions: [] };
+const DEFAULTS = {
+	context: "auto",
+	registers: DEFAULT_REGISTERS.map((row) => ({ ...row })),
+	proseEmDash: false,
+	bannedWords: [],
+	off: [],
+	exceptions: [],
+};
 
 it("carries the defaults as the value a missing or malformed seed reads", () => {
 	assert.deepEqual(DEFAULT_SETTINGS_VALUE, DEFAULTS);
@@ -15,6 +23,7 @@ it("carries the defaults as the value a missing or malformed seed reads", () => 
 it("migrates a version 1 value: the register, the em dash rule and the words kept, nothing off and no exceptions", () => {
 	assert.deepEqual(migrateSettings({ context: "docs", proseEmDash: true, bannedWords: ["leverage"] }, 1), {
 		context: "docs",
+		registers: DEFAULT_REGISTERS.map((row) => ({ ...row })),
 		proseEmDash: true,
 		bannedWords: ["leverage"],
 		off: [],
@@ -52,6 +61,7 @@ it("keeps a version 2 value's own settings, normalising what is written", () => 
 			proseEmDash: true,
 			bannedWords: ["leverage", "seamless"],
 			off: ["tier1a", "hedges"],
+			registers: DEFAULT_REGISTERS.map((row) => ({ ...row })),
 			exceptions: [{ rule: "bold_lead_bullets", globs: ["changelog.md"] }],
 		},
 	);

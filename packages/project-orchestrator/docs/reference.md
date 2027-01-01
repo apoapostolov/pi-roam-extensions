@@ -36,28 +36,13 @@ need:
 | Group | Meaning |
 | --- | --- |
 | Waiting on you | It asked a question |
-| Ready for review | It says ready (or rests with an open pull request) and is awaiting review, or the orchestrator deliberately held it for you |
+| Ready for review | It says so, or it rests with an open pull request |
 | Failed | Its run ended in an error |
 | Working | At work now |
 | On hold | Waiting for another thread or something outside |
-| Idle | Done or stopped, or sent back to rework by a failed review (Changes requested), with nothing for you |
+| Idle | Done or stopped, with nothing for you |
 | Resolved | Put away with **Resolve**; **Reopen** brings it back |
 
-**Ready for review is not permanent.** A resting thread that sets `status: "ready"` (or has no status and an open
-pull request) starts in **Ready for review** marked **Awaiting review**, waiting for the orchestrator or an
-independent verifier to check it; the **Review** chip or button nudges the orchestrator the same as before. Review
-transitions are metadata-only: they never clear or restore the thread's Outputs. A passed verification archives the
-thread and its fresh verdict (bound to the thread's full result revision) makes an open/reopened row settled (Idle)
-instead of Ready; a failed verification for the thread's current work revision marks it **Changes requested** in
-Idle — independent of external pull request check drift and without touching its Ready output status — so failed
-reviews no longer pile up in Ready. New work changes the revision and can bring a row back to awaiting review after
-rework. Only a deliberate hold keeps a thread in Ready for the person: the orchestrator calls
-`hold_for_person({ name, reason? })` and the row is marked **Needs your review** (with a warning stand and its reason);
-`hold_for_person({ name, clear: true })` clears it, and it ends on its own when the thread's work changes, another
-verification verdict is recorded, or the thread is resolved. An explicit hold on a pull-request-only ready thread
-stays visible in Ready even after the open pull request closes externally, as long as the work revision is current;
-only an explicit removal (clear, new work, verdict, or resolving) takes it away. A **Changes requested** row and its
-receipt action likewise survive external pull request check drift.
 A blue dot means something new since you last opened the thread. Under a thread is what it made: pull requests with
 their state and checks, files, and small pictures. Press a thread to read it and reply in it. A thread at work or at
 rest shows the worktree it works in, named dimly at the right of its row: the folder's own name, with the whole path on
@@ -86,9 +71,8 @@ The receipt separates what is known from what is not, and provenance from author
 - **Authorization**: the reader's own access (Project edit access for the Review nudge, the session's archive access
   for Resolve/Reopen) and the verification gate, kept apart from who asked; a viewer reads the receipt without the
   edit-only actions.
-- **What the thread was given**: the resolved model role (its family name and complexity level) and why it was chosen
-  (role named on spawn, classifier, default role, cheapest offered model, explicit model, or following the
-  orchestrator's model); the model requested
+- **What the thread was given**: the resolved model role and why it was chosen (role named on spawn, classifier,
+  default role, cheapest offered model, explicit model, or following the orchestrator's model); the model requested
   and the model actually passed (thinking clamped; the offered backup used, with its index, when a fallback ran; or
   the configured model when the session's offered models were unknown); the role's advisory tool allowlist (labelled
   advisory, never an enforced sandbox); the exact skill names delivered as guidance only (never a preload or a change
@@ -103,25 +87,17 @@ The receipt separates what is known from what is not, and provenance from author
   verdict is always stale), the person's last Review request, pull request states and GitHub checks, changed files,
   and links to pull requests.
 - **What needs action**: words for the thread's present state — answer a question, wait, re-verify a stale pass, send
-  back a failed verdict, resolve a fresh pass, send evidence back for **Changes requested**, review when no verdict
-  exists yet, or **Needs your review** (with the orchestrator's hold reason) while deliberately held for you.
+  back a failed verdict, resolve a fresh pass, or press Review when no verdict exists yet.
 
 Only admitted structured metadata is stored and shown: no task text, playbook text, message text or transcript ever
 reaches the receipt. The receipt is bound to the thread's conversation and read live with the project's read tick;
-the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact `receipts` thing value,
-now version 2 with the role complexity level requested and resolved plus whether a level fallback ran, bounded to
-the newest 200 conversations; version 1 is migrated unchanged), and the server adds a person's review request (with
-the actor only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to
-contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and
-`recordReceipt` method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`,
-`51a61601724133f4`, `d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`), version 7 added the trace ledger
-(fingerprint `2fc6536b19a8c35e`), and version 8 adds role complexity levels and the level fields on receipts and
-traces, the Pulse clock and the metadata-only review holds (`reviews`, `setReviewState`, `commitVerdict`) with the
-version 8 verdict schema (`e060b851db56edd8`), and version 9 turns Pulse into pulse cards with five-field cron
-schedules (fingerprint `720cbfb2b5353bfb`; version 8 keeps `e060b851db56edd8`); older holders bind through `accepts`
-with the level fields mapped out, the version 8 verdict work fingerprint mapped back to their version 2 verdict
-shape, and a version 8 holder reading its single pulse as the first card (its `setPulse` saves that card, its
-card-less scheduling calls reach the matching or first card).
+the worker writes its dispatch part through the write-tick `recordReceipt` method (a compact version 1 `receipts`
+thing value, bounded to the newest 200 conversations), and the server adds a person's review request (with the actor
+only when the principal is a person) in `reviewThread` after the nudge is sent. The project kind evolved to contract
+version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`), adding the `receipts` state member and `recordReceipt`
+method; versions 1 through 5 keep their exact fingerprints (`d5185cb727958890`, `51a61601724133f4`,
+`d0cdb195810306f6`, `4f1b7d9f1f4fc7d0`, `2d6f5ce4f296ec53`) and bind through `accepts`; version 7 then evolves
+version 6 with the trace ledger (fingerprint `2fc6536b19a8c35e`), and versions 5 and 6 bind with no mapping.
 
 With the [Todo](https://github.com/apoapostolov/pi-roam-extensions) plugin (`apo.todo`) installed, every thread's row
 also counts that thread's own todo list, its tasks done of all, `3/7`, over a thin bar. Each row reads its own
@@ -366,7 +342,7 @@ files.
 
 ## Files
 
-The panel's **Files** tab, between Skills and Pulse, holds the project's pinned references and its files &
+The panel's **Files** tab, between Context and Machines, holds the project's pinned references and its files &
 artifacts list.
 
 **Pinned Files · N** lists what agents are asked to consult first: files, folders and artifacts (a thing's name is a
@@ -386,8 +362,8 @@ pin button. Removing an added file from the project unlinks it (the file stays o
 
 Adding a file doesn't copy it, and removing it from the project leaves the file where it is.
 
-Artifacts are not pinned as custom-view tabs in the Project panel: the panel's tabs are Threads, Context, Skills, Files,
-Pulse and Machines plus the Settings gear, with no **+** tab menu or view options. Custom-view tabs, their sheets and the
+Artifacts are not pinned as custom-view tabs in the Project panel: the panel's tabs are Threads, Context, Skills, Files
+and Machines plus the Settings gear, with no **+** tab menu or view options. Custom-view tabs, their sheets and the
 agents' `show_artifact` tool were removed. The stored `views` data and its dormant contract methods (`addView`,
 `setView`, `removeView`, `showArtifact`) remain for stored-data and ProjectKind v2 compatibility.
 
@@ -399,105 +375,6 @@ start with the least busy one.
 
 A thread's commands and files are on its machine. The agent itself is part of Pi and stays where Pi runs, so Pi has to
 keep running.
-
-## Pulse
-
-The panel's **Pulse** tab, between Files and Machines, is the project's own gentle check clock: off by default and
-configured per project. A person with edit access turns it on with the **switch** in the tab's head (against the title
-and its two short lines); nothing else turns it on. A project holds up to 12 **pulse cards**, each one pulse with its own
-name, schedule, optional instruction, runtime and ledger.
-
-**What a check is.** One deterministic, read-only summary of the project's own state: open threads and their run
-states (working, failed), review status (ready for review, on hold), open questions waiting on a person, live worktrees,
-and pull request states and failing checks — plus a stable fingerprint of that metadata. The check reads the project's
-read tick and the session's agent thing, nothing else: it never reads a transcript, a task, a file, a secret or the
-network, never writes, never starts a model turn, never sends a message or a notice, and never wakes the orchestrator or
-a thread. A result lives only in that card's history in this tab. The instruction field (**Instruction (optional)**) is
-stored and shown with the card; a check never sends it to a model.
-
-**Cards.** **Add pulse** opens the card form for a new pulse; **Edit** opens it on an existing card; **Remove** drops the
-card with its runtime and ledger. A card has:
-
-- **Name** (required, up to 60 characters): shown on the card and on every history row it produced.
-- **Frequency**, a dropdown of **Daily at a time** (`HH:MM`) and **Every N minutes** (15–1440 minutes, anchored at the
-  moment the card was added or its schedule last changed, with optional active hours `HH:MM`–`HH:MM`, inclusive start,
-  exclusive end, overnight windows allowed; a slot outside the window is deferred to the next opening).
-- A **Cron** switch that swaps those period fields for a five-field cron expression
-  (`minute hour day month weekday`): `*`, single numbers, lists (`1,15`), ranges (`9-17`) and steps (`*/15`, `5/15`),
-  with month names (`JAN`–`DEC`) and weekday names (`SUN`–`SAT`); weekday 0 and 7 are both Sunday. A field written as
-  exactly `*` is unrestricted (so `*/2` restricts the field to those values). A restricted day-of-month and a
-  restricted weekday are alternatives: the check runs on days matching either, and only when both are `*` is every day
-  selected. Minutes 0–59, hours 0–23, days of month 1–31, months 1–12, weekdays 0–7; an expression that names no date
-  within eight years (such as 30 February) is refused.
-- **Time zone**: a named IANA zone (for example Europe/Sofia). Every schedule on the card is read in it, cron included.
-- **Instruction (optional)**: the person's note; stored and shown, never sent anywhere.
-
-Switching a card between cron and its period fields keeps the period fields, so toggling back loses nothing. Enabling
-Pulse, adding a card while Pulse is on, resuming from Pause and changing a card's schedule all re-arm from now: the first
-check of a card is always its next slot in the future, never an immediate run.
-
-**When a check runs.** Daylight saving follows the local time in the card's zone: a time skipped by a spring-forward gap
-runs at the first valid local instant after the gap (03:30 during the gap runs at 04:00 local); a time repeated in a
-fall-back overlap runs once, at its first occurrence (the earliest instant that local time happens, in any zone and
-at any minute of the repeated hour). Cron reads the same way: each matching local date and time of the
-expression is resolved in the card's zone, a gap maps forward and an overlap runs at the first occurrence, and a cron
-slot's key is `cron:<date>T<time>@<zone>` for the nominal local time the expression named. Manual **Check now** on a
-card runs one check of that card without changing its regular schedule.
-
-**On, off, pause, check now.** The head's switch turns Pulse on or off for the project at once: turning it off clears
-every card's next slot and waiting check; turning it on arms every card from now. **Pause** stops scheduling for every
-card and clears their waiting checks (a check already running finishes and is recorded factually); **Resume** arms every
-card fresh from now, with no catch-up for the paused time. **Check now** on a card waits as one pending occurrence for
-that card (a second click coalesces onto it, and clicking while that card's check runs reports the running one); a
-waiting check on one card never blocks or coalesces another card's.
-
-**Single flight, missed slots, catch-up (per card).** Each card has at most one check in flight, claimed under the
-project's serialized value update: the claim advances that card's next slot atomically, so a process that stops
-mid-check can never replay that slot. An in-flight claim older than five minutes is stale: the next pass clears it and
-records one failed row on that card. A due slot within a two-hour grace window runs once (on time within five minutes is
-**Scheduled**, later is a **Catch-up**); a slot older than the grace is recorded once as **Missed** and never replayed,
-and that card's schedule moves to the next future slot. Restarting Pi or turning a machine back on therefore produces at
-most one catch-up per card, never a pile of old checks. Cards are independent: one card's running check never blocks
-another card's due check, and one pass reads the project snapshot once for every card it checks that pass.
-
-**History.** Each card keeps the newest 40 rows in its own ledger; the tab's **History** lists the newest 40 rows
-across all cards, newest first. Each row names the pulse (**name**), the **run** (how it ran — Scheduled, Catch-up,
-Check now or Missed — and when, in the card's time zone) and the **result**: **Silent** (the check ran and nothing
-changed since that card's previous check, or it is the card's first check), **Changed** (a difference since that card's
-previous check, with count deltas such as `Waiting on you: 0 → 1`), **Missed** or **Failed**. Each row carries a stable
-id (the slot key for a scheduled or catch-up row, the caller's operation key for a manual one, the missed slot key for a
-missed row), when it was planned and when it ran, the one-line state summary and, for a change, the count deltas. The
-first check of a card is a baseline: it is recorded **Silent** with the current summary rather than raising false "new"
-alarms. A failed read never replaces that card's previous observation. Pulse never acts on a check, so no result says it
-acted.
-
-**Storage and migration.** The project's `pulse` value is version 2 (`{ enabled, paused, cards }`): each card carries
-`{ id, name, schedule, instruction, runtime, history }`, and `schedule` is
-`{ mode, time, everyMinutes, activeFrom, activeTo, cron, zone }` with `mode` `daily`, `interval` or `cron`. A version 1
-value (one pulse for the project: `{ enabled, paused, config, runtime, history }`) migrates through `migratePulseState`:
-a project that was ever set up (enabled, paused, configured, checked or holding a runtime) keeps its schedule,
-instruction (`payload`), runtime and ledger as one card named **Pulse** with the stable id `pulse`; a pristine value
-(the untouched defaults) becomes off with no cards. Damaged rows and fields are dropped or defaulted so the migrated
-value is always schema-valid.
-
-**What Pulse does not do.** It does not wake the orchestrator or any thread, run a model, send a notification or chat
-message, post or comment anywhere, read GitHub or the web, call external services, or act on an instruction in any way.
-It does not use Automation or Routines, and it does not let an agent change a schedule: the card and switch methods
-(`setPulse`, `addPulseCard`, `setPulseCard`, `removePulseCard`, `pausePulse`, `runPulseNow`) are on the project's
-people-only edit tick; the scheduling methods (`claimPulseRun`, `completePulseRun`, `failPulseRun`, `missPulseRun`,
-`armPulse`) are on the write tick the server and the project's agents share, and they refuse a claim that is not due,
-lacks its pending marker or arrives while that card has a check in flight. Adaptive cadence, AI-suggested next checks,
-connectors (pull requests, issues, news), outbound notifications, digests and any main-agent wake are deferred.
-
-**Versions.** Project kind version 9 (`ProjectKindV8.evolve(...)`, fingerprint `720cbfb2b5353bfb`) holds the
-multi-pulse `pulse` state (stored value version 2), makes `setPulse` the project's on/off switch and adds the card
-methods (`addPulseCard`, `setPulseCard`, `removePulseCard`); `runPulseNow` and the write-tick scheduling methods take
-the card's id. Version 8 (`e060b851db56edd8`) keeps its exact single-pulse contract and binds through `accepts`: a
-version 8 holder reads the first card as its version 1 pulse, its `setPulse({ enabled, config })` saves that card
-(creating it when the project has none) and turns Pulse on or off, and its scheduling calls without a card id reach the
-card holding that run or slot (or the first card). Versions 1 to 7 keep their fingerprints and do not see the pulse
-members.
-
 
 ## Coordination
 
@@ -603,31 +480,11 @@ distinct caller so it is allowed. `failed` leaves the thread blocked and overwri
 thread. A later `stop` with `archive: true` from the orchestrator reads fresh project state and the live thread row
 and passes only when a `passed` verdict's fingerprint matches the thread's current revision; new work, a new run or
 changed outputs make the earlier pass stale (the refusal says so), and a legacy version 1 verdict (migrated as
-`legacy: true`, kept for history) is always stale. When a `passed` verdict is recorded for a resting thread that is in the panel's ready-for-review group (status `ready`,
-or no status with an open pull request, including a held row after its PR closed), the thread is archived
-automatically via the session's agent archive tick. No Output status is cleared or restored; the passed verdict stays
-bound to the reviewed full result revision in the version 3 `verified` value, and reopening the same revision stays
-settled rather than Ready. A failed verdict keeps the thread open and records the thread's work-revision fingerprint
-on that same single verdict value (`commitVerdict`, one logically atomic value write guarded by the expected verdict
-and current review/hold write identities), so the row derives Changes requested through external pull request check
-drift without weakening full-fingerprint pass freshness. `setReviewState` guards hold set/clear with the expected
-record write identity; a later replacement is preserved. Verdict writes use monotonic per-conversation `at` identities
-(along with notes and reports), so same-fingerprint newer verdicts and holds are protected by write identity, not
-fingerprints alone. Each verifier carries its original decision snapshot as a receipt/identity fence: fresh review or
-verdict identities read later are never adopted for a stale review; a mismatch before archiving skips the archive and
-a mismatch after archiving restores the archive, leaving the newer review, hold or verdict authoritative. The
-post-settle read requires `archived: true` and the exact reviewed full/work revisions; a restored thread or changed
-revision returns not archived without any cross-value rollback (the verdict is a legacy boundary; Outputs and holds
-are never destructively reverted). Pi's `archiveAgent` has no compare-and-swap with a conversation's run activity, so
-a new run starting in the narrow window between the final exact-revision check and the archive flag write cannot be
-excluded atomically; the post-archive and post-settle checks plus restore attempt are the best available fence, with
-that narrow boundary documented under Known limits. Project kind version 8 evolved version 7 with the version 8
-`verified` schema (optional `workFingerprint`; stored `verified` value version 3 with migration), the metadata-only
-`reviews` state (explicit user-attention holds), `setReviewState` and `commitVerdict` methods, and the read-tick
-`reviews` member (fingerprint `e060b851db56edd8`, kept as `ProjectKindV8`); version 9 adds the multi-pulse Pulse
-cards (`720cbfb2b5353bfb`). Versions 1 through 8 keep their exact fingerprints and `thingServer` accepts them with
-the version 8 work fingerprint mapped out of their `verified` state. The panel's own Resolve button
-is a person's: it bypasses the worker's hook, so a person can resolve a thread without a verdict.
+`legacy: true`, kept for history) is always stale. When a `passed` verdict is recorded for a resting thread that is
+in the panel's ready-for-review group (status `ready` or an open pull request), the thread is archived automatically
+via the session's agent archive tick and stays archived under the passed verdict; a busy thread (new work started) and
+a failed verdict stay open. The panel's own Resolve button is a person's: it bypasses the worker's hook, so a person
+can resolve a thread without a verdict.
 
 **Notices and the durable outbox.** Everything the plugin tells the orchestrator goes through one shape: an id, a
 kind (`report`, `nudge`, `room`, `question`, `verify`, `review`), the thread it is about when there is one, the text
@@ -715,18 +572,12 @@ embeddings, no transcript reads, no automatic full-transcript or file indexing: 
 ## Trace ledger and usage
 
 A project keeps a local, metadata-only trace of what the orchestrator decided and what happened to it: a bounded,
-versioned list of events, stored on the project as the `trace` thing value (version 2 with the role complexity
-level fields on `spawn_routed` events; trace event schema version 1, carried as `v: 1` on the ledger and every
-event). Project kind version 7 evolves live version 6 (the review receipts shape, fingerprint `12fc65097cbad246`)
-adding the `trace` state member and the `recordTrace` method (write tick: the session's agents and the server; people
-editors cannot call it), version 8 evolved version 7 (`2fc6536b19a8c35e`) with the role complexity levels and the
-level fields on trace events, Pulse and metadata-only review holds (`e060b851db56edd8`), and version 9 evolves
-version 8 with the multi-pulse `pulse` state (pulse cards, stored value version 2; fingerprint `720cbfb2b5353bfb`);
-the read tick exposes `trace` read-only with the rest of the project. Version 8 keeps `e060b851db56edd8`, version 6
-keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through 4 keep their fingerprints;
-`thingServer` accepts holders 1 through 8 (roles, receipts and trace events mapped without the level fields,
-verified verdicts mapped without the version 8 work fingerprint, and a version 8 holder's single pulse read from the
-first card of the current pulse value). The server stamps each stored event's `project` with the
+versioned list of events, stored on the project as the `trace` thing value (version 1; trace event schema version 1,
+carried as `v: 1` on the ledger and every event). Project kind version 7 evolves live version 6 (the review receipts
+shape, fingerprint `12fc65097cbad246`) adding the `trace` state member and the `recordTrace` method (write tick: the
+session's agents and the server; people editors cannot call it); the read tick exposes `trace` read-only with the
+rest of the project. Version 6 keeps `12fc65097cbad246`, version 5 stays `2d6f5ce4f296ec53`, and versions 1 through
+4 keep their fingerprints; `thingServer` accepts holders 1 through 6 (version 6 with no mapping, `6: {}`). The server stamps each stored event's `project` with the
 project's own id, whatever the caller passed. There is no panel view of the ledger yet: diagnostics read the `trace`
 state (or `summarizeTrace(ledger)` from `src/shared/trace.ts`) and the boundary is documented here.
 
@@ -736,7 +587,7 @@ idempotent upsert that replaces the stored event in place):
 | Event | When it is recorded | Fields |
 | --- | --- | --- |
 | `spawn_requested` | The orchestrator's `spawn` call starts, before any gate or routing decides | `task` = the call id; `cause` = the dispatch intent id for a nested spawn `start_intent` launched |
-| `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `requestedLevel` and `resolvedLevel` (the role complexity asked for and the one that ran) and `levelFallback` when the same family answered on another level; `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
+| `spawn_routed` | The model-routing hook decides a spawn's model (or refuses it) | `route`: `explicit`, `classifier`, `default`, `cheap` or `inherit`; `outcome`: `routed`, `refused` or `none`; `backupIndex` when a role ran on a backup (0 is the first fallback); `fallback`: `none`, `unknown_role`, `model_object_refused`, `role_primary_unoffered`, `classifier_unavailable`, `classifier_unconfigured`, `classifier_error`, `classifier_timeout`, `classifier_uncertain`, `classifier_other`, `classifier_unknown_role`, `classifier_role_unoffered`, `default_unoffered`, `default_refused` or `cheap_none`; `cause` = the `spawn_requested` event |
 | `spawn_settled` | Durable settles the spawn call | `outcome`: `started`, `queued` (blocked as an admission intent), `blocked` (a hook refused it) or `failed`; `subject` = the new thread's conversation when started; `cause` = the `spawn_requested` event |
 | `run_settled` | Durable's `GenerationTask.onRunEnd` reports a run end | `conversation`; `task` and `run` = the generation task id; `outcome`: `answered` or `unanswered`; `reason`: the bounded failure reason (`model_error`, `no_model`, `aborted`, `reset`, `faulted`, `orphaned`, `interrupted`, `restart_limit`, `nothing_to_answer`, `turn_limit`); `responses`; `durationMs`; `usage` |
 | `notice` | One notice delivery attempt: the outbox acknowledgement (`sent`) or failure (`transient_failure`, `permanent_failure`, `dead`), a recorded notice (`notice`, the sent attempt), or a sweep send that threw (`transient_failure`). The attempt number and event id are allocated atomically on the server inside the serialized ledger update: one past the attempts already committed for that notice's canonical task, never from a caller's pass snapshot, so a delayed failure and a faster retry get distinct attempts and neither overwrites the other | `notice` = the notice kind (`report`, `nudge`, `room`, `question`, `verify`, `review`); `attempt` (1-based); `task` = the notice/outbox id's canonical reference; `conversation` = the thread it is about when there is one |
@@ -840,7 +691,7 @@ supplement, it does not replace or re-implement Pi's sibling messaging.
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Sends one bounded one-way follow-up (at most 2,000 characters after sanitizing; control characters stripped and credential-like text redacted) to an explicit list of open sibling thread names: at most 8, duplicates sent once. Broadcast and wildcard targets (`all`, `*`, patterns) are refused as a whole call before anything is stored. `main` is not a thread target: it is refused per recipient (an explicit refused row may be recorded for status) — use `report` or native `send` instead. It uses Pi's ordinary input path with `whenBusy: "followUp"`: a busy recipient queues the message behind its current run without steering or interrupting it; an idle recipient starts a new run only when policy allows it. A recipient is refused and not woken when it is ready for review, waiting (its project status `waiting`, including waiting on a person), failed, stopped, or when the project's executing limit (`maxExecuting`) would be exceeded; an idle wake atomically reserves an executing slot in the outbox transaction; once admitted the commitment is held (rows empty) until the recipient's busy state is observed in fresh inventory or a bounded grace expires (60 s; PROJECT_ORCHESTRATOR_INTERCOM_WAKE_GRACE_MS), so a lagging reporter cannot let another wake reuse the slot. The answer gives each recipient an admission state — `queued` (persisted and awaiting/retrying delivery), `admitted` (Pi admitted the input; it may still be queued behind the recipient's run), `refused` or `failed` — with the batch id (`intercom:<sender>:<operation>`) and a stable per-recipient request id (`projects:intercom:…`). It is never `read`, `delivered`, `answered` or `placed`; nothing comes back automatically and no reply is expected. A real reply is an explicit correlated call with `inReplyTo` (the id of a message the recipient sent to you; chains are at most 4 deep). One unknown, archived, refused or failed recipient never blocks the others. |
 | `intercom_status({ batch?, request_id? })` | The calling sender's own bounded delivery status (at most 50 recent rows), with no message bodies. Another conversation querying your batch is refused by the server; a recipient cannot read the sender's batch. |
 
-- **No ProjectKind change of its own.** Intercom adds no ProjectKind state or method: it arrived on project kind version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`) and runs unchanged on version 9 (`ProjectKind`, fingerprint `720cbfb2b5353bfb`) with versions 1–8 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
+- **No ProjectKind change.** Intercom adds no ProjectKind state, method or contract version: the project kind remains version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`) with versions 1–6 fingerprints, evolution and `accepts` intact. The server-served `Intercom` remote is version 1 and keeps its own server-private session document.
 - **Document upgrades.** The outbox document is version 4; migrations from versions 1–3 keep messages, wake reservations, worker binding and the replay index. A real version 3 empty-row hold (stored as `rows: []` plus `expiresAt`, before `heldUntil` existed) seeds `heldUntil` from its `expiresAt`; a version 1 pending row's exact body hash is recomputed from its stored text when available.
 - **Durable, private outbox and authenticated boundary.** One logical batch is persisted before any delivery attempt
   in a server-private, session-keyed document (never in project state or its broad read tick): one row per recipient
@@ -928,30 +779,22 @@ work, in [`src/agents/shared-work.ts`](../src/agents/shared-work.ts).
 
 Each project can give its threads a role: a name, what the role is for, and the model a thread given that role runs on.
 The roles are set in the Project panel's gear (**Settings**) under **Model roles**: a role's name (lowercase letters,
-digits, `-` and `_`), a one-line description, its complexity level (`minimal`, `standard` or `high`, with a level
-picker per role; missing means `standard`), its model and thinking level (clamped to the nearest level the model
-offers at spawn) and one role marked **Default**. Several roles may share a base name when they differ by level
-(unique by `(name, level)`, at most 12 roles and one default overall); the editor groups and sorts rows by family
-then level and offers **Add level** to copy a role's profile to the next unused level. In prompts a role is shown as
-`coding` for standard and `coding/high` or `coding/minimal` otherwise; `model: "coding/high"` names a level explicitly
-and a bare family name picks `standard` when present. **Use suggested roles** starts from coding at high (DeepSeek
-V4.1 Flash 1214, the default), standard and minimal (a free or cheap offered model, falling back to offered models),
-plus research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and testing → Qwen3.8 Flash, built only
-from the models the session is offered; edit them before saving.
+digits, `-` and `_`), a one-line description, its model and thinking level (clamped to the nearest level the model
+offers at spawn) and one role marked **Default**. **Use suggested roles** starts from coding → DeepSeek V4.1 Flash 1214
+(OpenCode Go, thinking high, the default), research → GPT-5.6 Luna, review → DeepSeek V4 Pro, writing → Hy4.1 Flash and
+testing → Qwen3.8 Flash, built only from the models the session is offered; edit them before saving.
 
 ### Pi default roles and a project's own
 
-The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 3 — originally
+The plugin seeds one Pi-level settings thing (`apo.project-orchestrator.settings`, version 2 — originally
 version 1 — named **Project Orchestrator**) at Pi, fixed there, with the default model roles **empty** until a person
 saves roles and the Pi-wide classifier routing default **off** (see "Pi classifier routing default for new projects"
-below). The saved default roles are a version 2 `default-roles` thing value (version 1 migrated through
-`migrateSettingsRoles`, each role getting an explicit level); the kind evolved version 1 → 2 for the classifier
-default (`ProjectSettingsKindV2`, fingerprint `0b7e38cb3c485b62`) and version 2 → 3 for the role complexity level
-(`ProjectSettingsKind`, fingerprint `3913c7735f1e1fba`; `thingServer` accepts holders of versions 1 and 2, mapping the
-roles and `setRoles` without the level; both the read and edit ticks stay people-only, `for: "people"`, so a session's
-agent is refused even when granted Viewer or Editor on the seed). A persisted version 1 settings seed reloads under
-version 3 with its saved roles and classifier default off while an open version 1 holder keeps reading and writing its
-v1 shape (`old-settings-v1-server.ts` in the upgrade test). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
+below). The saved default roles keep their version 1 `default-roles` thing value, so the kind's version 1 → 2
+evolution preserves them (`ProjectSettingsKindV1.evolve(...)`; `thingServer` accepts version 1 holders, and both the
+read and edit ticks stay people-only, `for: "people"`, so a session's agent is refused even when granted Viewer or
+Editor on the seed). A persisted version 1 settings seed reloads under version 2 with its saved roles and classifier
+default off while an open version 1 holder keeps reading and writing its v1 shape (`old-settings-v1-server.ts` in the
+upgrade test). Its standard Settings face is in Pi Settings → Things (no session open), rendering the same
 shared roles editor as a project's Settings under the place's real new-session model offer
 (`useSessionModels(workspace, "new")`), plus the classifier routing switch; it has no agent tool. Saving roles there
 affects every project that uses Pi defaults from its next routing decision on (threads already running keep their
@@ -972,9 +815,8 @@ throws from a spawn or bypasses an unreadable project, and retries until healthy
 
 When a project follows Pi (`rolesSource: "pi"`) and Pi's saved default list is empty (and `piRolesState` is
 `ready`), it automatically uses `suggestedRoles` built live from the session's offered models (`resolveEffectiveRoles`
-and `usesAutomaticRoles` in `src/shared/roles.ts`): coding at high on DeepSeek V4.1 Flash 1214 (the default when
-offered), standard and minimal (cheap/free offered model fallback), plus research, review, writing and testing whose
-models are offered — with no settings visit, button or Save. A
+and `usesAutomaticRoles` in `src/shared/roles.ts`): coding on DeepSeek V4.1 Flash 1214 as the default when offered,
+plus research, review, writing and testing whose models are offered — with no settings visit, button or Save. A
 project's own list (including an explicit empty list that disables roles) still wins, and a nonempty Pi saved list
 still takes precedence. When no offered model matches a suggested role, or while Pi's defaults are loading/failed or
 the session's offered models are unknown/unavailable, there are no automatic roles and the existing behaviour stands
@@ -997,27 +839,23 @@ offered-model read fail.)
 Settings previews the automatic roles with `useSessionModels` and says loading, failed, unavailable or
 no-suggested-model honestly: a project's Settings while inheriting says Pi's saved list is empty and automatic roles
 are used, the Pi defaults page says the same and previews them under the new-session offer, and **Edit a project
-copy** starts from the automatic roles when they are active. Automatic derivation is worker/page logic over the
-existing read members; ProjectKind's contract is version 9 (`720cbfb2b5353bfb`) for the role complexity levels, the
-multi-pulse Pulse cards and the metadata-only review holds (version 8 keeps `e060b851db56edd8`).
+copy** starts from the automatic roles when they are active. ProjectKind's contract is unchanged (version 7,
+fingerprint `2fc6536b19a8c35e`): the automatic derivation is worker/page logic over the existing read members.
 
 Settings → **Model roles** for a project shows Pi's defaults read-only with the effective roles preview while it
 inherits; **Edit a project copy** stages a draft starting from them (or from the automatic suggested roles when
 active; editable and savable as the project's own list, which may be saved empty) and **Reset to Pi defaults** (with
 confirmation) discards the project's list and follows Pi again (`usePiRoles`, people edit tick). `setRoles` still
-saves the project's list and now selects `project` mode even for `[]`. Stored roles are a version 4 value
-`{ source, roles }` with each role's explicit level: versions 1 and 2 arrays and version 3's wrapped value migrate
-through `migrateStoredRoles` / `migrateRoles` (a nonempty v1/v2 list becomes `project`, an empty one follows `pi`, an
-explicit empty v3 project list stays `project`; a missing or invalid level becomes `standard`); with Pi's saved list
-empty, an upgrading project that follows Pi now gets the automatic
+saves the project's list and now selects `project` mode even for `[]`. Stored roles are a version 3 value
+`{ source, roles }`: version 1 or 2 arrays migrate through `migrateRoles` — a nonempty list becomes `project`, an
+empty one follows `pi`; with Pi's saved list empty, an upgrading project that follows Pi now gets the automatic
 suggested roles from its session's offered models immediately (a project's own list, including an explicit empty one,
 keeps its routing). Each role's
 optional `skills` list (up to 12 exact names, 1–100 characters each after trimming, ordered, case-sensitively
 unique, no line breaks, control or bidi characters, and never a path) joins its name, description, model, default,
 playbook, tools and backups; unknown names are kept because names are matched where each thread runs. Roles are
 validated and normalised by the same `normaliseRoles` and `roleProblem` in `src/shared/roles.ts` for both setters and
-drafts: `normaliseRole` writes an explicit `level` (`standard` when missing), `roleProblem` rejects an unknown level
-and duplicate `(name, level)` entries while allowing the same name at different levels. A nonempty effective list (inherited, automatic or own) refuses a raw model object on the orchestrator's
+drafts. A nonempty effective list (inherited, automatic or own) refuses a raw model object on the orchestrator's
 `spawn`/`update`; `null` still follows the orchestrator's model. The project kind evolved to contract version 4
 (`ProjectKindV3.evolve(...)`, fingerprint `4f1b7d9f1f4fc7d0`): `roles`'s schema is `ModelRole` with skills, the new
 state members are `rolesSource`, `effectiveRoles` and `piRolesState`, and `usePiRoles` is a people-only method;
@@ -1027,14 +865,8 @@ version 4 to contract version 5 (`ProjectKindV5`, fingerprint `2d6f5ce4f296ec53`
 (`4f1b7d9f1f4fc7d0`), and maps the worktree claim and removal hold out for every holder of versions 1 through 4
 (`accepts` for versions 1 to 3 also carry the version 4 roles mappings). Dispatch/result receipts evolve version 5
 to contract version 6 (`ProjectKindV6`, fingerprint `12fc65097cbad246`); the trace ledger evolves version 6 to
-contract version 7 (`ProjectKindV7`, fingerprint `2fc6536b19a8c35e`), version 8 evolved version 7 to
-`ProjectKindV8` (fingerprint `e060b851db56edd8`) adding role complexity levels, Pulse and the metadata-only review
-holds with the version 8 verdict schema, and version 9 evolves version 8 to `ProjectKind` (fingerprint
-`720cbfb2b5353bfb`) turning Pulse into pulse cards, keeping every earlier fingerprint; versions 1 to 8 bind through
-`accepts` (roles without skills or level for 1–3, roles without level for 4–8, receipts without level fields for 6–7,
-trace events without level fields for 7, verified verdicts without the version 8 work fingerprint for 1–7, and for
-version 8 its single pulse read from the first card, its `setPulse` saved onto that card and its card-less
-scheduling calls reaching the matching or first card). The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
+contract version 7 (`ProjectKind`, fingerprint `2fc6536b19a8c35e`), keeping version 6 at `12fc65097cbad246`; versions
+5 and 6 bind with no mapping. The seeded thing is fixed in Pi (nobody removes or moves it); uninstalling the plugin
 leaves it as an unavailable row, like any uninstalled kind.
 
 ### Delegation profiles: playbook, tools, skills and backups
@@ -1088,11 +920,9 @@ Roles saved before profiles existed stay valid as they are.
 
 ### Resolving a role: fallback-aware
 
-The orchestrator's prompt lists the roles by identifier (`coding` for standard, `coding/high` otherwise), description,
-backup count, skill count and default — never their model ids — and tells it to pass the role's name or `name/level`
-as `model` on `spawn` (a string, e.g. `model: "coding"` or `model: "coding/high"`); the plugin's worker hook
-resolves the family and level before the subagents tool runs. Within one role family an exact level wins; otherwise
-the resolver falls back in the deterministic order requested → `standard` → `high` → `minimal`. While the project has roles, the hook also
+The orchestrator's prompt lists the roles by name, description, backup count, skill count and default — never their model ids — and
+tells it to pass the role's name as `model` on `spawn` (a string, e.g. `model: "coding"`); the plugin's worker hook
+swaps the name for the role's model before the subagents tool runs. While the project has roles, the hook also
 **refuses a raw model object** on the orchestrator's `spawn` and `update`: a role's name, no `model`, or `null` (the
 thread follows the orchestrator's own model) pass, but a model object is blocked with the project's role names listed,
 so a model id copied from an earlier message or the shared memory cannot go stale when a person edits a role in
@@ -1118,10 +948,9 @@ Agents read the roles; only people change them.
 
 ### `resolve_role`: the exact profile before spawning
 
-The orchestrator can call `resolve_role({ name, level? })` (the project namespace's `resolve_role` tool; `name` may also be
-`name/level`) to read one role's delegation profile as the session offers it now: `{ role, level, description, default,
-model, offered, fallbacks, tools, prompt, skills }`. `role` is the family name and `level` the level of the entry used
-(exact match or the same requested → standard → high → minimal family fallback). `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
+The orchestrator can call `resolve_role({ name })` (the project namespace's `resolve_role` tool) to read one role's
+delegation profile as the session offers it now: `{ role, description, default, model, offered, fallbacks, tools,
+prompt, skills }`. `model` is the model a thread given this role would run on (`model` as a `ModelChoice`: its own model when
 offered, else its first offered backup, thinking clamped) or `null` with `offered: false` when the session offers none
 of the role's models (a spawn given the role by name would then be refused); `fallbacks` are the role's backups in
 order, each clamped where the session offers it; `tools` is the allowlist, or `null` to inherit all; `prompt` is the
@@ -1170,7 +999,7 @@ offered models are unknown the default role's own model is passed through as con
 
 ### Pi classifier routing default for new projects
 
-Pi's general settings thing (`apo.project-orchestrator.settings`, version 3) also carries a Pi-wide classifier routing
+Pi's general settings thing (`apo.project-orchestrator.settings`, version 2) also carries a Pi-wide classifier routing
 default (`classifierRouting`, a boolean in a version 1 `default-classifier-routing` thing value, default off), read
 and edited by people only (the same people-only read/edit ticks; `setClassifierRouting` on the edit tick) and shown on
 the same Pi settings page as the default roles: **Classification of Worker Roles** with the short hint that
@@ -1181,29 +1010,24 @@ project's own stored `classifier-routing` value. So a project created while the 
 classifier routing on without anyone touching the project's toggle, and one created while it is off starts off;
 changing the Pi default later never flips an existing project's stored setting (projects created before this feature
 keep their stored behavior, default off), and people can still toggle each project on or off with `setClassifierRouting`.
-A missing seed, a failed read or an unreadable value reads off and never fails the make. ProjectKind's contract is
-version 9 (fingerprint `720cbfb2b5353bfb`).
+A missing seed, a failed read or an unreadable value reads off and never fails the make. ProjectKind's contract does
+not change (version 7, fingerprint `2fc6536b19a8c35e`).
 
 ### Per-project classifier routing
 
 With **Classify tasks into a model role** ticked in Settings (off by default unless Pi's default turned it on when
 the project was made; see above), the orchestrator's `spawn` calls that leave `model` out are classified. The Decision API plugin's `Classifiers` remote (`apo.decision.classifiers`;
 the plugin's own contract is copied in `src/shared/decision-contract.ts` so this plugin needs no runtime npm
-dependency on `@apoapostolov/pi-roam-decision`) is asked two `choice` questions: the `role` family over the project's
-configured role families plus `other`, and the `complexity` (`high`, `standard` or `minimal`), with the thread's task,
-its name, the project goal and each family's description (with its configured levels) as the state, and a 2 second
-timeout (the whole step is bounded at 3 seconds). When the result stops cleanly, names a configured role family (in
-any case), has a confidence of at least 0.55 and its probability leads the next option by at least 0.10, the spawn
-runs on that family at the classified level: the worker resolves the exact `(family, level)` entry, else the same
-family in requested → `standard` → `high` → `minimal` order, recording the requested/resolved levels, whether a
-level fallback ran, and the model's backup fallback. Role families with a floor (`review` and `planning`, never below
-`standard`) are raised to it. Complexity confidence uses the same 0.55/0.10 checks; a missing, unsure, malformed or
-unknown complexity answer falls back to `standard` (so a role-only classifier answer stays backward compatible and
-fail-open). Anything else — `other`, an unknown label, low confidence, a small lead, a role whose model the session
-does not offer, a provider error or timeout, no selected model, or no Decision plugin installed — silently falls
-back to the default role or the cheapest offered model. A spawn is never blocked or failed by classification, and an
-explicit `model` (a role name or `name/level`, `null`, or a model object when no roles are set) or an `update` is
-never classified.
+dependency on `@apoapostolov/pi-roam-decision`) is asked one `choice` question over the project's configured roles plus `other`, with
+the thread's task, its name, the project goal and each role's description as the state, and a 2 second timeout (the
+whole step is bounded at 3 seconds). When the result stops cleanly, names a configured role (in any case), has a
+confidence of at least 0.55 and its probability leads the next option by at least 0.10, the spawn runs on that role's
+model, as if the orchestrator had passed the role's name as `model`. Anything else — `other`, an unknown label, low
+confidence, a small lead, a role whose model the session does not offer, a provider error or timeout, no selected
+model, or no Decision plugin installed — silently falls back to the default role or the cheapest offered model. A
+spawn is never blocked or failed by classification, and an explicit `model` (a role name, `null`, or a model object
+when no roles are set) or
+an `update` is never classified.
 
 The setting is per project: the read tick gives it (`classifierRouting`) and people edit it
 (`setClassifierRouting`). The orchestrator's prompt says that a spawn without `model` is classified and to pass a
@@ -1211,28 +1035,23 @@ role's name itself whenever it knows which role fits.
 
 ## Thread roles in the composer
 
-The `apo.project-orchestrator.thread-roles` remote (`ThreadRoles`, version 2, declared in `contract.ts` and served
-on the server) keeps each thread's assigned model role family by conversation for one session in `roles`, and its
-complexity level in `levels` (a version 1 thread-roles document, with roles only, migrates to version 2 with an empty
-levels map, so an existing assignment reads as `standard`). The worker writes both when a `spawn` or `update` runs
-on a role — by explicit role name, by classifier, or by the default role — and clears both when an `update` replaces
-the role's model with an explicit choice. Only the session's own worker has the `write` tick; people who can read the
-session get `read`. Later-turn role reminders resolve the stored family and level (so a `writing/minimal` assignment
-keeps its minimal playbook, skills and description), and the intercom roster label uses `name` for standard and
-`name/level` otherwise. Assignments are by role family and level, not profile snapshots: a name a project saves and no
-longer has, or a reset to Pi defaults no longer has among `effectiveRoles`, is pruned from the snapshot by `setRoles`
-and `usePiRoles` (the reset prunes against Pi's current default names), and a session's snapshot is retired when the
-session is removed; pruning a role also prunes its level entry. Editing Pi's defaults alone never scans or rewrites
-sessions: an inherited name Pi removed is inactive for runtime lookup (the worker skips an assigned role it cannot
-find) though its composer label may remain historical until a project save or reassignment; reusing the same name
-re-binds that assignment.
+The `apo.project-orchestrator.thread-roles` remote (`ThreadRoles`, version 1, declared in `contract.ts` and served on
+the server) keeps each thread's assigned model role by conversation for one session. The worker writes it when a
+`spawn` or `update` runs on a role — by explicit role name, by classifier, or by the default role — and clears it when
+an `update` replaces the role's model with an explicit choice. Only the session's own worker has the `write` tick;
+people who can read the session get `read`. Assignments are by role name, not profile snapshots: a name a project
+saves and no longer has, or a reset to Pi defaults no longer has among `effectiveRoles`, is pruned from the
+snapshot by `setRoles` and `usePiRoles` (the reset prunes against Pi's current default names), and a session's
+snapshot is retired when the session is removed. Editing Pi's defaults alone never scans or rewrites sessions: an
+inherited name Pi removed is inactive for runtime lookup (the worker skips an assigned role it cannot find) though its
+composer label may remain historical until a project save or reassignment; reusing the same name re-binds that
+assignment.
 
 Agent Profiles reads this remote (keeping a local copy of its declaration in
 `packages/agent-profiles/thread-roles-contract.ts`, as this plugin does for the Decision API) to show the role's name
-in the composer footer when opening a subagent with a project role; its version 2 copy still reads `roles` unchanged.
-An explicit agent-profile binding for that conversation wins; when neither applies, only the main conversation shows
-the profile picker. The two plugins are independent: either works alone, and turning either off leaves the other's
-behavior unchanged.
+in the composer footer when opening a subagent with a project role. An explicit agent-profile binding for that
+conversation wins; when neither applies, only the main conversation shows the profile picker. The two plugins are
+independent: either works alone, and turning either off leaves the other's behavior unchanged.
 
 ## Tools for agents
 
@@ -1248,12 +1067,11 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 | `make_worktree({ repo, branch })` | Provisions a branch and folder of its own (canonical repository key, encoded branch path, pinned expected base commit); adopts an exact existing worktree or refuses a conflict; never moves the caller |
 | `bind_worktree({ folder, thread? })` | Binds a provisioned worktree to a thread of the session (conversation key or unique name; default the calling thread) and moves only that thread there; the orchestrator never moves into a worktree, an archived thread cannot be bound, a worktree a spawn is claiming is refused, and a thread cannot take another thread's |
 | `remove_worktree({ folder })` | Removes a project worktree for its owning thread or the orchestrator; safe to retry, refused for uncommitted work, another thread's worktree, a worktree on another machine than the caller's, or one a spawn is claiming (checked atomically on the server before git runs); the branch stays |
-| `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier and self-verification is refused. A passed verdict on a resting ready-for-review thread archives it (Outputs and ready status stay untouched; the fresh pass settles the row); a failed verdict records the current work revision so the thread shows Changes requested in Idle across PR check drift |
-| `hold_for_person({ name, reason?, clear? })` | Orchestrator only: deliberately holds a resting ready-for-review thread in Ready for the person's attention, marked **Needs your review** with an optional short reason; `clear: true` removes the hold. The hold binds to the thread's current result revision, so new work, a verification verdict or resolving ends it; non-ready and archived threads are refused |
+| `verify({ name, verdict, evidence })` | Records an independent, revision-bound verdict (`passed` or `failed`) of a thread's work, by its name as the person sees it; the calling conversation is recorded as verifier, self-verification is refused, and a passed verdict on a resting ready-for-review thread archives it |
 | `learn({ kind, text, evidence? })` | Adds a typed knowledge entry (`decision`, `fact`, `requirement`, `pitfall`, `preference`) with the server-derived author; the same kind and normalized statement again returns the existing entry's id without changing its evidence or source |
 | `unlearn({ id })` | Archives one of the calling agent's own knowledge entries (it leaves the prompt and a person can restore it); another agent's or a person's entry is refused |
 | `recall_knowledge({ query?, kind?, limit? })` | Read-only search of this project's own knowledge (or the legacy shared memory's lines with `kind: "memory"`), scoped to the project's read access and taking no project argument: deterministic lexical ranking, bounded to 1–20 hits (default 8), each with id, kind, text, evidence, author, `authorKind`, `alwaysInclude`, revision, timestamps, source and score; `omitted` counts every non-hit by reason (`kind`, `archived`, `superseded`, `noMatch`, `limit`) |
-| `resolve_role({ name, level? })` | Reads one model role's delegation profile as the session offers it: `{ role, level, description, default, model, offered, fallbacks, tools, prompt, skills }`; `name` may be `name/level` and the same family fallback order applies. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
+| `resolve_role({ name })` | Reads one model role's delegation profile as the session offers it: `{ role, description, default, model, offered, fallbacks, tools, prompt, skills }`. `model` is the model the role resolves to now (own model or first offered backup, thinking clamped) or `null` with `offered: false`; `skills` is always present (empty when none); read-only |
 | `start_intent({ id })` | Starts a queued dispatch intent the project admitted into a reserved slot, by the intent id named in the admission notice: spawns the thread with the intent's saved name, task, context, role or model, location and tools (a still-waiting intent first tries admission again; an expired lease is refused). Orchestrator only |
 | `intercom_list({})` | Read-only safe shareable roster of this session's open sibling threads (role, model and source, sanitized note summary, run/status, review readiness, worktree branch/base, whether messageable); never raw prompts or transcripts, no worktree paths (the thread's own shareable note may mention a path it wrote) |
 | `intercom_send({ to, text, inReplyTo?, request_id? })` | Bounded one-way follow-up (≤ 2000 chars, explicit ≤ 8 names, no all/wildcard/main) through Pi's follow-up input path; returns per-recipient admission states (queued/admitted/refused/failed), never read; durable private outbox retried with a stable request id |
@@ -1261,13 +1079,6 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 
 ## Known limits
 
-- **Pulse checks are local and deterministic**: a check reports the project metadata this plugin already reads (threads,
-  review status, open questions, worktrees, pull states), never transcripts, task text or external systems. The Pulse
-  pass is the server's in-process timer, so it runs only while Pi runs; a slot missed while Pi was off is recorded once
-  as Missed per card and at most one catch-up inside the two-hour grace runs — Pulse never wakes a sleeping or stopped
-  machine, and the instruction on a card is never sent anywhere. A project with no readable agent thing records its
-  check as Failed rather than guessing zero threads. A cron expression is checked at most once per matching minute per
-  card (the pass runs every 15 seconds, and a card has at most one check in flight).
 - Threads share their session's worker and budget.
 - Worktree placement is cooperative, not a sandbox: Pi does not confine tools to a folder, so a thread that ignores
   `make_worktree`/`bind_worktree` can still work in the shared checkout. The project refuses conflicting provisioning,
@@ -1294,20 +1105,12 @@ They exist only in a project's session, in the namespace `apo__project_orchestra
 - **Verification revision limits**: the fingerprint binds to what Pi and this plugin expose (conversation, run state,
   last activity, output status/files/pulls and note/report times), not a Git commit SHA or PR head (the pull state
   this plugin reads has no head SHA). A new commit that leaves observed checks/state unchanged and adds no transcript
-  activity or note/report is not detected. The auto-archive path requires the exact reviewed revision immediately
-  before archiving, checks the archived row again, commits the single verdict value under write-identity guards, and
-  re-checks `archived: true` plus the exact revision afterwards; Pi's `archiveAgent` has no compare-and-swap with the
-  conversation's run state, so a new run starting in the narrow pre-archive-to-archive-flag window is not atomically
-  excluded (the verifier fails closed, restores the archive when possible, and never changes Outputs). Review
-  transitions are metadata-only: no Output status is cleared or restored, and a stale verifier does not revert a
-  newer verdict or hold. Verdict and hold writes are compare-and-set on their own single thing value (verdict and
-  work fingerprint together on `verified`; holds on `reviews`); there is no multi-value transaction, so a write
-  landing after another value's check is the later write and wins. Holds are capped at the newest 200 only when a
-  guarded hold write succeeds; verdict commits never touch the hold map. The gate is checked before the subagents
-  `stop` call and is not atomic with Pi's archive mutation, and the panel's Resolve button (a person's) bypasses the
-  worker gate by design. A legacy/unbound version 1 verdict is kept only as history and is always stale; re-verify
-  after upgrading. Tests use the harness whose fixture does not run the sessions reporter, so thread rows there
-  report zero activity; integration tests also drive result changes through notes/outputs.
+  activity or note/report is not detected. The gate is checked before the subagents `stop` call and is not atomic
+  with Pi's archive mutation: concurrent new work between the check and the archive can still race, and the panel's
+  Resolve button (a person's) bypasses the worker gate by design. A legacy/unbound version 1 verdict is kept only as
+  history and is always stale; re-verify after upgrading. Tests use the harness whose fixture does not run the
+  sessions reporter, so thread rows there report zero activity; integration tests also drive result changes through
+  notes/outputs.
 - **Outbox delivery limits**: Pi's `SessionControl.send` prefixes request ids with the author key, which the worker
   mirrors to dedupe direct submits with server retries; this couples to that prefix format. The server sweep retries
   pending rows on its 30-second cadence (bounded full-jitter backoff, 5 attempts), and dead-lettered rows are kept for

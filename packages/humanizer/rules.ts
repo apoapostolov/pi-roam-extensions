@@ -582,7 +582,7 @@ export const CONTEXT_RELAXED: Readonly<Record<string, readonly string[]>> = {
 
 /** The registers the settings offer. `auto` is not a register: it reads the path. */
 export const CONTEXTS = ["auto", "docs", "technical-blog", "blog", "casual", "linkedin", "investor-email"] as const;
-export type ContextChoice = (typeof CONTEXTS)[number];
+export type ContextChoice = string;
 
 /** Base rules with a profile laid over them: a profile's list replaces the base list for that family. */
 export function merge(profile?: Profile): Merged {

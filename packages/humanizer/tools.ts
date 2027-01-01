@@ -1,24 +1,11 @@
 // The tools the agent calls: check (run the editorial rules over text or files) and plan (the reader checks and the
 // catalog patterns). Both are reads: replay is safe, nothing is written anywhere.
 
-import {
-	agentTool,
-	arr,
-	bool,
-	type Context,
-	described,
-	int,
-	num,
-	obj,
-	oneOf,
-	opt,
-	str,
-} from "@earendil-works/pi-roam/v1";
+import { agentTool, arr, bool, type Context, described, int, num, obj, opt, str } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, type CodeModeTool, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { CATALOG } from "./catalog.ts";
 import {
-	CONTEXTS,
 	DEFAULT_PROFILE,
 	HemmingwayRewrite,
 	HumanizerConfig,
@@ -176,7 +163,7 @@ export function checkTool(): CodeModeTool {
 			text: opt(described(str({ max: 400_000 }), TEXT)),
 			name: opt(described(str({ max: 300 }), NAME)),
 			paths: opt(described(arr(str({ min: 1, max: 500 }), { max: MAX_PATHS }), PATHS)),
-			context: opt(described(oneOf(...CONTEXTS), CONTEXT)),
+			context: opt(described(str({ max: 60 }), CONTEXT)),
 		}),
 		structuredOutputSchema: CheckOut,
 		replay: "safe",

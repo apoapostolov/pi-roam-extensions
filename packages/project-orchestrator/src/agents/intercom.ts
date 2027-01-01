@@ -42,7 +42,6 @@ import {
 } from "../shared/intercom.ts";
 import { intercomSenderToken } from "../shared/intercom-auth.ts";
 import { classifyOutboxError, outboxErrorMessage, outboxSubmissionRequestId } from "../shared/outbox.ts";
-import { roleIdentity } from "../shared/roles.ts";
 
 export const INTERCOM_LIST = agentTool(ProjectKind.name, "intercom-list");
 export const INTERCOM_SEND = agentTool(ProjectKind.name, "intercom-send");
@@ -69,9 +68,6 @@ export type IntercomProjectSnapshot = {
 	readonly notes: Record<string, { readonly line: string; readonly at: number }>;
 	readonly outputs: Record<string, unknown>;
 	readonly pulls: Record<string, unknown>;
-	readonly reports: Record<string, unknown>;
-	readonly verified: Record<string, unknown>;
-	readonly reviews: Record<string, unknown>;
 	readonly worktrees: readonly {
 		readonly owner?: ConversationKey;
 		readonly branch: string;
@@ -90,9 +86,6 @@ const EMPTY_SNAPSHOT: IntercomProjectSnapshot = {
 	notes: {},
 	outputs: {},
 	pulls: {},
-	reports: {},
-	verified: {},
-	reviews: {},
 	worktrees: [],
 	admissions: EMPTY_ADMISSIONS,
 	maxExecuting: 0,
@@ -107,27 +100,20 @@ export async function readIntercomProjectSnapshot(
 	try {
 		return await chord(async (ctx) => {
 			const ref = await getThingWith(ProjectKind, project, "read", ctx);
-			const [notes, outputs, pulls, reports, verified, reviews, worktrees, admissions, maxExecuting, asked] =
-				await Promise.all([
-					until(ref.notes, (value) => value !== undefined, ctx),
-					until(ref.outputs, (value) => value !== undefined, ctx),
-					until(ref.pulls, (value) => value !== undefined, ctx),
-					until(ref.reports, (value) => value !== undefined, ctx),
-					until(ref.verified, (value) => value !== undefined, ctx),
-					until(ref.reviews, (value) => value !== undefined, ctx),
-					until(ref.worktrees, (value) => value !== undefined, ctx),
-					until(ref.admissions, (value) => value !== undefined, ctx),
-					until(ref.maxExecuting, (value) => value !== undefined, ctx),
-					until(ref.asked, (value) => value !== undefined, ctx),
-				]);
+			const [notes, outputs, pulls, worktrees, admissions, maxExecuting, asked] = await Promise.all([
+				until(ref.notes, (value) => value !== undefined, ctx),
+				until(ref.outputs, (value) => value !== undefined, ctx),
+				until(ref.pulls, (value) => value !== undefined, ctx),
+				until(ref.worktrees, (value) => value !== undefined, ctx),
+				until(ref.admissions, (value) => value !== undefined, ctx),
+				until(ref.maxExecuting, (value) => value !== undefined, ctx),
+				until(ref.asked, (value) => value !== undefined, ctx),
+			]);
 			return {
 				known: true,
 				notes: (notes ?? {}) as never,
 				outputs: (outputs ?? {}) as never,
 				pulls: (pulls ?? {}) as never,
-				reports: (reports ?? {}) as never,
-				verified: (verified ?? {}) as never,
-				reviews: (reviews ?? {}) as never,
 				worktrees: (worktrees ?? []) as never,
 				admissions: (admissions ?? EMPTY_ADMISSIONS) as IntercomRosterSource["admissions"],
 				maxExecuting: maxExecuting ?? 0,
@@ -143,16 +129,9 @@ function rolesOf(ref: Reference<typeof ThreadRoles> | undefined): ReadonlyMap<Co
 	if (ref === undefined) return undefined;
 	const read = withTicks(ref, "read");
 	if (read === undefined) return undefined;
-	const now = read as {
-		readonly roles?: { readonly value?: Record<string, string> };
-		readonly levels?: { readonly value?: Record<string, string> };
-	};
-	const values = now.roles?.value;
+	const values = (read as { readonly roles?: { readonly value?: Record<string, string> } }).roles?.value;
 	if (values === undefined) return undefined;
-	const levels = now.levels?.value;
-	return new Map(
-		Object.entries(values).map(([key, role]) => [key as ConversationKey, roleIdentity(role, levels?.[key])]),
-	);
+	return new Map(Object.entries(values) as [ConversationKey, string][]);
 }
 
 export function buildIntercomSource(
@@ -189,9 +168,6 @@ export function buildIntercomSource(
 		notes: project.notes as never,
 		outputs: project.outputs as never,
 		pulls: project.pulls as never,
-		reports: project.reports as never,
-		verified: project.verified as never,
-		reviews: project.reviews as never,
 		worktrees: project.worktrees as never,
 		asked,
 		admissions: project.admissions,

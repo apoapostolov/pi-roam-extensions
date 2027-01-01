@@ -7,7 +7,7 @@ import type { ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harn
 import type { ModelInfo, ProviderRows } from "@earendil-works/pi-roam/v1/providers";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { ThingPart } from "@earendil-works/pi-roam/v1/web";
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { waitFor } from "@testing-library/dom";
 import { useState } from "react";
 import { type ModelRole, ProjectSettingsKind, ROLE_SKILLS_MAX } from "../contract.ts";
 import { RolesEditor } from "../src/panel/roles-editor.tsx";
@@ -200,7 +200,7 @@ it("caps skills at 12, stages suggested roles only on request and keeps unavaila
 		button.textContent?.includes("Use suggested roles"),
 	);
 	await press(page, suggest ?? null);
-	await waitFor(() => assert.equal(document.querySelectorAll("[data-projects-role]").length, 7));
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-projects-role]").length, 5));
 	assert.equal(saved.length, 0, "suggested roles are staged in the draft, not saved");
 	// A nonempty draft asks before replacing it.
 	await press(page, suggest ?? null);
@@ -211,7 +211,7 @@ it("caps skills at 12, stages suggested roles only on request and keeps unavaila
 	);
 	await press(page, cancel ?? null);
 	await waitFor(() => assert.equal(document.querySelector("[data-roles-suggest-confirm]"), null));
-	assert.equal(document.querySelectorAll("[data-projects-role]").length, 7, "Cancel keeps the draft");
+	assert.equal(document.querySelectorAll("[data-projects-role]").length, 5, "Cancel keeps the draft");
 
 	// No offered model matches the suggested set: the button is disabled with an explanation, never an arbitrary fallback.
 	page.render(null);
@@ -929,10 +929,7 @@ it("offers Save for an unchanged or empty project copy only when allowUnchangedS
 	assert.equal(saveButton()?.disabled, false, "Save is offered for the unchanged copy");
 	await press(page, saveButton() ?? null);
 	assert.equal(saved.length, 1);
-	assert.deepEqual(
-		saved[0],
-		roles.map((one) => ({ ...one, level: "standard" })),
-	);
+	assert.deepEqual(saved[0], roles);
 	// An empty copy can be saved while Pi's defaults are empty: it selects an intentionally empty project list.
 	page.render(null);
 	page.render(
@@ -951,78 +948,4 @@ it("offers Save for an unchanged or empty project copy only when allowUnchangedS
 	await press(page, saveButton() ?? null);
 	assert.equal(saved.length, 2);
 	assert.deepEqual(saved[1], []);
-});
-
-it("edits role complexity levels: a level picker per role, grouped by family then level, adding levels for one base name", async () => {
-	const page = await componentPage({
-		as: "owner",
-		expectErrors: "the plugin wraps Pi's tool cards and parts in component pages",
-	});
-	const saved: ModelRole[][] = [];
-	const codingHigh = role("coding", { level: "high", default: true });
-	const codingStandard = role("coding", { level: "standard" });
-	const review = role("review", { level: "standard" });
-	page.render(
-		<RolesEditor
-			canEdit
-			models={{ kind: "ready", rows: rowsWith("m-one", "m-two") }}
-			onSave={(next) => void saved.push([...next])}
-			pending={false}
-			roles={[codingHigh, review, codingStandard]}
-		/>,
-	);
-	await page.loaded();
-	const rows = () =>
-		[...document.querySelectorAll("[data-projects-role]")].map((row) => [
-			row.getAttribute("data-projects-role"),
-			row.getAttribute("data-projects-role-level"),
-		]);
-	assert.deepEqual(
-		rows(),
-		[
-			["coding", "standard"],
-			["coding", "high"],
-			["review", "standard"],
-		],
-		"rows are grouped by family and ordered by level",
-	);
-	const highRow = () =>
-		document.querySelector<HTMLElement>('[data-projects-role="coding"][data-projects-role-level="high"]');
-	const reviewRow = () =>
-		document.querySelector<HTMLElement>('[data-projects-role="review"][data-projects-role-level="standard"]');
-	const highSelect = highRow()?.querySelector<HTMLSelectElement>('select[aria-label="Complexity level"]');
-	const reviewSelect = reviewRow()?.querySelector<HTMLSelectElement>('select[aria-label="Complexity level"]');
-	assert.equal(highSelect?.value, "high");
-	assert.equal(reviewSelect?.value, "standard");
-	// Add another level for the same base name: the next unused level is added and the save keeps each level.
-	await press(page, highRow()?.querySelector<HTMLElement>("[data-projects-role-add-level]") ?? null);
-	await waitFor(() => assert.equal(document.querySelectorAll("[data-projects-role]").length, 4));
-	assert.deepEqual(rows(), [
-		["coding", "minimal"],
-		["coding", "standard"],
-		["coding", "high"],
-		["review", "standard"],
-	]);
-	// Changing a row's level picker updates that entry only.
-	fireEvent.change(reviewRow()!.querySelector<HTMLSelectElement>('select[aria-label="Complexity level"]')!, {
-		target: { value: "high" },
-	});
-	await waitFor(() =>
-		assert.ok(document.querySelector('[data-projects-role="review"][data-projects-role-level="high"]') !== null),
-	);
-	await press(page, document.querySelector("[data-projects-roles-save]"));
-	assert.equal(saved.length, 1);
-	assert.deepEqual(
-		saved[0]!.map((one) => [one.name, one.level ?? "standard"]),
-		[
-			["coding", "high"],
-			["review", "high"],
-			["coding", "standard"],
-			["coding", "minimal"],
-		],
-	);
-	const defaults = saved[0]!.filter((one) => one.default === true);
-	assert.equal(defaults.length, 1, "only one role is the default across all levels");
-	assert.equal(defaults[0]?.name, "coding");
-	assert.equal(defaults[0]?.level, "high");
 });

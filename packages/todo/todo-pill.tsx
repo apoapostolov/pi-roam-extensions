@@ -41,14 +41,26 @@ const GAP = 6;
 /** The least margin the panel and the pill keep from the viewport's sides, in pixels. */
 const EDGE = 8;
 
-/** The composer panel the pill hangs over: the one around `marker`, else the page's composer. */
+/**
+ * The composer panel the pill hangs over: the one around `marker`, the one in the nearest ancestor that holds only
+ * that composer (the dock or side-panel container of a thread's composer), or the page's when no marker is given.
+ */
 function composerOf(marker?: RefObject<HTMLElement | null>): HTMLElement | undefined {
-	if (marker?.current != null && !marker.current.isConnected) return undefined;
-	return (
-		marker?.current?.closest<HTMLElement>("[data-composer]") ??
-		document.querySelector<HTMLElement>("[data-composer]") ??
-		undefined
-	);
+	const current = marker?.current;
+	if (current != null && !current.isConnected) return undefined;
+	if (current != null) {
+		const own = current.closest<HTMLElement>("[data-composer]");
+		if (own !== null) return own;
+		let ancestor = current.parentElement;
+		while (ancestor !== null) {
+			const found = [...ancestor.querySelectorAll<HTMLElement>("[data-composer]")];
+			if (found.length === 1) return found[0];
+			if (found.length > 1) return undefined;
+			ancestor = ancestor.parentElement;
+		}
+		return undefined;
+	}
+	return document.querySelector<HTMLElement>("[data-composer]") ?? undefined;
 }
 
 /**

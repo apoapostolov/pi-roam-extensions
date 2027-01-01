@@ -322,9 +322,6 @@ export async function readServerProjectState(
 	readonly notes: Record<string, { readonly line: string; readonly at: number }>;
 	readonly outputs: Record<string, unknown>;
 	readonly pulls: Record<string, unknown>;
-	readonly reports: Record<string, unknown>;
-	readonly verified: Record<string, unknown>;
-	readonly reviews: Record<string, unknown>;
 	readonly worktrees: readonly {
 		readonly owner?: ConversationKey;
 		readonly branch: string;
@@ -341,26 +338,19 @@ export async function readServerProjectState(
 	try {
 		const read = withTicks(ref, "read");
 		if (read === undefined) throw forbidden("projects: this project's read tick is not available");
-		const [notes, outputs, pulls, reports, verified, reviews, worktrees, admissions, maxExecuting, asked] =
-			await Promise.all([
-				until(read.notes, (value) => value !== undefined, ctx),
-				until(read.outputs, (value) => value !== undefined, ctx),
-				until(read.pulls, (value) => value !== undefined, ctx),
-				until(read.reports, (value) => value !== undefined, ctx),
-				until(read.verified, (value) => value !== undefined, ctx),
-				until(read.reviews, (value) => value !== undefined, ctx),
-				until(read.worktrees, (value) => value !== undefined, ctx),
-				until(read.admissions, (value) => value !== undefined, ctx),
-				until(read.maxExecuting, (value) => value !== undefined, ctx),
-				until(read.asked, (value) => value !== undefined, ctx),
-			]);
+		const [notes, outputs, pulls, worktrees, admissions, maxExecuting, asked] = await Promise.all([
+			until(read.notes, (value) => value !== undefined, ctx),
+			until(read.outputs, (value) => value !== undefined, ctx),
+			until(read.pulls, (value) => value !== undefined, ctx),
+			until(read.worktrees, (value) => value !== undefined, ctx),
+			until(read.admissions, (value) => value !== undefined, ctx),
+			until(read.maxExecuting, (value) => value !== undefined, ctx),
+			until(read.asked, (value) => value !== undefined, ctx),
+		]);
 		return {
 			notes: (notes ?? {}) as never,
 			outputs: (outputs ?? {}) as never,
 			pulls: (pulls ?? {}) as never,
-			reports: (reports ?? {}) as never,
-			verified: (verified ?? {}) as never,
-			reviews: (reviews ?? {}) as never,
 			worktrees: (worktrees ?? []) as never,
 			admissions: (admissions ?? EMPTY_ADMISSIONS) as Admissions,
 			maxExecuting: maxExecuting ?? 0,
@@ -419,9 +409,6 @@ export function sourceOf(
 		notes: project.notes as never,
 		outputs: project.outputs as never,
 		pulls: project.pulls as never,
-		reports: project.reports as never,
-		verified: project.verified as never,
-		reviews: project.reviews as never,
 		worktrees: project.worktrees as never,
 		asked,
 		admissions: project.admissions,

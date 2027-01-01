@@ -368,12 +368,12 @@ it("runs a project from its first message to a resolved thread", async () => {
 		await browser.evaluate("document.querySelector('[aria-label=\"Remove notes.md from the project\"]')"),
 		null,
 	);
-	// No custom-view tabs: the panel shows its six tabs and the gear, with no + menu or view options.
+	// No custom-view tabs: the panel shows its five tabs and the gear, with no + menu or view options.
 	assert.equal(
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.dataset.projectsTab).join(',')",
 		),
-		"threads,context,skills,files,pulse,machines",
+		"threads,context,skills,files,machines",
 	);
 	assert.equal(
 		await browser.evaluate(
@@ -442,13 +442,6 @@ it("runs a project from its first message to a resolved thread", async () => {
 	);
 	await shot("6d-tabs-phone");
 	await browser.size(DESKTOP);
-	// After the viewport change the tab strip's resize observer scrolls the chosen tab back into sight; bring Threads
-	// into sight and let that scroll settle before clicking, so the click lands on the tab it measured.
-	await browser.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
-	await browser.evaluate(
-		'document.querySelector(\'[data-projects-tab="threads"]\').scrollIntoView({ block: "nearest", inline: "nearest" })',
-	);
-	await browser.evaluate("new Promise((done) => setTimeout(done, 250))");
 	await browser.click('[data-projects-tab="threads"]');
 	await browser.settled("[data-projects-thread]");
 	await browser.click('[data-projects-tab="threads"]');

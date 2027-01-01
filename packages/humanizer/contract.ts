@@ -45,12 +45,31 @@ export const HumanizerToolsKind = HumanizerToolsKindV1.evolve(
 
 /** The registers the settings offer: `auto` reads the file name, the rest are named registers of the rule engine. */
 export const CONTEXTS = ["auto", "docs", "technical-blog", "blog", "casual", "linkedin", "investor-email"] as const;
-export type ContextChoice = (typeof CONTEXTS)[number];
-const ContextChoice = oneOf(...CONTEXTS);
+export type ContextChoice = string;
+const ContextChoice = str({ min: 1, max: 60 });
 
 /** What the settings start at: the file name decides the register, and prose em dashes are left alone. */
 export const DEFAULT_CONTEXT: ContextChoice = "auto";
 export const DEFAULT_PROSE_EM_DASH = false;
+
+/** One register (content type) the settings offer: its id is stored as the context, its label is shown. */
+export const RegisterRow = obj({
+	id: str({ min: 1, max: 60 }),
+	label: str({ min: 1, max: 80 }),
+	builtIn: bool(),
+});
+export type RegisterRow = Static<typeof RegisterRow>;
+
+/** The registers a fresh settings thing starts with, in the order the page lists them. */
+export const DEFAULT_REGISTERS: RegisterRow[] = [
+	{ id: "auto", label: "Auto (from the file name)", builtIn: true },
+	{ id: "docs", label: "Docs: READMEs, CHANGELOGs, guides", builtIn: true },
+	{ id: "technical-blog", label: "Technical blog", builtIn: true },
+	{ id: "blog", label: "Blog", builtIn: true },
+	{ id: "casual", label: "Casual", builtIn: true },
+	{ id: "linkedin", label: "Social posts", builtIn: true },
+	{ id: "investor-email", label: "Professional email", builtIn: true },
+];
 
 /** One file exception: the rule waived (a family name, or `all`) and the file globs it is waived for. */
 export const ExceptionRow = obj({ rule: str({ min: 1, max: 60 }), globs: arr(str({ min: 1, max: 200 }), { max: 20 }) });
@@ -88,7 +107,12 @@ export const HumanizerSettingsKindV1 = humanizerPlugin.thing("settings", {
 			atLeast: editor,
 		},
 	},
-	input: obj({ context: opt(ContextChoice), proseEmDash: opt(bool()), bannedWords: opt(arr(str())) }),
+	input: obj({
+		context: opt(ContextChoice),
+		proseEmDash: opt(bool()),
+		bannedWords: opt(arr(str())),
+		registers: opt(arr(RegisterRow)),
+	}),
 	seed: { name: "Humanizer", input: {} },
 });
 
@@ -97,7 +121,7 @@ export const HumanizerSettingsKindV1 = humanizerPlugin.thing("settings", {
  * exceptions (`exceptions`: a rule waived for the files its globs match). Version 1's stored values keep their fields
  * and get an empty `off` and `exceptions` (see the value's migration in server.ts).
  */
-export const HumanizerSettingsKind = HumanizerSettingsKindV1.evolve(
+export const HumanizerSettingsKindV2 = HumanizerSettingsKindV1.evolve(
 	(e) =>
 		e
 			.addState("off", arr(str()))
@@ -115,6 +139,47 @@ export const HumanizerSettingsKind = HumanizerSettingsKindV1.evolve(
 			bannedWords: opt(arr(str())),
 			off: opt(arr(str())),
 			exceptions: opt(arr(ExceptionRow)),
+		}),
+	},
+);
+
+export const HumanizerSettingsKind = HumanizerSettingsKindV2.evolve(
+	(e) =>
+		e
+			.addState("registers", arr(RegisterRow))
+			.addMethod("setRegisters", obj({ rows: arr(RegisterRow) }), arr(RegisterRow))
+			.addMethod("addRegister", obj({ label: str({ min: 1, max: 80 }) }), RegisterRow)
+			.addMethod(
+				"renameRegister",
+				obj({ id: str({ min: 1, max: 60 }), label: str({ min: 1, max: 80 }) }),
+				RegisterRow,
+			)
+			.addMethod("removeRegister", obj({ id: str({ min: 1, max: 60 }) }), nul())
+			.changeTick("read", {
+				gives: ["context", "proseEmDash", "bannedWords", "off", "exceptions", "registers"],
+			})
+			.changeTick("edit", {
+				gives: [
+					"read",
+					"setContext",
+					"setProseEmDash",
+					"setBannedWords",
+					"setOff",
+					"setExceptions",
+					"setRegisters",
+					"addRegister",
+					"renameRegister",
+					"removeRegister",
+				],
+			}),
+	{
+		input: obj({
+			context: opt(ContextChoice),
+			proseEmDash: opt(bool()),
+			bannedWords: opt(arr(str())),
+			off: opt(arr(str())),
+			exceptions: opt(arr(ExceptionRow)),
+			registers: opt(arr(RegisterRow)),
 		}),
 	},
 );

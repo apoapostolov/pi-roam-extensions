@@ -223,10 +223,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 												<Text className={styles.hint}>{t("rolesAutoPreviewLabel")}</Text>
 												<ul className={styles.rolePreview} data-projects-roles-preview="">
 													{autoRoles.map((role) => (
-														<li
-															className={styles.rolePreviewRow}
-															key={`${role.name}:${role.level ?? "standard"}`}
-														>
+														<li className={styles.rolePreviewRow} key={role.name}>
 															{roleLine(role)}
 														</li>
 													))}
@@ -238,10 +235,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 											<Text className={styles.hint}>{t("rolesPreviewLabel")}</Text>
 											<ul className={styles.rolePreview} data-projects-roles-preview="">
 												{effectiveRoles.map((role) => (
-													<li
-														className={styles.rolePreviewRow}
-														key={`${role.name}:${role.level ?? "standard"}`}
-													>
+													<li className={styles.rolePreviewRow} key={role.name}>
 														{roleLine(role)}
 													</li>
 												))}
@@ -251,7 +245,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								) : effectiveRoles.length > 0 ? (
 									<ul className={styles.rolePreview} data-projects-roles-preview="">
 										{effectiveRoles.map((role) => (
-											<li className={styles.rolePreviewRow} key={`${role.name}:${role.level ?? "standard"}`}>
+											<li className={styles.rolePreviewRow} key={role.name}>
 												{roleLine(role)}
 											</li>
 										))}

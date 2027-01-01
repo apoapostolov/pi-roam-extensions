@@ -1,0 +1,136 @@
+/* The drag-to-move overlay: the lifted row's ghost, the highlight of the target, the badge beside the pointer, the
+ * what-if dialog and the status chip. Every colour, space, radius and type from Elanor's tokens. The highlight, badge
+ * and status take no pointer events: the drop always lands on the rail beneath them. */
+
+.ghost {
+	box-sizing: border-box;
+	position: fixed;
+	inset-inline-start: -10000px;
+	inset-block-start: 0;
+	margin: 0;
+	overflow: hidden;
+	background: var(--semantic-color-background-canvas);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	opacity: 0.96;
+	pointer-events: none;
+}
+
+.target {
+	box-sizing: border-box;
+	position: fixed;
+	z-index: 2000;
+	pointer-events: none;
+	background: transparent;
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+	border-radius: var(--semantic-dimension-radius-small);
+	transition: border-color 80ms ease-out;
+}
+
+.targetRoot {
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.targetValid,
+.targetWarning {
+	border-color: var(--semantic-color-border-primary);
+}
+
+.targetPending {
+	border-color: var(--semantic-color-border-secondary);
+}
+
+.targetInvalid {
+	border-color: var(--semantic-color-border-secondary);
+	border-style: dashed;
+}
+
+.badge {
+	position: fixed;
+	z-index: 2001;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	max-inline-size: 18rem;
+	pointer-events: none;
+}
+
+.badgeNote {
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-tertiary);
+}
+
+.statusWrap {
+	position: fixed;
+	z-index: 3000;
+	inset-block-end: calc(
+		var(--semantic-dimension-space-gap-large) +
+		var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))
+	);
+	inset-inline-start: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	justify-content: center;
+	max-inline-size: calc(100vw - var(--semantic-dimension-space-padding-large) * 2);
+	pointer-events: none;
+}
+
+.backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 3500;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: var(--semantic-dimension-space-padding-large);
+	background: var(--semantic-color-background-scrim);
+}
+
+.dialog {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	inline-size: min(28rem, 100%);
+	max-block-size: 85dvh;
+	overflow: auto;
+	padding: var(--semantic-dimension-space-padding-large);
+	background: var(--semantic-color-background-surface);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-large);
+	color: var(--semantic-color-text-primary);
+}
+
+.dialogTitle {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.dialogNote {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.losses {
+	margin: 0;
+	padding-inline-start: var(--semantic-dimension-space-padding-medium);
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-xx-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.offers {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.dialogActions {
+	justify-content: flex-end;
+}

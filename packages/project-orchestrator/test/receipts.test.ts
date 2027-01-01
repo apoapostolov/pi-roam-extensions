@@ -116,21 +116,6 @@ it("names what needs action from the thread's group, verification state and revi
 	assert.equal(receiptAction({ group: "ready", verdict: "none", reviewRequested: false }), "needs-review");
 	assert.equal(receiptAction({ group: "idle", verdict: "fresh-pass", reviewRequested: false }), "verify-passed");
 	assert.equal(receiptAction({ group: "idle", verdict: "none", reviewRequested: false }), "idle");
-	// A deliberate hold for the person is distinct from the generic needs-review state.
-	assert.equal(
-		receiptAction({ group: "ready", verdict: "none", reviewRequested: false, attention: true }),
-		"needs-person",
-	);
-	assert.equal(
-		receiptAction({ group: "ready", verdict: "none", reviewRequested: true, attention: true }),
-		"needs-person",
-	);
-	// A failed verdict that sent a ready thread out of Ready reads as changes requested, not idle.
-	assert.equal(
-		receiptAction({ group: "idle", verdict: "failed", reviewRequested: false, changesRequested: true }),
-		"changes-requested",
-	);
-	assert.equal(receiptAction({ group: "idle", verdict: "failed", reviewRequested: false }), "idle");
 });
 
 it("gives a listed thread its receipt, verdict, worktree record and current revision fingerprint", () => {

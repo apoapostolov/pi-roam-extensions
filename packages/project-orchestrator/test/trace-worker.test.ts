@@ -39,7 +39,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { type ModelRole, ProjectKind } from "../contract.ts";
-import { CLASSIFY_COMPLEXITY_QUESTION, CLASSIFY_OTHER, CLASSIFY_QUESTION } from "../src/shared/roles.ts";
+import { CLASSIFY_OTHER, CLASSIFY_QUESTION } from "../src/shared/roles.ts";
 import { type TraceLedger, validRef } from "../src/shared/trace.ts";
 import { installed, pluginCopy } from "./plugin-copy.ts";
 
@@ -81,14 +81,7 @@ async function standIn(input: string | URL | Request, init?: RequestInit): Promi
 	return reply(body ?? {});
 }
 
-function answers(
-	choice: string,
-	confidence: number,
-	probabilities: Record<string, number>,
-	complexity: "minimal" | "standard" | "high" = "standard",
-	complexityConfidence = 0.9,
-	complexityProbabilities: Record<string, number> = { high: 0.05, standard: 0.05, minimal: 0.05, [complexity]: 0.9 },
-): void {
+function answers(choice: string, confidence: number, probabilities: Record<string, number>): void {
 	reply = () =>
 		new Response(
 			JSON.stringify({
@@ -103,16 +96,6 @@ function answers(
 							probability,
 						})),
 						confidence,
-					},
-					{
-						name: CLASSIFY_COMPLEXITY_QUESTION,
-						type: "choice",
-						choice: complexity,
-						probabilities: Object.entries(complexityProbabilities).map(([value, probability]) => ({
-							value,
-							probability,
-						})),
-						confidence: complexityConfidence,
 					},
 				],
 			}),

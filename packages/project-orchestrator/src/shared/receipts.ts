@@ -57,32 +57,21 @@ export type ReceiptAction =
 	| "verify-stale"
 	| "review-requested"
 	| "needs-review"
-	| "needs-person"
-	| "changes-requested"
 	| "idle";
 
-/** The action a receipt's summary names, from the thread's group, verification verdict state, hold and review request. */
+/** The action a receipt's summary names, from the thread's group, verification verdict state and review request. */
 export function receiptAction(args: {
 	readonly group: "needs" | "ready" | "failed" | "working" | "waiting" | "idle" | "resolved";
 	readonly verdict: VerdictState;
 	readonly reviewRequested: boolean;
-	/** The orchestrator deliberately held a ready thread for the person's attention. */
-	readonly attention?: boolean;
-	/** An idle thread carries a failed verdict bound to its current result (changes requested, out of Ready). */
-	readonly changesRequested?: boolean;
 }): ReceiptAction {
-	const { group, verdict, reviewRequested, attention, changesRequested } = args;
+	const { group, verdict, reviewRequested } = args;
 	if (group === "resolved") return "none-resolved";
 	if (group === "needs") return "answer";
 	if (group === "failed") return "failed";
 	if (group === "working") return "working";
 	if (group === "waiting") return "waiting";
-	if (group === "idle") {
-		if (verdict === "fresh-pass") return "verify-passed";
-		if (changesRequested === true) return "changes-requested";
-		return "idle";
-	}
-	if (attention === true) return "needs-person";
+	if (group === "idle") return verdict === "fresh-pass" ? "verify-passed" : "idle";
 	if (verdict === "fresh-pass") return "verify-passed";
 	if (verdict === "failed") return "verify-failed";
 	if (verdict === "stale") return "verify-stale";

@@ -15,7 +15,6 @@ import {
 	nul,
 	num,
 	obj,
-	oneOf,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	query,
@@ -31,6 +30,7 @@ import {
 	DEFAULT_CONTEXT,
 	DEFAULT_PROFILE,
 	DEFAULT_PROSE_EM_DASH,
+	DEFAULT_REGISTERS,
 	ExceptionRow,
 	HemmingwayRewrite,
 	HemmingwaySettingsKind,
@@ -40,6 +40,7 @@ import {
 	type HumanizerSettingsId,
 	HumanizerSettingsKind,
 	HumanizerToolsKind,
+	RegisterRow,
 	type RewriteAnswer,
 	SWITCHES,
 } from "./contract.ts";
@@ -48,7 +49,8 @@ import { humanizerPlugin } from "./plugin.ts";
 
 /** What the settings store, version 2: the three fields of version 1 and the two the version adds. */
 export type HumanizerSettingsValue = {
-	context: (typeof CONTEXTS)[number];
+	context: string;
+	registers: { id: string; label: string; builtIn: boolean }[];
 	proseEmDash: boolean;
 	bannedWords: string[];
 	off: string[];
@@ -58,6 +60,7 @@ export type HumanizerSettingsValue = {
 /** The version 2 defaults, also what a malformed old value migrates to. */
 export const DEFAULT_SETTINGS_VALUE: HumanizerSettingsValue = {
 	context: DEFAULT_CONTEXT,
+	registers: DEFAULT_REGISTERS.map((row) => ({ ...row })),
 	proseEmDash: DEFAULT_PROSE_EM_DASH,
 	bannedWords: [],
 	off: [],
@@ -65,8 +68,12 @@ export const DEFAULT_SETTINGS_VALUE: HumanizerSettingsValue = {
 };
 
 /** A context name stored in an older value, or the default. */
-function contextOf(value: unknown): (typeof CONTEXTS)[number] {
-	return CONTEXTS.find((choice) => choice === value) ?? DEFAULT_CONTEXT;
+function contextOf(value: unknown, registers: { id: string }[]): string {
+	const candidate = typeof value === "string" ? value.trim().toLowerCase() : "";
+	if (candidate === "") return DEFAULT_CONTEXT;
+	if (registers.some((row) => row.id === candidate)) return candidate;
+	if ((CONTEXTS as readonly string[]).includes(candidate)) return candidate;
+	return DEFAULT_CONTEXT;
 }
 
 /** Words, trimmed, without blanks and without repeats, in the order given. */
@@ -97,19 +104,43 @@ function exceptionsOf(value: unknown): { rule: string; globs: string[] }[] {
  * The settings value's version 2 migration: a version 1 value keeps its register, its em dash rule and its words,
  * with nothing switched off and no exceptions yet; a malformed old value migrates as the defaults.
  */
+export function registersOf(value: unknown): { id: string; label: string; builtIn: boolean }[] {
+	if (!Array.isArray(value)) return DEFAULT_REGISTERS.map((row) => ({ ...row }));
+	const rows: { id: string; label: string; builtIn: boolean }[] = [];
+	const seen = new Set<string>();
+	for (const row of value) {
+		if (row === null || typeof row !== "object") continue;
+		const given = row as { id?: unknown; label?: unknown; builtIn?: unknown };
+		const id = String(given.id ?? "")
+			.trim()
+			.toLowerCase();
+		const label = String(given.label ?? "").trim();
+		if (id === "" || seen.has(id)) continue;
+		seen.add(id);
+		rows.push({ id, label: label === "" ? id : label, builtIn: given.builtIn === true });
+	}
+	for (const builtin of DEFAULT_REGISTERS) {
+		if (!seen.has(builtin.id)) rows.push({ ...builtin });
+	}
+	return rows.length === 0 ? DEFAULT_REGISTERS.map((row) => ({ ...row })) : rows;
+}
+
 export function migrateSettings(old: unknown, from: number): HumanizerSettingsValue {
 	const record = (old !== null && typeof old === "object" ? old : {}) as Record<string, unknown>;
-	if (from <= 1) {
+	const registers = registersOf(record.registers);
+	if (from <= 2) {
 		return {
-			context: contextOf(record.context),
+			context: contextOf(record.context, registers),
+			registers,
 			proseEmDash: record.proseEmDash === true,
 			bannedWords: wordsOf(record.bannedWords),
-			off: [],
-			exceptions: [],
+			off: from <= 1 ? [] : [...new Set(wordsOf(record.off).map((rule) => rule.toLowerCase()))],
+			exceptions: from <= 1 ? [] : exceptionsOf(record.exceptions),
 		};
 	}
 	return {
-		context: contextOf(record.context),
+		context: contextOf(record.context, registers),
+		registers,
 		proseEmDash: record.proseEmDash === true,
 		bannedWords: wordsOf(record.bannedWords),
 		off: [...new Set(wordsOf(record.off).map((rule) => rule.toLowerCase()))],
@@ -214,9 +245,10 @@ const HemmingwayStore = humanizerPlugin.local("hemmingway-store", {
  * families switched off here and the file exceptions. A version 1 value migrates through `migrateSettings`.
  */
 const SettingsValues = humanizerPlugin.thingValue(HumanizerSettingsKind, "values", {
-	version: 2,
+	version: 3,
 	schema: obj({
-		context: oneOf(...CONTEXTS),
+		context: str({ min: 1, max: 60 }),
+		registers: arr(RegisterRow),
 		proseEmDash: bool(),
 		bannedWords: arr(str()),
 		off: arr(str()),
@@ -526,6 +558,7 @@ export default defineFacet((host, _self) => {
 			const settings = SettingsValues.at(self, thing as HumanizerSettingsId);
 			return {
 				context: () => self.derive([settings.value], ([{ context }]) => context),
+				registers: () => self.derive([settings.value], ([{ registers }]) => registers),
 				proseEmDash: () => self.derive([settings.value], ([{ proseEmDash }]) => proseEmDash),
 				bannedWords: () => self.derive([settings.value], ([{ bannedWords }]) => bannedWords),
 				off: () => self.derive([settings.value], ([{ off }]) => off),
@@ -568,6 +601,70 @@ export default defineFacet((host, _self) => {
 					}, ctx);
 					return clean;
 				},
+				setRegisters: async ({ rows }, ctx) => {
+					const clean = registersOf(rows);
+					await settings.update((current) => {
+						current.registers = clean;
+						return current;
+					}, ctx);
+					return clean;
+				},
+				addRegister: async ({ label }, ctx) => {
+					const cleanLabel = label.trim();
+					const base = cleanLabel
+						.toLowerCase()
+						.replace(/[^a-z0-9]+/g, "-")
+						.replace(/^-+|-+$/g, "");
+					const id = base === "" ? `register-${Date.now()}` : base;
+					let unique = id;
+					const current = (await (settings as { value: unknown }).value) as {
+						registers?: { id: string; label: string; builtIn: boolean }[];
+					};
+					const ids = new Set((current.registers ?? []).map((row: { id: string }) => row.id));
+					let n = 2;
+					while (ids.has(unique)) {
+						unique = `${id}-${n}`;
+						n += 1;
+					}
+					const row = { id: unique, label: cleanLabel, builtIn: false };
+					await settings.update((cur) => {
+						cur.registers = [...cur.registers, row];
+						return cur;
+					}, ctx);
+					return row;
+				},
+				renameRegister: async ({ id, label }, ctx) => {
+					const cleanLabel = label.trim();
+					if (cleanLabel === "") throw invalid("args", "humanizer: a register needs a name");
+					const current = (await (settings as { value: unknown }).value) as {
+						registers?: { id: string; label: string; builtIn: boolean }[];
+					};
+					const found = (current.registers ?? []).find((row: { id: string }) => row.id === id);
+					if (found === undefined) throw invalid("args", "humanizer: no such register");
+					await settings.update((cur) => {
+						cur.registers = cur.registers.map((row: { id: string; label: string; builtIn: boolean }) =>
+							row.id === id ? { ...row, label: cleanLabel } : row,
+						);
+						return cur;
+					}, ctx);
+					return { ...found, label: cleanLabel };
+				},
+				removeRegister: async ({ id }, ctx) => {
+					const current = (await (settings as { value: unknown }).value) as {
+						registers?: { id: string; label: string; builtIn: boolean }[];
+					};
+					const found = (current.registers ?? []).find((row: { id: string }) => row.id === id);
+					if (found === undefined) throw invalid("args", "humanizer: no such register");
+					if (found.builtIn) throw invalid("args", "humanizer: a built-in register cannot be removed");
+					await settings.update((cur) => {
+						cur.registers = cur.registers.filter(
+							(row: { id: string; label: string; builtIn: boolean }) => row.id !== id,
+						);
+						if (cur.context === id) cur.context = "auto";
+						return cur;
+					}, ctx);
+					return null;
+				},
 			};
 		},
 		making: async ({ thing, input }, ctx) => {
@@ -576,6 +673,7 @@ export default defineFacet((host, _self) => {
 				{
 					...DEFAULT_SETTINGS_VALUE,
 					...(input.context === undefined ? {} : { context: input.context }),
+					...(input.registers === undefined ? {} : { registers: input.registers }),
 					...(input.proseEmDash === undefined ? {} : { proseEmDash: input.proseEmDash }),
 					...(input.bannedWords === undefined ? {} : { bannedWords: input.bannedWords }),
 					...(input.off === undefined ? {} : { off: input.off }),

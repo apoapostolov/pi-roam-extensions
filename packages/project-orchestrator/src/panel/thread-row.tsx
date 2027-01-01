@@ -22,7 +22,7 @@ import { fileKey, fileName } from "../shared/items.ts";
 import { PullMark, StandMark } from "../shared/marks.tsx";
 import styles from "../shared/projects.module.css";
 import { flagsRow } from "../shared/report.ts";
-import { type PullGroup, pullGroups, type Thread, type ThreadPull, type ThreadReview } from "../shared/threads.ts";
+import { type PullGroup, pullGroups, type Thread, type ThreadPull } from "../shared/threads.ts";
 import { ReviewReceipt } from "./review-receipt.tsx";
 import { isPicture, Thumbnail } from "./thumbnail.tsx";
 import { TodoChip, useTodoTally } from "./todo-chip.tsx";
@@ -95,19 +95,18 @@ export function ThreadRow({
 					? t("circleReopenConfirm", thread.name)
 					: t("circleReopen", thread.name)
 				: undefined;
-	const held = thread.group === "ready" && thread.review === "needs-you";
 	const circleMark =
 		thread.group === "working" || thread.group === "failed" ? (
 			<SessionMark status={thread.group} />
 		) : (
-			<StandMark stand={held ? "needs" : thread.group} />
+			<StandMark stand={thread.group} />
 		);
 	// Only a thread at work or at rest shows its worktree: one that needs the person, is on hold, failed or is resolved
 	// speaks for itself.
 	const worktree = thread.group === "working" || thread.group === "idle" ? thread.worktree : undefined;
 	const canReview = thread.group === "ready" && onReview !== undefined;
 	return (
-		<div className={styles.threadRow} data-projects-review-state={thread.review}>
+		<div className={styles.threadRow}>
 			<div className={styles.threadHead}>
 				<button
 					className={styles.thread}
@@ -141,12 +140,6 @@ export function ThreadRow({
 						)}
 					</span>
 					{line === undefined ? null : <span className={styles.threadLine}>{line}</span>}
-					{thread.review === undefined ? null : (
-						<span className={styles.threadReview} data-projects-review-state={thread.review}>
-							{t(REVIEWS[thread.review])}
-							{thread.hold?.reason === undefined ? null : ` — ${thread.hold.reason}`}
-						</span>
-					)}
 					{report === undefined ? null : (
 						<span className={styles.threadReport} data-projects-report={report.kind}>
 							<WarningIcon />
@@ -250,8 +243,6 @@ export function ThreadRow({
 					conversation={thread.conversation}
 					files={thread.files}
 					group={thread.group}
-					hold={thread.hold}
-					review={thread.review}
 					location={thread.location}
 					model={thread.model}
 					onFile={onFile}
@@ -265,12 +256,6 @@ export function ThreadRow({
 		</div>
 	);
 }
-
-const REVIEWS = {
-	pending: "awaitingReview",
-	"needs-you": "needsYourReview",
-	"changes-requested": "changesRequested",
-} as const satisfies Record<ThreadReview, string>;
 
 const REPORTS = {
 	progress: "reportProgress",

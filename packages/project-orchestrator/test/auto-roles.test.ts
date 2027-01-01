@@ -368,9 +368,7 @@ it("routes a fresh project following empty Pi defaults with the suggested roles 
 	assert.match(section, /The project has model roles/);
 	assert.doesNotMatch(section, /No model roles are set in this project yet/);
 	for (const line of [
-		"coding/high — Write, change and fix code: design, multi-file changes and tricky fixes — default",
-		"coding — Write, change and fix code",
-		"coding/minimal — Small, simple code changes and quick fixes",
+		"coding — Write, change and fix code — default",
 		"research — Read code and docs, investigate, find out",
 		"review — Check another thread's work and evidence",
 		"writing — Docs, summaries, reports",
@@ -382,7 +380,7 @@ it("routes a fresh project following empty Pi defaults with the suggested roles 
 	// resolve_role reads the automatic roles against the offered models.
 	h.respond([
 		script(
-			'const resolve = tools.apo__project_orchestrator__project__resolve_role; const coding = await resolve({ name: "coding" }); const high = await resolve({ name: "coding/high" }); const review = await resolve({ name: "review" }); return { coding, high, review };',
+			'const resolve = tools.apo__project_orchestrator__project__resolve_role; const coding = await resolve({ name: "coding" }); const review = await resolve({ name: "review" }); return { coding, review };',
 		),
 		said("Read."),
 	]);
@@ -390,14 +388,6 @@ it("routes a fresh project following empty Pi defaults with the suggested roles 
 	const profiles = lastOutput<{
 		readonly coding: {
 			readonly role: string;
-			readonly level: string;
-			readonly default: boolean;
-			readonly offered: boolean;
-			readonly model: unknown;
-		};
-		readonly high: {
-			readonly role: string;
-			readonly level: string;
 			readonly default: boolean;
 			readonly offered: boolean;
 			readonly model: unknown;
@@ -405,14 +395,9 @@ it("routes a fresh project following empty Pi defaults with the suggested roles 
 		readonly review: { readonly model: unknown };
 	}>();
 	assert.equal(profiles.coding.role, "coding");
-	assert.equal(profiles.coding.level, "standard");
-	assert.equal(profiles.coding.default, false, "the default role is coding/high");
+	assert.equal(profiles.coding.default, true);
 	assert.equal(profiles.coding.offered, true);
-	assert.deepEqual(profiles.coding.model, { ...expected["deepseek-v4.1-flash"], thinking: "low" });
-	assert.equal(profiles.high.role, "coding");
-	assert.equal(profiles.high.level, "high");
-	assert.equal(profiles.high.default, true);
-	assert.deepEqual(profiles.high.model, { ...expected["deepseek-v4.1-flash"], thinking: "high" });
+	assert.deepEqual(profiles.coding.model, { ...expected["deepseek-v4.1-flash"], thinking: "high" });
 	assert.deepEqual(profiles.review.model, { ...expected["deepseek-v4-pro"], thinking: "high" });
 
 	// A spawn without a model takes the automatic default role coding on deepseek-v4.1-flash, not the orchestrator's
@@ -425,7 +410,6 @@ it("routes a fresh project following empty Pi defaults with the suggested roles 
 		(all) => all[coder.conversation]?.route?.role === "coding",
 	);
 	assert.equal(receipts[coder.conversation]?.route?.via, "default-role");
-	assert.equal(receipts[coder.conversation]?.route?.level, "high");
 	assert.deepEqual(receipts[coder.conversation]?.route?.chosen, {
 		...expected["deepseek-v4.1-flash"],
 		thinking: "high",
@@ -588,7 +572,7 @@ it("reads changed inventory fresh for spawn, update and resolve_role instead of 
 	// Warm the prompt cache with the automatic suggested roles.
 	h.respond([said("Ready.")]);
 	assert.equal((await h.ask("Hello.", context)).status, "done");
-	assert.match(h.sections().get("project") ?? "", /coding\/high — .* — default/);
+	assert.match(h.sections().get("project") ?? "", /coding — Write, change and fix code — default/);
 	// Spawn one thread by an explicit role while the suggested models are offered.
 	const reader = await spawn("Reader", ', model: "research"');
 	assert.deepEqual(reader.model, { ...expected["gpt-5.6-luna"], thinking: "medium" });
@@ -642,7 +626,7 @@ it("treats an unreadable offered-model inventory as unknown, never stale cache, 
 	// Warm the prompt cache with the automatic suggested roles.
 	h.respond([said("Ready.")]);
 	assert.equal((await h.ask("Hello.", context)).status, "done");
-	assert.match(h.sections().get("project") ?? "", /coding\/high — .* — default/);
+	assert.match(h.sections().get("project") ?? "", /coding — Write, change and fix code — default/);
 	process.env.PROJECT_ORCHESTRATOR_MODELS_FAIL = "1";
 	try {
 		// With the inventory unreadable (unknown), automatic roles cannot be derived: a spawn without a model does

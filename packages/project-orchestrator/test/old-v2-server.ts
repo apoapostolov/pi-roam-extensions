@@ -632,7 +632,6 @@ export default defineFacet((host, facet) => {
 			const snapshot = store.snapshots.at(session);
 			return {
 				roles: () => self.derive([snapshot], ([value]) => value?.roles ?? {}),
-				levels: () => self.derive([snapshot], () => ({})),
 				setRole: async ({ conversation, role }, ctx) => {
 					if (principal.kind !== "worker" || principal.session !== session)
 						throw forbidden("projects: only this session's agents can set thread roles");

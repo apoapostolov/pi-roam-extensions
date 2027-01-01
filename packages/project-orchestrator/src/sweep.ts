@@ -142,7 +142,7 @@ export async function pass(
 }
 
 /** A session's conversations as the sweep reads them from its agent thing. */
-export type Session = {
+type Session = {
 	readonly main: ConversationKey;
 	readonly conversations: readonly ConversationInfo[];
 	readonly subagents: readonly SubagentRow[];
@@ -150,7 +150,7 @@ export type Session = {
 };
 
 /** The session's main conversation, its conversations and its open subagents, from its agent thing. */
-export async function sessionNow(
+async function sessionNow(
 	session: ReturnType<typeof sessionOf>,
 	workspace: Parameters<typeof sessionOf>[0],
 	ctx: Ctx<PiRoamPrincipal>,

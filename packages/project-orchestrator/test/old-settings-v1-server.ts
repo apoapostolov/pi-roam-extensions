@@ -3,13 +3,13 @@
 // to the current server facet.
 import { defineFacet, invalid } from "@earendil-works/pi-roam/v1";
 import { thingServer } from "@earendil-works/pi-roam/v1/server";
-import { type ModelRole, type ModelRoleV4, ProjectSettingsKindV1, RolesV4 } from "../contract.ts";
+import { type ModelRole, ProjectSettingsKindV1, Roles } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
 import { normaliseRoles, roleProblem } from "../src/shared/roles.ts";
 
 const SettingsRoles = projectsPlugin.thingValue(ProjectSettingsKindV1, "default-roles", {
 	version: 1,
-	schema: RolesV4,
+	schema: Roles,
 	empty: [],
 });
 
@@ -21,9 +21,7 @@ export default defineFacet((host) => {
 			return {
 				roles: () => roles.value,
 				setRoles: async ({ roles: given }, ctx) => {
-					const normalised = normaliseRoles(given as readonly ModelRole[]).map(
-						({ level: _level, ...rest }): ModelRoleV4 => rest,
-					);
+					const normalised = normaliseRoles(given as readonly ModelRole[]);
 					const problem = roleProblem(normalised);
 					if (problem !== undefined) throw invalid("args", problem);
 					await roles.update(() => normalised, ctx);
