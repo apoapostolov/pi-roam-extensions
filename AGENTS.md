@@ -193,6 +193,10 @@ features. Those are ours; upstream commits are inputs, not replacements.
    repo's `check_whats_new.py` and script tests, then `pi__control__plugins__apply` and confirm the plugin is
    `loaded` with no failures. Release only per "Versions and releases" and only when asked.
 
+## Gallery layout
+
+The root `README.md` gallery is **strictly two rows**. Each extension contributes at most one thumbnail per row; rows are filled left-to-right, top-to-bottom. New screenshots are appended as additional thumbnails (never replacing an existing one) and the existing ones keep their slot.
+
 ## What's new
 
 `README.md` carries one "What's new" section: a rolling 7-day record of newly added extensions and extension releases tagged in this repo, with one paragraph per new product or update version and one entry per extension.

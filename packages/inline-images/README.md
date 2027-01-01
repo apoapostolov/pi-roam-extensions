@@ -2,9 +2,9 @@
 
 See images right in the Pi Roam chat, instead of opening each one from its file name.
 
-![Inline image gallery in chat](docs/inline-images.png)
-
 ![Inline image gallery in chat](docs/inline-images-1.png)
+
+![Inline image gallery in chat](docs/inline-images.png)
 
 ## Install
 
