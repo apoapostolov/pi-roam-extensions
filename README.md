@@ -25,7 +25,8 @@
 
 ## What's new
 
-**Inline Images 1.0.0** — Shows images right in the chat: the ones an answer names, the ones the agent read, generated or got from a tool, and the ones you attach or name with `@`. Two or more images render as an album with one large image on the left and a grid on the right, and a single image stays centered. Click any image to open a darkroom with zoom and pan, or right-click for Save, Save as, Copy to clipboard and Copy to prompt.
+**Inline Images 1.0.2** — Images now open a darkroom with annotation tools: draw, highlight, add shapes and text, select and move marks, undo/redo, and crop before downloading the annotated PNG or attaching it to the originating draft without sending. You can edit labels on any mark, and an attached JSON sidecar preserves annotation geometry and labels for the assistant. The toolbar is floating and works on desktop and phone.
+
 
 **Humanizer 0.3.0** — A new `rewrite` tool runs one passage through the Hemmingway writing model and answers the rewritten text with what it cost in dollars. Save a Hemmingway API key (kept in Pi's vault) and turn on Allow rewriting on the new Hemmingway page: it lists your models, offers off/low/medium/extra-high thinking, and shows what you spent in the last 24 hours and 30 days. Off by default.
 
