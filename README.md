@@ -171,7 +171,10 @@ Captures of the extensions' own surfaces from the running app, with scripted age
   <tr>
     <td align="center" valign="top" width="50%"><a href="packages/service-manager/README.md"><img src="packages/service-manager/docs/screenshot-artifacts.png" width="150" alt="The session's + tab menu: Session info, Files, Terminals and Changes, then the Web and API service artifacts and New…" /></a><br /><sub><a href="packages/service-manager/README.md"><strong>Service Manager</strong></a><br />The project's services as artifacts in the session's + menu</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/inline-images/README.md"><img src="packages/inline-images/docs/inline-images-1.png" width="260" alt="Inline Images gallery in chat" /></a><br /><sub><a href="packages/inline-images/README.md"><strong>Inline Images</strong></a><br />Image gallery in chat with darkroom viewer</sub></td>
+  </tr>
+  <tr>
     <td align="center" valign="top" width="50%"><a href="packages/inline-images/README.md"><img src="packages/inline-images/docs/inline-images.png" width="260" alt="Inline Images gallery in chat" /></a><br /><sub><a href="packages/inline-images/README.md"><strong>Inline Images</strong></a><br />Image gallery in chat with darkroom viewer</sub></td>
+    <td align="center" valign="top" width="50%"></td>
   </tr>
 </table>
 </div>
