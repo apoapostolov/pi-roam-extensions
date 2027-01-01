@@ -47,6 +47,19 @@ const DELIVERY_PAGE = 16;
 const deliveryOrder = query(Deliveries).orderBy((row) => row.tryAt, "asc");
 const deliveryKey = ({ project, card, revision, runId }: Delivery) => ({ project, card, revision, runId });
 
+function deliveryClaim(row: Delivery, plan: Plan | undefined, token: string) {
+	return plan?.config === undefined || plan.grant === undefined
+		? null
+		: {
+				key: deliveryKey(row),
+				token,
+				resultId: row.resultId,
+				pull: row.pull,
+				grant: plan.grant,
+				workspace: plan.config.workspace,
+			};
+}
+
 function primary({ project, card }: PulseCardKey) {
 	return { project, card };
 }
@@ -139,15 +152,12 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 			tx.update(runs, key, { delivery });
 		};
 		return {
-			deliveryValid: ({ key, token, now }, ctx) =>
+			deliveryLease: ({ key, token, now }, ctx) =>
 				self.tx(async (tx) => {
 					const row = await tx.get(deliveries, key);
-					return (
-						row !== undefined &&
-						row.token === token &&
-						now < row.tryAt &&
-						(await deliveryPlan(tx, row))?.grant !== undefined
-					);
+					return row === undefined || row.token !== token || now >= row.tryAt
+						? null
+						: deliveryClaim(row, await deliveryPlan(tx, row), token);
 				}, ctx),
 			deliveryWake: (_args, ctx) =>
 				self.tx(async (tx) => (await tx.page(deliveries, deliveryOrder, 1)).items[0]?.tryAt ?? null, ctx),
@@ -160,21 +170,14 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					);
 					for (const row of due.items) {
 						const key = deliveryKey(row);
-						const plan = await deliveryPlan(tx, row);
-						if (plan?.grant === undefined || plan.config === undefined || now >= row.expiresAt) {
-							closeDelivery(tx, key, plan?.grant === undefined ? "blocked" : "expired");
+						const token = uuidv7();
+						const claim = deliveryClaim(row, await deliveryPlan(tx, row), token);
+						if (claim === null || now >= row.expiresAt) {
+							closeDelivery(tx, key, claim === null ? "blocked" : "expired");
 							continue;
 						}
-						const token = uuidv7();
 						tx.update(deliveries, key, { token, tryAt: Math.min(now + PULSE_LEASE_MS, row.expiresAt) });
-						return {
-							key,
-							token,
-							resultId: row.resultId,
-							pull: row.pull,
-							grant: plan.grant,
-							workspace: plan.config.workspace,
-						};
+						return claim;
 					}
 					return null;
 				}, ctx),

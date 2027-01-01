@@ -9,7 +9,7 @@ import {
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { projectsPlugin } from "../../plugin.ts";
 import { servePulseCards } from "./cards.ts";
-import { deliverPulseResult } from "./delivery.ts";
+import { deliverPulseResult, servePulseDeliveryPermit } from "./delivery.ts";
 import { createPulseDispatcher } from "./dispatch.ts";
 import { evaluateProjectPulse } from "./project-evidence.ts";
 import { PulseStore } from "./store.ts";
@@ -18,6 +18,7 @@ import { PulseStore } from "./store.ts";
 export function servePulseRuntime(facetHost: FacetHost<PiRoamPrincipal>): void {
 	let request: (() => void) | undefined;
 	servePulseCards(facetHost, () => request?.());
+	servePulseDeliveryPermit(facetHost);
 	contribute(facetHost, projectsPlugin.id("pulse-runtime"), (self) => {
 		const store = self.get(PulseStore, {});
 		const runtime = self.registry(ServerRuntime);

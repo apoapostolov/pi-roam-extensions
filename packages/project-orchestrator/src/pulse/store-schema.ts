@@ -20,6 +20,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { PullUrl } from "../../contract.ts";
 import { projectsPlugin } from "../../plugin.ts";
+import { DeliveryKey } from "./admission-contract.ts";
 import { PULSE_QUIET_STREAK_MAX } from "./cadence.ts";
 import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
 import {
@@ -63,9 +64,8 @@ const ClaimedCalendar = union([
 	obj({ kind: oneOf("raw") }),
 	obj({ kind: oneOf("calendar"), ...cursor, check: opt(CheckConfig) }),
 ]);
-const deliveryKey = { ...revisionKey, runId: str({ min: 1, max: 100 }) };
 const DeliveryClaim = obj({
-	key: obj(deliveryKey),
+	key: DeliveryKey,
 	token: Token,
 	resultId: RequestId,
 	pull: PullUrl,
@@ -180,14 +180,14 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 9,
+	version: 10,
 	params: {},
 	members: {
-		deliveryValid: method(obj({ key: obj(deliveryKey), token: Token, now: SlotTime }), bool()),
+		deliveryLease: method(obj({ key: DeliveryKey, token: Token, now: SlotTime }), union([DeliveryClaim, nul()])),
 		takeDelivery: method(obj({ now: SlotTime }), union([DeliveryClaim, nul()])),
 		deliveryWake: method(obj({}), union([SlotTime, nul()])),
 		finishDelivery: method(
-			obj({ key: obj(deliveryKey), token: Token, now: SlotTime, outcome: oneOf("admitted", "blocked", "retry") }),
+			obj({ key: DeliveryKey, token: Token, now: SlotTime, outcome: oneOf("admitted", "blocked", "retry") }),
 			bool(),
 		),
 		listCards: method(obj({ project: ThingId }), PulseCardList),

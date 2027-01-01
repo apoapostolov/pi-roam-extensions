@@ -12,7 +12,7 @@ import { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { type OpenHarness, SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { PULL_PATTERN } from "../../contract.ts";
 import { projectsPlugin } from "../../plugin.ts";
-import { PulseAdmission } from "./admission-contract.ts";
+import { PulseAdmission, PulseDeliveryPermit } from "./admission-contract.ts";
 
 export function servePulseAdmission(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
@@ -36,6 +36,19 @@ export function servePulseAdmission(host: FacetHost<PiRoamPrincipal>): void {
 								? current.main
 								: undefined;
 						},
+						(ctx) =>
+							runtime.value.host.root(
+								async (worker) => {
+									const permit = await worker.get(PulseDeliveryPermit, { session });
+									try {
+										return await permit.verify(intent, worker);
+									} finally {
+										permit.release();
+									}
+								},
+								ctx,
+								{ principal: { kind: "worker", session } },
+							),
 						ctx,
 					);
 				},
@@ -59,15 +72,17 @@ export async function admitPulseHandoff(
 		pull,
 	}: { readonly destination: ConversationKey; readonly resultId: string; readonly pull: string },
 	currentDestination: () => ConversationKey | undefined,
+	verify: (ctx: Context) => Promise<boolean>,
 	ctx: Context,
 ) {
 	if (pull.length > 300 || !pullUrl.test(pull))
 		throw new TypeError("Pulse handoff requires a canonical pull request URL");
 	await open.ready(ctx);
 	const target = await open.durable.conversation(conversationId(destination), ctx);
-	ctx.abortSignal?.throwIfAborted();
-	if (target === undefined || open.closing || currentDestination() !== destination)
+	const current = () => !open.closing && currentDestination() === destination;
+	if (target === undefined || !current() || !(await verify(ctx)) || !current())
 		return { kind: "unavailable" } as const;
+	ctx.abortSignal?.throwIfAborted();
 	try {
 		const submission = await target.submit(
 			{
