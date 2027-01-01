@@ -43,7 +43,7 @@
 
 .rowText {
 	display: grid;
-	flex: 1 1 auto;
+	flex: 1 1 0;
 	min-inline-size: 0;
 	font: var(--semantic-typography-ui-secondary);
 	font-variant-numeric: tabular-nums;
@@ -116,9 +116,41 @@
 }
 
 .gate {
-	align-items: end;
+	align-items: start;
+	border-block-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	padding-block-start: var(--semantic-dimension-space-padding-small);
 }
 
 .actions {
 	justify-content: end;
+}
+
+.tools,
+.checkbox {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.checkbox,
+.history {
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.history {
+	padding-block: var(--semantic-dimension-space-padding-small);
+}
+
+.historyRow {
+	padding-block: var(--semantic-dimension-space-padding-small);
+	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.evidence {
+	overflow-wrap: anywhere;
+}
+
+.evidence dd {
+	margin-inline-start: 0;
 }

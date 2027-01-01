@@ -1,13 +1,14 @@
 import { Dropdown, Input, SegmentedControl } from "@earendil-works/elanor-react";
-import { ErrorLine, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useId } from "react";
 import { messages } from "../../messages.ts";
-import styles from "./pulse-preview.module.css";
+import type { PulseCalendarRule, PulseScheduleInput } from "../pulse/calendar.ts";
+import styles from "./pulse.module.css";
 
 const UNITS = { minute: "pulseMinutes", hour: "pulseHours", day: "pulseDays" } as const;
 type Unit = keyof typeof UNITS;
 
-export type PreviewSchedule = {
+export type ScheduleFields = {
 	readonly when: "repeat" | "cron" | "once";
 	readonly cron: string;
 	readonly date: string;
@@ -17,9 +18,12 @@ export type PreviewSchedule = {
 	readonly amount: string;
 	readonly unit: Unit;
 	readonly cadence: "standard" | "smart";
+	readonly dateOffset?: string;
+	readonly startOffset?: string;
+	readonly endOffset?: string;
 };
 
-export function newPreviewSchedule(): PreviewSchedule {
+export function newScheduleFields(): ScheduleFields {
 	return {
 		when: "repeat",
 		cron: "*/5 * * * *",
@@ -33,12 +37,8 @@ export function newPreviewSchedule(): PreviewSchedule {
 	};
 }
 
-function reversedBounds({ when, start, end }: PreviewSchedule): boolean {
-	return when !== "once" && start !== "" && end !== "" && end <= start;
-}
-
-export function previewScheduleComplete(schedule: PreviewSchedule): boolean {
-	if (schedule.zone.trim() === "" || reversedBounds(schedule)) return false;
+export function scheduleFieldsComplete(schedule: ScheduleFields): boolean {
+	if (schedule.zone.trim() === "") return false;
 	switch (schedule.when) {
 		case "repeat":
 			return /^[1-9]\d{0,5}$/.test(schedule.amount);
@@ -49,7 +49,61 @@ export function previewScheduleComplete(schedule: PreviewSchedule): boolean {
 	}
 }
 
-export function PreviewScheduleText({ schedule }: { readonly schedule: PreviewSchedule }) {
+function wallAt(at: number, zone: string) {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: zone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+		timeZoneName: "longOffset",
+	}).formatToParts(at);
+	const of = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+	return {
+		local: `${of("year")}-${of("month")}-${of("day")}T${of("hour")}:${of("minute")}`,
+		offset: of("timeZoneName").slice(3) || "+00:00",
+	};
+}
+
+export function scheduleFromRule(rule: PulseCalendarRule): ScheduleFields {
+	const base = { ...newScheduleFields(), when: rule.kind, zone: rule.zone };
+	if (rule.kind === "once") {
+		const date = wallAt(rule.at, rule.zone);
+		return { ...base, date: date.local, dateOffset: date.offset };
+	}
+	const start = rule.startsAt === undefined ? undefined : wallAt(rule.startsAt, rule.zone);
+	const end = rule.endsAt === undefined ? undefined : wallAt(rule.endsAt, rule.zone);
+	const window = {
+		...base,
+		cadence: rule.mode,
+		start: start?.local ?? "",
+		startOffset: start?.offset,
+		end: end?.local ?? "",
+		endOffset: end?.offset,
+	};
+	return rule.kind === "repeat"
+		? { ...window, amount: String(rule.amount), unit: rule.unit }
+		: { ...window, cron: rule.expression };
+}
+
+export function scheduleInput(value: ScheduleFields): PulseScheduleInput {
+	const wall = (local: string, offset?: string) => ({ local, ...(offset?.trim() ? { offset: offset.trim() } : {}) });
+	const zone = value.zone.trim();
+	if (value.when === "once") return { kind: "once", zone, date: wall(value.date, value.dateOffset) };
+	const window = {
+		zone,
+		mode: value.cadence,
+		...(value.start === "" ? {} : { starts: wall(value.start, value.startOffset) }),
+		...(value.end === "" ? {} : { ends: wall(value.end, value.endOffset) }),
+	};
+	return value.when === "repeat"
+		? { kind: "repeat", ...window, amount: Number(value.amount), unit: value.unit }
+		: { kind: "cron", ...window, expression: value.cron.trim() };
+}
+
+export function PulseScheduleText({ schedule }: { readonly schedule: ScheduleFields }) {
 	const { t } = useMessages(messages);
 	const { when, date, cron, amount, unit, zone, cadence } = schedule;
 	const timing =
@@ -63,17 +117,18 @@ export function PreviewScheduleText({ schedule }: { readonly schedule: PreviewSc
 				: date.replace("T", " ");
 	return (
 		<>
-			{timing} · {zone} · {t(cadence === "smart" ? "pulseSmart" : "pulseStandard")}
+			{timing} · {zone}
+			{when === "once" ? null : <> · {t(cadence === "smart" ? "pulseSmart" : "pulseStandard")}</>}
 		</>
 	);
 }
 
-export function PulsePreviewSchedule({
+export function PulseScheduleFields({
 	value,
 	update,
 }: {
-	readonly value: PreviewSchedule;
-	readonly update: (patch: Partial<PreviewSchedule>) => void;
+	readonly value: ScheduleFields;
+	readonly update: (patch: Partial<ScheduleFields>) => void;
 }) {
 	const { t } = useMessages(messages);
 	const id = useId();
@@ -125,7 +180,7 @@ export function PulsePreviewSchedule({
 							id={`${id}-start`}
 							type="datetime-local"
 							value={value.start}
-							onChange={(event) => update({ start: event.currentTarget.value })}
+							onChange={(event) => update({ start: event.currentTarget.value, startOffset: undefined })}
 						/>
 					</label>
 					<label className={styles.field} htmlFor={`${id}-end`}>
@@ -136,12 +191,11 @@ export function PulsePreviewSchedule({
 							id={`${id}-end`}
 							type="datetime-local"
 							value={value.end}
-							onChange={(event) => update({ end: event.currentTarget.value })}
+							onChange={(event) => update({ end: event.currentTarget.value, endOffset: undefined })}
 						/>
 					</label>
 				</div>
 			)}
-			{reversedBounds(value) ? <ErrorLine text={t("pulseEndAfterStart")} /> : null}
 			<div className={styles.controlRow}>
 				{value.when === "repeat" ? (
 					<div className={styles.field} data-pulse-period="">
@@ -189,7 +243,7 @@ export function PulsePreviewSchedule({
 								className={styles.dateInput}
 								id={`${id}-when`}
 								type="datetime-local"
-								onChange={(event) => update({ date: event.currentTarget.value })}
+								onChange={(event) => update({ date: event.currentTarget.value, dateOffset: undefined })}
 								value={value.date}
 							/>
 						) : (
@@ -207,10 +261,39 @@ export function PulsePreviewSchedule({
 					<Input
 						data-pulse-zone=""
 						id={`${id}-zone`}
-						onChange={(event) => update({ zone: event.currentTarget.value })}
+						onChange={(event) =>
+							update({
+								zone: event.currentTarget.value,
+								dateOffset: undefined,
+								startOffset: undefined,
+								endOffset: undefined,
+							})
+						}
 						value={value.zone}
 					/>
 				</label>
+			</div>
+			<div className={styles.controlRow}>
+				{(value.when === "once"
+					? ([["dateOffset", value.date, t("pulseDate")]] as const)
+					: ([
+							["startOffset", value.start, t("pulseStarts")],
+							["endOffset", value.end, t("pulseEnds")],
+						] as const)
+				).map(([field, local, label]) =>
+					local === "" ? null : (
+						<label className={styles.field} key={field} htmlFor={`${id}-${field}`}>
+							{label}: {t("pulseOffset")}
+							<Input
+								id={`${id}-${field}`}
+								maxLength={9}
+								placeholder="-05:00"
+								value={value[field] ?? ""}
+								onChange={(event) => update({ [field]: event.currentTarget.value })}
+							/>
+						</label>
+					),
+				)}
 			</div>
 		</>
 	);
