@@ -188,27 +188,54 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					return true;
 				}, ctx),
 			listCards: ({ project }, ctx) =>
-				self.tx(
-					async (tx) => ({
-						enabled: (await tx.get(switches, { project }))?.enabled === true,
-						cards: (await projectPlans(tx, project)).flatMap(({ card, revision, config, grant, rule, slotAt }) =>
-							config === undefined || rule === undefined
-								? []
-								: [
-										{
-											card,
-											revision,
-											name: config.name,
-											goal: config.goal,
-											handoff: grant !== undefined,
-											rule,
-											slotAt,
-										},
-									],
-						),
-					}),
-					ctx,
-				),
+				self.tx(async (tx) => {
+					const enabled = (await tx.get(switches, { project }))?.enabled === true;
+					const cards = [];
+					for (const { card, revision, config, grant, rule, slotAt, held } of await projectPlans(tx, project)) {
+						if (config === undefined || rule === undefined) continue;
+						const complete = (await tx.get(completions, { project, card }))?.paused === true;
+						const paused = complete ? ("completed" as const) : held ? ("manual" as const) : undefined;
+						cards.push({
+							card,
+							revision,
+							name: config.name,
+							goal: config.goal,
+							handoff: grant !== undefined,
+							rule,
+							slotAt,
+							paused,
+						});
+					}
+					return { enabled, cards };
+				}, ctx),
+			pause: ({ project, card, revision }, ctx) =>
+				self.tx(async (tx) => {
+					const pk = { project, card };
+					const plan = await tx.get(plans, pk);
+					if (plan?.revision !== revision || plan.slotAt === OFF || plan.config === undefined) return null;
+					tx.update(plans, pk, {
+						revision: revision + 1,
+						slotAt: OFF,
+						dispatchAt: OFF,
+						held: true,
+						...RESET_PLAN,
+					});
+					return revision + 1;
+				}, ctx),
+			remove: ({ project, card, revision }, ctx) =>
+				self.tx(async (tx) => {
+					const pk = { project, card };
+					if ((await tx.get(plans, pk))?.revision !== revision) return false;
+					const old = (await tx.page(runs, byCardEnd(pk), PULSE_RUNS_KEPT)).items;
+					for (const row of old) {
+						const key = { ...pk, revision: row.revision, runId: row.runId };
+						if (row.delivery === "pending") tx.delete(deliveries, key);
+						tx.delete(runs, key);
+					}
+					tx.delete(completions, pk);
+					tx.delete(plans, pk);
+					return true;
+				}, ctx),
 			setEnabled: ({ project, enabled, now, replacements }, ctx) =>
 				self.tx(async (tx) => {
 					const before = await tx.get(switches, { project });
@@ -254,6 +281,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						revision,
 						slotAt: nextAt,
 						dispatchAt: gate?.enabled === true ? nextAt : OFF,
+						held: false,
 						...RESET_PLAN,
 					});
 					return revision;
@@ -278,6 +306,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						config: config ?? plan?.config,
 						grant,
 						actor: actor ?? plan?.actor,
+						held: plan?.held ?? false,
 						slotAt,
 						dispatchAt: enabled ? slotAt : OFF,
 						...RESET_PLAN,
@@ -296,7 +325,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					if (slotAt === undefined) return null;
 					const revision = expectedRevision + 1;
 					if ((await tx.get(completions, pk))?.paused === true) tx.update(completions, pk, { paused: false });
-					tx.update(plans, pk, { revision, slotAt, dispatchAt: slotAt, ...RESET_PLAN });
+					tx.update(plans, pk, { revision, slotAt, dispatchAt: slotAt, held: false, ...RESET_PLAN });
 					return revision;
 				}, ctx),
 			calendarState: (card, ctx) =>

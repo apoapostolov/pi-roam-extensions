@@ -15,7 +15,7 @@ import { resolvePulseHandoffGrant } from "./authority.ts";
 import { PulseCards } from "./cards-contract.ts";
 import { PulseStore, servePulseStore } from "./store.ts";
 
-/** Development facet only. Check the actual project's current ticks, not access to its parent session. */
+/** Check the actual project's current ticks, not access to its parent session. */
 export function servePulseCards(host: FacetHost<PiRoamPrincipal>, requestWake?: () => void): void {
 	servePulseStore(host);
 	host.serve(
@@ -76,6 +76,22 @@ export function servePulseCards(host: FacetHost<PiRoamPrincipal>, requestWake?: 
 					);
 					if (armed !== null) requestWake?.();
 					return armed;
+				},
+				pause: async ({ card, revision }, ctx) => {
+					await access(ctx, true);
+					const paused = await store.pause({ project, card, revision }, ctx);
+					if (paused !== null) requestWake?.();
+					return paused;
+				},
+				remove: async ({ card, revision }, ctx) => {
+					await access(ctx, true);
+					const removed = await store.remove({ project, card, revision }, ctx);
+					if (removed) requestWake?.();
+					return removed;
+				},
+				history: async ({ card }, ctx) => {
+					await access(ctx);
+					return store.history({ project, card }, ctx);
 				},
 				setEnabled: async ({ enabled }, ctx) => {
 					await access(ctx, true);

@@ -109,5 +109,8 @@ it("stores only granted Active intents, including final completion, and never re
 		);
 		assert.equal(await store.takeDelivery({ now: later + 60_001 }, ctx), null);
 		assert.equal((await store.history({ project, card: "final" }, ctx))[0]?.delivery, "blocked");
+		assert.equal(await store.remove({ project, card: "final", revision: recovered.key.revision }, ctx), true);
+		assert.equal(await store.completionState({ project, card: "final" }, ctx), null);
+		assert.deepEqual(await store.history({ project, card: "final" }, ctx), []);
 	}, context);
 });

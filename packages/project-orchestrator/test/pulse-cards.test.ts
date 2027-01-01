@@ -111,6 +111,17 @@ it("stores the complete draft, preserves it across reload, and fences a stale ed
 	const request = await edit((ref, ctx) => ref.checkNow({ card: saved.card, revision: 3 }, ctx));
 	assert.ok(request);
 	assert.equal(await edit((ref, ctx) => ref.checkNow({ card: saved.card, revision: 3 }, ctx)), request);
+	assert.equal(await edit((ref, ctx) => ref.pause({ card: saved.card, revision: 3 }, ctx)), 4);
+	await k.reload();
+	const paused = (await edit((ref, ctx) => ref.list({}, ctx))).cards[0];
+	assert.equal(paused?.paused, "manual");
+	assert.equal(paused.slotAt, 0);
+	assert.equal(await edit((ref, ctx) => ref.checkNow({ card: saved.card, revision: 3 }, ctx)), null);
+	assert.equal(await edit((ref, ctx) => ref.arm({ card: saved.card, revision: 4 }, ctx)), 5);
+	assert.equal(await edit((ref, ctx) => ref.remove({ card: saved.card, revision: 4 }, ctx)), false);
+	assert.equal(await edit((ref, ctx) => ref.remove({ card: saved.card, revision: 5 }, ctx)), true);
+	assert.deepEqual((await edit((ref, ctx) => ref.list({}, ctx))).cards, []);
+	assert.deepEqual(await edit((ref, ctx) => ref.history({ card: saved.card }, ctx)), []);
 });
 
 it("lets project viewers read, refuses every write after downgrade, and isolates another project's cards", async () => {
@@ -132,7 +143,16 @@ it("lets project viewers read, refuses every write after downgrade, and isolates
 		list.cards.map(({ card }) => card),
 		[saved.card],
 	);
+	assert.deepEqual(await view((ref, ctx) => ref.history({ card: saved.card }, ctx)), []);
 	const denied = { code: "forbidden" };
+	await assert.rejects(
+		view((ref, ctx) => ref.pause(saved, ctx)),
+		denied,
+	);
+	await assert.rejects(
+		view((ref, ctx) => ref.remove(saved, ctx)),
+		denied,
+	);
 	await assert.rejects(
 		view((ref, ctx) => ref.save({ kind: "create", ...input }, ctx)),
 		denied,

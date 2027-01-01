@@ -22,40 +22,47 @@ import { PullUrl } from "../../contract.ts";
 import { projectsPlugin } from "../../plugin.ts";
 import { PULSE_QUIET_STREAK_MAX } from "./cadence.ts";
 import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
-import { PULSE_CARDS_MAX, PulseCardConfig, PulseCardList, PulseHandoffGrant } from "./cards-contract.ts";
+import {
+	CardId,
+	CatchUp,
+	ClockTime,
+	DeliveryState,
+	ManualOrigin as manual,
+	Outcome,
+	PULSE_CARDS_MAX,
+	PulseCardConfig,
+	PulseCardList,
+	PulseHandoffGrant,
+	PulseHistory,
+	RequestId,
+	Revision,
+	SlotTime,
+	ScheduledOrigin as scheduled,
+} from "./cards-contract.ts";
 import { PulseEvidence, PulseGoal } from "./evaluate.ts";
 
 export const PULSE_LEASE_MS = 60_000;
-export const PULSE_RUNS_KEPT = 40;
+export { PULSE_RUNS_KEPT } from "./cards-contract.ts";
 export const PULSE_CONCURRENCY = 4;
 export const PROJECT_PLANS_MAX = PULSE_CARDS_MAX;
 export const OFF = 0;
 
-const ClockTime = int({ min: 0 });
-const SlotTime = int({ min: 1 });
-const Revision = int({ min: 1 });
-const cardKey = { project: ThingId, card: str({ min: 1, max: 80 }) };
+const cardKey = { project: ThingId, card: CardId };
 const revisionKey = { ...cardKey, revision: Revision };
-const RequestId = str({ min: 1, max: 64 });
-const scheduled = { slotAt: SlotTime };
-const manual = { requestId: RequestId };
 const Origin = union([obj(scheduled), obj(manual)]);
 const OccurrenceKey = union([obj({ ...revisionKey, ...scheduled }), obj({ ...revisionKey, ...manual })]);
 const Token = str({ min: 1, max: 64 });
-const Outcome = oneOf("silent", "active", "needs-input", "failed", "missed");
 const CardKey = obj(cardKey);
 const DispatchWindow = obj({ now: ClockTime, exclude: opt(arr(ThingId, { max: PULSE_CONCURRENCY })) });
 const SilentStreak = int({ min: 0, max: PULSE_QUIET_STREAK_MAX });
 const cursor = { rule: PulseCalendarRule, slotAt: ClockTime, silentStreak: SilentStreak };
 const CalendarState = obj({ revision: Revision, ...cursor });
-const CatchUp = obj({ from: SlotTime, through: SlotTime });
 const CheckConfig = obj({ workspace: WorkspaceId, actor: PersonId, goal: PulseGoal });
 export type PulseCheckConfig = Static<typeof CheckConfig>;
 const ClaimedCalendar = union([
 	obj({ kind: oneOf("raw") }),
 	obj({ kind: oneOf("calendar"), ...cursor, check: opt(CheckConfig) }),
 ]);
-const DeliveryState = oneOf("pending", "blocked", "admitted", "expired");
 const deliveryKey = { ...revisionKey, runId: str({ min: 1, max: 100 }) };
 const DeliveryClaim = obj({
 	key: obj(deliveryKey),
@@ -65,16 +72,6 @@ const DeliveryClaim = obj({
 	grant: PulseHandoffGrant,
 	workspace: WorkspaceId,
 });
-const result = {
-	...revisionKey,
-	finishedAt: ClockTime,
-	outcome: Outcome,
-	evidence: opt(PulseEvidence),
-	preview: opt(bool()),
-	catchUp: opt(CatchUp),
-	delivery: opt(DeliveryState),
-};
-const Receipt = union([obj({ ...result, ...scheduled }), obj({ ...result, ...manual })]);
 const CompletionState = obj({
 	revision: Revision,
 	finishedAt: ClockTime,
@@ -120,7 +117,8 @@ const PlansV3 = evolveTable(PlansV2, (table) =>
 );
 const PlansV4 = evolveTable(PlansV3, (table) => table.add("config", opt(json(PulseCardConfig, { version: 1 }))));
 const PlansV5 = evolveTable(PlansV4, (table) => table.add("grant", opt(json(PulseHandoffGrant, { version: 1 }))));
-export const Plans = evolveTable(PlansV5, (table) => table.add("actor", opt(PersonId)));
+const PlansV6 = evolveTable(PlansV5, (table) => table.add("actor", opt(PersonId)));
+export const Plans = evolveTable(PlansV6, (table) => table.add("held", bool({ default: false })));
 export type Plan = RowOf<ColumnsOf<typeof Plans>>;
 
 // Pulse has never served a production store. Do not import the experimental scheduled-only receipts.
@@ -182,7 +180,7 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 8,
+	version: 9,
 	params: {},
 	members: {
 		deliveryValid: method(obj({ key: obj(deliveryKey), token: Token, now: SlotTime }), bool()),
@@ -249,6 +247,8 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 			obj({ ...cardKey, expectedRevision: Revision, now: ClockTime, nextAt: SlotTime }),
 			union([Revision, nul()]),
 		),
-		history: method(CardKey, arr(Receipt, { max: PULSE_RUNS_KEPT })),
+		history: method(CardKey, PulseHistory),
+		pause: method(obj(revisionKey), union([Revision, nul()])),
+		remove: method(obj(revisionKey), bool()),
 	},
 });
