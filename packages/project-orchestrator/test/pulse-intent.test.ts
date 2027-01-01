@@ -6,7 +6,7 @@ import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectKind } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server from "../server.ts";
+import { projectServer as server } from "../server.ts";
 import { PulseStore, servePulseStore } from "../src/pulse/store.ts";
 
 it("stores only granted Active intents, including final completion, and never replays across disable", async (test) => {

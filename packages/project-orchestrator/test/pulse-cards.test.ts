@@ -11,7 +11,7 @@ import {
 import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectKind } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server from "../server.ts";
+import { projectServer as server } from "../server.ts";
 import { servePulseCards } from "../src/pulse/cards.ts";
 import { PulseCards } from "../src/pulse/cards-contract.ts";
 import { PulseStore } from "../src/pulse/store.ts";

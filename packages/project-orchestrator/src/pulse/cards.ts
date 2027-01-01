@@ -16,7 +16,7 @@ import { PulseCards } from "./cards-contract.ts";
 import { PulseStore, servePulseStore } from "./store.ts";
 
 /** Development facet only. Check the actual project's current ticks, not access to its parent session. */
-export function servePulseCards(host: FacetHost<PiRoamPrincipal>): void {
+export function servePulseCards(host: FacetHost<PiRoamPrincipal>, requestWake?: () => void): void {
 	servePulseStore(host);
 	host.serve(
 		PulseCards,
@@ -40,6 +40,8 @@ export function servePulseCards(host: FacetHost<PiRoamPrincipal>): void {
 					return { ...(await store.listCards({ project }, ctx)), canEdit };
 				},
 				save: async (args, ctx) => {
+					const actor = ctx.principal;
+					if (actor?.kind !== "person") throw forbidden("Pulse requires a signed-in person");
 					await access(ctx, true);
 					const name = args.name.trim();
 					if (name === "") throw invalid("args", "Pulse name is required");
@@ -57,23 +59,35 @@ export function servePulseCards(host: FacetHost<PiRoamPrincipal>): void {
 							expectedRevision: args.kind === "create" ? 0 : args.expectedRevision,
 							schedule: args.schedule,
 							config: { workspace, name, goal },
+							actor: actor.person,
 							...(grant === null ? {} : { grant }),
 						},
 						ctx,
 					);
-					return revision === null ? null : { card, revision };
+					if (revision === null) return null;
+					requestWake?.();
+					return { card, revision };
 				},
 				arm: async ({ card, revision }, ctx) => {
 					await access(ctx, true);
-					return store.armCalendar({ project, card, expectedRevision: revision, now: Date.now() }, ctx);
+					const armed = await store.armCalendar(
+						{ project, card, expectedRevision: revision, now: Date.now() },
+						ctx,
+					);
+					if (armed !== null) requestWake?.();
+					return armed;
 				},
 				setEnabled: async ({ enabled }, ctx) => {
 					await access(ctx, true);
-					return store.setEnabled({ project, enabled, now: Date.now(), replacements: [] }, ctx);
+					const changed = await store.setEnabled({ project, enabled, now: Date.now(), replacements: [] }, ctx);
+					if (changed) requestWake?.();
+					return changed;
 				},
 				checkNow: async ({ card, revision }, ctx) => {
 					await access(ctx, true);
-					return store.requestCheck({ project, card, revision, now: Date.now() }, ctx);
+					const request = await store.requestCheck({ project, card, revision, now: Date.now() }, ctx);
+					if (request !== null) requestWake?.();
+					return request;
 				},
 			};
 		},

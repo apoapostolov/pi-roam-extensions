@@ -258,7 +258,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 					});
 					return revision;
 				}, ctx),
-			saveCalendar: ({ project, card, expectedRevision, now, schedule, config, grant }, ctx) => {
+			saveCalendar: ({ project, card, expectedRevision, now, schedule, config, grant, actor }, ctx) => {
 				const calendar = preparePulseCalendar(schedule, now);
 				if (calendar.kind === "refused") throw invalid("args", `Pulse ${calendar.field}: ${calendar.reason}`);
 				return self.tx(async (tx) => {
@@ -277,6 +277,7 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 						rule: calendar.rule,
 						config: config ?? plan?.config,
 						grant,
+						actor: actor ?? plan?.actor,
 						slotAt,
 						dispatchAt: enabled ? slotAt : OFF,
 						...RESET_PLAN,
@@ -373,8 +374,13 @@ export function servePulseStore(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const plan = await tx.get(plans, primary(key));
 					if (plan === undefined || !owns(plan, key, token, now)) return null;
-					const { rule, slotAt, silentStreak } = plan;
-					return rule === undefined ? { kind: "raw" } : { kind: "calendar", rule, slotAt, silentStreak };
+					const { rule, slotAt, silentStreak, actor, config } = plan;
+					if (rule === undefined) return { kind: "raw" };
+					const check =
+						actor === undefined || config === undefined
+							? undefined
+							: { actor, workspace: config.workspace, goal: config.goal };
+					return { kind: "calendar", rule, slotAt, silentStreak, check };
 				}, ctx),
 			settle: ({ key, token, now, outcome, nextAt, evidence, silentStreak = 0, catchUp }, ctx) =>
 				self.tx(async (tx) => {

@@ -11,32 +11,58 @@ import {
 	type PulseStore,
 	type ScheduledOccurrence,
 } from "./store.ts";
+import type { PulseCheckConfig } from "./store-schema.ts";
 
 // Keep the read-only evaluation deadline comfortably inside the durable lease. There is no model/tool execution here.
 const CHECK_DEADLINE_MS = PULSE_LEASE_MS / 3;
 const ONE_OFF_GRACE_MS = 30 * 60_000;
 
-/** A testable, server-side composition of the clock and private store. No transport or orchestrator delivery. */
+/** One clock coordinates read-only checks and a separately bounded delivery lane. */
 export function createPulseDispatcher({
 	store,
 	ctx,
 	check,
+	deliver,
 	nextSlot,
 	now = Date.now,
 	onError,
 }: {
 	readonly store: Reference<typeof PulseStore>;
 	readonly ctx: Ctx<PiRoamPrincipal>;
-	readonly check: (key: PulseOccurrence, signal: AbortSignal) => Promise<PulseEvidence>;
+	readonly check: (key: PulseOccurrence, signal: AbortSignal, config?: PulseCheckConfig) => Promise<PulseEvidence>;
+	readonly deliver?: (signal: AbortSignal) => Promise<void>;
 	/** Only used by the isolated raw-slot fixtures. Configured cards always use their saved rule. */
 	readonly nextSlot?: (key: ScheduledOccurrence, outcome: PulseOutcome, now: number) => number;
 	readonly now?: () => number;
 	readonly onError: (error: unknown) => void;
 }): { readonly request: () => void; readonly close: () => void } {
 	const running = new Set<ThingId>();
+	let delivering = false;
+	let deliveryAfter = 0;
 	const clock = createPulseClock({
 		async step(signal) {
-			if (running.size >= PULSE_CONCURRENCY) return undefined;
+			let nextDelivery: number | undefined;
+			if (deliver !== undefined && !delivering) {
+				const queued = await store.deliveryWake({}, ctx);
+				nextDelivery = queued === null ? undefined : Math.max(queued, deliveryAfter);
+				if (!signal.aborted && nextDelivery !== undefined && nextDelivery <= now()) {
+					delivering = true;
+					nextDelivery = undefined;
+					void deliver(signal)
+						.then(() => {
+							deliveryAfter = now() + 100;
+						})
+						.catch((error: unknown) => {
+							deliveryAfter = now() + 1_000;
+							if (!signal.aborted) onError(error);
+						})
+						.finally(() => {
+							delivering = false;
+							clock.request();
+						});
+				}
+			}
+			if (signal.aborted || running.size >= PULSE_CONCURRENCY) return nextDelivery;
 			const due = await store.due({ now: now(), exclude: [...running] }, ctx);
 			for (const key of due) {
 				if (signal.aborted || running.size >= PULSE_CONCURRENCY) break;
@@ -52,8 +78,9 @@ export function createPulseDispatcher({
 						clock.request();
 					});
 			}
-			if (signal.aborted || running.size >= PULSE_CONCURRENCY) return undefined;
-			return (await store.nextWake({ now: now(), exclude: [...running] }, ctx)) ?? undefined;
+			if (signal.aborted || running.size >= PULSE_CONCURRENCY) return nextDelivery;
+			const nextCheck = (await store.nextWake({ now: now(), exclude: [...running] }, ctx)) ?? undefined;
+			return nextCheck === undefined ? nextDelivery : Math.min(nextCheck, nextDelivery ?? nextCheck);
 		},
 		onError,
 	});
@@ -81,7 +108,9 @@ export function createPulseDispatcher({
 			return;
 		}
 		try {
-			const { goal, review, completion } = await checkBeforeDeadline(owner, (signal) => check(key, signal));
+			const { goal, review, completion } = await checkBeforeDeadline(owner, (signal) =>
+				check(key, signal, plan.kind === "calendar" ? plan.check : undefined),
+			);
 			evidence = { goal, review, completion };
 			({ outcome, completed } = determinePulseResult(evidence));
 		} catch (error) {

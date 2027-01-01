@@ -125,6 +125,7 @@ import { worktreeClaimTtlMs, worktreeRemovalTtlMs } from "./src/agents/worktrees
 import { newsOf, told } from "./src/pull-requests/news.ts";
 import { readPulls } from "./src/pull-requests/pulls.ts";
 import { serveWatch } from "./src/pull-requests/watch.ts";
+import { servePulseRuntime } from "./src/pulse/runtime.ts";
 import { IntercomService, serveIntercom } from "./src/server/intercom.ts";
 import {
 	type AdmissionInventory,
@@ -1193,6 +1194,12 @@ function serveProjectRolesDefaults(host: FacetHost<PiRoamPrincipal>): void {
 }
 
 export default defineFacet((host, facet) => {
+	projectServer.setup(host, facet);
+	servePulseRuntime(host);
+});
+
+/** Project facet without the running clock, so store tests can own dispatch explicitly. */
+export const projectServer = defineFacet((host, facet) => {
 	serveMarks(host, [Listed]);
 	serveSelections(host, [ProjectSessions, SessionItems, Projects]);
 	serveWatch(host);

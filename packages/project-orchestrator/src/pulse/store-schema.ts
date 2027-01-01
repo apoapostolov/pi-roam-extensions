@@ -10,6 +10,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	PersonId,
 	type RowOf,
 	type Static,
 	str,
@@ -22,7 +23,7 @@ import { projectsPlugin } from "../../plugin.ts";
 import { PULSE_QUIET_STREAK_MAX } from "./cadence.ts";
 import { PulseCalendarRule, PulseScheduleInput } from "./calendar.ts";
 import { PULSE_CARDS_MAX, PulseCardConfig, PulseCardList, PulseHandoffGrant } from "./cards-contract.ts";
-import { PulseEvidence } from "./evaluate.ts";
+import { PulseEvidence, PulseGoal } from "./evaluate.ts";
 
 export const PULSE_LEASE_MS = 60_000;
 export const PULSE_RUNS_KEPT = 40;
@@ -48,7 +49,12 @@ const SilentStreak = int({ min: 0, max: PULSE_QUIET_STREAK_MAX });
 const cursor = { rule: PulseCalendarRule, slotAt: ClockTime, silentStreak: SilentStreak };
 const CalendarState = obj({ revision: Revision, ...cursor });
 const CatchUp = obj({ from: SlotTime, through: SlotTime });
-const ClaimedCalendar = union([obj({ kind: oneOf("raw") }), obj({ kind: oneOf("calendar"), ...cursor })]);
+const CheckConfig = obj({ workspace: WorkspaceId, actor: PersonId, goal: PulseGoal });
+export type PulseCheckConfig = Static<typeof CheckConfig>;
+const ClaimedCalendar = union([
+	obj({ kind: oneOf("raw") }),
+	obj({ kind: oneOf("calendar"), ...cursor, check: opt(CheckConfig) }),
+]);
 const DeliveryState = oneOf("pending", "blocked", "admitted", "expired");
 const deliveryKey = { ...revisionKey, runId: str({ min: 1, max: 100 }) };
 const DeliveryClaim = obj({
@@ -113,7 +119,8 @@ const PlansV3 = evolveTable(PlansV2, (table) =>
 	table.add("rule", opt(json(PulseCalendarRule, { version: 1 }))).add("silentStreak", int({ default: 0 })),
 );
 const PlansV4 = evolveTable(PlansV3, (table) => table.add("config", opt(json(PulseCardConfig, { version: 1 }))));
-export const Plans = evolveTable(PlansV4, (table) => table.add("grant", opt(json(PulseHandoffGrant, { version: 1 }))));
+const PlansV5 = evolveTable(PlansV4, (table) => table.add("grant", opt(json(PulseHandoffGrant, { version: 1 }))));
+export const Plans = evolveTable(PlansV5, (table) => table.add("actor", opt(PersonId)));
 export type Plan = RowOf<ColumnsOf<typeof Plans>>;
 
 // Pulse has never served a production store. Do not import the experimental scheduled-only receipts.
@@ -175,7 +182,7 @@ export const Completions = projectsPlugin.table("pulse-completions", {
 
 // Server-private. An authorized project lifecycle will own plans and requests; the scheduler owns claims.
 export const PulseStore = projectsPlugin.local("pulse-store", {
-	version: 7,
+	version: 8,
 	params: {},
 	members: {
 		deliveryValid: method(obj({ key: obj(deliveryKey), token: Token, now: SlotTime }), bool()),
@@ -209,6 +216,7 @@ export const PulseStore = projectsPlugin.local("pulse-store", {
 				schedule: PulseScheduleInput,
 				config: opt(PulseCardConfig),
 				grant: opt(PulseHandoffGrant),
+				actor: opt(PersonId),
 			}),
 			union([Revision, nul()]),
 		),

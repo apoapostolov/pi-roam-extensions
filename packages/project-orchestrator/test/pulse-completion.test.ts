@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT as context, defineFacet, type EpochMs, type ThingId 
 import { type KindServer, kindServer } from "@earendil-works/pi-roam/v1/testing";
 import { ProjectKind } from "../contract.ts";
 import { projectsPlugin } from "../plugin.ts";
-import server from "../server.ts";
+import { projectServer as server } from "../server.ts";
 import { createPulseDispatcher } from "../src/pulse/dispatch.ts";
 import { evaluatePulseGoal } from "../src/pulse/evaluate.ts";
 import { PULSE_RUNS_KEPT, PulseStore, servePulseStore } from "../src/pulse/store.ts";
