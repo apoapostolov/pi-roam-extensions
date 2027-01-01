@@ -1,3 +1,12 @@
+## [1.0.2]
+
+### Added
+
+- Editable text labels for annotations, including strokes and labels created after selection.
+- Attach a compact JSON sidecar with annotation geometry and labels alongside the annotated PNG.
+- Disable attachment while a crop selection exists, with a visible explanation, while keeping crop download.
+- Refined the darkroom floating toolbar and Send to Prompt action.
+
 ## [1.0.1]
 
 ### Added

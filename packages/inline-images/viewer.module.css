@@ -77,12 +77,30 @@
 	height: 100%;
 }
 
-.toolbar {
+.editorControls {
 	position: fixed;
 	bottom: max(var(--floating-bottom, 0.5rem), env(safe-area-inset-bottom, 0px));
 	left: 50%;
 	transform: translateX(-50%);
 	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+.cropNotice {
+	max-width: calc(100vw - 1rem);
+	margin-bottom: 0.25rem;
+	padding: 0.25rem 0.5rem;
+	border-radius: var(--semantic-dimension-radius-medium);
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-surface);
+	font-size: 0.75rem;
+	text-align: center;
+}
+
+.toolbar {
+	position: relative;
 	justify-content: center;
 	width: max-content;
 	max-width: calc(100vw - 1rem);
@@ -231,4 +249,18 @@
 	color: var(--semantic-color-text-primary);
 	background: var(--semantic-color-background-surface);
 	box-shadow: 0 4px 20px rgb(0 0 0 / 30%);
+}
+
+.labelEditor {
+	position: absolute;
+	z-index: 3;
+	bottom: 8rem;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding: 0.75rem;
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-surface);
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
 }

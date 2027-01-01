@@ -61,7 +61,11 @@ export function Darkroom(props: {
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (editing && e.key !== "Escape") return;
+			if (
+				editing &&
+				(e.key !== "Escape" || (e.target instanceof Element && e.target.closest("[data-label-editor]")))
+			)
+				return;
 			const keys: Record<string, () => void> = {
 				Escape: onClose,
 				ArrowLeft: () => onIndex(Math.max(0, index - 1)),
@@ -100,7 +104,10 @@ export function Darkroom(props: {
 		if (!open || !image || !bar) return;
 		const position = () => {
 			const bottom = (window.innerHeight - image.getBoundingClientRect().bottom - bar.offsetHeight) / 2;
-			bar.style.setProperty("--floating-bottom", `${Math.max(8, bottom)}px`);
+			(bar.closest<HTMLElement>("[data-editor-controls]") ?? bar).style.setProperty(
+				"--floating-bottom",
+				`${Math.max(8, bottom)}px`,
+			);
 		};
 		const observer = new ResizeObserver(position);
 		observer.observe(image);

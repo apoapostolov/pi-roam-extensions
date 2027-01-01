@@ -1,6 +1,6 @@
 {
 	"name": "@apoapostolov/pi-roam-inline-images",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Shows images right in the chat: the ones an answer names, the ones the agent worked with, and the ones you attach.",
 	"keywords": [
 		"pi-roam-plugin"

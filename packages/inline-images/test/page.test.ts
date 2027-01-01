@@ -186,6 +186,62 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 		);
 		await browser.click(canvas);
 		await browser.wait(`document.querySelector('[data-selection="mark"]') !== null`);
+		await browser.click('[aria-label="Add or edit label"]');
+		await browser.type('[aria-label="Annotation label"]', "stroke label");
+		await browser.click('[data-label-editor] button[type="submit"]');
+		await browser.click('[aria-label="Add or edit label"]');
+		assert.equal(
+			await browser.evaluate<string>(`document.querySelector('[aria-label="Annotation label"]').value`),
+			"stroke label",
+		);
+		await browser.evaluate(
+			`document.querySelector('[aria-label="Annotation label"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+		);
+		await browser.wait(`!document.querySelector('[data-label-editor]')`);
+		assert.equal(await browser.evaluate<boolean>(`!!document.querySelector('[data-inline-viewer]')`), true);
+		await browser.click('[aria-label="Undo"]');
+		await browser.click('[aria-label="Redo"]');
+		await browser.swipe(
+			bounds.x + bounds.width * 0.51,
+			bounds.y + bounds.height * 0.44,
+			bounds.x + bounds.width * 0.51,
+			bounds.y + bounds.height * 0.44,
+		);
+		await browser.wait(`!!document.querySelector('[data-label-editor]')`);
+		assert.equal(
+			await browser.evaluate<string>(`document.querySelector('[aria-label="Annotation label"]').value`),
+			"stroke label",
+		);
+		await browser.click('[data-label-editor] button[type="button"]');
+		// A click edits a label in drawing modes; a drag beginning on it still draws.
+		for (const tool of ["Pen", "Highlighter", "Arrow", "Rectangle", "Ellipse", "Text", "Pin", "Select area"]) {
+			await browser.click(`[aria-label="${tool}"]`);
+			await browser.swipe(
+				bounds.x + bounds.width * 0.51,
+				bounds.y + bounds.height * 0.44,
+				bounds.x + bounds.width * 0.51,
+				bounds.y + bounds.height * 0.44,
+			);
+			await browser.wait(`!!document.querySelector('[data-label-editor]')`);
+			assert.equal(
+				await browser.evaluate<string>(`document.querySelector('[aria-label="Annotation label"]').value`),
+				"stroke label",
+			);
+			await browser.click('[data-label-editor] button[type="button"]');
+		}
+		await browser.click('[aria-label="Pen"]');
+		const beforeDrawOverLabel = await browser.evaluate<number>(pixels);
+		await browser.swipe(
+			bounds.x + bounds.width * 0.51,
+			bounds.y + bounds.height * 0.44,
+			bounds.x + bounds.width * 0.25,
+			bounds.y + bounds.height * 0.2,
+		);
+		assert.equal(await browser.evaluate<boolean>(`!!document.querySelector('[data-label-editor]')`), false);
+		assert.ok((await browser.evaluate<number>(pixels)) > beforeDrawOverLabel);
+		await browser.click('[aria-label="Undo"]');
+		await browser.click('[aria-label="Select"]');
+
 		await browser.swipe(
 			bounds.x + bounds.width * 0.1,
 			bounds.y + bounds.height * 0.1,
@@ -263,6 +319,8 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 				window.dropCount++;
 				const f = e.dataTransfer.files[0];
 				window.attachedFile = [f.name, f.type, f.size, e.dataTransfer.files.length];
+				window.sidecarFile = e.dataTransfer.files[1];
+				window.sidecarContents = window.sidecarFile.text().then(JSON.parse);
 				window.attachedPixels = createImageBitmap(f).then(b => {
 					const c = document.createElement('canvas'); c.width = b.width; c.height = b.height;
 					const ctx = c.getContext('2d'); ctx.drawImage(b, 0, 0);
@@ -321,6 +379,52 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 		);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('[data-selection="area"]') === null`), true);
 
+		// The mark and label are outside this crop: neither PNG nor JSON may be dispatched.
+		await browser.click('[aria-label="Select"]');
+		await browser.click(editorCanvas);
+		await browser.click('[aria-label="Add or edit label"]');
+		await browser.type('[aria-label="Annotation label"]', "off-crop private label");
+		await browser.click('[data-label-editor] button[type="submit"]');
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector('[data-crop-notice]') === null`), true);
+		await browser.click('[aria-label="Select area"]');
+		assert.equal(
+			await browser.evaluate<boolean>(`(() => {
+				const notice = document.querySelector('[data-crop-notice]');
+				const toolbar = document.querySelector('[aria-label="Annotation tools"]');
+				return !!notice && !toolbar.contains(notice) && notice.getBoundingClientRect().bottom <= toolbar.getBoundingClientRect().top && parseFloat(getComputedStyle(notice).fontSize) < parseFloat(getComputedStyle(toolbar).fontSize);
+			})()`),
+			true,
+		);
+		await browser.swipe(
+			imageBounds.x + imageBounds.width * 0.1,
+			imageBounds.y + imageBounds.height * 0.1,
+			imageBounds.x + imageBounds.width * 0.3,
+			imageBounds.y + imageBounds.height * 0.3,
+		);
+		await browser.wait(`!!document.querySelector('[data-selection="area"]')`);
+		assert.equal(await browser.evaluate<boolean>(`${attach}.disabled`), true);
+		assert.match(
+			await browser.evaluate<string>(`document.querySelector('[data-crop-notice]').textContent`),
+			/Crop download only/,
+		);
+		assert.equal(
+			await browser.evaluate<boolean>(
+				`${attach}.getAttribute('aria-describedby') === document.querySelector('[data-crop-notice]').id`,
+			),
+			true,
+		);
+		await browser.evaluate(`${attach}.click()`);
+		assert.equal(await browser.evaluate<number>(`window.dropCount`), 0);
+		assert.equal(
+			await browser.evaluate<boolean>(
+				`document.querySelector("${FIELD}").innerText.includes('off-crop private label')`,
+			),
+			false,
+		);
+		await browser.click('[aria-label="Select"]');
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector('[data-crop-notice]') === null`), true);
+		await browser.wait(`!${attach}.disabled`);
+
 		// Reject oversized exports and encoder failures before a drop reaches any composer.
 		await browser.evaluate(
 			`window.realToBlob = HTMLCanvasElement.prototype.toBlob; HTMLCanvasElement.prototype.toBlob = cb => cb(new Blob([new Uint8Array(20 * 1024 * 1024 + 1)], {type:'image/png'}))`,
@@ -367,31 +471,41 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 		);
 		// Cancellation during capture makes dispatchEvent return false, but the host does not attach it.
 		await browser.evaluate(
-			`window.cancelDrop = e => e.preventDefault(); window.originZone.addEventListener('drop', window.cancelDrop, true); ${attach}.click()`,
+			`window.cancelDrop = e => { e.preventDefault(); const mention = document.createElement('span'); mention.setAttribute('data-mention-type', 'pi.files.file'); mention.innerHTML = '<span data-file-chip="said"></span>'; mention.firstChild.textContent = '@' + e.dataTransfer.files[0].name; document.querySelector("${FIELD}").appendChild(mention); window.partialChip = mention; }; window.originZone.addEventListener('drop', window.cancelDrop, true); ${attach}.click()`,
 		);
 		await browser.wait(`document.querySelector('[role="alert"]')?.textContent.includes('Couldn’t confirm')`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('[data-inline-viewer]') !== null`), true);
-		assert.equal(
-			await browser.evaluate<boolean>(
-				`document.querySelector("${FIELD}").innerText.includes('chart one-annotated')`,
-			),
-			false,
+		assert.equal(await browser.evaluate<boolean>(`!!window.partialChip?.isConnected`), true);
+		assert.match(
+			await browser.evaluate<string>(`document.querySelector('[role="alert"]').textContent`),
+			/partial attachments/,
 		);
 		await browser.evaluate(
-			`window.originZone.removeEventListener('drop', window.cancelDrop, true); window.dropCount = 0; ${attach}.click()`,
+			`window.partialChip.remove(); window.originZone.removeEventListener('drop', window.cancelDrop, true); window.dropCount = 0; ${attach}.click()`,
 		);
 		await browser.wait(`document.querySelector('[data-inline-viewer]') === null`);
 		await browser.wait(`document.querySelector("${FIELD}").innerText.includes('chart one-annotated-')`);
 		await browser.wait(`document.querySelector('${FIELD} [data-mention-type="pi.files.file"]') !== null`);
 		const attached = await browser.evaluate<[string, string, number, number]>(`window.attachedFile`);
 		assert.match(attached[0], /^chart one-annotated-[0-9a-f-]+\.png$/);
-		assert.deepEqual([attached[1], attached[3]], ["image/png", 1]);
+		assert.deepEqual([attached[1], attached[3]], ["image/png", 2]);
 		assert.ok(
 			await browser.evaluate<boolean>(
 				`document.querySelector("${FIELD}").innerText.includes(window.attachedFile[0])`,
 			),
 		);
 		assert.ok(attached[2] > 0);
+		assert.equal(
+			await browser.evaluate<string>(`window.sidecarFile.name`),
+			attached[0].replace(/\.png$/, ".annotations.json"),
+		);
+		assert.equal(await browser.evaluate<string>(`window.sidecarContents.then(x => x.image)`), attached[0]);
+		assert.equal(
+			await browser.evaluate<boolean>(
+				`document.querySelector("${FIELD}").innerText.includes(window.sidecarFile.name)`,
+			),
+			true,
+		);
 		const attachedPixels = await browser.evaluate<number[]>(`window.attachedPixels`);
 		assert.deepEqual(attachedPixels.slice(0, 2), [600, 300], "blank Select drag does not crop the attachment");
 		assert.ok(attachedPixels[2]! > 0, "attached PNG contains the annotation");

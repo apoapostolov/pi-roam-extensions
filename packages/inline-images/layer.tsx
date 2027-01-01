@@ -5,6 +5,7 @@ import {
 	bounds,
 	box,
 	type Corner,
+	hitLabel,
 	move,
 	type PictureItem,
 	type Point,
@@ -25,12 +26,13 @@ type Interaction = {
 	select: (selection?: Selection) => void;
 	add: (mark: Annotation) => void;
 	replace: (mark: Mark, original: Mark) => void;
+	editLabel: (mark: Mark) => void;
 };
 
 type Gesture =
-	| { kind: "draw"; tool: Annotation["type"]; points: Point[] }
-	| { kind: "mark"; start: Point; id: string; corner?: Corner }
-	| { kind: "area"; start: Point; original?: Box; corner?: Corner };
+	| { kind: "draw"; tool: Annotation["type"]; points: Point[]; label?: string; moved?: boolean }
+	| { kind: "mark"; start: Point; id: string; corner?: Corner; label?: boolean; moved?: boolean }
+	| { kind: "area"; start: Point; original?: Box; corner?: Corner; label?: string; moved?: boolean };
 
 const opposite: Record<Corner, Corner> = { nw: "se", ne: "sw", sw: "ne", se: "nw" };
 const corners = Object.keys(opposite) as Corner[];
@@ -44,12 +46,17 @@ function cornerOf(rect: Box, corner: Corner): Point {
 
 function startGesture(ctx: CanvasRenderingContext2D, marks: Mark[], editor: Interaction, start: Point): Gesture | null {
 	const { tool, selection } = editor;
-	if (tool !== "select" && tool !== "area") return { kind: "draw", tool, points: [] };
+	const top = pick(ctx, marks, start, 0);
+	const label = top && hitLabel(ctx, top, start) ? top.id : undefined;
+	if (tool !== "select" && tool !== "area") return { kind: "draw", tool, points: [], label };
 	const { width, height } = ctx.canvas.getBoundingClientRect();
 	const selected =
 		tool === "select" && selection && "id" in selection ? marks.find((m) => m.id === selection.id) : undefined;
 	const area = tool === "area" && selection && "area" in selection ? selection.area : undefined;
 	const rect = selected ? bounds(ctx, selected) : area;
+	if (tool === "select") {
+		if (top && label) return { kind: "mark", id: top.id, start, label: true };
+	}
 	if (rect) {
 		// On a small pin the handle hit zones can overlap. Reserve the center for moving it.
 		const distance = (p: Point) => Math.hypot((start.x - p.x) * width, (start.y - p.y) * height);
@@ -72,7 +79,7 @@ function startGesture(ctx: CanvasRenderingContext2D, marks: Mark[], editor: Inte
 					start.y >= area.y &&
 					start.y <= area.y + area.height))
 		) {
-			return { kind: "area", start, original: area, corner };
+			return { kind: "area", start, original: area, corner, label };
 		}
 	}
 	if (tool === "select") {
@@ -81,7 +88,7 @@ function startGesture(ctx: CanvasRenderingContext2D, marks: Mark[], editor: Inte
 		if (mark) return { kind: "mark", start, id: mark.id };
 		return null;
 	}
-	return { kind: "area", start };
+	return { kind: "area", start, label };
 }
 
 function region(gesture: Extract<Gesture, { kind: "area" }>, end: Point): Box {
@@ -162,10 +169,38 @@ export function Layer({ picture, marks, thumbnail, editor, pending }: LayerProps
 		if (done) cancel();
 		if (drag.kind === "draw") {
 			drag.points.push(point);
+			if (drag.label) {
+				const start = drag.points[0]!;
+				if (Math.hypot((point.x - start.x) * rect.width, (point.y - start.y) * rect.height) >= 2) drag.moved = true;
+				if (!drag.moved) {
+					if (done) {
+						const mark = marks.find((item) => item.id === drag.label);
+						if (mark) {
+							editor.select({ id: mark.id });
+							editor.editLabel(mark);
+						}
+					}
+					return;
+				}
+			}
 			const mark = { ...shape(drag.tool, drag.points), ...editor.ink };
 			if (done) editor.add(mark);
 			else setPreview({ mark });
 		} else if (drag.kind === "area") {
+			if (drag.label) {
+				if (Math.hypot((point.x - drag.start.x) * rect.width, (point.y - drag.start.y) * rect.height) >= 2)
+					drag.moved = true;
+				if (!drag.moved) {
+					if (done) {
+						const mark = marks.find((item) => item.id === drag.label);
+						if (mark) {
+							editor.select({ id: mark.id });
+							editor.editLabel(mark);
+						}
+					}
+					return;
+				}
+			}
 			const area = region(drag, point);
 			if (!done) setPreview({ area });
 			else editor.select(area.width * rect.width >= 2 && area.height * rect.height >= 2 ? { area } : undefined);
@@ -176,7 +211,11 @@ export function Layer({ picture, marks, thumbnail, editor, pending }: LayerProps
 			if (!mark) return cancel();
 			if (event.type === "pointerdown") editor.select({ id: mark.id });
 			const delta = { x: point.x - start.x, y: point.y - start.y };
-			if (Math.hypot(delta.x * rect.width, delta.y * rect.height) < 2) return setPreview(undefined);
+			if (Math.hypot(delta.x * rect.width, delta.y * rect.height) < 2) {
+				if (done && drag.label && !drag.moved) editor.editLabel(mark);
+				return setPreview(undefined);
+			}
+			drag.moved = true;
 			const next = corner ? resize(ctx, mark, corner, point, false) : move(ctx, mark, delta);
 			if (done) editor.replace(next, mark);
 			else setPreview({ mark: next });

@@ -188,8 +188,9 @@ function labelFont(u: number) {
 function labelLayout(ctx: CanvasRenderingContext2D, mark: Annotation, size: Size, u: number) {
 	if (!("label" in mark) || !mark.label) return;
 	const { width, height } = size;
-	const x = mark.x * width;
-	const y = mark.y * height;
+	const anchor = geometry(mark);
+	const x = anchor.x * width;
+	const y = anchor.y * height;
 	const lines: string[] = [];
 	let line = "";
 	ctx.save();
@@ -239,6 +240,13 @@ export function bounds(ctx: CanvasRenderingContext2D, mark: Annotation): Box {
 
 function strokeWidth(mark: Annotation, u: number) {
 	return (mark.type === "pin" ? 0.5 : mark.type === "highlighter" ? 7 : 1.65) * u;
+}
+
+export function hitLabel(ctx: CanvasRenderingContext2D, mark: Annotation, point: Point): boolean {
+	const label = labelLayout(ctx, mark, ctx.canvas, unit(ctx.canvas, mark));
+	const x = point.x * ctx.canvas.width,
+		y = point.y * ctx.canvas.height;
+	return !!label && x >= label.x && x <= label.x + label.width && y >= label.y && y <= label.y + label.height;
 }
 
 export function hit(ctx: CanvasRenderingContext2D, mark: Annotation, point: Point, tolerance: number): boolean {
@@ -312,6 +320,7 @@ function render(ctx: CanvasRenderingContext2D, marks: Annotation[], size: Size) 
 		}
 		const label = labelLayout(ctx, mark, size, u);
 		if (label) {
+			ctx.globalAlpha = 1;
 			ctx.fillStyle = mark.type === "text" ? contrast : outline;
 			ctx.fillRect(label.x, label.y, label.width, label.height);
 			ctx.fillStyle = mark.type === "text" ? ink : palette.white;

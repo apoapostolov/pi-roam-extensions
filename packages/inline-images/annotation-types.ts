@@ -9,7 +9,7 @@ const style = {
 	weight: opt(num({ min: 0.5, max: 3 })),
 };
 const area = { ...style, ...point, width: unit, height: unit, label };
-const stroke = { ...style, points: arr(obj(point), { min: 1 }) };
+const stroke = { ...style, label, points: arr(obj(point), { min: 1 }) };
 export const Annotation = union([
 	obj({ type: lit("rectangle"), ...area }),
 	obj({ type: lit("ellipse"), ...area }),

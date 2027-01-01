@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Mark } from "../annotation-types.ts";
-import { bounds, box, cropPixels, hit, move, resize, shape } from "../annotations.ts";
+import { bounds, box, cropPixels, hit, hitLabel, move, resize, shape } from "../annotations.ts";
 
 // Fixed-width text metrics for label placement without a browser canvas.
 const ctx = {
@@ -113,4 +113,46 @@ it("keeps text visible at the edge and resolves hit tolerance in canvas pixels",
 it("rounds the two crop edges independently and exports at least one pixel", () => {
 	const crop = { x: 0.104, y: 0.999, width: 0.032, height: 0.001 };
 	assert.deepEqual(cropPixels({ width: 100, height: 100 }, crop), { x: 10, y: 99, width: 4, height: 1 });
+});
+
+it("serializes ordered marks and pin numbers in original coordinates without ids or source paths", async () => {
+	const { annotationSidecar } = await import("../sidecar.ts");
+	const marks: Mark[] = [
+		{ id: "/private/source", layer: "agent", type: "pin", x: 0.1, y: 0.2, label: "é" },
+		{ id: "2", layer: "user", type: "pen", points: [{ x: 0.9, y: 0.8 }], label: "note" },
+		{ id: "3", layer: "user", type: "pin", x: 0.8, y: 0.7 },
+	];
+	const text = annotationSidecar("unique.png", { width: 100, height: 80 }, marks);
+	const json = JSON.parse(text);
+	assert.deepEqual(json.crop, { x: 0, y: 0, width: 100, height: 80 });
+	assert.deepEqual(
+		json.annotations.map((mark: { number?: number }) => mark.number),
+		[1, undefined, 2],
+	);
+	assert.equal(json.annotations[1].label, "note");
+	assert.match(json.coordinateBasis, /original image/);
+	assert.doesNotMatch(text, /private|source|"id"/);
+	assert.equal(new TextEncoder().encode(text).length, Buffer.byteLength(text));
+});
+
+it("uses UTF-8 bytes for the sidecar limit and rejects rather than truncating", async () => {
+	const { sidecarFits, SIDECAR_MAX } = await import("../sidecar.ts");
+	assert.equal(sidecarFits("a".repeat(SIDECAR_MAX)), true);
+	assert.equal(sidecarFits(`${"a".repeat(SIDECAR_MAX - 1)}é`), false);
+});
+
+it("hit-tests pen and highlighter labels using their geometry without changing stroke bounds", () => {
+	for (const type of ["pen", "highlighter"] as const) {
+		const mark: Mark = {
+			...style,
+			type,
+			points: [
+				{ x: 0.5, y: 0.5 },
+				{ x: 0.75, y: 0.75 },
+			],
+			label: "ink",
+		};
+		assert.equal(hitLabel(ctx, mark, { x: 0.5, y: 0.43 }), true);
+		assert.deepEqual(bounds(ctx, mark), { x: 0.5, y: 0.5, width: 0.25, height: 0.25 });
+	}
 });
