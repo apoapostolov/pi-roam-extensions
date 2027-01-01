@@ -22,7 +22,7 @@ import { fileKey, fileName } from "../shared/items.ts";
 import { PullMark, StandMark } from "../shared/marks.tsx";
 import styles from "../shared/projects.module.css";
 import { flagsRow } from "../shared/report.ts";
-import { type PullGroup, pullGroups, type Thread, type ThreadPull } from "../shared/threads.ts";
+import { type PullGroup, pullGroups, type Thread, type ThreadPull, threadCircleAction } from "../shared/threads.ts";
 import { ReviewReceipt } from "./review-receipt.tsx";
 import { isPicture, Thumbnail } from "./thumbnail.tsx";
 import { TodoChip, useTodoTally } from "./todo-chip.tsx";
@@ -75,15 +75,7 @@ export function ThreadRow({
 	const pictures = files.filter(({ path }) => isPicture(path)).slice(0, PICTURES);
 	const others = files.filter(({ path }) => !isPicture(path)).slice(0, OTHERS);
 	const chips = thread.pulls.length + others.length > 0 || machine !== undefined;
-	// Resting idle and ready-for-review threads can be resolved, resolved ones reopened, by the circle's two-step click.
-	const circleAction =
-		onCircle === undefined
-			? undefined
-			: thread.group === "idle" || thread.group === "ready"
-				? "resolve"
-				: thread.group === "resolved"
-					? "reopen"
-					: undefined;
+	const circleAction = onCircle === undefined ? undefined : threadCircleAction(thread.group);
 	const armed = circleAction !== undefined && arm === circleAction;
 	const circleWords =
 		circleAction === "resolve"
@@ -156,6 +148,7 @@ export function ThreadRow({
 						aria-label={circleWords}
 						className={styles.threadCircle}
 						data-armed={armed ? circleAction : undefined}
+						data-failed={thread.group === "failed" ? "" : undefined}
 						data-projects-circle={thread.conversation}
 						onBlur={onLeave}
 						onClick={(event) => {

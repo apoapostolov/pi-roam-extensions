@@ -31,7 +31,7 @@
 
 **Conversation Navigation 1.0.0** — First release under Apo's plugins. It's a timeline rail for conversation turns, full-text search across paged history with `Tab` completion, synced bookmarks and search history, and composer shortcuts (`↑`/`↓` for prompt recall, `Ctrl+S` to stash a draft, `Ctrl+U`/`Ctrl+W`/`Ctrl+Y` for editing) with customizable keys. The rail's bottom tick now lands on the conversation's newest reply.
 
-**Project Orchestrator 1.1.5** — The Pulse tab lets you schedule checks on a project's tracked pull requests. Pick a fixed schedule or use Smart cadence to check less often after quiet runs. If you opt in, Active results can notify the orchestrator, while Silent results stay in History. Completion gates pause a pulse once its goal is met.
+**Project Orchestrator 1.1.6** — Resolve a failed thread from the thread list. Hover over its red status dot to find the Resolve button, then click once to arm it and again to confirm without opening the thread.
 
 **Agent Profiles 1.0.2** — You can reorder profiles in settings using the Move up and Move down buttons, and there's a new Order menu by usage switch that sorts the composer's profile menu by usage. Clicking the edit action on a profile row now opens settings, the Fallback model uses the searchable model picker, and the composer chip and menu spacing now matches the model picker. This also includes the optional fallback model feature from 1.0.1.
 

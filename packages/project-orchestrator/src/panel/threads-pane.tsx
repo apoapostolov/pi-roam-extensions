@@ -37,7 +37,14 @@ import { resultFingerprint, revisionOf } from "../agents/verify.ts";
 import { usePullRefresh } from "../pull-requests/pull-refresh.ts";
 import { useProject } from "../shared/project-hold.ts";
 import styles from "../shared/projects.module.css";
-import { GROUPS, type Group, readyForReview, threadGroups, threadStand } from "../shared/threads.ts";
+import {
+	GROUPS,
+	type Group,
+	readyForReview,
+	threadCircleAction,
+	threadGroups,
+	threadStand,
+} from "../shared/threads.ts";
 import { useWaiting, type Waiting } from "../shared/waiting.ts";
 import { Artifacts } from "./artifacts.tsx";
 import { ContextView } from "./context-view.tsx";
@@ -278,11 +285,10 @@ function ThreadList({
 			query,
 		],
 	);
-	// A thread that moves out of its group (here or elsewhere) never keeps a stale armed circle: resolving is offered
-	// to resting idle and ready-for-review threads, reopening to resolved ones.
+	// Drop the confirmation if the thread no longer offers the armed action.
 	useEffect(() => {
 		if (armed === undefined) return;
-		const offered: readonly Group[] = armed.action === "resolve" ? ["idle", "ready"] : ["resolved"];
+		const offered = GROUPS.filter((group) => threadCircleAction(group) === armed.action);
 		if (!offered.some((group) => groups.get(group)?.some((thread) => thread.conversation === armed.conversation)))
 			setArmed(undefined);
 	}, [armed, groups]);

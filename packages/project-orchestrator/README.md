@@ -54,7 +54,11 @@ Tick the machines threads may run on. Any machine you've added to Pi will do. Th
 Or a checklist, or a map. Pi makes it in the project: it shows among the project's artifacts in the Project panel and
 opens as a normal Pi document tab.
 
-## What's new in 1.1.5: Pulse
+## What's new in 1.1.6
+
+Resolve failed threads from the thread list. Click the red status circle once to arm **Resolve**, then click it again to confirm. The thread never opens.
+
+## Pulse
 
 In the Project panel, open **Pulse** to schedule checks on the pull requests your project tracks.
 Choose Repeat, Cron, or Once. Smart cadence checks less often after a series of Silent results

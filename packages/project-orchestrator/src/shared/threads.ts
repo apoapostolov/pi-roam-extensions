@@ -24,6 +24,11 @@ import { folderName, isWorktreeFolder, sameFolder, worktreeBranchName } from "./
 
 export type Group = "needs" | "ready" | "failed" | "working" | "waiting" | "idle" | "resolved";
 
+export function threadCircleAction(group: Group): "resolve" | "reopen" | undefined {
+	if (group === "idle" || group === "ready" || group === "failed") return "resolve";
+	return group === "resolved" ? "reopen" : undefined;
+}
+
 /** The groups in the order the panel shows them. */
 export const GROUPS: readonly Group[] = ["needs", "ready", "failed", "working", "waiting", "idle", "resolved"];
 

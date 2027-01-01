@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.6]
+
+- Failed threads can be resolved from the thread list. Click the red status circle to arm Resolve, then click again to confirm without opening the thread.
+
 ## [1.1.5]
 
 - **Pulse** adds saved Repeat, Cron, and Once schedules to each project, with time zones, optional start and end times, and Smart cadence for recurring checks. Pulse starts off, and saved cards remain drafts until their schedules are started.
