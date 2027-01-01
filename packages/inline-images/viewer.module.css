@@ -49,6 +49,10 @@
 }
 
 .viewerControls {
+	position: fixed;
+	bottom: max(var(--floating-bottom, 0.5rem), env(safe-area-inset-bottom, 0px));
+	left: 50%;
+	transform: translateX(-50%);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -58,39 +62,32 @@
 	background: var(--semantic-color-background-surface);
 	font: var(--semantic-typography-ui-primary);
 	flex-shrink: 0;
+	width: max-content;
+	max-width: calc(100vw - 1rem);
+	max-height: calc(100vh - 1rem);
+	overflow: auto;
+	align-self: center;
 }
 
 .editor {
-	display: grid;
-	grid-template-rows: minmax(0, 1fr) auto minmax(min-content, 1fr);
-	justify-items: center;
-	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	width: 100%;
-	min-height: 100%;
-	padding-bottom: max(1rem, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
-}
-
-.editorImage {
-	grid-row: 2;
+	height: 100%;
 }
 
 .toolbar {
-	position: relative;
+	position: fixed;
+	bottom: max(var(--floating-bottom, 0.5rem), env(safe-area-inset-bottom, 0px));
+	left: 50%;
+	transform: translateX(-50%);
 	z-index: 1;
-	grid-row: 3;
-	align-self: center;
-	display: flex;
-	flex-wrap: wrap;
 	justify-content: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
 	width: max-content;
 	max-width: calc(100vw - 1rem);
-	padding: var(--semantic-dimension-space-padding-x-small);
-	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-large);
-	color: var(--semantic-color-text-primary);
-	background: var(--semantic-color-background-surface);
-	box-shadow: 0 4px 20px rgb(0 0 0 / 30%);
+	max-height: 45vh;
+	overflow: auto;
 }
 
 .toolGroup {
@@ -102,6 +99,24 @@
 .toolbar button {
 	min-width: 44px;
 	min-height: 44px;
+}
+
+.toolbar button.sendToPrompt {
+	padding-inline: 0.875rem;
+	border: none;
+	border-radius: 0.6rem;
+	background: white;
+	box-shadow: none;
+	color: #18181a;
+}
+
+.toolbar button.sendToPrompt:hover:not(:disabled) {
+	background: #eee;
+}
+
+.toolbar button.sendToPrompt:disabled {
+	opacity: 0.4;
+	cursor: default;
 }
 
 .toolbar button[aria-pressed="true"] {
@@ -143,10 +158,6 @@
 .viewerControls button {
 	min-height: 44px;
 }
-.viewerControls strong {
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
 
 @media (max-width: 50rem) {
 	.toolbar {
@@ -154,18 +165,9 @@
 	}
 }
 
-.viewerSpacer {
-	flex: 1;
-}
 .viewerControls svg {
 	width: var(--semantic-dimension-size-icon);
 	height: var(--semantic-dimension-size-icon);
-}
-.viewerControls strong {
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	max-width: 20vw;
 }
 
 .colorPopup {
@@ -203,13 +205,6 @@
 }
 
 @media (max-width: 29rem) {
-	.viewerControls strong {
-		flex: 1 1 calc(100% - 5rem);
-		max-width: none;
-	}
-	.viewerSpacer {
-		display: none;
-	}
 	.toolbar {
 		width: 18rem;
 	}
@@ -223,4 +218,17 @@
 	.viewerControls {
 		gap: 0;
 	}
+}
+
+.floatingBar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-large);
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-surface);
+	box-shadow: 0 4px 20px rgb(0 0 0 / 30%);
 }

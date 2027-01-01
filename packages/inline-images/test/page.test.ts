@@ -3,7 +3,7 @@
 // pasted into the composer, and the full-screen viewer that Escape closes.
 import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it } from "node:test";
@@ -114,7 +114,55 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 			),
 			"Download original",
 		);
-		await browser.click("[data-inline-viewer] button[aria-pressed]");
+		const assertBarGeometry = async () => {
+			await browser.wait(`(() => {
+				const bar = document.querySelector('[data-floating-bar]').getBoundingClientRect();
+				const image = document.querySelector('[role="application"] img').getBoundingClientRect();
+				return Math.abs(innerHeight - bar.bottom - Math.max(8, (innerHeight - image.bottom - bar.height) / 2)) < 1;
+			})()`);
+			const geometry = await browser.evaluate<{ fits: boolean; centered: boolean }>(`(() => {
+				const bar = document.querySelector('[data-floating-bar]').getBoundingClientRect();
+				const image = document.querySelector('[role="application"] img').getBoundingClientRect();
+				const expectedBottom = Math.max(8, (innerHeight - image.bottom - bar.height) / 2);
+				return {
+					fits: bar.left >= -0.5 && bar.right <= innerWidth + 0.5 && bar.top >= -0.5 && bar.bottom <= innerHeight + 0.5,
+					centered: Math.abs(innerHeight - bar.bottom - expectedBottom) < 1,
+				};
+			})()`);
+			assert.deepEqual(geometry, { fits: true, centered: true });
+		};
+		const assertModesKeepImage = async () => {
+			const box = async (selector: string) =>
+				browser.evaluate<number[]>(
+					`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`,
+				);
+			await assertBarGeometry();
+			const text = await browser.evaluate<string>(`document.querySelector('[data-mode="normal"]').textContent`);
+			assert.doesNotMatch(text, /chart one\.png|two\.png|\d+\s*\/\s*\d+/);
+			const before = await box("[data-inline-viewer] img");
+			await browser.click('[data-inline-viewer] button[aria-label="Annotate"]');
+			await browser.wait(`document.querySelector('[aria-label="Annotation tools"]') !== null`);
+			assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-floating-bar]').length`), 1);
+			await assertBarGeometry();
+			const during = await box("[data-inline-viewer] canvas");
+			for (let i = 0; i < 4; i++) assert.ok(Math.abs(before[i]! - during[i]!) < 1, `${before} vs ${during}`);
+			await browser.click('[aria-label="Exit annotation"]');
+			await browser.wait(`document.querySelector('[data-mode="normal"]') !== null`);
+			assert.equal(await browser.evaluate<number>(`document.querySelectorAll('[data-floating-bar]').length`), 1);
+			const after = await box("[data-inline-viewer] img");
+			for (let i = 0; i < 4; i++) assert.ok(Math.abs(before[i]! - after[i]!) < 1, `${before} vs ${after}`);
+		};
+		await assertModesKeepImage();
+		await browser.click('[aria-label="Zoom in"]');
+		await assertModesKeepImage();
+		assert.equal(
+			await browser
+				.evaluate<string>(`document.querySelector('[data-mode="normal"]').textContent`)
+				.then((text) => text.includes("140%")),
+			true,
+		);
+		await browser.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }))`);
+		await browser.click('[data-inline-viewer] button[aria-label="Annotate"]');
 		await browser.wait(`document.querySelector('[data-inline-viewer] canvas') !== null`);
 		const canvas = "[data-inline-viewer] canvas";
 		const bounds = await browser.box(canvas);
@@ -165,8 +213,8 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 		await browser.wait(`window.exportedImage !== undefined`);
 		const cropped = await browser.evaluate<number[]>(`window.exportedImage`);
 		assert.deepEqual(cropped.slice(0, 2), [180, 90]);
-		await browser.evaluate(`document.querySelector('[data-inline-viewer] button[aria-pressed]').click()`);
-		await browser.evaluate(`document.querySelector('[data-inline-viewer] button[aria-pressed]').click()`);
+		await browser.click('[aria-label="Exit annotation"]');
+		await browser.click('[aria-label="Annotate"]');
 		await browser.wait(`${pixels} > 0`);
 		await browser.screenshot(join(SHOTS, "inline-viewer.png"));
 		await browser.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
@@ -225,9 +273,12 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 			}, true);
 		})()`);
 		await browser.click(`[data-transcript-answer] [data-inline-images] button`);
-		await browser.click("[data-inline-viewer] button[aria-pressed]");
+		await browser.click('[data-inline-viewer] button[aria-label="Annotate"]');
 		await browser.wait(`document.querySelector('[data-inline-viewer] canvas') !== null`);
 		const editorCanvas = "[data-inline-viewer] canvas";
+		const attach = `Array.from(document.querySelectorAll('[aria-label="Annotation tools"] button')).find(b => b.getAttribute('aria-label') === 'Send to Prompt')`;
+		assert.equal(await browser.evaluate<boolean>(`${attach}.disabled`), true);
+		assert.equal(await browser.evaluate<string>(`getComputedStyle(${attach}).opacity`), "0.4");
 		await browser.wait(`document.querySelector('${editorCanvas}') !== null`);
 		const imageBounds = await browser.box(editorCanvas);
 		await browser.drag(
@@ -235,8 +286,30 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 			imageBounds.x + imageBounds.width * 0.8,
 			imageBounds.y + imageBounds.height * 0.8,
 		);
-		const attach = `Array.from(document.querySelectorAll('[aria-label="Annotation tools"] button')).find(b => b.getAttribute('aria-label') === 'Attach annotated PNG to draft')`;
 		await browser.wait(`!${attach}.disabled`);
+		assert.deepEqual(
+			await browser.evaluate<string[]>(
+				`(() => { const b = ${attach}; const s = getComputedStyle(b); return [s.backgroundColor, s.color, s.borderStyle, s.boxShadow, String(parseFloat(s.borderRadius) > 0), String(!!b.querySelector('svg'))]; })()`,
+			),
+			["rgb(255, 255, 255)", "rgb(24, 24, 26)", "none", "none", "true", "true"],
+		);
+		// Check the rendered surface, not just computed styles: another layer can cover the button.
+		const shot = join(folder, "send-to-prompt.png");
+		await browser.screenshot(shot);
+		const screenshot = (await readFile(shot)).toString("base64");
+		assert.deepEqual(
+			await browser.evaluate<number[][]>(`(async () => {
+				const image = new Image(); image.src = 'data:image/png;base64,${screenshot}'; await image.decode();
+				const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+				const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+				const r = ${attach}.getBoundingClientRect(); const scale = image.width / innerWidth;
+				return [r.left + 5, r.right - 5].map(x => Array.from(ctx.getImageData(Math.round(x * scale), Math.round((r.top + r.height / 2) * scale), 1, 1).data));
+			})()`),
+			[
+				[255, 255, 255, 255],
+				[255, 255, 255, 255],
+			],
+		);
 		await browser.evaluate(
 			`Array.from(document.querySelectorAll('[aria-label="Annotation tools"] button')).find(b => b.getAttribute('aria-label') === 'Select').click()`,
 		);
@@ -331,23 +404,6 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 		assert.ok(
 			await browser.evaluate<boolean>(`document.querySelector("${FIELD}").innerText.includes('Keep this draft')`),
 		);
-		// The toolbar is centered in the actual space below the image, including a portrait image.
-		const assertToolbarGeometry = async () => {
-			const geometry = await browser.evaluate<{ gap: number; below: number; visible: boolean }>(`(() => {
-				const canvas = document.querySelector('[data-inline-viewer] canvas');
-				const image = canvas.getBoundingClientRect();
-				const editor = canvas.parentElement.parentElement;
-				const bottom = editor.getBoundingClientRect().bottom - parseFloat(getComputedStyle(editor).paddingBottom);
-				const bar = document.querySelector('[aria-label="Annotation tools"]').getBoundingClientRect();
-				return { gap: bar.top - image.bottom, below: bottom - bar.bottom, visible: bar.top >= 0 && bar.bottom <= innerHeight };
-			})()`);
-			assert.ok(geometry.gap >= -1, "toolbar does not overlap the image");
-			assert.ok(
-				Math.abs(geometry.gap - geometry.below) < 2,
-				`toolbar centered below image: ${JSON.stringify(geometry)}`,
-			);
-			assert.ok(geometry.visible, "toolbar is visible when the layout fits");
-		};
 		// Both widths expose properly sized, styled controls; the editor remains scrollable on a phone.
 		for (const viewport of [DESKTOP, { width: 390, height: 844, phone: true }]) {
 			await browser.size(viewport);
@@ -367,7 +423,7 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 			}>(`(() => {
 				const toolbar = document.querySelector('[aria-label="Annotation tools"]');
 				const buttons = [...toolbar.querySelectorAll('button')];
-				const top = document.querySelector('[data-inline-viewer] button[aria-label="Close"]');
+				const top = document.querySelector('[data-inline-viewer] button[aria-label="Exit annotation"]');
 				return {
 					fits: buttons.every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }),
 					sized: buttons.every(b => b.getBoundingClientRect().height >= 44),
@@ -383,11 +439,10 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 				topVisible: true,
 				compact: true,
 			});
-			await assertToolbarGeometry();
 			await browser.click('[aria-label="Annotation tools"] button[aria-pressed="false"]');
 			assert.equal(
 				await browser.evaluate<string>(
-					`document.querySelector('[aria-label="Annotation tools"] button').getAttribute('aria-pressed')`,
+					`document.querySelector('[aria-label="Select"]').getAttribute('aria-pressed')`,
 				),
 				"true",
 			);
@@ -470,45 +525,25 @@ it("shows named, read and attached pictures in the chat", { skip: BROWSER_SKIP }
 			);
 			if (viewport.phone) {
 				await browser.click('[data-inline-viewer] button[aria-label="Next image"]');
-				await browser.wait(`document.querySelector('[data-inline-viewer] strong')?.textContent === 'two.png'`);
-				assert.equal(
-					await browser.evaluate<boolean>(`(() => {
-					const image = document.querySelector('[data-inline-viewer] canvas').getBoundingClientRect();
-					const toolbar = document.querySelector('[aria-label="Annotation tools"]').getBoundingClientRect();
-					return image.bottom <= toolbar.top;
-				})()`),
-					true,
-					"portrait image does not sit under the phone toolbar",
-				);
-				await assertToolbarGeometry();
+				await browser.wait(`document.querySelector('[data-inline-viewer] img')?.naturalWidth === 200`);
+				await browser.click('[aria-label="Exit annotation"]');
+				await assertModesKeepImage();
+				await browser.click('[aria-label="Annotate"]');
 				await browser.evaluate(`new Promise(resolve => setTimeout(resolve, 300))`);
 				await browser.screenshot(join(SHOTS, "inline-annotation-phone-portrait.png"));
 			}
 		}
-		// A short viewport scrolls rather than letting the portrait and wrapped toolbar overlap.
+		await browser.click('[aria-label="Exit annotation"]');
 		await browser.size({ width: 390, height: 400, phone: true });
-		await browser.evaluate(`new Promise(resolve => setTimeout(resolve, 300))`);
+		await assertModesKeepImage();
+		await browser.click('[aria-label="Annotate"]');
 		assert.equal(
 			await browser.evaluate<boolean>(`(() => {
-				const stage = document.querySelector('[role="application"]');
-				const image = stage.querySelector('canvas').getBoundingClientRect();
-				const bar = stage.querySelector('[aria-label="Annotation tools"]').getBoundingClientRect();
-				return stage.scrollHeight > stage.clientHeight && image.bottom <= bar.top + 1;
-			})()`),
+			const bar = document.querySelector('[aria-label="Annotation tools"]').getBoundingClientRect();
+			return bar.top >= 0 && bar.bottom <= innerHeight;
+		})()`),
 			true,
-			"short viewport scrolls without overlap",
-		);
-		await browser.evaluate(
-			`document.querySelector('[aria-label="Annotation tools"]').scrollIntoView({block: 'end'})`,
-		);
-		assert.equal(
-			await browser.evaluate<boolean>(`(() => {
-				const stage = document.querySelector('[role="application"]').getBoundingClientRect();
-				const bar = document.querySelector('[aria-label="Annotation tools"]').getBoundingClientRect();
-				return bar.top >= stage.top && bar.bottom <= stage.bottom;
-			})()`),
-			true,
-			"toolbar is reachable by scrolling",
+			"annotation toolbar remains reachable in a short viewport",
 		);
 		assert.deepEqual([server.errors, server.pageErrors], [[], []]);
 	} finally {

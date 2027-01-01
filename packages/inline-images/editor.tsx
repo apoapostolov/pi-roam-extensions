@@ -1,7 +1,8 @@
-import { Dropdown, IconButton } from "@earendil-works/elanor-react";
+import { Button, Dropdown, IconButton } from "@earendil-works/elanor-react";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import {
 	ArrowUpwardIcon,
+	CloseIcon,
 	DeleteIcon,
 	DownloadIcon,
 	DrawIcon,
@@ -11,7 +12,7 @@ import {
 	UndoIcon,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { Annotation, Mark } from "./annotation-types.ts";
 import { flatten, type PictureItem, palette } from "./annotations.ts";
 import { Layer, type Selection, type Tool } from "./layer.tsx";
@@ -77,6 +78,8 @@ export function Editor({
 	origin,
 	location,
 	onAttached,
+	onExit,
+	view,
 }: {
 	readonly picture: PictureItem;
 	readonly state: EditHistory;
@@ -84,6 +87,8 @@ export function Editor({
 	readonly origin: RefObject<HTMLSpanElement | null>;
 	readonly location: RefObject<MentionWhere>;
 	readonly onAttached: () => void;
+	readonly onExit: () => void;
+	readonly view: { scale: number; x: number; y: number };
 }) {
 	const { t } = useMessages(messages);
 	const mounted = useRef<HTMLButtonElement>(null);
@@ -96,9 +101,23 @@ export function Editor({
 	const { history, position } = state;
 	const [error, setError] = useState("");
 	const marks = history[position]!;
-	const commit = (next: Mark[]) => {
-		onChange({ history: [...history.slice(0, position + 1), next], position: position + 1 });
-	};
+	const commit = useCallback(
+		(next: Mark[]) => {
+			onChange({ history: [...history.slice(0, position + 1), next], position: position + 1 });
+		},
+		[history, position, onChange],
+	);
+	useEffect(() => {
+		if (!selection || !("id" in selection)) return;
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key !== "Delete") return;
+			e.preventDefault();
+			commit(marks.filter((mark) => mark.id !== selection.id));
+			setSelection(undefined);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [selection, marks, commit]);
 	const add = (annotation: Annotation) => {
 		if (annotation.type === "text" || annotation.type === "pin") {
 			const label = window.prompt("Annotation text", "");
@@ -182,8 +201,24 @@ export function Editor({
 	};
 	return (
 		<div className={styles.editor}>
-			<div role="toolbar" aria-label="Annotation tools" className={styles.toolbar}>
+			<div
+				role="toolbar"
+				aria-label="Annotation tools"
+				data-floating-bar=""
+				data-mode="annotate"
+				className={`${styles.floatingBar} ${styles.toolbar}`}
+			>
 				<div className={styles.toolGroup}>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						aria-label="Exit annotation"
+						title="Exit annotation"
+						onClick={onExit}
+					>
+						<CloseIcon />
+					</IconButton>
 					{tools.map(({ name, label, icon }) => (
 						<IconButton
 							key={name}
@@ -266,9 +301,10 @@ export function Editor({
 						hierarchy="tertiary"
 						aria-label="Delete"
 						title="Delete"
-						disabled={!selection || !("id" in selection)}
+						disabled={marks.length === 0}
 						onClick={() => {
 							if (selection && "id" in selection) commit(marks.filter((mark) => mark.id !== selection.id));
+							else if (marks.length) commit([]);
 							setSelection(undefined);
 						}}
 					>
@@ -286,17 +322,20 @@ export function Editor({
 					>
 						<DownloadIcon />
 					</IconButton>
-					<IconButton
+					<Button
+						ref={mounted}
 						type="button"
 						density="default"
 						hierarchy="secondary"
-						aria-label={t("attachAnnotated")}
-						title={t("attachAnnotated")}
+						iconStart={<ArrowUpwardIcon />}
+						className={styles.sendToPrompt}
+						aria-label="Send to Prompt"
+						title="Send to Prompt"
 						disabled={busy || marks.length === 0}
 						onClick={() => void save("attach")}
 					>
-						<ArrowUpwardIcon />
-					</IconButton>
+						Send to Prompt
+					</Button>
 				</div>
 				{error && (
 					<span className={styles.error} role="alert">
@@ -308,9 +347,10 @@ export function Editor({
 				className={styles.editorImage}
 				style={{
 					position: "relative",
-					width: `min(90vw, ${picture.width}px, calc(65vh * ${picture.width / picture.height}))`,
+					width: `min(90vw, ${picture.width}px, calc(80vh * ${picture.width / picture.height}))`,
 					aspectRatio: `${picture.width} / ${picture.height}`,
 					flexShrink: 0,
+					transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
 				}}
 			>
 				<Layer

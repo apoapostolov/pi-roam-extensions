@@ -12,7 +12,7 @@ import {
 	DrawIcon,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type EditHistory, Editor } from "./editor.tsx";
 import { openImageMenu } from "./imagemenu.ts";
 import { messages } from "./messages.ts";
@@ -39,6 +39,7 @@ export function Darkroom(props: {
 	const [editing, setEditing] = useState(false);
 	const [edits, setEdits] = useState<Record<string, EditHistory>>({});
 	const stage = useRef<HTMLDivElement | null>(null);
+	const dialog = useRef<HTMLDivElement | null>(null);
 	const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 	const dragged = useRef(false);
 
@@ -90,6 +91,30 @@ export function Darkroom(props: {
 		return () => el.removeEventListener("wheel", onWheel);
 	}, [open, zoomBy, editing]);
 
+	// Rebind when the image or toolbar changes; transforms also move the image without resizing it.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: DOM nodes and transforms depend on these values.
+	useLayoutEffect(() => {
+		const root = dialog.current;
+		const image = root?.querySelector<HTMLImageElement>('[role="application"] img');
+		const bar = root?.querySelector<HTMLElement>("[data-floating-bar]");
+		if (!open || !image || !bar) return;
+		const position = () => {
+			const bottom = (window.innerHeight - image.getBoundingClientRect().bottom - bar.offsetHeight) / 2;
+			bar.style.setProperty("--floating-bottom", `${Math.max(8, bottom)}px`);
+		};
+		const observer = new ResizeObserver(position);
+		observer.observe(image);
+		observer.observe(bar);
+		window.addEventListener("resize", position);
+		image.addEventListener("load", position);
+		position();
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("resize", position);
+			image.removeEventListener("load", position);
+		};
+	}, [open, index, editing, view]);
+
 	if (!open || !item) return null;
 
 	const save = () => {
@@ -117,6 +142,7 @@ export function Darkroom(props: {
 
 	return createPortal(
 		<div
+			ref={dialog}
 			role="dialog"
 			data-inline-viewer=""
 			aria-modal="true"
@@ -134,97 +160,6 @@ export function Darkroom(props: {
 				dragged.current = false;
 			}}
 		>
-			<div className={styles.viewerControls}>
-				<strong>{item.alt}</strong>
-				{many && (
-					<span>
-						{index + 1} / {items.length}
-					</span>
-				)}
-				<span className={styles.viewerSpacer} />
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					aria-label="Annotate"
-					title="Annotate"
-					onClick={() => {
-						setView(FIT);
-						setEditing(!editing);
-					}}
-					aria-pressed={editing}
-				>
-					<DrawIcon />
-				</IconButton>
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					aria-label="Zoom out"
-					title="Zoom out"
-					onClick={() => zoomBy(1 / 1.4)}
-					disabled={editing}
-				>
-					<svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-						<path d="M5 12h14" />
-					</svg>
-				</IconButton>
-				<span>{Math.round(view.scale * 100)}%</span>
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					aria-label="Zoom in"
-					title="Zoom in"
-					onClick={() => zoomBy(1.4)}
-					disabled={editing}
-				>
-					<AddIcon />
-				</IconButton>
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					onClick={save}
-					title={t("downloadOriginal")}
-					aria-label={t("downloadOriginal")}
-				>
-					<DownloadIcon />
-				</IconButton>
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					onClick={copy}
-					aria-label="Copy"
-					title="Copy"
-				>
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-						<rect x="8" y="8" width="13" height="13" rx="2" />
-						<path d="M15 5V3H3v12h2" />
-					</svg>
-				</IconButton>
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					onClick={copyToPrompt}
-					aria-label="Copy to prompt"
-					title="Copy to prompt"
-				>
-					<ArrowUpwardIcon />
-				</IconButton>
-				<IconButton
-					type="button"
-					density="default"
-					hierarchy="tertiary"
-					onClick={onClose}
-					aria-label={t("close")}
-					title={t("close")}
-				>
-					<CloseIcon />
-				</IconButton>
-			</div>
 			<div
 				ref={stage}
 				role="application"
@@ -232,9 +167,9 @@ export function Darkroom(props: {
 				style={{
 					flex: 1,
 					minHeight: 0,
-					overflow: editing ? "auto" : "hidden",
+					overflow: "hidden",
 					display: "flex",
-					alignItems: editing ? "stretch" : "center",
+					alignItems: "center",
 					justifyContent: "center",
 					cursor: view.scale > 1 ? "grab" : "zoom-out",
 				}}
@@ -261,6 +196,8 @@ export function Darkroom(props: {
 						origin={origin}
 						location={location}
 						onAttached={onClose}
+						onExit={() => setEditing(false)}
+						view={view}
 						state={edits[item.src] ?? { history: [[]], position: 0 }}
 						onChange={(state) => setEdits((before) => ({ ...before, [item.src]: state }))}
 					/>
@@ -283,6 +220,95 @@ export function Darkroom(props: {
 					/>
 				)}
 			</div>
+			{!editing && (
+				<div
+					role="toolbar"
+					aria-label={t("actions")}
+					data-floating-bar=""
+					data-mode="normal"
+					className={`${styles.floatingBar} ${styles.viewerControls}`}
+				>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy={editing ? "secondary" : "tertiary"}
+						aria-label="Annotate"
+						title="Annotate"
+						aria-pressed={editing}
+						onClick={() => setEditing(true)}
+					>
+						<DrawIcon />
+					</IconButton>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						aria-label="Zoom out"
+						title="Zoom out"
+						onClick={() => zoomBy(1 / 1.4)}
+						disabled={editing}
+					>
+						<svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+							<path d="M5 12h14" />
+						</svg>
+					</IconButton>
+					<span>{Math.round(view.scale * 100)}%</span>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						aria-label="Zoom in"
+						title="Zoom in"
+						onClick={() => zoomBy(1.4)}
+						disabled={editing}
+					>
+						<AddIcon />
+					</IconButton>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						onClick={save}
+						title={t("downloadOriginal")}
+						aria-label={t("downloadOriginal")}
+					>
+						<DownloadIcon />
+					</IconButton>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						onClick={copy}
+						aria-label="Copy"
+						title="Copy"
+					>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+							<rect x="8" y="8" width="13" height="13" rx="2" />
+							<path d="M15 5V3H3v12h2" />
+						</svg>
+					</IconButton>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						onClick={copyToPrompt}
+						aria-label="Copy to prompt"
+						title="Copy to prompt"
+					>
+						<ArrowUpwardIcon />
+					</IconButton>
+					<IconButton
+						type="button"
+						density="default"
+						hierarchy="tertiary"
+						onClick={onClose}
+						aria-label={t("close")}
+						title={t("close")}
+					>
+						<CloseIcon />
+					</IconButton>
+				</div>
+			)}
 			{many && (
 				<>
 					<button
