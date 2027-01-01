@@ -1,12 +1,12 @@
 // Pictures in the chat: one alone at its own size within the column, several as an album (one large, the rest
-// beside it, the last counting how many more); a press opens the darkroom over all of them, Back/Esc closing it.
+// beside it, the last counting how many more); a press opens the darkroom over all of them, Escape closing it.
 // They load as they come near the screen.
 
 import { Button } from "@earendil-works/elanor-react";
 import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
 import { useMessages, useRegistry } from "@earendil-works/pi-roam/v1/web";
 import { MentionTypes } from "@earendil-works/pi-roam/v1/web/mentions";
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Darkroom } from "./darkroom.tsx";
 import styles from "./gallery.module.css";
 import { openImageMenu } from "./imagemenu.ts";
@@ -31,6 +31,9 @@ export function Gallery(props: {
 	const [reading, setReading] = useState<Reading>();
 	const [loaded, setLoaded] = useState<ReadonlyMap<string, Picture | null>>(new Map());
 	const [openIndex, setOpenIndex] = useState<number | null>(null);
+	const origin = useRef<HTMLSpanElement>(null);
+	const location = useRef(where);
+	location.current = where;
 	const keep = useCallback((key: string, picture: Picture | null) => {
 		setLoaded((before) => new Map(before).set(key, picture));
 	}, []);
@@ -52,6 +55,7 @@ export function Gallery(props: {
 
 	return (
 		<>
+			<span hidden ref={origin} />
 			{reads ? <Reader report={setReading} where={where} /> : null}
 			{sources.map((source) => (
 				<Load folders={folders} key={source.key} loaded={keep} reading={reading} source={source} where={where} />
@@ -254,6 +258,8 @@ export function Gallery(props: {
 				onClose={() => setOpenIndex(null)}
 				onIndex={setOpenIndex}
 				open={openIndex !== null}
+				origin={origin}
+				location={location}
 			/>
 		</>
 	);

@@ -1,3 +1,11 @@
+## [1.0.1]
+
+### Added
+
+- Annotate images in the darkroom: draw, highlight, add shapes and text, select and move marks, undo/redo, and crop before download or attaching.
+- Attach an annotated PNG and its annotations to the originating conversation draft without sending it.
+- Use a compact floating toolbar and a color-circle picker in the annotation editor.
+
 ## [1.0.0]
 
 ### Added

@@ -27,6 +27,11 @@ Click an image to open the darkroom (zoom, pan, save, copy). Right-click an imag
 
 PNG, JPEG, GIF, WebP, AVIF, BMP and SVG files show, up to 40 MB each.
 
+## Annotate an image
+
+Open an image and choose **Annotate** to draw, highlight, add shapes or text, select and move marks, and undo or redo edits. Choose **area** to select a crop before downloading the annotated PNG or attaching it to the originating conversation’s draft. Attaching does not send the draft; the PNG must be no larger than 20 MiB. An attached file gets a unique filename, and the viewer waits for its file chip in the draft before closing. If confirmation times out, check the draft before trying again. Attachment is unavailable in nested conversation drop zones to avoid attaching it to the wrong draft. The original image is never changed. Edits are kept separately for each image while its gallery remains mounted; they are not saved across a page reload. Download the PNG to keep them.
+
+
 ## Limits
 
 - An answer's images show once it is finished, not while the agent works.
@@ -44,3 +49,6 @@ npm test
 ## License
 
 MIT
+
+
+The annotation geometry and drawing layer are adapted from [Image Review](https://github.com/rolandkakonyi/pi-roam-image-review) by Roland Kákonyi, under the MIT license; see `LICENSE-image-review`.

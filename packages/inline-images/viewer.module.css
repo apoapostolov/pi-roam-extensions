@@ -1,0 +1,226 @@
+.image,
+.overlay {
+	object-fit: cover;
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+
+.overlay[data-editing] {
+	pointer-events: auto;
+	touch-action: none;
+	cursor: crosshair;
+}
+
+.overlay[data-editing="select"] {
+	cursor: default;
+}
+
+.frame {
+	position: absolute;
+	pointer-events: none;
+	outline: 1px solid white;
+	box-shadow: 0 0 0 2px #2464d9;
+}
+
+.frame[data-selection="area"] {
+	outline-style: dashed;
+	box-shadow: 0 0 0 2px #2464d9;
+}
+
+.frame span {
+	position: absolute;
+	width: 10px;
+	height: 10px;
+	transform: translate(-50%, -50%);
+	border-radius: 50%;
+	border: 2px solid white;
+	background: #2464d9;
+	box-shadow: 0 1px 3px #0009;
+}
+
+.frame span[data-corner$="e"] {
+	left: 100%;
+}
+.frame span[data-corner^="s"] {
+	top: 100%;
+}
+
+.viewerControls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-surface);
+	font: var(--semantic-typography-ui-primary);
+	flex-shrink: 0;
+}
+
+.editor {
+	display: grid;
+	grid-template-rows: minmax(0, 1fr) auto minmax(min-content, 1fr);
+	justify-items: center;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 100%;
+	padding-bottom: max(1rem, var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+.editorImage {
+	grid-row: 2;
+}
+
+.toolbar {
+	position: relative;
+	z-index: 1;
+	grid-row: 3;
+	align-self: center;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	width: max-content;
+	max-width: calc(100vw - 1rem);
+	padding: var(--semantic-dimension-space-padding-x-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-large);
+	color: var(--semantic-color-text-primary);
+	background: var(--semantic-color-background-surface);
+	box-shadow: 0 4px 20px rgb(0 0 0 / 30%);
+}
+
+.toolGroup {
+	display: flex;
+	justify-content: center;
+	flex-wrap: wrap;
+}
+
+.toolbar button {
+	min-width: 44px;
+	min-height: 44px;
+}
+
+.toolbar button[aria-pressed="true"] {
+	background: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-link);
+}
+
+.toolbar svg {
+	width: var(--semantic-dimension-size-icon);
+	height: var(--semantic-dimension-size-icon);
+}
+
+.arrow {
+	transform: rotate(45deg);
+}
+
+.swatch {
+	width: 44px;
+	padding: 0;
+	justify-content: center;
+}
+
+.swatch span {
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	border: 2px solid var(--semantic-color-border-secondary);
+}
+
+.error {
+	position: absolute;
+	bottom: calc(100% + 0.5rem);
+	padding: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-medium);
+	color: var(--semantic-color-text-negative);
+	background: var(--semantic-color-background-surface);
+}
+
+.viewerControls button {
+	min-height: 44px;
+}
+.viewerControls strong {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 50rem) {
+	.toolbar {
+		max-width: min(29rem, calc(100vw - 1rem));
+	}
+}
+
+.viewerSpacer {
+	flex: 1;
+}
+.viewerControls svg {
+	width: var(--semantic-dimension-size-icon);
+	height: var(--semantic-dimension-size-icon);
+}
+.viewerControls strong {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	max-width: 20vw;
+}
+
+.colorPopup {
+	z-index: 1001;
+}
+
+.colorGrid {
+	display: grid;
+	grid-template-columns: repeat(4, 44px);
+}
+
+.colorOption {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+}
+
+.colorOption span {
+	width: 24px;
+	height: 24px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: 50%;
+}
+
+.colorOption[aria-selected="true"] span {
+	outline: 2px solid var(--semantic-color-text-primary);
+	outline-offset: 3px;
+}
+
+.viewerControls button {
+	min-width: 44px;
+}
+
+@media (max-width: 29rem) {
+	.viewerControls strong {
+		flex: 1 1 calc(100% - 5rem);
+		max-width: none;
+	}
+	.viewerSpacer {
+		display: none;
+	}
+	.toolbar {
+		width: 18rem;
+	}
+	.toolGroup:first-child {
+		display: grid;
+		grid-template-columns: repeat(5, 44px);
+	}
+}
+
+@media (max-width: 29rem) {
+	.viewerControls {
+		gap: 0;
+	}
+}

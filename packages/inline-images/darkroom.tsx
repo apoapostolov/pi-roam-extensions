@@ -1,11 +1,22 @@
 // The full-screen picture viewer: a dark room the picture sits in, zoomed where the pointer is, dragged to
 // move, closed by a click on the dark around it or by Escape.
 
-import type { ImageViewerItem } from "@earendil-works/elanor-react";
-import { DownloadIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { IconButton, type ImageViewerItem } from "@earendil-works/elanor-react";
+import type { MentionWhere } from "@earendil-works/pi-roam/v1/mentions";
+import {
+	AddIcon,
+	ArrowUpwardIcon,
+	CloseIcon,
+	createPortal,
+	DownloadIcon,
+	DrawIcon,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type EditHistory, Editor } from "./editor.tsx";
 import { openImageMenu } from "./imagemenu.ts";
 import { messages } from "./messages.ts";
+import styles from "./viewer.module.css";
 
 const MAX = 8;
 
@@ -18,11 +29,15 @@ export function Darkroom(props: {
 	readonly open: boolean;
 	readonly onClose: () => void;
 	readonly onIndex: (index: number) => void;
+	readonly origin: RefObject<HTMLSpanElement | null>;
+	readonly location: RefObject<MentionWhere>;
 }) {
-	const { items, index, open, onClose, onIndex } = props;
+	const { items, index, open, onClose, onIndex, origin, location } = props;
 	const { t } = useMessages(messages);
 	const item = items[index];
 	const [view, setView] = useState<View>(FIT);
+	const [editing, setEditing] = useState(false);
+	const [edits, setEdits] = useState<Record<string, EditHistory>>({});
 	const stage = useRef<HTMLDivElement | null>(null);
 	const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 	const dragged = useRef(false);
@@ -45,6 +60,7 @@ export function Darkroom(props: {
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (e: KeyboardEvent) => {
+			if (editing && e.key !== "Escape") return;
 			const keys: Record<string, () => void> = {
 				Escape: onClose,
 				ArrowLeft: () => onIndex(Math.max(0, index - 1)),
@@ -61,18 +77,18 @@ export function Darkroom(props: {
 		};
 		window.addEventListener("keydown", onKey, true);
 		return () => window.removeEventListener("keydown", onKey, true);
-	}, [open, index, items.length, onClose, onIndex, zoomBy]);
+	}, [open, index, items.length, onClose, onIndex, zoomBy, editing]);
 
 	useEffect(() => {
 		const el = stage.current;
-		if (!el || !open) return;
+		if (!el || !open || editing) return;
 		const onWheel = (e: WheelEvent) => {
 			e.preventDefault();
 			zoomBy(Math.exp(-e.deltaY * 0.002), { x: e.clientX, y: e.clientY });
 		};
 		el.addEventListener("wheel", onWheel, { passive: false });
 		return () => el.removeEventListener("wheel", onWheel);
-	}, [open, zoomBy]);
+	}, [open, zoomBy, editing]);
 
 	if (!open || !item) return null;
 
@@ -99,9 +115,10 @@ export function Darkroom(props: {
 
 	const many = items.length > 1;
 
-	return (
+	return createPortal(
 		<div
 			role="dialog"
+			data-inline-viewer=""
 			aria-modal="true"
 			onKeyDown={() => {}}
 			style={{
@@ -117,33 +134,96 @@ export function Darkroom(props: {
 				dragged.current = false;
 			}}
 		>
-			<div style={{ display: "flex", alignItems: "center", gap: 8, padding: 12, color: "#fff" }}>
+			<div className={styles.viewerControls}>
 				<strong>{item.alt}</strong>
 				{many && (
 					<span>
 						{index + 1} / {items.length}
 					</span>
 				)}
-				<span style={{ flex: 1 }} />
-				<button type="button" onClick={() => zoomBy(1 / 1.4)}>
-					−
-				</button>
+				<span className={styles.viewerSpacer} />
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					aria-label="Annotate"
+					title="Annotate"
+					onClick={() => {
+						setView(FIT);
+						setEditing(!editing);
+					}}
+					aria-pressed={editing}
+				>
+					<DrawIcon />
+				</IconButton>
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					aria-label="Zoom out"
+					title="Zoom out"
+					onClick={() => zoomBy(1 / 1.4)}
+					disabled={editing}
+				>
+					<svg viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+						<path d="M5 12h14" />
+					</svg>
+				</IconButton>
 				<span>{Math.round(view.scale * 100)}%</span>
-				<button type="button" onClick={() => zoomBy(1.4)}>
-					+
-				</button>
-				<button type="button" onClick={save} title={t("download")}>
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					aria-label="Zoom in"
+					title="Zoom in"
+					onClick={() => zoomBy(1.4)}
+					disabled={editing}
+				>
+					<AddIcon />
+				</IconButton>
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					onClick={save}
+					title={t("downloadOriginal")}
+					aria-label={t("downloadOriginal")}
+				>
 					<DownloadIcon />
-				</button>
-				<button type="button" onClick={copy}>
-					{t("download") === "Download" ? "Copy" : "Kopieren"}
-				</button>
-				<button type="button" onClick={copyToPrompt}>
-					Prompt
-				</button>
-				<button type="button" onClick={onClose} aria-label={t("close")}>
-					×
-				</button>
+				</IconButton>
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					onClick={copy}
+					aria-label="Copy"
+					title="Copy"
+				>
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+						<rect x="8" y="8" width="13" height="13" rx="2" />
+						<path d="M15 5V3H3v12h2" />
+					</svg>
+				</IconButton>
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					onClick={copyToPrompt}
+					aria-label="Copy to prompt"
+					title="Copy to prompt"
+				>
+					<ArrowUpwardIcon />
+				</IconButton>
+				<IconButton
+					type="button"
+					density="default"
+					hierarchy="tertiary"
+					onClick={onClose}
+					aria-label={t("close")}
+					title={t("close")}
+				>
+					<CloseIcon />
+				</IconButton>
 			</div>
 			<div
 				ref={stage}
@@ -151,14 +231,15 @@ export function Darkroom(props: {
 				onKeyDown={() => {}}
 				style={{
 					flex: 1,
-					overflow: "hidden",
+					minHeight: 0,
+					overflow: editing ? "auto" : "hidden",
 					display: "flex",
-					alignItems: "center",
+					alignItems: editing ? "stretch" : "center",
 					justifyContent: "center",
 					cursor: view.scale > 1 ? "grab" : "zoom-out",
 				}}
 				onPointerDown={(e) => {
-					if (view.scale === 1) return;
+					if (editing || view.scale === 1) return;
 					drag.current = { x: e.clientX - view.x, y: e.clientY - view.y, moved: false };
 				}}
 				onPointerMove={(e) => {
@@ -173,22 +254,34 @@ export function Darkroom(props: {
 					drag.current = null;
 				}}
 			>
-				<img
-					src={item.src}
-					onContextMenu={(e) => {
-						e.preventDefault();
-						openImageMenu({ url: item.src, title: item.alt }, { x: e.clientX, y: e.clientY });
-					}}
-					alt={item.alt}
-					draggable={false}
-					style={{
-						transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
-						maxWidth: "90vw",
-						maxHeight: "80vh",
-						userSelect: "none",
-					}}
-					onDoubleClick={() => (view.scale > 1 ? setView(FIT) : zoomBy(Math.max(1.5, 2)))}
-				/>
+				{editing && item.width && item.height ? (
+					<Editor
+						key={item.src}
+						picture={{ ...item, width: item.width, height: item.height }}
+						origin={origin}
+						location={location}
+						onAttached={onClose}
+						state={edits[item.src] ?? { history: [[]], position: 0 }}
+						onChange={(state) => setEdits((before) => ({ ...before, [item.src]: state }))}
+					/>
+				) : (
+					<img
+						src={item.src}
+						onContextMenu={(e) => {
+							e.preventDefault();
+							openImageMenu({ url: item.src, title: item.alt }, { x: e.clientX, y: e.clientY });
+						}}
+						alt={item.alt}
+						draggable={false}
+						style={{
+							transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+							maxWidth: "90vw",
+							maxHeight: "80vh",
+							userSelect: "none",
+						}}
+						onDoubleClick={() => (view.scale > 1 ? setView(FIT) : zoomBy(Math.max(1.5, 2)))}
+					/>
+				)}
 			</div>
 			{many && (
 				<>
@@ -230,6 +323,7 @@ export function Darkroom(props: {
 					</button>
 				</>
 			)}
-		</div>
+		</div>,
+		document.body,
 	);
 }
