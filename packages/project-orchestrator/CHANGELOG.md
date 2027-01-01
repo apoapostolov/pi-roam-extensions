@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.5]
+
+- **Pulse** adds saved Repeat, Cron, and Once schedules to each project, with time zones, optional start and end times, and Smart cadence for recurring checks. Pulse starts off, and saved cards remain drafts until their schedules are started.
+- A pulse checks tracked pull requests against explicit goal, review, and completion conditions. Missing or stale evidence is recorded as **Needs input**. Passing all completion gates pauses the card until it is resumed.
+- **History** shows results, evidence, and delivery status. Silent results and manual previews cannot wake the orchestrator. Active notifications require opt-in and current permission, never interrupt a busy orchestrator, and are deduplicated across restart.
+- Pulse uses separate storage. Existing project and thread-role contracts are unchanged. The live preview did not save drafts, so there is no preview data to migrate.
+
 ## [1.1.4]
 
 - Project panels no longer wait for Pi-wide role settings before opening; the thread-role contract remains v1.
