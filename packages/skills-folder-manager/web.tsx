@@ -63,11 +63,17 @@ function FoldersSettings({ held }: { held: any }) {
 		if (edit) action.run((ctx: any) => edit.set({ enabled: JSON.stringify(next) }, ctx));
 	};
 	return (
-		<Stack gap="xxSmall">
+		<Stack gap="xxSmall" style={{ width: "100%" }}>
 			{FOLDERS.map((f) => (
 				<div
 					key={f.path}
-					style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 0" }}
+					style={{
+						display: "flex",
+						alignItems: "center",
+						justifyContent: "space-between",
+						width: "100%",
+						padding: "4px 0",
+					}}
 				>
 					<Text style={{ fontSize: "14px" }}>{f.name}</Text>
 					<div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
