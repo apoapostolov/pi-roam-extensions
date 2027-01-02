@@ -10,6 +10,7 @@ export const FoldersKind = skillsFolderManagerPlugin.thing("folders", {
 	state: { enabled: str() },
 	methods: {
 		set: method(obj({ enabled: str() })),
+		scan: method(undefined, str()),
 	},
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["enabled"], atLeast: viewer },
