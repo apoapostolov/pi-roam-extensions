@@ -27,7 +27,7 @@ const quoteLine = (text: string): string =>
 const _bulletsOf = (lines: readonly string[]): string => headOf("") + lines.join("\n");
 
 /** One block as Markdown lines (joined with newlines). */
-export function describeBlock(block: Block): string {
+function describeBlockBody(block: Block): string {
 	const r = asRow(block);
 	const title = strOf(r, "title");
 	const head = headOf(title);
@@ -47,17 +47,29 @@ export function describeBlock(block: Block): string {
 			return `[${strOf(r, "label")}]${url === "" ? `(press: ${strOf(r, "run")})` : `(${url})`}`;
 		}
 		case "chart": {
-			const kind = strOf(r, "kind");
-			const x = listOf(r, "x").map(fmt);
-			const series = listOf(r, "series").map((s) => {
-				const sr = rowOf(s);
-				const name = strOf(sr, "name");
-				const data = listOf(sr, "data").map(fmt).join(", ");
-				const points = listOf(sr, "points").length;
-				const body = points > 0 ? `${points} points` : `[${data}]`;
-				return (name === "" ? "" : `${name}: `) + body;
+			const value = (n: number | null): string => (n === null ? "–" : String(n));
+			const series = block.series.map((s) => {
+				let body: string;
+				if (s.points !== undefined && s.points.length > 0) {
+					body = s.points
+						.map(
+							(p) =>
+								`${p.label === "" ? "" : `${p.label}: `}${value(p.x)} → ${value(p.y)}${p.size === null ? "" : ` (size ${value(p.size)})`}`,
+						)
+						.join(", ");
+				} else if (s.spans !== undefined && s.spans.length > 0) {
+					body = s.spans
+						.map(
+							(span, i) =>
+								`${block.x[i] || i + 1}: ${value(span.low)}–${value(span.high)} (now ${value(span.now)})`,
+						)
+						.join(", ");
+				} else {
+					body = `[${s.data.map(value).join(", ")}]`;
+				}
+				return (s.name === "" ? "" : `${s.name}: `) + body;
 			});
-			return `${head}Chart (${kind})${x.length > 0 ? ` — ${x.join(", ")}` : ""}${series.length > 0 ? `: ${series.join("; ")}` : ""}`;
+			return `${head}Chart (${block.kind})${block.x.length > 0 ? ` — ${block.x.join(", ")}` : ""}${series.length > 0 ? `: ${series.join("; ")}` : ""}${block.caveat ? `\n${block.caveat}` : ""}`;
 		}
 		case "kpis": {
 			const items = listOf(r, "items").map((item) => {
@@ -76,8 +88,8 @@ export function describeBlock(block: Block): string {
 					? row.map((cell) => (typeof cell === "object" && cell !== null ? fmt(rowOf(cell).text) : fmt(cell)))
 					: [],
 			);
-			const body = rows.map((cells) => cells.join(" | "));
-			return head + [columns.join(" | "), columns.map(() => "---").join(" | "), ...body].join("\n");
+			const line = (cells: string[]) => (columns.length === 1 ? `| ${cells.join(" | ")} |` : cells.join(" | "));
+			return head + [line(columns), line(columns.map(() => "---")), ...rows.map(line)].join("\n");
 		}
 		case "list": {
 			const items = listOf(r, "items").map((item) => {
@@ -175,25 +187,40 @@ export function describeBlock(block: Block): string {
 		}
 		case "notes":
 			return [
-				title === "" ? "" : `# ${title}`,
-				strOf(r, "intro"),
-				...listOf(r, "sections").map(
-					(section) =>
-						"## " +
-						strOf(rowOf(section), "title") +
-						"\n" +
-						listOf(rowOf(section), "paragraphs").map(fmt).join("\n\n"),
+				`# ${block.title}`,
+				block.intro,
+				block.by,
+				block.cover ? describeBlock(block.cover) : "",
+				...block.sections.map((section) =>
+					[
+						`## ${section.title}\n${section.paragraphs.join("\n\n")}`,
+						section.rule,
+						...section.figures.map(describeBlock),
+					]
+						.filter(Boolean)
+						.join("\n\n"),
 				),
 			]
-				.filter((p) => p !== "")
+				.filter(Boolean)
 				.join("\n\n");
 		case "story":
-			return (
-				(title === "" ? "" : `# ${title}\n`) +
-				listOf(r, "slides")
-					.map((s, i) => `${i + 1}. ${strOf(rowOf(s), "title")}`)
-					.join("\n")
-			);
+			return [
+				title === "" ? "" : `# ${title}`,
+				...block.slides.map((slide, i) =>
+					[
+						`${i + 1}. ${slide.title}`,
+						slide.text,
+						slide.by,
+						...slide.points.map((point) => `- ${point.head}${point.detail ? ` — ${point.detail}` : ""}`),
+						...slide.children.map(describeBlock),
+						slide.button ? slide.button.label : "",
+					]
+						.filter(Boolean)
+						.join("\n"),
+				),
+			]
+				.filter(Boolean)
+				.join("\n");
 		case "drawing":
 			return `${head + strOf(r, "caption") + (strOf(r, "caption") === "" ? "" : " ")}(drawing)`;
 		case "motion":
@@ -253,10 +280,13 @@ export function describeBlock(block: Block): string {
 			});
 			return head + layers.join("\n");
 		}
+		case "tabs":
+			return block.tabs
+				.map((tab) => [`**${tab.label}**`, ...tab.children.map(describeBlock)].join("\n\n"))
+				.join("\n\n");
 		case "row":
 		case "grid":
 		case "columns":
-		case "tabs":
 		case "section": {
 			const children: unknown[] = [];
 			const direct = listOf(r, "blocks").length > 0 ? listOf(r, "blocks") : listOf(r, "children");
@@ -277,6 +307,40 @@ export function describeBlock(block: Block): string {
 			return head + (bits.length > 0 ? bits.slice(1).join("\n") : `(${block.type})`);
 		}
 	}
+}
+
+/** Include the details attached to blocks, their items and chart points. */
+export function describeBlock(block: Block): string {
+	const details: string[] = [];
+	const addInfo = (row: Row) => {
+		const info = listOf(row, "info");
+		if (info.length > 0) {
+			const label = strOf(row, "info_title") || strOf(row, "label") || strOf(row, "title") || strOf(row, "text");
+			details.push(
+				[label ? `**${label}**` : "", ...info.map((child) => describeBlock(child as Block))]
+					.filter(Boolean)
+					.join("\n\n"),
+			);
+		}
+	};
+	const visitItems = (value: unknown) => {
+		if (Array.isArray(value)) {
+			for (const item of value) visitItems(item);
+			return;
+		}
+		const row = rowOf(value);
+		if (typeof row.type === "string") return;
+		addInfo(row);
+		for (const [key, child] of Object.entries(row)) if (key !== "info" && key !== "point_info") visitItems(child);
+	};
+	addInfo(asRow(block));
+	for (const [key, value] of Object.entries(asRow(block)))
+		if (key !== "info" && key !== "point_info") visitItems(value);
+	if (block.type === "chart" && block.point_info) {
+		for (const [label, children] of Object.entries(block.point_info))
+			details.push([`**${label}**`, ...children.map(describeBlock)].join("\n\n"));
+	}
+	return [describeBlockBody(block), ...details].filter(Boolean).join("\n\n");
 }
 
 /** A whole board as one Markdown string: its title as a heading, then every block, then the follow-ups as bullets. */

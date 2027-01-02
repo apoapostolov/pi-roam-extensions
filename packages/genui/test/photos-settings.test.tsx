@@ -83,7 +83,8 @@ it("shows the note, the key state and a secret input whose Save waits for a key 
 	page.render(<Part held={held} readOnly={false} />);
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-unsplash-key]") !== null));
 	const text = document.body.textContent ?? "";
-	assert.match(text, /Wikimedia Commons and Openverse/);
+	assert.match(text, /Unsplash when its connection and Access Key are set/);
+	assert.match(text, /configured Wikimedia and Openverse connections/);
 	assert.match(text, /No key set/);
 	assert.equal(find("[data-genui-unsplash-key]").getAttribute("type"), "password");
 	assert.equal(find("[data-genui-unsplash-save]").hasAttribute("disabled"), true);
@@ -114,7 +115,8 @@ it("offers the optional Openverse app credentials: Client ID and secret, Save ga
 	await waitFor(() => assert.ok(document.querySelector("[data-genui-openverse-id]") !== null));
 	const text = document.body.textContent ?? "";
 	assert.match(text, /Openverse \(optional\)/);
-	assert.match(text, /No app credentials: Openverse is asked anonymously/);
+	assert.match(text, /No app credentials\. Openverse uses anonymous search when a search connection is configured\./);
+	assert.match(text, /saved credentials require a token connection/i);
 	assert.equal(find("[data-genui-openverse-secret]").getAttribute("type"), "password");
 	assert.equal(find("[data-genui-openverse-save]").hasAttribute("disabled"), true);
 	await page.user.type(find("[data-genui-openverse-id]"), "  app-id  ");

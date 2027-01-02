@@ -1,19 +1,33 @@
-// Videos: look up a YouTube or Vimeo video's own facts (its name, who made it, its shape, a poster) through the
-// site's oEmbed answer, so a video block can be filled in with real facts instead of guesses.
+// Video metadata helpers; all requests go through scoped server connections.
 
 import { videoAt } from "./blocks.ts";
-import { USER_AGENT } from "./photos-net.ts";
+import { VIDEO_VIMEO_URL, VIDEO_YOUTUBE_URL } from "./connection-contract.ts";
 
 export const VIDEO_ASK: Readonly<Record<string, string>> = {
-	youtube: "https://www.youtube.com/oembed",
-	vimeo: "https://vimeo.com/api/oembed.json",
+	youtube: VIDEO_YOUTUBE_URL,
+	vimeo: VIDEO_VIMEO_URL,
 };
-export const VIDEO_SITE: Readonly<Record<string, string>> = { youtube: "YouTube", vimeo: "Vimeo" };
-export const VIDEO_TIMEOUT_MS = 4000;
+export const VIDEO_UNAVAILABLE = "Video metadata is unavailable: check the video connections and device policy.";
+/** Canonical public video URL sent in the query and judged as a separate policy fact. */
+export function videoTarget(page: string): { site: "youtube" | "vimeo"; target: string } | null {
+	let url: URL;
+	try {
+		url = new URL(page.trim());
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") return null;
+	const link = videoAt(page);
+	if (link === null || link.site === "file") return null;
+	if (link.site === "youtube") return { site: "youtube", target: `https://youtu.be/${link.id}` };
+	// A Vimeo unlisted key is an access credential, not configuration to persist.
+	if (link.key !== "" || link.id.length > 32) return null;
+	return { site: "vimeo", target: `https://vimeo.com/${link.id}` };
+}
 const VIMEO_PICTURES = "https://i.vimeocdn.com/";
 
 export type VideoFacts = { name: string; by: string; ratio: number; poster: string };
-export type LookupOptions = { readonly fetchImpl?: typeof fetch; readonly signal?: AbortSignal };
+export type LookupOptions = { readonly video?: (target: string) => Promise<VideoFacts | string> };
 
 type Row = Record<string, unknown>;
 const rowOf = (value: unknown): Row => (value !== null && typeof value === "object" ? (value as Row) : {});
@@ -25,12 +39,13 @@ const numOf = (row: Row, key: string): number | null => {
 
 /** The oEmbed address for a video link (YouTube and Vimeo only; a file has no oEmbed), or null. */
 export function oembedUrl(page: string): string | null {
-	const link = videoAt(page);
-	if (link === null || link.site === "file") return null;
-	const base = VIDEO_ASK[link.site] ?? "";
-	if (base === "") return null;
-	const query = `?url=${encodeURIComponent(link.page)}&format=json`;
-	return link.site === "vimeo" ? `${base + query}&width=1280` : base + query;
+	const link = videoTarget(page);
+	if (link === null) return null;
+	const url = new URL(VIDEO_ASK[link.site]!);
+	url.searchParams.set("url", link.target);
+	url.searchParams.set("format", "json");
+	if (link.site === "vimeo") url.searchParams.set("width", "1280");
+	return url.href;
 }
 
 /** The facts an oEmbed answer gives, trimmed to what a video block holds: name (100), by (60), ratio (0.4-2.6, rounded)
@@ -51,33 +66,14 @@ export function factsFrom(json: unknown, site: string): VideoFacts {
 	return { name, by, ratio, poster };
 }
 
-/** Asks the site about one video: its facts, or a sentence saying why there are none. */
+/** Metadata is only available through the scoped server lookup. */
 export async function askVideo(page: string, options: LookupOptions = {}): Promise<VideoFacts | string> {
 	const link = videoAt(page);
 	if (link === null) return `Not a video link: ${page}`;
 	if (link.site === "file") return "A file plays as it is: nothing to look up.";
-	const url = oembedUrl(page);
-	if (url === null) return `Not a video link: ${page}`;
-	const site = VIDEO_SITE[link.site] ?? link.site;
-	const doFetch = options.fetchImpl ?? fetch;
-	const own = AbortSignal.timeout(VIDEO_TIMEOUT_MS);
-	const signal = options.signal === undefined ? own : AbortSignal.any([options.signal, own]);
-	try {
-		const response = await doFetch(url, {
-			headers: { Accept: "application/json", "User-Agent": USER_AGENT },
-			signal,
-		});
-		if (response.status === 404 || response.status === 400) {
-			return `${site} has no such video. Use only a link the person gave you or a search returned, never one guessed.`;
-		}
-		if (response.status === 401 || response.status === 403) {
-			return `This video can't be played outside ${site} (its owner's choice): use a link block for it instead.`;
-		}
-		if (!response.ok) return `Couldn't look up the video on ${site} just now (HTTP ${response.status}).`;
-		return factsFrom(await response.json(), link.site);
-	} catch {
-		return `Couldn't look up the video on ${site} just now (the site did not answer).`;
-	}
+	const target = videoTarget(page);
+	if (target === null) return "This video link cannot be used for metadata lookup.";
+	return options.video === undefined ? VIDEO_UNAVAILABLE : options.video(target.target);
 }
 
 /** One line of text for a video's facts. */
@@ -95,7 +91,13 @@ export async function videosAnswer(pages: readonly string[], options: LookupOpti
 	const lines: string[] = [];
 	for (const page of pages) {
 		const result = await askVideo(page, options);
-		lines.push(typeof result === "string" ? result : factsText(page, result));
+		lines.push(
+			typeof result === "string"
+				? result === `Not a video link: ${page}`
+					? result
+					: `${page}: ${result}`
+				: factsText(page, result),
+		);
 	}
 	return lines.join("\n");
 }

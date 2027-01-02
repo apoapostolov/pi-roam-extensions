@@ -1,9 +1,8 @@
 // The photos settings on the server: the provider keys' vault tokens in the plugin's own keys table (never the keys
 // themselves: the row keeps only the token, the thing it is bound to and the key's last 4 characters), the settings
 // kind's methods (writing keys into Pi's vault through Secrets) and the photo search the find_photos tool asks for:
-// a remote the session's worker holds for one call. Wikimedia Commons needs no key; Openverse is asked anonymously
-// and, with the app's optional client ID + secret saved, with its own bearer token (higher rate limits); Unsplash
-// needs its Access Key.
+// a remote the session's worker holds for one call. Wikimedia Commons needs no key; Unsplash needs its Access Key.
+// Openverse searches are optional and use separate restricted search and OAuth connections.
 
 import {
 	allow,
@@ -13,6 +12,7 @@ import {
 	deny,
 	type FacetHost,
 	invalid,
+	ManagedThingsList,
 	method,
 	nul,
 	obj,
@@ -20,12 +20,25 @@ import {
 	query,
 	str,
 	type ThingId,
+	until,
+	withCancel,
 } from "@earendil-works/pi-roam/v1";
-import { thingServer } from "@earendil-works/pi-roam/v1/server";
+import { policyRefusal, runBlock, ThingBlocks, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
+import { checkConnection, fetchConnection, GenuiConnectionKind } from "./connection.ts";
+import {
+	OPENVERSE_SEARCH_URL,
+	OPENVERSE_TOKEN_URL,
+	OpenverseSearchKind,
+	OpenverseTokenKind,
+	UNSPLASH_URL,
+	WIKIMEDIA_URL,
+} from "./connection-contract.ts";
 import { GenuiPhotosKind, PhotosSearch } from "./contract.ts";
+import { checkOpenverseConnections, openverseSearch, openverseToken } from "./openverse-connection.ts";
 import { searchPhotos } from "./photos-net.ts";
 import { genuiPlugin } from "./plugin.ts";
+import { checkUnsplashConnection, fetchUnsplashConnection, UnsplashConnectionKind } from "./unsplash-connection.ts";
 
 /** The Unsplash access key's row in the keys table. */
 export const UNSPLASH = "unsplash";
@@ -164,11 +177,34 @@ export function servePhotos(host: FacetHost<PiRoamPrincipal>): void {
 
 	host.serve(
 		PhotosSearch,
-		(_params, _principal, _admitted, self) => {
+		(_params, principal, _admitted, self) => {
+			if (principal.kind !== "worker") throw invalid("args", "genui: worker required");
+			const connections = self.get(ManagedThingsList, {
+				workspace: principal.session,
+				kind: GenuiConnectionKind.name,
+				from: "",
+			});
+			const unsplashConnections = self.get(ManagedThingsList, {
+				workspace: principal.session,
+				kind: UnsplashConnectionKind.name,
+				from: "",
+			});
+			const openverseConnections = self.get(ManagedThingsList, {
+				workspace: principal.session,
+				kind: OpenverseSearchKind.name,
+				from: "",
+			});
+			const tokenConnections = self.get(ManagedThingsList, {
+				workspace: principal.session,
+				kind: OpenverseTokenKind.name,
+				from: "",
+			});
 			const store = self.get(PhotosStore, {});
 			/** The vault text for one provider row, "" when none is set or the vault cannot be read here. */
-			const secretFor = async (provider: string, ctx: Ctx<PiRoamPrincipal>): Promise<string> => {
-				const row = await store.keyOf({ id: provider }, ctx);
+			const secretFor = async (
+				row: { token: string; thing: string },
+				ctx: Ctx<PiRoamPrincipal>,
+			): Promise<string> => {
 				if (row.token === "" || row.thing === "") return "";
 				try {
 					const secrets = await ctx.get(Secrets, {});
@@ -178,37 +214,193 @@ export function servePhotos(host: FacetHost<PiRoamPrincipal>): void {
 						(bytes) => new TextDecoder().decode(bytes),
 						ctx,
 					);
-				} catch {
-					// A vault that can't be read on this Pi leaves the search with the keyless sources.
+				} catch (error) {
+					if (ctx.abortSignal?.aborted) throw error;
 					return "";
 				}
 			};
+			const nearestConnection = async (
+				list: typeof connections,
+				provider: string,
+				ctx: Ctx<PiRoamPrincipal>,
+				optional = false,
+			): Promise<ThingId | undefined> => {
+				const listed = await list.list.watch(ctx);
+				let rows: typeof listed.value.rows;
+				try {
+					rows = listed.value.rows.filter((row) => !row.hidden);
+				} finally {
+					await listed.stop();
+				}
+				const nearest = rows.at(-1);
+				if (nearest === undefined) {
+					if (optional) return undefined;
+					throw invalid("args", `genui: no ${provider} connection`);
+				}
+				if (rows.filter((row) => row.level === nearest.level).length !== 1)
+					throw invalid("args", `genui: ambiguous ${provider} connections`);
+				return nearest.thing;
+			};
 			return {
 				find: async ({ query: text, limit }, ctx) => {
-					const unsplash = (await secretFor(UNSPLASH, ctx)).trim();
-					let openverse: { id: string; secret: string } | undefined;
-					const app = await secretFor(OPENVERSE, ctx);
-					if (app !== "") {
-						try {
-							const parsed = JSON.parse(app) as { id?: unknown; secret?: unknown };
-							if (
-								typeof parsed.id === "string" &&
-								typeof parsed.secret === "string" &&
-								parsed.id !== "" &&
-								parsed.secret !== ""
-							) {
-								openverse = { id: parsed.id, secret: parsed.secret };
+					const wikimedia = await nearestConnection(connections, "Wikimedia", ctx);
+					if (wikimedia === undefined) throw invalid("args", "genui: no Wikimedia connection");
+					const openverse = await nearestConnection(openverseConnections, "Openverse search", ctx, true);
+					let tokenConnection: ThingId | undefined;
+					let credentials: { id: string; secret: string } | undefined;
+					if (openverse !== undefined) {
+						const row = await store.keyOf({ id: OPENVERSE }, ctx);
+						if (row.token !== "") {
+							tokenConnection = await nearestConnection(tokenConnections, "Openverse token", ctx);
+							if (tokenConnection === undefined) throw invalid("args", "genui: no Openverse token connection");
+							const saved = await secretFor(row, ctx);
+							try {
+								const value: unknown = JSON.parse(saved);
+								if (
+									typeof value !== "object" ||
+									value === null ||
+									!("id" in value) ||
+									!("secret" in value) ||
+									typeof value.id !== "string" ||
+									typeof value.secret !== "string" ||
+									value.id === "" ||
+									value.secret === ""
+								)
+									throw new Error("invalid credentials");
+								credentials = { id: value.id, secret: value.secret };
+							} catch {
+								throw invalid("args", "genui: Openverse credentials cannot be read");
 							}
-						} catch {
-							openverse = undefined;
 						}
+						await checkOpenverseConnections(openverse, tokenConnection, ctx);
 					}
-					return searchPhotos(text, {
-						limit,
-						unsplashKey: unsplash,
-						openverseKey: openverse,
-						signal: ctx.abortSignal,
-					});
+					const unsplashRow = await store.keyOf({ id: UNSPLASH }, ctx);
+					const unsplash = (await secretFor(unsplashRow, ctx)).trim();
+					if ((unsplashRow.token !== "" || unsplashRow.thing !== "") && unsplash === "")
+						throw invalid("args", "genui: Unsplash credential cannot be read");
+					const unsplashConnection =
+						unsplash === "" ? undefined : await nearestConnection(unsplashConnections, "Unsplash", ctx);
+					if (unsplashConnection !== undefined) await checkUnsplashConnection(unsplashConnection, ctx);
+					// Keep all selected policy judgements live until the whole search ends.
+					const selected = [
+						{ thing: wikimedia, kind: GenuiConnectionKind.name, url: WIKIMEDIA_URL },
+						...(unsplashConnection === undefined
+							? []
+							: [{ thing: unsplashConnection, kind: UnsplashConnectionKind.name, url: UNSPLASH_URL }]),
+						...(openverse === undefined
+							? []
+							: [{ thing: openverse, kind: OpenverseSearchKind.name, url: OPENVERSE_SEARCH_URL }]),
+						...(tokenConnection === undefined
+							? []
+							: [{ thing: tokenConnection, kind: OpenverseTokenKind.name, url: OPENVERSE_TOKEN_URL }]),
+					];
+					const scopes = await Promise.all(
+						selected.map(async ({ thing, kind, url }) => ({
+							kind,
+							runs: { kind: "url" as const, url },
+							blocks: await ctx.get(ThingBlocks, { thing, kind }),
+						})),
+					);
+					const work = new AbortController();
+					let policyFailure: unknown;
+					const checkSelected = () => {
+						for (const { kind, runs, blocks } of scopes) {
+							const block = runBlock(blocks.judged.value, runs);
+							if (block !== undefined) {
+								policyFailure ??= policyRefusal(kind, block);
+								work.abort();
+								throw policyFailure;
+							}
+						}
+					};
+					checkSelected();
+					const policyWatch = withCancel(ctx);
+					const watchers = scopes.map(({ kind, runs, blocks }) =>
+						until(blocks.judged, (judged) => runBlock(judged, runs) !== undefined, policyWatch.context)
+							.then((judged) => {
+								const block = runBlock(judged, runs);
+								if (block !== undefined) {
+									policyFailure ??= policyRefusal(kind, block);
+									work.abort();
+								}
+							})
+							.catch((error: unknown) => {
+								if (!policyWatch.context.abortSignal?.aborted) {
+									policyFailure ??= error;
+									work.abort();
+								}
+							}),
+					);
+					let wikimediaAnswer: unknown;
+					let openverseAnswer: unknown;
+					let unsplashAnswer: unknown;
+					try {
+						[wikimediaAnswer, openverseAnswer, unsplashAnswer] = await Promise.all([
+							(async (): Promise<unknown> => {
+								try {
+									return JSON.parse(await fetchConnection(wikimedia, ctx, text, work.signal)) as unknown;
+								} catch (error) {
+									if (ctx.abortSignal?.aborted || work.signal.aborted) throw error;
+									await checkConnection(wikimedia, ctx);
+									if (ctx.abortSignal?.aborted || work.signal.aborted) throw error;
+									return null;
+								}
+							})(),
+							(async (): Promise<unknown> => {
+								if (openverse === undefined) return null;
+								try {
+									const bearer =
+										credentials === undefined || tokenConnection === undefined
+											? ""
+											: await openverseToken(tokenConnection, openverse, credentials, ctx, work.signal);
+									checkSelected();
+									work.signal.throwIfAborted();
+									return await openverseSearch(openverse, tokenConnection, text, bearer, ctx, work.signal);
+								} catch (error) {
+									if (ctx.abortSignal?.aborted || work.signal.aborted) throw error;
+									await checkOpenverseConnections(openverse, tokenConnection, ctx);
+									if (ctx.abortSignal?.aborted || work.signal.aborted) throw error;
+									return null;
+								}
+							})(),
+							(async (): Promise<unknown> => {
+								if (unsplashConnection === undefined) return null;
+								try {
+									return JSON.parse(
+										await fetchUnsplashConnection(unsplashConnection, text, unsplash, ctx, work.signal),
+									) as unknown;
+								} catch (error) {
+									if (ctx.abortSignal?.aborted || work.signal.aborted) throw error;
+									await checkUnsplashConnection(unsplashConnection, ctx);
+									if (ctx.abortSignal?.aborted || work.signal.aborted) throw error;
+									return null;
+								}
+							})(),
+						]);
+						checkSelected();
+						ctx.abortSignal?.throwIfAborted();
+						if (policyFailure !== undefined) throw policyFailure;
+						const photos = await searchPhotos(text, {
+							limit,
+							wikimediaAnswer,
+							openverseAnswer,
+							unsplashAnswer,
+							unsplashKey: unsplash,
+							signal: ctx.abortSignal,
+						});
+						checkSelected();
+						ctx.abortSignal?.throwIfAborted();
+						if (policyFailure !== undefined) throw policyFailure;
+						return photos;
+					} catch (error) {
+						if (policyFailure !== undefined) throw policyFailure;
+						checkSelected();
+						throw error;
+					} finally {
+						work.abort();
+						policyWatch.cancel();
+						await Promise.all(watchers);
+					}
 				},
 			};
 		},

@@ -2,10 +2,15 @@
 // machine's own state. Every feed goes through one small cache with per-source intervals and stale-while-revalidate:
 // an old value answers at once while a fresh one is fetched behind it.
 
-import { type PriceSeries, periodFor, pricesFor } from "./market.ts";
+import { type MarketPeriod, type PriceSeries, periodFor, pricesFor } from "./market.ts";
 
 export type CacheEntry = { readonly value: unknown; readonly at: number };
-export type FeedOptions = { readonly fetchImpl?: typeof fetch; readonly signal?: AbortSignal };
+export type FeedOptions = {
+	readonly fetchImpl?: typeof fetch;
+	readonly signal?: AbortSignal;
+	readonly weather?: (place: string) => Promise<FeedWeather | string>;
+	readonly market?: (symbol: string, range: MarketPeriod) => Promise<PriceSeries | string>;
+};
 
 /** One small cache: a value and when it was stored, by key. */
 export class FeedCache {
@@ -110,6 +115,7 @@ export async function weatherLoad(place: string, options: FeedOptions = {}): Pro
 		const geo = await doFetch(
 			`https://geocoding-api.open-meteo.com/v1/search?count=1&name=${encodeURIComponent(name)}`,
 			{
+				redirect: "error",
 				signal: options.signal ?? AbortSignal.timeout(6000),
 			},
 		);
@@ -123,7 +129,7 @@ export async function weatherLoad(place: string, options: FeedOptions = {}): Pro
 		const shown = typeof spot.name === "string" && spot.name !== "" ? spot.name : name;
 		const forecast = await doFetch(
 			`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`,
-			{ signal: options.signal ?? AbortSignal.timeout(6000) },
+			{ redirect: "error", signal: options.signal ?? AbortSignal.timeout(6000) },
 		);
 		if (!forecast.ok) return `Couldn't get weather for ${shown} just now (HTTP ${forecast.status}).`;
 		const json = rowOf(await forecast.json());

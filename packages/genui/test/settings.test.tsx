@@ -83,8 +83,9 @@ it("draws the show switch, four group switches with counts, and every block with
 		"Wrap words in **two stars** to make them bold.",
 		"A line, bar, pie or donut chart for a trend or a share.",
 		"Things to tick. The reader sends back the ticked ones.",
-		"Searches real photos (Wikimedia Commons, Openverse; Unsplash with a key) for image and images blocks.",
-		"Yahoo Finance prices for tickers, as text to chart or quote.",
+		"Searches Wikimedia, configured Openverse and Unsplash with a key for image and images blocks.",
+		"Yahoo Finance prices through a scoped connection for each ticker.",
+		"YouTube and Vimeo metadata through scoped provider and public-video connections.",
 		"List, get, save (in place), mark live and remove boards by id.",
 	]) {
 		assert.ok(text.includes(line), `the line ${JSON.stringify(line)} is drawn`);

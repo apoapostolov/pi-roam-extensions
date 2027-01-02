@@ -174,10 +174,10 @@ export type FoundPhotos = Static<typeof FoundPhotos>;
 
 /**
  * The photo search's settings (kind "photos", seeded in Pi as "GenUI"): the keys that let the agents' photo search
- * ask more of its providers. Wikimedia Commons needs no key. Openverse is asked anonymously and, with an app's
- * optional OAuth client ID and secret saved, with its own bearer token (higher rate limits). Unsplash needs an Access
- * Key to be asked at all. Keys are kept in Pi's vault (Secrets), never in the thing's state: the state carries only
- * whether each is set and the last 4 characters as a hint.
+ * ask more of its providers. Wikimedia Commons needs no key; Unsplash needs an Access Key. Openverse can be searched
+ * anonymously or with optional app credentials. Searches and token exchanges require their respective connections.
+ * Keys are kept in Pi's vault (Secrets), never in the thing's state: the state carries only whether each is set and
+ * the last 4 characters as a hint.
  */
 export const GenuiPhotosKind = genuiPlugin.thing("photos", {
 	version: 2,
@@ -215,8 +215,8 @@ export const GenuiPhotosId = str<GenuiPhotosId>();
 
 /**
  * The photo search the find_photos tool asks, on the server (held for one call by a session's worker): "find"
- * searches Wikimedia Commons and Openverse, and Unsplash when an access key is set in Settings, checks each photo
- * loads and answers the photos in the order to show them.
+ * searches Wikimedia Commons and Unsplash when an access key is set in Settings; answers only photos
+ * on trusted provider image hosts without probing their URLs.
  */
 export const PhotosSearch = genuiPlugin.remote("photo-search", {
 	version: 1,

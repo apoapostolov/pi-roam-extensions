@@ -6,9 +6,11 @@
 import {
 	arr,
 	bool,
+	type Context,
 	described,
 	int,
 	invalid,
+	isChordError,
 	type JsonValue,
 	obj,
 	opt,
@@ -35,7 +37,9 @@ import {
 } from "./boards.ts";
 import { blockGuideText, specOf } from "./catalog.ts";
 import { FoundPhotos, GenuiAlign, type GenuiInput, GenuiRequest, PhotosSearch } from "./contract.ts";
-import { marketHistory, symbolsIn } from "./market.ts";
+import type { FeedWeather } from "./feeds.ts";
+import { type MarketPeriod, marketHistory, type PriceSeries, symbolsIn } from "./market.ts";
+import { MarketSearch } from "./market-contract.ts";
 import {
 	GENUI_ASSISTANT,
 	GENUI_BLOCK_GUIDE,
@@ -58,7 +62,9 @@ import { promptIdeasText } from "./prompts.ts";
 import { recipeMenu, saveRecipeAnswer } from "./recipes.ts";
 import { standinAnswer } from "./standin.ts";
 import { todayBoardBlocks, todayBriefing } from "./today.ts";
-import { videosAnswer } from "./videos.ts";
+import { VideoSearch } from "./video-contract.ts";
+import { VIDEO_UNAVAILABLE, type VideoFacts, videosAnswer } from "./videos.ts";
+import { WeatherSearch } from "./weather-contract.ts";
 
 /** The tool's answer: the request's receipt, or the usage text when called without blocks. */
 const ShowReceipt = union([SessionRequestReceipt, obj({ usage: str() })]);
@@ -132,8 +138,8 @@ export function photosTool() {
 		name: GENUI_FIND_PHOTOS,
 		description:
 			"Searches real photos of a place, landmark or thing to put in an images or image block. Returns { photos: " +
-			"[{ url, caption, source, licence }], text }: https urls from Wikimedia Commons and Openverse, and Unsplash " +
-			"when an access key is set in Settings, each checked to load. Never guess a photo url: call this, or use a " +
+			"[{ url, caption, source, licence }], text }: https urls from Wikimedia Commons, configured Openverse, and Unsplash " +
+			"when an access key is set in Settings, restricted to trusted provider image hosts without probing URLs. Never guess a photo url: call this, or use a " +
 			"url the person gave.",
 		parameters: obj({
 			query: described(str({ min: 1, max: 120 }), "What to show, e.g. 'Lisbon Alfama', 'Pena Palace'."),
@@ -199,22 +205,32 @@ export function blockGuideTool(enabled: readonly BlockKind[] = BLOCK_KINDS, adva
 	});
 }
 
-/** The market_history tool: prices for tickers (Yahoo Finance), as lines of text ready to chart or quote. */
+async function marketLookup(symbol: string, range: MarketPeriod, context: Context): Promise<PriceSeries | string> {
+	try {
+		return await chord(async (ctx) => (await ctx.get(MarketSearch, {})).find({ symbol, range }, ctx), context);
+	} catch (error) {
+		if (context.abortSignal?.aborted || (!isChordError(error, "invalid") && !isChordError(error, "forbidden")))
+			throw error;
+		return `Market prices for ${symbol} are unavailable: check its connection and device policy.`;
+	}
+}
+
+/** The market_history tool reads prices through one scoped connection per ticker. */
 export function marketTool() {
 	return defineTool({
 		name: GENUI_MARKET_HISTORY,
 		description:
-			"Daily (or intraday) prices for up to four tickers from Yahoo Finance: call it before drawing a price or " +
-			"stock chart so the numbers are real. Answers { text }: per ticker its name, currency, now, the change over " +
-			"the range, and date: close points (at most 60, first and last kept). Never invent prices.",
+			"Yahoo Finance prices through a scoped, policy-restricted connection for each ticker. Never invent prices.",
 		parameters: obj({
 			symbols: described(str({ min: 1, max: 120 }), "Tickers, e.g. 'AAPL' or 'AAPL, MSFT'."),
 			range: opt(described(str({ max: 20 }), "1d | 5d | 1mo | 3mo | 6mo | 1y | 2y | 5y | 10y (default 1y).")),
 		}),
 		structuredOutputSchema: obj({ text: str() }),
 		replay: "safe",
-		execute: async ({ symbols, range }) => {
-			const text = await marketHistory(symbols, range);
+		execute: async ({ symbols, range }, _api, context) => {
+			const text = await marketHistory(symbols, range, {
+				market: (symbol, period) => marketLookup(symbol, period, context),
+			});
 			return answered({ text });
 		},
 	});
@@ -280,21 +296,29 @@ export function saveRecipeTool() {
 	});
 }
 
-/** The videos tool: real facts (name, by, ratio, poster) for YouTube or Vimeo links, from the sites themselves. */
+async function videoLookup(target: string, context: Context): Promise<VideoFacts | string> {
+	try {
+		return await chord(async (ctx) => (await ctx.get(VideoSearch, {})).find({ target }, ctx), context);
+	} catch (error) {
+		if (context.abortSignal?.aborted || (!isChordError(error, "invalid") && !isChordError(error, "forbidden")))
+			throw error;
+		return VIDEO_UNAVAILABLE;
+	}
+}
+
+/** The videos tool uses policy-restricted provider and video-target connections. */
 export function videosTool() {
 	return defineTool({
 		name: GENUI_VIDEOS,
 		description:
-			"Looks up YouTube or Vimeo links through the site's own oEmbed answer: answers { text }, one line per link " +
-			"with its name, author (by), ratio and poster (Vimeo only). Use it before a video block so its title and " +
-			"shape are real; a link it says has no video should not be used, and one that cannot be played outside its " +
-			"site belongs in a link block instead.",
+			"Read YouTube and Vimeo metadata through scoped provider and video-target connections. Never invent video facts.",
 		parameters: obj({
 			urls: arr(described(str({ min: 1, max: 500 }), "A YouTube or Vimeo link."), { max: 8 }),
 		}),
 		structuredOutputSchema: obj({ text: str() }),
 		replay: "safe",
-		execute: async ({ urls }) => answered({ text: await videosAnswer(urls) }),
+		execute: async ({ urls }, _api, context) =>
+			answered({ text: await videosAnswer(urls, { video: (target) => videoLookup(target, context) }) }),
 	});
 }
 
@@ -437,12 +461,17 @@ export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advan
 				),
 			),
 			place: opt(described(str({ max: 80 }), "With today: the place for the weather section.")),
-			symbols: opt(described(str({ max: 120 }), "With today: tickers for the stocks sections, e.g. 'AAPL, MSFT'.")),
+			symbols: opt(
+				described(
+					str({ max: 120 }),
+					"With today: tickers for the stocks sections, each needing a scoped market connection.",
+				),
+			),
 			range: opt(described(str({ max: 20 }), "With today: the price range, e.g. 1mo or 1y (default 1y).")),
 		}),
 		structuredOutputSchema: obj({ ok: bool(), id: str(), text: str(), html: str() }),
 		replay: "safe",
-		execute: async (args) => {
+		execute: async (args, _api, context) => {
 			const called: {
 				blocks?: unknown[];
 				title?: string;
@@ -455,13 +484,37 @@ export function dashboardTool(enabled: readonly BlockKind[] = BLOCK_KINDS, advan
 			} = { ...(args as Record<string, unknown>) };
 			if (called.today === true) {
 				const boards = listBoards(sharedBoards).filter((board) => board.live);
-				const briefing = await todayBriefing({
-					place: called.place,
-					symbols: called.symbols === undefined ? [] : symbolsIn(called.symbols),
-					range: called.range,
-					items: assistantStore.items,
-					boards: listBoards(sharedBoards),
-				});
+				const place = called.place?.trim();
+				let weather: FeedWeather | string | undefined;
+				if (place !== undefined && place !== "") {
+					try {
+						weather = await chord(
+							async (ctx) => (await ctx.get(WeatherSearch, {})).find({ place }, ctx),
+							context,
+						);
+					} catch (error) {
+						if (
+							context.abortSignal?.aborted ||
+							(!isChordError(error, "invalid") && !isChordError(error, "forbidden"))
+						)
+							throw error;
+						weather = "Weather unavailable: check the weather connections and device policy.";
+					}
+				}
+				const briefing = await todayBriefing(
+					{
+						place: called.place,
+						symbols: called.symbols === undefined ? [] : symbolsIn(called.symbols),
+						range: called.range,
+						items: assistantStore.items,
+						boards: listBoards(sharedBoards),
+					},
+					undefined,
+					{
+						...(weather === undefined ? {} : { weather: async () => weather }),
+						market: (symbol, period) => marketLookup(symbol, period, context),
+					},
+				);
 				const built = todayBoardBlocks(briefing, boards);
 				called.blocks = Array.isArray(built) ? built : [built];
 				if (called.title === undefined || called.title === "") called.title = "Today";

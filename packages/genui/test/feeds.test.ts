@@ -7,18 +7,6 @@ const weatherJson = {
 	daily: { temperature_2m_max: [24.2], temperature_2m_min: [13.1] },
 };
 const geoJson = { results: [{ name: "Lisbon", latitude: 38.72, longitude: -9.14 }] };
-const marketJson = {
-	chart: {
-		result: [
-			{
-				meta: { symbol: "AAPL", shortName: "Apple Inc.", currency: "USD", regularMarketPrice: 189.5 },
-				timestamp: [1704153600, 1704326400],
-				indicators: { quote: [{ close: [180, 190] }] },
-			},
-		],
-		error: null,
-	},
-};
 
 it("weatherText maps WMO codes and falls back to Weather", () => {
 	assert.equal(weatherText(0), "Clear");
@@ -64,7 +52,8 @@ it("a failing load answers undefined when cold and keeps the old value when stal
 
 it("weatherLoad geocodes and reads the forecast; refusals name the problem", async () => {
 	const calls: string[] = [];
-	const fake = (async (url: unknown) => {
+	const fake = (async (url: unknown, init?: RequestInit) => {
+		assert.equal(init?.redirect, "error");
 		const address = String(url);
 		calls.push(address);
 		if (address.includes("geocoding-api.open-meteo.com"))
@@ -89,14 +78,14 @@ it("weatherLoad geocodes and reads the forecast; refusals name the problem", asy
 	assert.match(String(await weatherLoad("Lisbon", { fetchImpl: down })), /did not answer/);
 });
 
-it("quoteLoad gives the latest price and the move over the range", async () => {
-	const fake = (async () => new Response(JSON.stringify(marketJson), { status: 200 })) as unknown as typeof fetch;
-	const quote = await quoteLoad("AAPL", "1mo", { fetchImpl: fake });
-	assert.ok(typeof quote !== "string");
-	if (typeof quote === "string") return;
-	assert.deepEqual(quote, { symbol: "AAPL", name: "Apple Inc.", current: 189.5, pct: 5.6 });
-	const fail = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
-	assert.match(String(await quoteLoad("AAPL", "1mo", { fetchImpl: fail })), /Couldn't get prices for AAPL/i);
+it("quoteLoad refuses without a policy-gated market connection", async () => {
+	let calls = 0;
+	const fake = (async () => {
+		calls++;
+		return new Response();
+	}) as typeof fetch;
+	assert.match(String(await quoteLoad("AAPL", "1mo", { fetchImpl: fake })), /no policy-gated market connection/);
+	assert.equal(calls, 0);
 });
 
 it("systemLoad reads uptime and memory or leaves them unknown, and ttl values are set", () => {

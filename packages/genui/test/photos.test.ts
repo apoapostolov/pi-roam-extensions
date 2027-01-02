@@ -217,7 +217,9 @@ it("keeps the network-free checks: https only, no stock previews, a provider's o
 	assert.equal(isStockPreview("https://notalamy.com/a.jpg"), false);
 	assert.equal(fromItsApi("wikimedia", "https://upload.wikimedia.org/a.jpg"), true);
 	assert.equal(fromItsApi("wikimedia", "https://upload.wikimedia.org.evil.example/a.jpg"), false);
-	assert.equal(fromItsApi("openverse", "https://upload.wikimedia.org/a.jpg"), false);
+	assert.equal(fromItsApi("openverse", "https://upload.wikimedia.org/a.jpg"), true);
+	assert.equal(fromItsApi("openverse", "https://user@upload.wikimedia.org/a.jpg"), false);
+	assert.equal(fromItsApi("openverse", "https://upload.wikimedia.org.evil.example/a.jpg"), false);
 	assert.equal(fromItsApi("unsplash", "https://images.unsplash.com/photo-1?w=1080"), true);
 	assert.equal(fromItsApi("unsplash", "http://images.unsplash.com/photo-1"), false);
 	const trusted = trustedUrls({

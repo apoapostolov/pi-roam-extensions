@@ -40,12 +40,12 @@ export function genuiInstructions(enabled: readonly BlockKind[] = BLOCK_KINDS, a
 		` ${GENUI_CHECK_RENDER}({}) says whether this surface draws boards and which kinds are on.`;
 	if (enabled.length === 0) return `${head}\n\nNo block kinds are switched on here: write the answer as text.`;
 	const find = photosOffered(enabled)
-		? `\n\nPHOTOS\n${GENUI_FIND_PHOTOS}({ query, limit? }) searches real photos (Wikimedia Commons and Openverse; Unsplash when an access key is set in Settings) and answers { photos: [{ url, caption, source, licence }], text }. Each photo is checked to load. Put the urls in an images or image block, with the caption and the credit. Never guess a photo url.`
+		? `\n\nPHOTOS\n${GENUI_FIND_PHOTOS}({ query, limit? }) searches real photos (Wikimedia Commons, configured Openverse; Unsplash when an access key is set in Settings) and answers { photos: [{ url, caption, source, licence }], text }. Results use trusted provider image hosts and are not checked to load. Put the urls in an images or image block, with the caption and the credit. Never guess a photo url.`
 		: "";
 	const tools = [
 		`- ${GENUI_BLOCK_GUIDE}({ kind? }) — no arguments: the menu of block kinds, one line each; { kind }: that kind's fields and a JSON example`,
-		`- ${GENUI_MARKET_HISTORY}({ symbols, range? }) — real prices for up to four tickers (Yahoo Finance), as text to chart or quote`,
-		`- ${GENUI_VIDEOS}({ urls }) — a YouTube/Vimeo video's own facts (name, by, ratio, poster) through oEmbed`,
+		`- ${GENUI_MARKET_HISTORY}({ symbols, range? }) — Yahoo Finance prices through a scoped connection for each ticker`,
+		`- ${GENUI_VIDEOS}({ urls }) — YouTube and Vimeo metadata through scoped provider and public-video connections`,
 		`- ${GENUI_RECIPES}({}) — the recipe layouts that ship (trip planner, compare, what-if, report, explainer, monthly review)`,
 		`- ${GENUI_SAVE_RECIPE}({ name, markdown }) — checks a new recipe and keeps it when every check passes`,
 		`- ${GENUI_BOARDS}({ action, id?, blocks?, title?, live?, state? }) — saved boards by id: list, get, save (updates in place), live, remove; show({ id }) updates one in place`,

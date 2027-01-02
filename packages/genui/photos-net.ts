@@ -1,9 +1,7 @@
-// The photo search over the network: Wikimedia Commons and Openverse always, Unsplash when an access key is set;
+// The photo search over the network: Wikimedia Commons, and Unsplash when an access key is set;
 // every source asked in parallel under a short time budget, a source that fails left out (never the whole search),
-// the results mixed by photos.ts and each photo checked to load — https only, a public address, an image, a few
-// redirects at most.
+// the results mixed by photos.ts; only images on trusted provider hosts are returned, without probing image URLs.
 
-import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { FoundPhoto } from "./contract.ts";
 import {
@@ -26,18 +24,21 @@ export const CHECK_TIMEOUT_MS = 3000;
 const MAX_REDIRECTS = 3;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
-const ENDPOINTS: Readonly<Record<PhotoSource, string>> = {
+const ENDPOINTS = {
 	wikimedia: "https://commons.wikimedia.org/w/api.php",
-	openverse: "https://api.openverse.org/v1/images/",
 	unsplash: "https://api.unsplash.com/search/photos",
-};
+} as const;
 
 export type PhotoSearchOptions = {
 	readonly limit?: number;
 	readonly unsplashKey?: string;
-	/** An Openverse OAuth app's client ID and secret (optional: without them Openverse is asked anonymously). */
-	readonly openverseKey?: { readonly id: string; readonly secret: string };
+	/** An Openverse answer already fetched through its restricted connection. */
+	readonly openverseAnswer?: unknown;
 	readonly fetchImpl?: typeof fetch;
+	/** A Wikimedia answer already fetched through the restricted connection. */
+	readonly wikimediaAnswer?: unknown;
+	/** An Unsplash answer already fetched through its restricted connection. */
+	readonly unsplashAnswer?: unknown;
 	readonly signal?: AbortSignal;
 };
 
@@ -47,8 +48,7 @@ function timeoutSignal(parent: AbortSignal | undefined, ms: number): AbortSignal
 	return parent === undefined ? own : AbortSignal.any([parent, own]);
 }
 
-/** Whether an IP address is on the public internet: not loopback, private, link-local, carrier NAT, multicast or
- *  the cloud metadata address. An IPv4 address written as IPv6 (::ffff:a.b.c.d) is judged as the IPv4 one. */
+/** Whether an IPv4 address is public, including IPv4-mapped IPv6 spellings. Other IPv6 addresses fail closed. */
 export function isPublicAddress(ip: string): boolean {
 	const family = isIP(ip);
 	if (family === 4) {
@@ -59,38 +59,42 @@ export function isPublicAddress(ip: string): boolean {
 		if (a === 172 && b >= 16 && b <= 31) return false;
 		if (a === 192 && b === 168) return false;
 		if (a === 100 && b >= 64 && b <= 127) return false;
-		if (a === 192 && b === 0 && (octets[2] ?? 0) === 2) return false;
+		if (a === 192 && b === 0) return false;
+		if (a === 192 && b === 88 && octets[2] === 99) return false;
+		if (a === 198 && b === 51 && octets[2] === 100) return false;
+		if (a === 203 && b === 0 && octets[2] === 113) return false;
 		if (a === 198 && (b === 18 || b === 19)) return false;
 		if (a >= 224) return false;
 		return true;
 	}
 	if (family === 6) {
-		const lower = ip.toLowerCase();
-		if (lower === "::" || lower === "::1") return false;
-		const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-		if (mapped !== null) return isPublicAddress(mapped[1] ?? "");
-		if (/^f[cd]/.test(lower)) return false;
-		if (/^fe[89ab]/.test(lower)) return false;
-		if (lower.startsWith("ff")) return false;
-		return true;
+		if (ip.includes("%")) return false;
+		// URL canonicalization expands dotted mapped IPv4 into hexadecimal words.
+		const canonical = new URL(`https://[${ip}]/`).hostname.slice(1, -1);
+		const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+		if (mapped !== null) {
+			const high = Number.parseInt(mapped[1] ?? "", 16);
+			const low = Number.parseInt(mapped[2] ?? "", 16);
+			return isPublicAddress(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+		}
+		// Other IPv6 addresses are not used for load checks; fail closed on special ranges.
+		return false;
 	}
 	return false;
 }
 
-/** Whether a URL may be fetched: https, with no credentials in it, and every address its host resolves to public. */
+/** Only public IPv4 literals on the default HTTPS port can be checked without a DNS rebinding race. */
 export async function safeToFetch(url: string): Promise<boolean> {
-	let parts: URL;
 	try {
-		parts = new URL(url);
-	} catch {
-		return false;
-	}
-	if (parts.protocol !== "https:" || parts.username !== "" || parts.password !== "") return false;
-	const host = parts.hostname.replace(/^\[|\]$/g, "");
-	if (isIP(host) !== 0) return isPublicAddress(host);
-	try {
-		const answers = await lookup(host, { all: true });
-		return answers.length > 0 && answers.every((answer) => isPublicAddress(answer.address));
+		const parts = new URL(url);
+		return (
+			parts.protocol === "https:" &&
+			parts.username === "" &&
+			parts.password === "" &&
+			parts.port === "" &&
+			isIP(parts.hostname) === 4 &&
+			isPublicAddress(parts.hostname)
+		);
 	} catch {
 		return false;
 	}
@@ -108,55 +112,11 @@ async function getJson(
 	for (const [name, value] of Object.entries(params)) target.searchParams.set(name, value);
 	const response = await fetchImpl(target, {
 		headers: { "User-Agent": USER_AGENT, Accept: "application/json", ...headers },
+		redirect: "error",
 		signal,
 	});
 	if (!response.ok) throw new Error(`photos: ${target.host} answered ${response.status}`);
 	return response.json();
-}
-
-/** Openverse's OAuth2 token endpoint (the client_credentials grant: an app's client ID and secret). */
-export const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
-
-let openverseToken: { value: string; until: number } | null = null;
-
-/** Forgets the cached Openverse token (tests, and after the saved credentials change). */
-export function forgetOpenverseToken(): void {
-	openverseToken = null;
-}
-
-/** A bearer token for Openverse from the saved app credentials, or "" when there are none or the exchange fails —
- *  the search then goes on anonymously. Kept until a minute before it expires. */
-export async function openverseBearer(
-	options: PhotoSearchOptions,
-	fetchImpl: typeof fetch,
-	signal: AbortSignal,
-): Promise<string> {
-	const id = (options.openverseKey?.id ?? "").trim();
-	const secret = (options.openverseKey?.secret ?? "").trim();
-	if (id === "" || secret === "") return "";
-	if (openverseToken !== null && Date.now() < openverseToken.until) return openverseToken.value;
-	try {
-		const body = new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret });
-		const response = await fetchImpl(OPENVERSE_TOKEN_URL, {
-			method: "POST",
-			headers: {
-				"User-Agent": USER_AGENT,
-				Accept: "application/json",
-				"Content-Type": "application/x-www-form-urlencoded",
-			},
-			body: body.toString(),
-			signal,
-		});
-		if (!response.ok) return "";
-		const json = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
-		const token = typeof json.access_token === "string" ? json.access_token : "";
-		if (token === "") return "";
-		const seconds = typeof json.expires_in === "number" && Number.isFinite(json.expires_in) ? json.expires_in : 3600;
-		openverseToken = { value: token, until: Date.now() + Math.max(30, seconds - 60) * 1000 };
-		return token;
-	} catch {
-		return "";
-	}
 }
 
 /** One source's answer for `query`, parsed; throws when the source fails or runs out of time. */
@@ -170,49 +130,43 @@ async function askSource(
 	switch (source) {
 		case "wikimedia":
 			return parseWikimedia(
-				await getJson(
-					fetchImpl,
-					ENDPOINTS.wikimedia,
-					{
-						action: "query",
-						format: "json",
-						formatversion: "2",
-						generator: "search",
-						gsrsearch: query,
-						gsrnamespace: "6",
-						gsrlimit: "12",
-						prop: "imageinfo",
-						iiprop: "url|extmetadata|mime",
-						iiurlwidth: "1280",
-					},
-					{},
-					signal,
-				),
+				"wikimediaAnswer" in options
+					? options.wikimediaAnswer
+					: await getJson(
+							fetchImpl,
+							ENDPOINTS.wikimedia,
+							{
+								action: "query",
+								format: "json",
+								formatversion: "2",
+								generator: "search",
+								gsrsearch: query,
+								gsrnamespace: "6",
+								gsrlimit: "12",
+								prop: "imageinfo",
+								iiprop: "url|extmetadata|mime",
+								iiurlwidth: "1280",
+							},
+							{},
+							signal,
+						),
 			);
-		case "openverse": {
-			const bearer = await openverseBearer(options, fetchImpl, signal);
-			const headers: Record<string, string> = bearer === "" ? {} : { Authorization: `Bearer ${bearer}` };
-			return parseOpenverse(
-				await getJson(
-					fetchImpl,
-					ENDPOINTS.openverse,
-					{ q: query, page_size: "20", mature: "false" },
-					headers,
-					signal,
-				),
-			);
-		}
+		case "openverse":
+			return parseOpenverse(options.openverseAnswer);
+
 		case "unsplash": {
 			const key = (options.unsplashKey ?? "").trim();
 			if (key === "") return [];
 			return parseUnsplash(
-				await getJson(
-					fetchImpl,
-					ENDPOINTS.unsplash,
-					{ query, per_page: "10" },
-					{ Authorization: `Client-ID ${key}`, "Accept-Version": "v1" },
-					signal,
-				),
+				"unsplashAnswer" in options
+					? options.unsplashAnswer
+					: await getJson(
+							fetchImpl,
+							ENDPOINTS.unsplash,
+							{ query, per_page: "10" },
+							{ Authorization: `Client-ID ${key}`, "Accept-Version": "v1" },
+							signal,
+						),
 			);
 		}
 	}
@@ -260,14 +214,15 @@ export async function loadsAsImage(fetchImpl: typeof fetch, url: string, signal?
 	return false;
 }
 
-/** Up to `limit` photos for `query` from every source that answers (Wikimedia Commons and Openverse always, Unsplash
- *  when an unsplash key is given), mixed and each checked to load. Never throws: no photos when nothing was found. */
+/** Up to `limit` photos from the sources that answer, restricted to trusted provider image hosts. */
 export async function searchPhotos(query: string, options: PhotoSearchOptions = {}): Promise<FoundPhoto[]> {
 	const text = query.trim();
 	const limit = Math.max(1, Math.min(12, Math.trunc(options.limit ?? 8)));
 	if (text === "") return [];
 	const fetchImpl = options.fetchImpl ?? fetch;
-	const sources: PhotoSource[] = ["wikimedia", "openverse"];
+	// Openverse answers must already have passed the server connection policy.
+	const sources: PhotoSource[] = ["wikimedia"];
+	if ("openverseAnswer" in options && options.openverseAnswer !== undefined) sources.push("openverse");
 	if ((options.unsplashKey ?? "").trim() !== "") sources.push("unsplash");
 	const settled = await Promise.allSettled(sources.map((source) => askSource(source, text, options, fetchImpl)));
 	const found: FoundBySource = {};
@@ -277,19 +232,7 @@ export async function searchPhotos(query: string, options: PhotoSearchOptions = 
 	});
 	const trusted = trustedUrls(found);
 	const mixed = mixPhotos(text, found);
-	const kept: FoundPhoto[] = [];
-	for (let at = 0; at < mixed.length && kept.length < limit; at += 4) {
-		const batch = mixed.slice(at, at + 4);
-		const ok = await Promise.all(
-			batch.map(async (photo) => {
-				if (!photo.url.startsWith("https://") || isStockPreview(photo.url)) return false;
-				return trusted.has(photo.url) || loadsAsImage(fetchImpl, photo.url, options.signal);
-			}),
-		);
-		for (const [i, photo] of batch.entries()) {
-			if (kept.length >= limit) break;
-			if (ok[i] === true) kept.push(photo);
-		}
-	}
-	return kept;
+	return mixed
+		.filter((photo) => photo.url.startsWith("https://") && !isStockPreview(photo.url) && trusted.has(photo.url))
+		.slice(0, limit);
 }

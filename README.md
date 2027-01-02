@@ -25,6 +25,11 @@
 
 ## What's new
 
+**GenUI 1.2.0** — Photo search now supports Openverse again, along with Wikimedia and Unsplash.
+You can set workspace-scoped connections and device policy controls for it. Today weather, market
+history, and video metadata also use scoped connections, so you can decide where each provider is
+available.
+
 **Inline Images 1.0.0** — Shows images right in the chat: the ones an answer names, the ones the agent read, generated or got from a tool, and the ones you attach or name with `@`. Two or more images render as an album with one large image on the left and a grid on the right, and a single image stays centered. Click any image to open a darkroom with zoom and pan, or right-click for Save, Save as, Copy to clipboard and Copy to prompt.
 
 **Humanizer 0.3.0** — A new `rewrite` tool runs one passage through the Hemmingway writing model and answers the rewritten text with what it cost in dollars. Save a Hemmingway API key (kept in Pi's vault) and turn on Allow rewriting on the new Hemmingway page: it lists your models, offers off/low/medium/extra-high thinking, and shows what you spent in the last 24 hours and 30 days. Off by default.
@@ -46,8 +51,6 @@
 **Service Manager 1.0.1** — Service previews now run inside a sandboxed frame, so a proxied app can't impersonate the signed-in person. When you open a Service artifact, its service no longer starts automatically. If the service is stopped, you'll see its command and a Start button instead, so a project's `.pi-service.json` is seen before anything runs.
 
 **Decision 1.0.0** — This is the first release of the Decision API. You can add classifier providers using nine presets or point it at a custom System One endpoint, with keys stored in Pi's vault and endpoint limits from device policy. Pick a provider and a classifier model with a request timeout. You can also edit a provider's endpoint, refresh its catalog, or test a model's speed. Other plugins can call classifiers through the `Classifiers` API.
-
-**GenUI 1.1.3** — Instead of tuning 68 switches by hand, presets do the work for you: off, minimal, standard, infographic, and full sit at the top of the settings, with an `advancedCharts` switch gating the 14 advanced chart kinds. To jump to GenUI, pick Choose preset… from the command menu (⌘K) for this session or the project, or just type /genui in the composer.
 
 **Todo 1.1.3** — Fixes the subtask tree so that one continuous hairline runs per ancestor depth, connecting rows even across gaps. A parent's subtitle now stays inline after the subject and wraps above the progress bar instead. Also includes 1.1.2's subtask tree features: parent progress bars, cascade delete, nested TODO.md support, and aligned columns.
 

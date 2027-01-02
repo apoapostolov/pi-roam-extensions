@@ -47,7 +47,9 @@ export function markdownToHtml(markdown: string): string {
 	const out: string[] = [];
 	let i = 0;
 	const startsBlock = (line: string) =>
-		/^(#{1,6} |&gt; |&gt;|> |- |\d+\. |- \[[ x]\]|---$)/.test(escapeHtml(line)) || line.includes(" | ");
+		/^(#{1,6} |&gt; |&gt;|> |- |\d+\. |- \[[ x]\]|---$)/.test(escapeHtml(line)) ||
+		line.includes(" | ") ||
+		/^\| .* \|$/.test(line);
 	while (i < lines.length) {
 		const line = lines[i] ?? "";
 		if (line.trim() === "") {
@@ -91,14 +93,19 @@ export function markdownToHtml(markdown: string): string {
 			out.push((ordered ? "<ol>" : "<ul>") + items.join("") + (ordered ? "</ol>" : "</ul>"));
 			continue;
 		}
-		if (line.includes(" | ") && i + 1 < lines.length && /^[- |]+$/.test(lines[i + 1] ?? "")) {
-			const head = line.split(" | ").map((cell) => `<th>${inline(cell)}</th>`);
+		if (
+			i + 1 < lines.length &&
+			((line.includes(" | ") && /^[- |]+$/.test(lines[i + 1] ?? "")) ||
+				(line.startsWith("| ") && /^\| --- \|$/.test(lines[i + 1] ?? "")))
+		) {
+			const single = line.startsWith("| ");
+			const cells = (value: string) => (single ? [value.slice(2, -2)] : value.split(" | "));
+			const head = cells(line).map((cell) => `<th>${inline(cell)}</th>`);
 			i += 2;
 			const rows: string[] = [];
-			while (i < lines.length && (lines[i] ?? "").includes(" | ")) {
+			while (i < lines.length && (single ? /^\| .* \|$/.test(lines[i] ?? "") : (lines[i] ?? "").includes(" | "))) {
 				rows.push(
-					`<tr>${(lines[i] ?? "")
-						.split(" | ")
+					`<tr>${cells(lines[i] ?? "")
 						.map((cell) => `<td>${inline(cell)}</td>`)
 						.join("")}</tr>`,
 				);

@@ -113,16 +113,22 @@ export function photoKey(url: string): string {
 
 const API_IMAGE_HOSTS: Readonly<Record<PhotoSource, ReadonlySet<string>>> = {
 	wikimedia: new Set(["upload.wikimedia.org", "thumb.wikimedia.org"]),
-	openverse: new Set(),
+	openverse: new Set(["upload.wikimedia.org", "thumb.wikimedia.org", "images.unsplash.com"]),
 	unsplash: new Set(["images.unsplash.com"]),
 };
 
-/** Whether a photo is on the image host of the provider that returned it: https and exactly that host. A photo
- *  there was just listed by the provider's own API, so the load check can be skipped. */
+/** Whether a photo is on an approved provider image host: HTTPS, no credentials or non-default port.
+ * Openverse is an index, so only its results on the already-approved Wikimedia and Unsplash hosts are eligible. */
 export function fromItsApi(source: PhotoSource, url: string): boolean {
 	try {
 		const parts = new URL(url);
-		return parts.protocol === "https:" && API_IMAGE_HOSTS[source].has(parts.host.toLowerCase());
+		return (
+			parts.protocol === "https:" &&
+			parts.username === "" &&
+			parts.password === "" &&
+			parts.port === "" &&
+			API_IMAGE_HOSTS[source].has(parts.hostname.toLowerCase())
+		);
 	} catch {
 		return false;
 	}
@@ -199,6 +205,15 @@ export function parseOpenverse(data: unknown): FoundPhoto[] {
 	for (const item of items(data, "results")) {
 		const photo = record(item);
 		if (photo === undefined) continue;
+		const type = typeof photo.filetype === "string" ? photo.filetype.toLowerCase() : "";
+		let path = "";
+		try {
+			path = typeof photo.url === "string" ? new URL(photo.url).pathname.toLowerCase() : "";
+		} catch {
+			continue;
+		}
+		if (type === "" ? !/\.(?:jpe?g|png|gif|webp)$/.test(path) : !["jpg", "jpeg", "png", "gif", "webp"].includes(type))
+			continue;
 		const provider = plain(photo.provider ?? photo.source, 30);
 		const where = provider === "" ? "Openverse" : `Openverse (${provider})`;
 		const candidatePhoto = candidate(

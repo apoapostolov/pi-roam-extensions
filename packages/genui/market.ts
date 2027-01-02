@@ -1,10 +1,4 @@
-// Market history: daily (or intraday) prices for ticker symbols from Yahoo Finance's public chart endpoint.
-// Pure helpers (periods, symbol lists, parsing, formatting) are kept apart from the fetch so they can be tested.
-
-import { USER_AGENT } from "./photos-net.ts";
-
-export const MARKET_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/";
-export const MARKET_TIMEOUT_MS = 8000;
+// Market history helpers. Network access is supplied only by the policy-gated server connection.
 export const MARKET_SYMBOLS_MAX = 4;
 
 export type MarketPeriod = "1d" | "5d" | "1mo" | "3mo" | "6mo" | "1y" | "2y" | "5y" | "10y";
@@ -152,32 +146,21 @@ export function seriesText(series: PriceSeries, range: MarketPeriod): string {
 	return lines.join("\n");
 }
 
-export type MarketOptions = { readonly fetchImpl?: typeof fetch; readonly signal?: AbortSignal };
+export type MarketOptions = {
+	readonly fetchImpl?: typeof fetch;
+	readonly signal?: AbortSignal;
+	readonly market?: (symbol: string, range: MarketPeriod) => Promise<PriceSeries | string>;
+};
 
-/** Prices for one ticker over one period from Yahoo Finance, or a sentence saying why there are none. */
+export const MARKET_UNAVAILABLE = "Market prices are unavailable: no policy-gated market connection was provided.";
+
+/** The caller must supply a policy-gated connection; there is no direct network fallback. */
 export async function pricesFor(
 	symbol: string,
 	range: MarketPeriod,
 	options: MarketOptions = {},
 ): Promise<PriceSeries | string> {
-	const doFetch = options.fetchImpl ?? fetch;
-	const period = PERIODS[range];
-	const url = `${MARKET_CHART + encodeURIComponent(symbol)}?range=${period.range}&interval=${period.interval}`;
-	const own = AbortSignal.timeout(MARKET_TIMEOUT_MS);
-	const signal = options.signal === undefined ? own : AbortSignal.any([options.signal, own]);
-	let json: unknown;
-	try {
-		const response = await doFetch(url, {
-			headers: { Accept: "application/json", "User-Agent": USER_AGENT },
-			signal,
-		});
-		if (!response.ok)
-			return `Couldn't get prices for ${symbol} just now (HTTP ${response.status}). Try again in a minute.`;
-		json = await response.json();
-	} catch {
-		return `Couldn't get prices for ${symbol} just now (the market service did not answer). Try again in a minute.`;
-	}
-	return parseChart(json, symbol);
+	return options.market === undefined ? MARKET_UNAVAILABLE : options.market(symbol, range);
 }
 
 /** The whole answer for a request: each ticker's series as text, or the reason one has none. */

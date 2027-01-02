@@ -11,18 +11,6 @@ const weatherJson = {
 	current: { temperature_2m: 20.6, weather_code: 2 },
 	daily: { temperature_2m_max: [24.2], temperature_2m_min: [13.1] },
 };
-const marketJson = {
-	chart: {
-		result: [
-			{
-				meta: { symbol: "AAPL", shortName: "Apple Inc.", currency: "USD", regularMarketPrice: 189.5 },
-				timestamp: [1704153600, 1704326400],
-				indicators: { quote: [{ close: [180, 190] }] },
-			},
-		],
-		error: null,
-	},
-};
 
 it("todayBriefing gathers weather, stocks, waiting items, live boards and the machine, reusing the cache", async () => {
 	let calls = 0;
@@ -32,7 +20,6 @@ it("todayBriefing gathers weather, stocks, waiting items, live boards and the ma
 		if (address.includes("geocoding-api")) return new Response(JSON.stringify(geoJson), { status: 200 });
 		if (address.includes("open-meteo.com/v1/forecast"))
 			return new Response(JSON.stringify(weatherJson), { status: 200 });
-		if (address.includes("yahoo.com")) return new Response(JSON.stringify(marketJson), { status: 200 });
 		return new Response("", { status: 404 });
 	}) as unknown as typeof fetch;
 	const items = emptyStore();
@@ -66,7 +53,8 @@ it("todayBriefing gathers weather, stocks, waiting items, live boards and the ma
 	);
 	assert.equal(block.sections[0]?.text, "Lisbon 21° Partly cloudy, high 24.2 low 13.1");
 	assert.equal(block.sections[0]?.source, "Lisbon");
-	assert.equal(block.sections[1]?.text, "Apple Inc. 189.5 (+5.6%)");
+	assert.match(block.sections[1]?.text ?? "", /no policy-gated market connection/);
+	assert.equal(calls, 2, "only the weather endpoints are contacted");
 	assert.match(block.sections[2]?.text ?? "", /^ORDERS: Parcel arrives .* · \+1 more$/);
 	assert.match(block.sections[2]?.source ?? "", /4 open/);
 	assert.match(block.sections[3]?.text ?? "", /Sales/);

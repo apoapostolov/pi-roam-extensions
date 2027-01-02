@@ -4,8 +4,31 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { AutoAwesomeIcon, command, ImageIcon, requestForm, thingPage } from "@earendil-works/pi-roam/v1/web";
 import { composerPart, toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	GenuiConnectionKind,
+	MarketConnectionKind,
+	OpenverseSearchKind,
+	OpenverseTokenKind,
+	UnsplashConnectionKind,
+	VideoTargetKind,
+	VideoVimeoKind,
+	VideoYoutubeKind,
+	WeatherForecastKind,
+	WeatherGeocodingKind,
+} from "./connection-contract.ts";
+import {
+	OpenverseSearchMake,
+	OpenverseTokenMake,
+	UnsplashConnectionMake,
+	VideoVimeoMake,
+	VideoYoutubeMake,
+	WeatherForecastMake,
+	WeatherGeocodingMake,
+	WikimediaConnectionMake,
+} from "./connection-make.tsx";
 import { GenuiPhotosKind, GenuiRequest, GenuiToolsKind } from "./contract.ts";
 import { GenuiForm } from "./form.tsx";
+import { MarketConnectionMake } from "./market-make.tsx";
 import { messages } from "./messages.ts";
 import { GENUI_SHOW } from "./names.ts";
 import { GenuiPhotosSettings, PHOTOS_READ } from "./photos-settings.tsx";
@@ -13,6 +36,7 @@ import { genuiPlugin } from "./plugin.ts";
 import { ChoosePreset, GenuiCommandSource, PresetCommand } from "./preset-command.tsx";
 import { PromptIdeasButton } from "./prompt-button.tsx";
 import { GenuiToolsMake, GenuiToolsSettings } from "./settings.tsx";
+import { VideoTargetMake } from "./video-make.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
@@ -46,6 +70,77 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		views: [],
 		settings: { component: GenuiPhotosSettings, read: PHOTOS_READ },
+	});
+	// Fixed provider connections are made where their policy and inherited scope should apply.
+	thingPage(self, GenuiConnectionKind, {
+		title: messages.message("connectionWikimediaTitle"),
+		icon: ImageIcon,
+		configuration: true,
+		views: [],
+		make: { component: WikimediaConnectionMake },
+	});
+	thingPage(self, UnsplashConnectionKind, {
+		title: messages.message("connectionUnsplashTitle"),
+		icon: ImageIcon,
+		configuration: true,
+		views: [],
+		make: { component: UnsplashConnectionMake },
+	});
+	thingPage(self, WeatherGeocodingKind, {
+		title: messages.message("connectionGeocodingTitle"),
+		icon: AutoAwesomeIcon,
+		configuration: true,
+		views: [],
+		make: { component: WeatherGeocodingMake },
+	});
+	thingPage(self, WeatherForecastKind, {
+		title: messages.message("connectionForecastTitle"),
+		icon: AutoAwesomeIcon,
+		configuration: true,
+		views: [],
+		make: { component: WeatherForecastMake },
+	});
+	thingPage(self, MarketConnectionKind, {
+		title: messages.message("connectionMarketTitle"),
+		icon: AutoAwesomeIcon,
+		configuration: true,
+		views: [],
+		make: { component: MarketConnectionMake },
+	});
+	thingPage(self, VideoYoutubeKind, {
+		title: messages.message("connectionYoutubeTitle"),
+		icon: AutoAwesomeIcon,
+		configuration: true,
+		views: [],
+		make: { component: VideoYoutubeMake },
+	});
+	thingPage(self, VideoVimeoKind, {
+		title: messages.message("connectionVimeoTitle"),
+		icon: AutoAwesomeIcon,
+		configuration: true,
+		views: [],
+		make: { component: VideoVimeoMake },
+	});
+	thingPage(self, VideoTargetKind, {
+		title: messages.message("connectionVideoTargetTitle"),
+		icon: AutoAwesomeIcon,
+		configuration: true,
+		views: [],
+		make: { component: VideoTargetMake },
+	});
+	thingPage(self, OpenverseSearchKind, {
+		title: messages.message("connectionOpenverseSearchTitle"),
+		icon: ImageIcon,
+		configuration: true,
+		views: [],
+		make: { component: OpenverseSearchMake },
+	});
+	thingPage(self, OpenverseTokenKind, {
+		title: messages.message("connectionOpenverseTokenTitle"),
+		icon: ImageIcon,
+		configuration: true,
+		views: [],
+		make: { component: OpenverseTokenMake },
 	});
 	// The agents' board: its blocks drawn in the conversation's card.
 	requestForm(self, GenuiRequest, GenuiForm, {

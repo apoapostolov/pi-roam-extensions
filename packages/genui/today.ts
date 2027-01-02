@@ -29,7 +29,10 @@ export async function todayBriefing(
 		const got = await cache.value(
 			key,
 			FEED_TTL_MS.weather,
-			async () => weatherLoad(ask.place as string, options),
+			async () =>
+				options.weather === undefined
+					? weatherLoad(ask.place as string, options)
+					: options.weather(ask.place as string),
 			now,
 		);
 		const weather = got.value as Awaited<ReturnType<typeof weatherLoad>> | undefined;

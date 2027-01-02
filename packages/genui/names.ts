@@ -30,7 +30,7 @@ export const GENUI_RECIPES = agentTool(GenuiToolsKind.name, "recipes");
 /** save_recipe: checks a new recipe and keeps it when every check passes. */
 export const GENUI_SAVE_RECIPE = agentTool(GenuiToolsKind.name, "save_recipe");
 
-/** videos: looks up a YouTube or Vimeo video's own facts (name, by, ratio, poster) through oEmbed. */
+/** videos: reports that YouTube and Vimeo metadata lookup is unavailable. */
 export const GENUI_VIDEOS = agentTool(GenuiToolsKind.name, "videos");
 
 /** board_page: a board as one self-contained HTML page. */

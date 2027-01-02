@@ -4,14 +4,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import {
-	forgetOpenverseToken,
-	isPublicAddress,
-	loadsAsImage,
-	OPENVERSE_TOKEN_URL,
-	safeToFetch,
-	searchPhotos,
-} from "../photos-net.ts";
+import { isPublicAddress, loadsAsImage, safeToFetch, searchPhotos } from "../photos-net.ts";
 
 type Call = { readonly url: string; readonly method: string; readonly headers: Headers };
 
@@ -96,12 +89,12 @@ function standIn(options: { readonly failWikimedia?: boolean } = {}) {
 	return { calls, fetchImpl };
 }
 
-it("asks Wikimedia and Openverse without a key, Unsplash only with one and with its Client-ID header", async () => {
+it("asks Wikimedia without a key, Unsplash only with one, and never asks Openverse", async () => {
 	const plain = standIn();
 	const without = await searchPhotos("Pena Palace", { limit: 3, fetchImpl: plain.fetchImpl });
 	const asked = plain.calls.filter((call) => call.method === "GET").map((call) => new URL(call.url).host);
 	assert.ok(asked.includes("commons.wikimedia.org"));
-	assert.ok(asked.includes("api.openverse.org"));
+	assert.ok(!asked.includes("api.openverse.org"));
 	assert.ok(!asked.includes("api.unsplash.com"));
 	// Mixed: Wikimedia first for a named place; the trusted Wikimedia photo is kept without a load check.
 	assert.equal(without[0]?.caption, "Pena Palace");
@@ -119,17 +112,19 @@ it("asks Wikimedia and Openverse without a key, Unsplash only with one and with 
 	assert.match(withKey.calls[0]?.headers.get("user-agent") ?? "", /pi-roam-genui/);
 });
 
-it("keeps the photos that load as images and drops the rest, private addresses and plain-http hops included", async () => {
+it("returns trusted provider images without probing any returned image URLs", async () => {
 	const fake = standIn();
 	const photos = await searchPhotos("Pena Palace", { limit: 8, fetchImpl: fake.fetchImpl });
-	const captions = photos.map((photo) => photo.caption);
-	assert.deepEqual(captions, ["Pena Palace", "Okay", "Redirects"]);
-	// A plain-http redirect target and a private address are never fetched at all.
-	assert.ok(!fake.calls.some((call) => call.url.startsWith("http://")));
-	assert.ok(!fake.calls.some((call) => call.url.startsWith("https://10.0.0.5/")));
-	// The limit holds.
-	const few = await searchPhotos("Pena Palace", { limit: 2, fetchImpl: fake.fetchImpl });
-	assert.equal(few.length, 2);
+	assert.deepEqual(
+		photos.map((photo) => photo.caption),
+		["Pena Palace"],
+	);
+	assert.ok(
+		fake.calls.every((call) => ["commons.wikimedia.org", "api.openverse.org"].includes(new URL(call.url).host)),
+	);
+	assert.ok(fake.calls.every((call) => call.method === "GET"));
+	const few = await searchPhotos("Pena Palace", { limit: 1, fetchImpl: fake.fetchImpl });
+	assert.equal(few.length, 1);
 });
 
 it("a source that fails costs nothing: the others still answer", async () => {
@@ -137,7 +132,7 @@ it("a source that fails costs nothing: the others still answer", async () => {
 	const photos = await searchPhotos("Pena Palace", { limit: 8, fetchImpl: fake.fetchImpl });
 	assert.deepEqual(
 		photos.map((photo) => photo.caption),
-		["Okay", "Redirects"],
+		[],
 	);
 	assert.deepEqual(await searchPhotos("   ", { fetchImpl: fake.fetchImpl }), []);
 	const empty = (async (input: string | URL | Request) => {
@@ -174,65 +169,73 @@ it("refuses local or plain-http addresses, and follows a few https redirects of 
 	assert.equal(asked, 4);
 });
 
-it("asks Openverse with a bearer token from the saved app credentials, caching it, and anonymously when the exchange fails", async () => {
-	forgetOpenverseToken();
-	try {
-		let tokenCalls = 0;
-		const headersSeen: (string | null)[] = [];
-		const fake = (async (input: string | URL | Request, init?: RequestInit) => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-			const method = init?.method ?? "GET";
-			if (url === OPENVERSE_TOKEN_URL) {
-				tokenCalls += 1;
-				assert.equal(method, "POST");
-				const body = String(init?.body ?? "");
-				assert.match(body, /grant_type=client_credentials/);
-				assert.match(body, /client_id=app-id/);
-				assert.match(body, /client_secret=app-secret/);
-				return json({ access_token: "bearer-123", expires_in: 3600 });
-			}
-			if (url.startsWith("https://api.openverse.org/")) {
-				headersSeen.push(new Headers(init?.headers).get("authorization"));
-				return json(OPENVERSE_ANSWER);
-			}
-			if (url.startsWith("https://commons.wikimedia.org/")) return json({ query: { pages: [] } });
-			if (url === "https://93.184.216.34/ok.jpg")
-				return new Response(null, { status: 200, headers: { "content-type": "image/jpeg" } });
-			return new Response(null, { status: 404 });
-		}) as typeof fetch;
-		const options = { limit: 4, openverseKey: { id: "app-id", secret: "app-secret" }, fetchImpl: fake };
-		const first = await searchPhotos("Pena Palace", options);
-		assert.equal(tokenCalls, 1);
-		assert.deepEqual(headersSeen, ["Bearer bearer-123"]);
-		assert.ok(first.some((photo) => photo.caption === "Okay"));
-		// The token is kept for the next search inside its hour.
-		await searchPhotos("Pena Palace", options);
-		assert.equal(tokenCalls, 1);
-		assert.deepEqual(headersSeen, ["Bearer bearer-123", "Bearer bearer-123"]);
-		// No credentials: no token request, no Authorization header.
-		forgetOpenverseToken();
-		const plain = standIn();
-		await searchPhotos("Pena Palace", { limit: 2, fetchImpl: plain.fetchImpl });
-		const ov = plain.calls.find((call) => call.url.startsWith("https://api.openverse.org/"));
-		assert.equal(ov?.headers.get("authorization"), null);
-		// A failing exchange falls back to the anonymous search.
-		forgetOpenverseToken();
-		const failing = (async (input: string | URL | Request) => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-			if (url === OPENVERSE_TOKEN_URL) return new Response("no", { status: 500 });
-			if (url.startsWith("https://api.openverse.org/")) return json(OPENVERSE_ANSWER);
-			if (url.startsWith("https://commons.wikimedia.org/")) return json({ query: { pages: [] } });
-			if (url === "https://93.184.216.34/ok.jpg")
-				return new Response(null, { status: 200, headers: { "content-type": "image/jpeg" } });
-			return new Response(null, { status: 404 });
-		}) as typeof fetch;
-		const fallback = await searchPhotos("Pena Palace", {
-			limit: 2,
-			openverseKey: { id: "app-id", secret: "app-secret" },
-			fetchImpl: failing,
-		});
-		assert.ok(fallback.some((photo) => photo.caption === "Okay"));
-	} finally {
-		forgetOpenverseToken();
+it("fails closed on hostnames, normalized mapped addresses, non-default ports and redirect targets", async () => {
+	for (const address of ["::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:a00:1", "::ffff:a9fe:a9fe"]) {
+		assert.equal(isPublicAddress(address), false, address);
 	}
+	assert.equal(isPublicAddress("::ffff:5db8:d822"), true);
+	for (const url of [
+		"https://example.com/image.jpg",
+		"https://[::ffff:127.0.0.1]/image.jpg",
+		"https://[::ffff:5db8:d822]/image.jpg",
+		"https://93.184.216.34:8443/image.jpg",
+	]) {
+		assert.equal(await safeToFetch(url), false, url);
+		let calls = 0;
+		const fetchImpl = (async () => {
+			calls++;
+			return new Response();
+		}) as typeof fetch;
+		assert.equal(await loadsAsImage(fetchImpl, url), false);
+		assert.equal(calls, 0);
+	}
+	const calls: string[] = [];
+	const redirect = (async (input: string | URL | Request) => {
+		calls.push(String(input));
+		return new Response(null, { status: 302, headers: { location: "https://rebind.example/image.jpg" } });
+	}) as typeof fetch;
+	assert.equal(await loadsAsImage(redirect, "https://93.184.216.34/image.jpg"), false);
+	assert.deepEqual(calls, ["https://93.184.216.34/image.jpg"]);
+});
+
+it("disables redirects on provider searches and skips the unused token exchange", async () => {
+	const calls: { url: string; redirect: RequestRedirect | undefined }[] = [];
+	const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+		calls.push({ url: String(input), redirect: init?.redirect });
+		return new Response(null, { status: 302, headers: { location: "https://127.0.0.1/" } });
+	}) as typeof fetch;
+	await searchPhotos("test", { unsplashKey: "key", fetchImpl });
+	assert.equal(calls.length, 2);
+	assert.ok(calls.every((call) => !call.url.startsWith("https://api.openverse.org/")));
+	assert.ok(calls.every((call) => call.redirect === "error"));
+});
+
+it("accepts only approved image hosts from an already-authorized Openverse answer without probes", async () => {
+	const fake = standIn();
+	const answer = {
+		results: [
+			{
+				url: "https://upload.wikimedia.org/a/from-openverse.jpg",
+				title: "Commons via Openverse",
+				creator: "Ana",
+				license: "cc0",
+				provider: "wikimedia",
+			},
+			{ url: "https://images.unsplash.com/from-openverse.jpg", title: "Unsplash via Openverse", license: "cc0" },
+			{ url: "https://93.184.216.34/ok.jpg", title: "Third party", license: "cc0" },
+			{ url: "https://user@upload.wikimedia.org/a.jpg", title: "Credentialed", license: "cc0" },
+			{ url: "https://upload.wikimedia.org.evil.example/a.jpg", title: "Impostor", license: "cc0" },
+			{ url: "https://upload.wikimedia.org/a/file.jpg", title: "Vector", filetype: "svg", license: "cc0" },
+			{ url: "https://upload.wikimedia.org/a/page", title: "Unknown type", license: "cc0" },
+		],
+	};
+	const result = await searchPhotos("Pena Palace", { openverseAnswer: answer, fetchImpl: fake.fetchImpl });
+	assert.ok(result.some((photo) => photo.caption === "Commons via Openverse"));
+	assert.ok(result.some((photo) => photo.caption === "Unsplash via Openverse"));
+	assert.ok(
+		!result.some((photo) =>
+			["Third party", "Credentialed", "Impostor", "Vector", "Unknown type"].includes(photo.caption),
+		),
+	);
+	assert.ok(fake.calls.every((call) => call.url.startsWith("https://commons.wikimedia.org/")));
 });

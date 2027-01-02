@@ -60,7 +60,55 @@ it("boardHtml makes one self-contained page with title, blocks, follow-ups and a
 	assert.equal(boardHtml({ blocks: [] }).includes("<h1>Board</h1>"), true);
 });
 
+it("keeps chart readings in the exported HTML page", () => {
+	const blocks = readBoard([
+		{ type: "chart", kind: "scatter", series: [{ name: "Samples", points: [{ x: 1, y: 2, label: "A" }] }] },
+		{ type: "chart", kind: "line", x: ["Mon", "Tue"], series: [{ data: [1, null] }] },
+	]).blocks;
+	const html = boardHtml({ blocks });
+	assert.match(html, /Samples: A: 1 → 2/);
+	assert.match(html, /\[1, –\]/);
+});
+
 it("board_page tool is named and takes blocks like show", () => {
 	assert.equal(GENUI_BOARD_PAGE, "apo__genui__tools__board_page");
 	assert.equal(boardPageTool().name, GENUI_BOARD_PAGE);
+});
+
+it("exports nested content and single-column tables in HTML", () => {
+	const read = readBoard([
+		{ type: "story", slides: [{ title: "One", text: "Slide text" }, { title: "Two" }] },
+		{
+			type: "notes",
+			title: "Notes",
+			sections: [
+				{ title: "A", text: "Prose", rule: "Rule", figures: [{ type: "text", text: "Figure" }] },
+				{ title: "B", text: "More" },
+			],
+		},
+		{
+			type: "chart",
+			kind: "line",
+			x: ["A"],
+			series: [{ data: [1] }],
+			caveat: "Estimate",
+			point_info: { A: [{ type: "text", text: "Point detail" }] },
+		},
+		{
+			type: "tabs",
+			tabs: [
+				{ label: "First tab", children: [{ type: "text", text: "First body" }] },
+				{ label: "Second tab", children: [{ type: "text", text: "Second body" }] },
+			],
+		},
+		{ type: "table", title: "People", columns: [{ label: "Name" }], rows: [[{ text: "Ada" }], [{ text: "Bob" }]] },
+	]);
+	assert.deepEqual(read.problems, []);
+	const html = boardHtml({ blocks: read.blocks });
+	for (const part of ["Slide text", "Rule", "Figure", "Estimate", "Point detail", "First tab", "Second tab"])
+		assert.ok(html.includes(part), part);
+	assert.match(
+		html,
+		/<table><thead><tr><th>Name<\/th><\/tr><\/thead><tbody><tr><td>Ada<\/td><\/tr><tr><td>Bob<\/td><\/tr><\/tbody><\/table>/,
+	);
 });

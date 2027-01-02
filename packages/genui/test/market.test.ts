@@ -84,23 +84,13 @@ it("thin keeps the ends; seriesText and marketHistory describe the answer", asyn
 	const text = seriesText(series, "1y");
 	assert.match(text, /^AAPL — Apple Inc\. \(USD \$, 1y\)/);
 	assert.match(text, /Now 189\.5\$; 2 closes from 185\.14 to 188\.2 \(\+1\.7%\)/);
-	const requested: string[] = [];
-	const fakeFetch = (async (url: string) => {
-		requested.push(String(url));
-		return new Response(JSON.stringify(CHART), { status: 200, headers: { "content-type": "application/json" } });
-	}) as unknown as typeof fetch;
-	const answer = await marketHistory("aapl", "year", { fetchImpl: fakeFetch });
-	assert.equal(requested.length, 1);
-	assert.match(
-		requested[0] ?? "",
-		/^https:\/\/query1\.finance\.yahoo\.com\/v8\/finance\/chart\/AAPL\?range=1y&interval=1d$/,
-	);
-	assert.match(answer, /AAPL — Apple Inc\./);
-	const failing = (async () => new Response("no", { status: 429 })) as unknown as typeof fetch;
-	assert.match(String(await pricesFor("AAPL", "1y", { fetchImpl: failing })), /HTTP 429/);
-	const throwing = (async () => {
-		throw new Error("down");
-	}) as unknown as typeof fetch;
-	assert.match(String(await pricesFor("AAPL", "1y", { fetchImpl: throwing })), /did not answer/);
+	let requests = 0;
+	const fakeFetch = (async () => {
+		requests++;
+		return new Response(JSON.stringify(CHART));
+	}) as typeof fetch;
+	assert.match(await marketHistory("aapl", "year", { fetchImpl: fakeFetch }), /no policy-gated market connection/);
+	assert.match(String(await pricesFor("AAPL", "1y", { fetchImpl: fakeFetch })), /no policy-gated market connection/);
 	assert.match(await marketHistory("!!", undefined, { fetchImpl: fakeFetch }), /Name at least one ticker/);
+	assert.equal(requests, 0);
 });

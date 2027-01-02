@@ -23,6 +23,7 @@ import {
 	thingServer,
 } from "@earendil-works/pi-roam/v1/server";
 import { groupSwitches } from "./blocks.ts";
+import { serveConnections } from "./connection.ts";
 import {
 	type BlockGroupName,
 	Disabled,
@@ -31,9 +32,17 @@ import {
 	type GenuiSwitch,
 	GenuiToolsKind,
 } from "./contract.ts";
+import { serveMarketConnections } from "./market-connection.ts";
+import { serveMarketSearch } from "./market-server.ts";
+import { serveOpenverseConnections } from "./openverse-connection.ts";
 import { servePhotos } from "./photos-server.ts";
 import { genuiPlugin } from "./plugin.ts";
 import { type PresetName, presetKeptOff } from "./presets.ts";
+import { serveUnsplashConnections } from "./unsplash-connection.ts";
+import { serveVideoConnections } from "./video-connection.ts";
+import { serveVideoSearch } from "./video-server.ts";
+import { serveWeatherConnections } from "./weather-connection.ts";
+import { serveWeatherSearch } from "./weather-server.ts";
 
 /** The switches named in `names`, in the order Settings lists them (names no longer known are left out). */
 export function inOrder(names: readonly string[]): GenuiSwitch[] {
@@ -136,6 +145,15 @@ const VIDEO_CSP: Readonly<Record<string, readonly string[]>> = {
 export default defineFacet((host, self) => {
 	serveRequestTypes(self, [GenuiRequest]);
 	serveTools(host, GenuiToolsKind);
+	serveConnections(host);
+	serveMarketConnections(host);
+	serveMarketSearch(host);
+	serveOpenverseConnections(host);
+	serveVideoConnections(host);
+	serveVideoSearch(host);
+	serveUnsplashConnections(host);
+	serveWeatherConnections(host);
+	serveWeatherSearch(host);
 	// The page's CSP starts with 'self' data: blob: for images; ours adds any https host the board's photos come from.
 	contribute(host, genuiPlugin.id("page-photos"), (self) =>
 		self.contribute(Http, { csp: { ...PHOTO_CSP, ...VIDEO_CSP } }),

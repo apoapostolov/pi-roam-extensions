@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { GENUI_VIDEOS } from "../names.ts";
 import { videosTool } from "../tools.ts";
-import { askVideo, factsFrom, factsText, oembedUrl, videosAnswer } from "../videos.ts";
+import { askVideo, factsFrom, factsText, oembedUrl, videosAnswer, videoTarget } from "../videos.ts";
 
 const YT_JSON = {
 	title: "Big Buck Bunny",
@@ -22,7 +22,7 @@ const VIMEO_JSON = {
 it("oembedUrl builds the site address, and null for files or non-videos", () => {
 	assert.equal(
 		oembedUrl("https://youtu.be/aqz-KE-bpKQ"),
-		"https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Daqz-KE-bpKQ&format=json",
+		"https://www.youtube.com/oembed?url=https%3A%2F%2Fyoutu.be%2Faqz-KE-bpKQ&format=json",
 	);
 	assert.equal(
 		oembedUrl("https://vimeo.com/76979871"),
@@ -30,6 +30,25 @@ it("oembedUrl builds the site address, and null for files or non-videos", () => 
 	);
 	assert.equal(oembedUrl("https://x.org/tide.mp4"), null);
 	assert.equal(oembedUrl("https://example.com/page"), null);
+});
+
+it("normalizes public targets and rejects credentialed or unlisted addresses", () => {
+	assert.deepEqual(videoTarget("https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=30"), {
+		site: "youtube",
+		target: "https://youtu.be/aqz-KE-bpKQ",
+	});
+	assert.deepEqual(videoTarget("https://player.vimeo.com/video/76979871"), {
+		site: "vimeo",
+		target: "https://vimeo.com/76979871",
+	});
+	for (const url of [
+		"http://youtu.be/aqz-KE-bpKQ",
+		"https://user:pass@youtu.be/aqz-KE-bpKQ",
+		"https://youtu.be:8443/aqz-KE-bpKQ",
+		"https://vimeo.com/76979871/aabbcc",
+		"https://example.com/aqz-KE-bpKQ",
+	])
+		assert.equal(videoTarget(url), null);
 });
 
 it("factsFrom trims, clamps and keeps only Vimeo posters", () => {
@@ -66,46 +85,40 @@ it("factsFrom trims, clamps and keeps only Vimeo posters", () => {
 	);
 });
 
-it("askVideo answers facts or the reason there are none", async () => {
-	const ok = (async () => new Response(JSON.stringify(yt()), { status: 200 })) as unknown as typeof fetch;
-	function yt() {
-		return {
-			title: "Big Buck Bunny",
-			author_name: "Blender",
-			thumbnail_width: 1280,
-			thumbnail_height: 720,
-			thumbnail_url: "https://i.ytimg.com/x.jpg",
-		};
-	}
-	const facts = await askVideo("https://youtu.be/aqz-KE-bpKQ", { fetchImpl: ok });
-	assert.ok(typeof facts !== "string");
-	if (typeof facts === "string") return;
-	assert.equal(facts.name, "Big Buck Bunny");
-	const notFound = (async () => new Response("", { status: 404 })) as unknown as typeof fetch;
-	assert.match(
-		String(await askVideo("https://youtu.be/aqz-KE-bpKQ", { fetchImpl: notFound })),
-		/YouTube has no such video/,
-	);
-	const priv = (async () => new Response("", { status: 401 })) as unknown as typeof fetch;
-	assert.match(
-		String(await askVideo("https://vimeo.com/76979871", { fetchImpl: priv })),
-		/can't be played outside Vimeo/,
-	);
-	const down = (async () => {
-		throw new Error("down");
-	}) as unknown as typeof fetch;
-	assert.match(String(await askVideo("https://vimeo.com/76979871", { fetchImpl: down })), /did not answer/);
-	const limited = (async () => new Response("", { status: 429 })) as unknown as typeof fetch;
-	assert.match(String(await askVideo("https://vimeo.com/76979871", { fetchImpl: limited })), /HTTP 429/);
-	assert.match(String(await askVideo("https://example.com/x", { fetchImpl: ok })), /Not a video link/);
-	assert.match(String(await askVideo("https://x.org/tide.mp4", { fetchImpl: ok })), /nothing to look up/);
+it("video lookup fails closed without a scoped lookup", async () => {
+	assert.match(String(await askVideo("https://youtu.be/aqz-KE-bpKQ")), /unavailable/);
+	assert.match(String(await askVideo("https://vimeo.com/76979871")), /unavailable/);
+	assert.match(String(await askVideo("https://example.com/x")), /Not a video link/);
+	assert.match(String(await askVideo("https://x.org/tide.mp4")), /nothing to look up/);
+	assert.match(String(await askVideo("https://vimeo.com/76979871/8272103f6e")), /cannot be used/);
 	assert.match(await videosAnswer([]), /at least one/);
-	const all = await videosAnswer(["https://youtu.be/aqz-KE-bpKQ", "https://example.com/x"], { fetchImpl: ok });
-	assert.match(all, /Big Buck Bunny · by Blender/);
-	assert.match(all, /Not a video link/);
+	const all = await videosAnswer(["https://youtu.be/aqz-KE-bpKQ", "https://vimeo.com/76979871"]);
+	assert.equal((all.match(/unavailable/g) ?? []).length, 2);
 });
 
 it("the tool is named videos", () => {
 	assert.equal(GENUI_VIDEOS, "apo__genui__tools__videos");
 	assert.equal(videosTool().name, GENUI_VIDEOS);
+});
+
+it("labels every unsuccessful video in a mixed batch with its input URL", async () => {
+	const first = "https://youtu.be/aqz-KE-bpKQ";
+	const second = "https://vimeo.com/76979871";
+	const third = "https://youtu.be/abcdefghijk";
+	const invalid = "https://example.com/not-video";
+	const file = "https://example.com/file.mp4";
+	const result = await videosAnswer([first, second, third, invalid, file], {
+		video: async (target) =>
+			target === third
+				? { name: "Title", by: "Author", ratio: 1.7778, poster: "" }
+				: "Video metadata is unavailable.",
+	});
+	const lines = result.split("\n");
+	assert.deepEqual(lines, [
+		`${first}: Video metadata is unavailable.`,
+		`${second}: Video metadata is unavailable.`,
+		"Title · by Author · ratio 1.7778",
+		`Not a video link: ${invalid}`,
+		`${file}: A file plays as it is: nothing to look up.`,
+	]);
 });

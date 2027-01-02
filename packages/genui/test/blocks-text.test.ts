@@ -31,6 +31,38 @@ it("writes headings, text, charts, kpis, lists and tables as Markdown", () => {
 	);
 });
 
+it("keeps chart readings, missing values and range bounds in text", () => {
+	assert.match(
+		one({ type: "chart", kind: "line", x: ["Mon", "Tue", "Wed"], series: [{ name: "High", data: [29, null, 27] }] }),
+		/High: \[29, –, 27\]/,
+	);
+	assert.match(
+		one({
+			type: "chart",
+			kind: "scatter",
+			series: [
+				{
+					name: "Samples",
+					points: [
+						{ x: 1, y: 2, label: "A" },
+						{ x: 3, y: 4 },
+					],
+				},
+			],
+		}),
+		/Samples:.*A.*1 → 2.*3 → 4/,
+	);
+	assert.match(
+		one({
+			type: "chart",
+			kind: "range",
+			x: ["Mon"],
+			series: [{ name: "Forecast", spans: [{ low: 3, high: 9, now: 5 }] }],
+		}),
+		/Forecast:.*Mon.*3.*9.*5/,
+	);
+});
+
 it("writes interactive and explainer blocks, nested blocks and follow-ups", () => {
 	assert.equal(one({ type: "callout", text: "Careful\nnow" }), "> Careful\n> now");
 	assert.equal(one({ type: "quote", text: "Soon", author: "Someone", source: "A Book" }), "> Soon\n— Someone");
@@ -129,4 +161,77 @@ it("describes notes, story, motion, video, drawing, weather, flow and layers", (
 		"![A](https://example.com/a.jpg)",
 	);
 	assert.equal(one({ type: "result", title: "Answer", body: "42" }), "**Answer**\n42");
+});
+
+it("exports story and notes content, chart caveats and details, and tab labels", () => {
+	const text = mark([
+		{
+			type: "story",
+			title: "Deck",
+			slides: [
+				{
+					title: "First",
+					text: "Slide prose",
+					by: "Ada",
+					points: [{ head: "Point", detail: "Explanation" }],
+					children: [{ type: "text", text: "Slide child" }],
+				},
+				{ title: "Second" },
+			],
+		},
+		{
+			type: "notes",
+			title: "Book",
+			by: "Writer",
+			cover: { type: "text", text: "Cover text" },
+			sections: [
+				{ title: "One", text: "Prose", rule: "Remember this", figures: [{ type: "text", text: "Figure text" }] },
+				{ title: "Two", text: "More" },
+			],
+		},
+		{
+			type: "chart",
+			kind: "line",
+			x: ["A"],
+			series: [{ data: [1] }],
+			caveat: "Estimated",
+			point_info: { A: [{ type: "text", text: "Point detail" }] },
+			info: [{ type: "text", text: "Chart detail" }],
+			info_title: "Chart context",
+		},
+		{ type: "list", items: [{ title: "Item", info: [{ type: "text", text: "Item detail" }] }] },
+		{
+			type: "tabs",
+			tabs: [
+				{ label: "Alpha", children: [{ type: "text", text: "A content" }] },
+				{ label: "Beta", children: [{ type: "text", text: "B content" }] },
+			],
+		},
+	]);
+	for (const part of [
+		"Slide prose",
+		"Ada",
+		"Point",
+		"Explanation",
+		"Slide child",
+		"Writer",
+		"Cover text",
+		"Remember this",
+		"Figure text",
+		"Estimated",
+		"Point detail",
+		"Chart context",
+		"Chart detail",
+		"Item detail",
+		"Alpha",
+		"Beta",
+	])
+		assert.ok(text.includes(part), part);
+});
+
+it("marks a one-column table unambiguously", () => {
+	assert.equal(
+		one({ type: "table", columns: [{ label: "Name" }], rows: [[{ text: "Ada" }]] }),
+		"| Name |\n| --- |\n| Ada |",
+	);
 });

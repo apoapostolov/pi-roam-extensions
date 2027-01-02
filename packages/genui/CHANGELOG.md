@@ -1,3 +1,47 @@
+## [1.2.0]
+
+- Editorial review: the root README keeps “feature” for Agent Profiles' optional fallback model and “features” for
+  Todo's grouped subtask changes; both describe existing releases accurately. Its colon-led lists describe the controls
+  in the Humanizer and Coordinator release notes and the pictured Idle Compact, Ask & Next Steps, Agent Profiles and
+  Decision API screens, so they remain useful to readers.
+
+- Photo searches keep watching every selected connection until all providers finish, canceling the combined search if
+  any policy is revoked and preventing subsequent provider requests.
+
+- Photo searches start configured providers concurrently after policy checks; each provider can fail independently.
+  Video metadata now reports provider HTTP errors separately from connection-policy failures.
+
+- Photo searches continue with allowed providers when Wikimedia is unavailable, while Wikimedia policy refusals still
+  stop the request. Unreadable saved Unsplash credentials are reported. Video batch failures identify the affected link.
+
+- Today keeps its other sections when weather connections are missing, ambiguous or blocked, and shows weather as
+  unavailable instead of failing the dashboard.
+
+- Added New-sheet forms for Wikimedia, Unsplash and both weather connections, with each fixed endpoint shown before
+  making it. Connections can now be set up in the workspace where they should apply.
+
+- Restored YouTube and Vimeo metadata for public videos through scoped provider and per-video connections. Device
+  policy judges both the fixed oEmbed endpoint and the canonical video URL; neither request follows redirects.
+
+- Restored Yahoo Finance market history and Today stocks through user-made, scoped per-ticker connections. Policy
+  judges each ticker's actual URL; missing, blocked or ambiguous connections make no request for that ticker.
+
+- Today weather now runs on the server through scoped, policy-restricted Open-Meteo geocoding and forecast connections.
+  Missing, blocked or ambiguous connections refuse the weather request before either endpoint is contacted.
+
+- Unsplash photo searches now require their own nearest restricted connection when a key is set. Missing, blocked or
+  ambiguous connections refuse the search before either provider is contacted; policy changes cancel active requests.
+
+- Photo search now uses the nearest unseeded, device-policy-restricted Wikimedia connection. A missing, blocked or
+  ambiguous nearest connection refuses the search before any request; a policy change cancels an active connection.
+
+- Restored Openverse search through an optional restricted search connection and a separate restricted OAuth token
+  connection when credentials are saved. Only raster results on approved Wikimedia or Unsplash image hosts are used;
+  third-party image hosts are omitted. Photo searches do not probe image URLs; provider requests do not follow redirects.
+
+- Board text and HTML exports include scatter coordinates and range bounds, and show missing chart readings as `–`.
+  This adapts the chart text improvements from hermes-genui 0.6.1. Exports remain unbounded and retain every reading.
+
 ## [1.1.3]
 
 Fix: a preset no longer turns the ideas chip back on when someone had switched it off by hand.
@@ -7,7 +51,7 @@ Fix: a preset no longer turns the ideas chip back on when someone had switched i
   `current` has it off and is not exactly the off preset (every other preset leaves ideas on, so ideas off there was
   a manual pick or Custom; the off preset's own ideas off is not manual and a preset after it turns ideas on again).
 - Used by the server's `setPreset` (Settings preset picker and the command menu / /genui page's edits), by the
-  command page's `makeIn` when the place only inherits the preset from above, and by the make form's preset rows.
+  command page's `makeIn` for a place inheriting its preset from above, and by the make form's preset rows.
 - No schema or contract change. Covered by unit tests and the live harness test (ideas off survives a preset; the
   off preset does not count as manual).
 
@@ -45,8 +89,8 @@ this session or the project. Plus an `advancedCharts` switch and a much shorter 
   inherits the project's), and **Use project setting** deletes that override through the new `inherit` method so the
   project's applies again. **Project** edits the project's own GenUI thing, or makes one there when the project only
   inherits Pi's seed (Pi's seed is never edited by the command).
-- When the reader cannot change the preset at a place the choices are shown disabled with a note (or a read-only
-  line naming where a project's preset comes from).
+- A reader who cannot change the preset at a place sees disabled choices with a note (or a read-only line naming
+  where a project's preset comes from).
 - **Typed /genui**: offered in the composer's / completion list (beside prompt templates and /compact), inserting '/genui '. On Enter, a message that is exactly '/genui' (optionally a preset and 'project' or 'session', in any order) is not sent: the composer part clears the field and opens the same preset page in the command menu, the named preset listed first in each group. Anything else is sent as typed.
 
 ### Leaner guide
