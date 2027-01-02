@@ -1,5 +1,4 @@
-import { Stack, Text } from "@earendil-works/elanor-react";
-import { Switch } from "@earendil-works/elanor-react";
+import { Stack, Switch, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { AddIcon, thingPage, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { FoldersKind } from "./contract.ts";
