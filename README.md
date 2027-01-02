@@ -25,6 +25,8 @@
 
 ## What's new
 
+**Skills Folder Manager 1.0.0** — Opt into skill folders from other agentic harnesses (Claude Code, Codex, Gemini, Hermes, and more) through switches in Global Settings, with per-folder skill counts. Off by default.
+
 **GenUI 1.2.0** — Photo search now supports Openverse again, along with Wikimedia and Unsplash.
 You can set workspace-scoped connections and device policy controls for it. Today weather, market
 history, and video metadata also use scoped connections, so you can decide where each provider is
@@ -72,6 +74,7 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 | [Drag to Move](packages/drag-to-move/README.md) | Drag a session in the coding sidebar to move it between projects, out to the top level, or into a nested workspace, with spring-loaded folders, a live drop badge, a what-if review before anything is lost, and the row's mention drag still intact. | `pi-roam plugin install npm:@apoapostolov/pi-roam-drag-to-move` |
 | [GenUI](packages/genui/README.md) | Visual, interactive blocks under the reply — charts, tables, photos, checklists, forms, a calculator — with per-project switches for every block, a photo search (Wikimedia, Openverse, Unsplash with your key) and responses that come back as the next message. | `pi-roam plugin install npm:@apoapostolov/pi-roam-genui` |
 | [Idle Compact](packages/idle-compact/README.md) | Compacts an idle session before its prompt cache expires, summarizing through the cached conversation prefix at cache-read rates. | `pi-roam plugin install npm:@apoapostolov/pi-roam-idle-compact` |
+| [Skills Folder Manager](packages/skills-folder-manager/README.md) | Opt into skill folders from other agentic harnesses (Claude Code, Codex, Gemini, Hermes, and more) through switches in Global Settings, with per-folder skill counts. | `pi-roam plugin install npm:@apoapostolov/pi-roam-skills-folder-manager` |
 | [Inline Images](packages/inline-images/README.md) | Shows images right in the chat: the ones an answer names, the ones the agent read, generated or got from a tool in that turn, and the ones you attach, paste or name with `@`, with a full-screen viewer, zoom and download. | `pi-roam plugin install npm:@apoapostolov/pi-roam-inline-images` |
 | [OpenCode Go Account Manager](packages/opencode-go-account-manager/README.md) | Manages your OpenCode Go accounts: rotates API keys by remaining quota and shows the quota pill in the title bar, beside the account. | `pi-roam plugin install npm:@apoapostolov/pi-roam-opencode-go-account-manager` |
 | [Coordinator](packages/coordinator/README.md) | One conversation that coordinates your work: it splits it into threads, each a session of its own, with a list of what every thread needs from you, questions answered in place, reports of finished runs with links to what threads made, a server-kept limit on working threads, and an agent tool that makes a coordinator. | `pi-roam plugin install npm:@apoapostolov/pi-roam-coordinator` |
