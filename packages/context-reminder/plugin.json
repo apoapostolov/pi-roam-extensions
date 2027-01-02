@@ -1,7 +1,0 @@
-{
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "apo.context-reminder",
-	"version": "1.0.0",
-	"title": "Context Reminder",
-	"description": "Asks agents, and subagents you forgot about, to wrap up instead of growing their context forever. You set when."
-}
