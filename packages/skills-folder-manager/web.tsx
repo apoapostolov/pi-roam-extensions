@@ -1,6 +1,6 @@
-import { Stack } from "@earendil-works/elanor-react";
+import { Stack, Switch, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { AddIcon, SwitchRow, thingPage, useAction, useMessages, useWatch } from "@earendil-works/pi-roam/v1/web";
+import { AddIcon, thingPage, useAction, useMessages, useWatch } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { FoldersKind } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -65,23 +65,28 @@ function FoldersSettings({ held }: { held: any }) {
 	return (
 		<Stack gap="xxSmall">
 			{FOLDERS.map((f) => (
-				<SwitchRow
+				<div
 					key={f.path}
-					checked={list.includes(f.path)}
-					label={`${f.name} (${counts[f.path] ?? 0})`}
-					onChange={
-						edit === undefined || action.pending
-							? undefined
-							: (on: boolean) => {
-									void action.run((ctx: any) =>
-										edit.set(
-											{ enabled: JSON.stringify(on ? [...list, f.path] : list.filter((p) => p !== f.path)) },
-											ctx,
-										),
-									);
+					style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 0" }}
+				>
+					<Text style={{ fontSize: "14px" }}>{f.name}</Text>
+					<div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+						<Text style={{ fontSize: "14px", opacity: 0.6 }}>{counts[f.path] ?? 0}</Text>
+						<Switch.Root
+							checked={list.includes(f.path)}
+							onCheckedChange={(on: boolean) => {
+								if (on) {
+									if (!list.includes(f.path)) toggle(f.path);
+								} else {
+									if (list.includes(f.path)) toggle(f.path);
 								}
-					}
-				/>
+							}}
+							disabled={edit === undefined || action.pending}
+						>
+							<Switch.Thumb />
+						</Switch.Root>
+					</div>
+				</div>
 			))}
 		</Stack>
 	);
