@@ -1,0 +1,143 @@
+.band {
+	padding: var(--semantic-dimension-space-padding-xx-large) var(--semantic-dimension-space-padding-small) 0;
+}
+
+.band[data-off] {
+	opacity: 0.45;
+}
+
+.head,
+.ends {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.name {
+	margin: 0;
+	font: var(--semantic-typography-ui-label);
+}
+
+.quiet,
+.ends {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.bar {
+	position: relative;
+	block-size: 88px;
+	margin: 12px 10px 0;
+	user-select: none;
+	-webkit-user-select: none;
+	/* A finger that goes up or down still scrolls the page. */
+	touch-action: pan-y;
+}
+
+.track {
+	position: absolute;
+	inset: 26px 0 auto;
+	block-size: 10px;
+	overflow: hidden;
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-fill-secondary);
+}
+
+.zone {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 0;
+	background: var(--semantic-color-background-fill-secondary-warning);
+}
+
+.tick {
+	position: absolute;
+	inset-block-start: 26px;
+	inline-size: 2px;
+	block-size: 10px;
+	margin-inline-start: -1px;
+	background: var(--semantic-color-icon-information);
+	opacity: 0.55;
+}
+
+.label {
+	position: absolute;
+	inset-block-start: -2px;
+	transform: translateX(-50%);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* The slider a keyboard and a screen reader have; what is seen is the handle after it. */
+.input {
+	position: absolute;
+	inset: 0 0 auto;
+	inline-size: 100%;
+	block-size: 44px;
+	margin: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.handle {
+	position: absolute;
+	inset-block-start: 20px;
+	box-sizing: border-box;
+	inline-size: 22px;
+	block-size: 22px;
+	margin-inline-start: -11px;
+	border: 2px solid var(--semantic-color-icon-information);
+	border-radius: 50%;
+	background: var(--semantic-color-background-canvas);
+	cursor: grab;
+}
+
+.handle[data-handle="first"] {
+	background: var(--semantic-color-icon-information);
+}
+
+/* It hangs under its mark, by a thread: next to the first one there is room for a finger. */
+.handle[data-handle="step"] {
+	inset-block-start: 46px;
+}
+
+.handle[data-handle="step"]::before {
+	position: absolute;
+	inset-block-end: 100%;
+	inset-inline-start: 50%;
+	inline-size: 2px;
+	block-size: 22px;
+	margin-inline-start: -1px;
+	background: var(--semantic-color-icon-information);
+	content: "";
+}
+
+.handle[data-held] {
+	cursor: grabbing;
+}
+
+.bar[data-disabled] .handle {
+	cursor: default;
+}
+
+.input:focus-visible + .handle {
+	z-index: 1;
+	outline: var(--semantic-dimension-border-width-focus-ring) solid var(--semantic-color-focus-ring);
+	outline-offset: 2px;
+}
+
+.ends {
+	margin: -14px 10px 6px;
+	pointer-events: none;
+}
+
+.end {
+	color: var(--semantic-color-text-warning);
+}
+
+.say {
+	margin: 0;
+	font: var(--semantic-typography-ui-secondary);
+}
