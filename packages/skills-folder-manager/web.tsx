@@ -1,6 +1,6 @@
-import { Stack, Switch, Text } from "@earendil-works/elanor-react";
+import { Stack } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { AddIcon, thingPage, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { AddIcon, SwitchRow, thingPage, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { FoldersKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -42,19 +42,26 @@ function FoldersSettings({ held }: { held: any }) {
 	} catch {
 		list = [];
 	}
-	const toggle = (path: string) => {
-		const next = list.includes(path) ? list.filter((p) => p !== path) : [...list, path];
-		if (write) action.run((ctx: any) => write.set({ enabled: JSON.stringify(next) }, ctx));
-	};
 	return (
-		<Stack gap="small">
+		<Stack gap="xxSmall">
 			{FOLDERS.map((f) => (
-				<div key={f.path} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-					<Text>{f.name}</Text>
-					<Switch.Root checked={list.includes(f.path)} onCheckedChange={() => toggle(f.path)} disabled={!write}>
-						<Switch.Thumb />
-					</Switch.Root>
-				</div>
+				<SwitchRow
+					key={f.path}
+					checked={list.includes(f.path)}
+					label={f.name}
+					onChange={
+						write === undefined || action.pending
+							? undefined
+							: (on: boolean) => {
+									void action.run((ctx: any) =>
+										write.set(
+											{ enabled: JSON.stringify(on ? [...list, f.path] : list.filter((p) => p !== f.path)) },
+											ctx,
+										),
+									);
+								}
+					}
+				/>
 			))}
 		</Stack>
 	);
