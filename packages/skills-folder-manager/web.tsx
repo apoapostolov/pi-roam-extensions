@@ -35,7 +35,7 @@ export default defineFacet((_host, self) => {
 
 function FoldersSettings({ held }: { held: any }) {
 	const enabled = useWatch(held.can.read?.enabled);
-	const edit = held.can.edit;
+	const edit = held.can.read;
 	const action = useAction(held);
 	const scan = useAction(held);
 	const [counts, setCounts] = useState<Record<string, number>>({});
