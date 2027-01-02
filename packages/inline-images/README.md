@@ -6,6 +6,8 @@ See images right in the Pi Roam chat, instead of opening each one from its file 
 
 ![Inline image gallery in chat](docs/inline-images.png)
 
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
 ## Install
 
 ```text

@@ -115,6 +115,8 @@ Adapted from **Voice Gate** 1.5.0 in [apoapostolov/hermes-agent-awesome-plugins]
 and the ten reader checks are its work, ported to TypeScript with a Pi Roam tools kind, a settings thing and the
 standing prompt line in place of the turn-time gate.
 
+Requires Pi Roam `^1.12.0` (1.12.0 or newer).
+
 ## Install
 
 ```sh
