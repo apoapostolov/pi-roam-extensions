@@ -1,0 +1,30 @@
+{
+	"name": "@apoapostolov/pi-roam-skills-folder-manager",
+	"version": "0.1.0",
+	"type": "module",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/apoapostolov/pi-roam-extensions.git",
+		"directory": "packages/skills-folder-manager"
+	},
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-roam": "1.12.0"
+	},
+	"scripts": {
+		"format": "biome check --write .",
+		"check": "tsc -p . && biome check . && pi-roam plugin check .",
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\"",
+		"test:page": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 --test-force-exit \"test/*.test.tsx\""
+	},
+	"description": "Expand Pi Roam skill discovery to include skills from other agentic harnesses (Claude Code, Codex, Hermes, and more)."
+}
