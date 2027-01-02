@@ -31,8 +31,6 @@
 
 **Session Highlight 1.1.0** — Six new looks for highlighted sessions in the sidebar: Icon Inside, Underline, Glow, Frame, Beam, and Dot. Each one works with the Bold, Pill, and Chip shapes. The switches are now lined up in rows of thirds, and any saved highlights automatically migrate over.
 
-**Context Reminder 1.0.0** — This is the first release under Apo's plugins, renamed from `socaseinpoint.context-reminder`. A fresh install seeds its own reminder. When an agent's context reaches a mark you set, it gets one short message to save where it stopped and wrap up, and the main agent checks with you before handing off. You set the first reminder and step for large and standard windows, choose Early, Balanced or Late, and override per project or session.
-
 **Conversation Navigation 1.0.0** — First release under Apo's plugins. It's a timeline rail for conversation turns, full-text search across paged history with `Tab` completion, synced bookmarks and search history, and composer shortcuts (`↑`/`↓` for prompt recall, `Ctrl+S` to stash a draft, `Ctrl+U`/`Ctrl+W`/`Ctrl+Y` for editing) with customizable keys. The rail's bottom tick now lands on the conversation's newest reply.
 
 **Project Orchestrator 1.2.0** — New projects get suggested default roles automatically. You can also toggle whether worker-role classification is on by default in Global Settings, which has a cleaner layout now with bigger section headings, shorter hints, and autocomplete for skill names. Also fixed an issue where the UI would freeze and crash with a React error after long sessions, triggered when workers started or reported.
@@ -81,7 +79,6 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 | [Todo](packages/todo/README.md) | The agent's ordered todo list for a session: tasks with statuses, cancellation, cleanup, dependencies and an important mark, in a pill above the composer that expands into a panel on hover with inline actions. | `pi-roam plugin install npm:@apoapostolov/pi-roam-todo` |
 | [Agent Profiles](packages/agent-profiles/README.md) | Reusable role presets with role prompts, models, thinking levels, switching policies, per-conversation snapshots and native subagent delegation; in a working session the profile selector sits in the composer's footer before the model picker. | `pi-roam plugin install npm:@apoapostolov/pi-roam-agent-profiles` |
 | [Conversation Navigation](packages/conversation-navigation/README.md) | A vertical timeline rail of conversation turns with centered steps, full-text search, synced bookmarks and search history, composer shortcuts and a synced prompt stash. | `pi-roam plugin install npm:@apoapostolov/pi-roam-conversation-navigation` |
-| [Context Reminder](packages/context-reminder/README.md) | Asks agents, and subagents you forgot about, to wrap up when their context reaches a mark you set: one short message that asks the main agent about a handoff to a fresh context, has a subagent hand in its report, or hands off by itself when an owner allows it — with first-reminder and step bars per model window, Early/Balanced/Late sets, the handoff choice, a switch and per-project or per-session overrides. | `pi-roam plugin install npm:@apoapostolov/pi-roam-context-reminder` |
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
@@ -104,79 +101,74 @@ Agent skills that pair with the extensions live in [`skills/`](skills/README.md)
 
 ## See the Plugins
 
-Captures of the extensions' own surfaces from the running app, with scripted agents: panels, dialogs, sidebars and Settings pages. They show the Coordinator beside its threads, Project Orchestrator's Project panel, the Routines table, Context Reminder's settings and project override, the Agent Profiles picker and Settings, Caretaker's Sessions heading and Settings, the Session Highlight dialog, themes and highlighted row, Conversation Navigation's search and settings, Decision API's Settings and Add provider sheet, Service Manager's Service panel and artifacts menu, plus Idle Compact's context popover and Settings, the OpenCode Go pool's quota chip and Settings, Ask & Next Steps' two cards, Todo's panel and Settings, and GenUI's four example panels — Kyoto, the Colosseum, the Webb telescope and coffee — drawn by the plugin's board on Elanor tokens with Wikimedia Commons photos.
+Captures of the extensions' own surfaces from the running app, with scripted agents: panels, dialogs, sidebars and Settings pages. They show the Coordinator beside its threads, Project Orchestrator's Project panel, the Routines table, the Agent Profiles picker and Settings, Caretaker's Sessions heading and Settings, the Session Highlight dialog, themes and highlighted row, Conversation Navigation's search and settings, Decision API's Settings and Add provider sheet, Service Manager's Service panel and artifacts menu, plus Idle Compact's context popover and Settings, the OpenCode Go pool's quota chip and Settings, Ask & Next Steps' two cards, Todo's panel and Settings, and GenUI's four example panels — Kyoto, the Colosseum, the Webb telescope and coffee — drawn by the plugin's board on Elanor tokens with Wikimedia Commons photos.
 
 <div align="center">
 <table>
-  <tr>
+<tr>
     <td align="center" valign="top" width="33%"><a href="packages/idle-compact/README.md"><img src="packages/idle-compact/docs/screenshot-context.png" width="240" alt="The context figure popover with Used and Free rows, an Idle compact in ~58 min row, and a full-width outline Compact now button" /></a><br /><sub><a href="packages/idle-compact/README.md"><strong>Idle Compact</strong></a><br />The context popover: idle status, savings and Compact now</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/idle-compact/README.md"><img src="packages/idle-compact/docs/screenshot-settings.png" width="260" alt="The Idle Compact Settings page with Automatic idle compaction on and Auto-compact at 60% of the context window" /></a><br /><sub><a href="packages/idle-compact/README.md"><strong>Idle Compact</strong></a><br />The Settings: automatic compaction and the auto-compact percentage</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-settings.png" width="260" alt="OpenCode Go Account Manager settings page with three keys, square-segment period bars, and the check interval, rotate-below and show-below rows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The pool's Settings: keys, period bars, check interval, threshold and pill windows</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/opencode-go-account-manager/README.md"><img src="packages/opencode-go-account-manager/docs/screenshot-chip.png" width="260" alt="The quota chip in the window's title bar: a ring gauge and the remaining quota in the 5h, week and month windows" /></a><br /><sub><a href="packages/opencode-go-account-manager/README.md"><strong>OpenCode Go Account Manager</strong></a><br />The title bar chip: a ring gauge and the remaining quota, only the windows that matter</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="33%"><a href="packages/ask-next/README.md"><img src="packages/ask-next/docs/screenshot-ask.png" width="260" alt="The Ask card: numbered question tabs with Review, choice rows, the Other field as a two-line frame, and Rephrase left of the underlined Comment beside Not now and Send answers" /></a><br /><sub><a href="packages/ask-next/README.md"><strong>Ask &amp; Next Steps</strong></a><br />The Ask card: tabs, choices, Other and Rephrase beside the Comment</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/ask-next/README.md"><img src="packages/ask-next/docs/screenshot-next-steps.png" width="260" alt="The Next steps card: option rows with a star Recommended pill and a warning-glyph Risky pill, the Something else field, and Explain options left of right-aligned Not now and Send" /></a><br /><sub><a href="packages/ask-next/README.md"><strong>Ask &amp; Next Steps</strong></a><br />The Next steps card: options, Recommended / Risky pills and Explain options</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="33%"><a href="packages/todo/README.md"><img src="packages/todo/docs/screenshot-pill.png" width="260" alt="The Todo panel above the composer: one line per task with status glyphs, inline sublines, steer and status actions and aligned state words" /></a><br /><sub><a href="packages/todo/README.md"><strong>Todo</strong></a><br />The panel above the composer: inline actions and aligned states</sub></td>
     <td align="center" valign="top" width="33%"><a href="packages/todo/README.md"><img src="packages/todo/docs/screenshot-settings.png" width="260" alt="The Todo Settings page with its ten tool switches and Agents pick their own tools" /></a><br /><sub><a href="packages/todo/README.md"><strong>Todo</strong></a><br />The Settings: one switch per tool and Agents pick their own tools</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/genui/README.md"><img src="packages/genui/docs/panels/01-kyoto.jpg" width="300" alt="Kyoto in autumn: a photo grid, a temperature line and a four-day timeline" /></a><br /><sub><a href="packages/genui/README.md"><strong>GenUI</strong></a><br />Kyoto — four days in autumn: KPIs, a photo grid, a monthly high chart, a four-day timeline and a when-to-go table</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/genui/README.md"><img src="packages/genui/docs/panels/02-colosseum.jpg" width="300" alt="The Colosseum panel: photos, dimensions table, timeline and quote" /></a><br /><sub><a href="packages/genui/README.md"><strong>GenUI</strong></a><br />The Colosseum — Rome, AD 80: KPIs, photos, dimensions, a timeline and a quote</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/genui/README.md"><img src="packages/genui/docs/panels/03-webb.jpg" width="300" alt="The Webb panel: deep-field photos, Hubble comparison table and launch timeline" /></a><br /><sub><a href="packages/genui/README.md"><strong>GenUI</strong></a><br />Webb — the first year of pictures: KPIs, photos from the telescope, a Hubble comparison and a launch timeline</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/genui/README.md"><img src="packages/genui/docs/panels/04-coffee.jpg" width="300" alt="The coffee panel: harvest bar chart, steps and a live calculator" /></a><br /><sub><a href="packages/genui/README.md"><strong>GenUI</strong></a><br />Coffee — from cherry to cup: KPIs, photos, a harvest bar chart, steps and a live yearly-cost calculator</sub></td>
   </tr>
   <tr>
+<td align="center" valign="top" width="50%"><a href="packages/routines/README.md"><img src="packages/routines/docs/screenshot-routines.png" width="260" alt="The Routines page as a table: Broken feed, Weekly digest of everything I shipped to the repositories, Hacker News mentions of Pi Roam and Deploy watcher, with schedules, next runs, pause and run actions" /></a><br /><sub><a href="packages/routines/README.md"><strong>Routines</strong></a><br />Scheduled runs as a table: needs a fix, suggested, active, paused</sub></td>
+<td align="center" valign="top" width="50%"><a href="packages/agent-profiles/README.md"><img src="packages/agent-profiles/docs/screenshot-picker.png" width="230" alt="The Agent Profile picker open above the start screen's composer: a search field, No profile, the Orchestrator, Architect and Developer profiles with their descriptions, and Manage profiles… at the bottom" /></a><br /><sub><a href="packages/agent-profiles/README.md"><strong>Agent Profiles</strong></a><br />The profile picker on the start screen: search, presets and Manage profiles</sub></td>
+  </tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/coordinator/README.md"><img src="packages/coordinator/docs/coordinator-still.png" width="260" alt="The Coordinator beside the chat: green and black tea notes and shop prices reported by threads, with the Shop prices document open on the right" /></a><br /><sub><a href="packages/coordinator/README.md"><strong>Coordinator</strong></a><br />The chat and its threads, with the document a thread made open beside them</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/project-orchestrator/README.md"><img src="packages/project-orchestrator/docs/images/hero-light.png" width="320" alt="A project in Pi Roam: a conversation with four threads on offline maps, faster search and a landing page, and the Project panel beside it with the Ridge loop and Battery artifacts, Waiting on you, Ready for review and Working thread groups" /></a><br /><sub><a href="packages/project-orchestrator/README.md"><strong>Project Orchestrator</strong></a><br />One agent talking, four threads working in the Project panel</sub></td>
   </tr>
-  <tr>
-    <td align="center" valign="top" width="50%"><a href="packages/routines/README.md"><img src="packages/routines/docs/screenshot-routines.png" width="260" alt="The Routines page as a table: Broken feed, Weekly digest of everything I shipped to the repositories, Hacker News mentions of Pi Roam and Deploy watcher, with schedules, next runs, pause and run actions" /></a><br /><sub><a href="packages/routines/README.md"><strong>Routines</strong></a><br />Scheduled runs as a table: needs a fix, suggested, active, paused</sub></td>
-    <td align="center" valign="top" width="50%"><a href="packages/context-reminder/README.md"><img src="packages/context-reminder/docs/settings.png" width="260" alt="The Context Reminder Settings page: Remind agents on, When Balanced, the Large models and Standard models sliders with a handle for the first reminder and one for the step, the Main agent dropdown and What the agent reads" /></a><br /><sub><a href="packages/context-reminder/README.md"><strong>Context Reminder</strong></a><br />The reminder marks for each model window</sub></td>
-  </tr>
-  <tr>
-    <td align="center" valign="top" width="50%"><a href="packages/context-reminder/README.md"><img src="packages/context-reminder/docs/project.png" width="260" alt="The New in Site sheet with Context Reminder's own settings for the project: Early picked, Large models first at 150K and Standard models first at 100K, and the Make button" /></a><br /><sub><a href="packages/context-reminder/README.md"><strong>Context Reminder</strong></a><br />A reminder override of its own for a project</sub></td>
-    <td align="center" valign="top" width="50%"><a href="packages/agent-profiles/README.md"><img src="packages/agent-profiles/docs/screenshot-picker.png" width="230" alt="The Agent Profile picker open above the start screen's composer: a search field, No profile, the Orchestrator, Architect and Developer profiles with their descriptions, and Manage profiles… at the bottom" /></a><br /><sub><a href="packages/agent-profiles/README.md"><strong>Agent Profiles</strong></a><br />The profile picker on the start screen: search, presets and Manage profiles</sub></td>
-  </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/agent-profiles/README.md"><img src="packages/agent-profiles/docs/screenshot-session.png" width="300" alt="A conversation's composer footer: the Developer profile selector beside the faux-thinking (Faux) model and the high thinking level" /></a><br /><sub><a href="packages/agent-profiles/README.md"><strong>Agent Profiles</strong></a><br />The active profile, its model and thinking level in the composer footer</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/agent-profiles/README.md"><img src="packages/agent-profiles/docs/screenshot-settings.png" width="240" alt="The Agent Profiles Settings page: New session default profile, Order menu by usage, four profiles with their descriptions and scope, and Add profile" /></a><br /><sub><a href="packages/agent-profiles/README.md"><strong>Agent Profiles</strong></a><br />The Settings page: defaults, order and the four profiles</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/caretaker/README.md"><img src="packages/caretaker/docs/screenshot-sessions.png" width="190" alt="The coding sidebar: a Sessions heading with a glyph and a +, three sessions indented under it, and Archive below" /></a><br /><sub><a href="packages/caretaker/README.md"><strong>Caretaker</strong></a><br />The Sessions heading and indented sessions without a project</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/caretaker/README.md"><img src="packages/caretaker/docs/screenshot-settings.png" width="260" alt="Caretaker's Settings page: the Automatically Clean Archived Threads switch, the archive age dropdown at 30 days, and the Enter and Option+Enter role dropdown" /></a><br /><sub><a href="packages/caretaker/README.md"><strong>Caretaker</strong></a><br />The cleanup switch, archive age and send-key roles in Global Settings</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/session-highlight/README.md"><img src="packages/session-highlight/docs/screenshot-dialog.png" width="230" alt="The Session Highlight dialog: the Fix login preview in blue with a star icon, the Office palette's ten colors, the icon search for star, the Bold and look switches, an auto-rule field and Done" /></a><br /><sub><a href="packages/session-highlight/README.md"><strong>Session Highlight</strong></a><br />The dialog: color, icon, looks and auto rules</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/session-highlight/README.md"><img src="packages/session-highlight/docs/screenshot-themes.png" width="260" alt="Session Highlight's section in Your settings: twenty theme cards of ten colors each with Office picked, and the Auto rules list with its New rule form" /></a><br /><sub><a href="packages/session-highlight/README.md"><strong>Session Highlight</strong></a><br />The twenty themes and auto rules in Your settings</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/session-highlight/README.md"><img src="packages/session-highlight/docs/screenshot-sidebar.png" width="190" alt="The coding sidebar with Fix login highlighted in blue, bold, with a star icon before the name" /></a><br /><sub><a href="packages/session-highlight/README.md"><strong>Session Highlight</strong></a><br />A highlighted session row in the sidebar</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/conversation-navigation/README.md"><img src="packages/conversation-navigation/docs/screenshot-search.png" width="260" alt="The conversation search dialog over a five-turn session: the query tomato with a tomatoes suggestion, two matching turns with tomato highlighted and bookmark pins, and the bookmark, history and settings buttons" /></a><br /><sub><a href="packages/conversation-navigation/README.md"><strong>Conversation Navigation</strong></a><br />Search across the conversation, with matches and bookmarks</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/conversation-navigation/README.md"><img src="packages/conversation-navigation/docs/screenshot-settings.png" width="250" alt="The conversation navigator's settings dialog: prompt history on, the Navigation window with Minimum nodes 10 and Maximum nodes 40, Reset defaults and Saved" /></a><br /><sub><a href="packages/conversation-navigation/README.md"><strong>Conversation Navigation</strong></a><br />Prompt history and the navigation window settings</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/decision/README.md"><img src="packages/decision/docs/screenshot-settings.png" width="250" alt="Decision API Settings: the Classifier model row noting there is no classifier model yet, Request timeout 10000 ms with Save, and the Providers list with Add provider" /></a><br /><sub><a href="packages/decision/README.md"><strong>Decision API</strong></a><br />The Settings page: classifier model, request timeout and providers</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/decision/README.md"><img src="packages/decision/docs/screenshot-add-provider.png" width="230" alt="The Add provider sheet: TypeSafe Jev, the Provider dropdown, a masked API key, the endpoint https://api.typesafe.ai/v1/ and the Add button" /></a><br /><sub><a href="packages/decision/README.md"><strong>Decision API</strong></a><br />The Add provider sheet: preset, key and endpoint</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/service-manager/README.md"><img src="packages/service-manager/docs/screenshot-panel.png" width="190" alt="A Service panel in a session: the Web Version 1 header with its service dropdown and controls, and below it the running Waymark page with two hero cards and Ridge loop and Lake trail rows" /></a><br /><sub><a href="packages/service-manager/README.md"><strong>Service Manager</strong></a><br />A running service previewed in its Service panel</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/service-manager/README.md"><img src="packages/service-manager/docs/screenshot-artifacts.png" width="150" alt="The session's + tab menu: Session info, Files, Terminals and Changes, then the Web and API service artifacts and New…" /></a><br /><sub><a href="packages/service-manager/README.md"><strong>Service Manager</strong></a><br />The project's services as artifacts in the session's + menu</sub></td>
     <td align="center" valign="top" width="50%"><a href="packages/inline-images/README.md"><img src="packages/inline-images/docs/inline-images-1.png" width="260" alt="Inline Images gallery in chat" /></a><br /><sub><a href="packages/inline-images/README.md"><strong>Inline Images</strong></a><br />Image gallery in chat with darkroom viewer</sub></td>
   </tr>
-  <tr>
+<tr>
     <td align="center" valign="top" width="50%"><a href="packages/inline-images/README.md"><img src="packages/inline-images/docs/inline-images.png" width="260" alt="Inline Images gallery in chat" /></a><br /><sub><a href="packages/inline-images/README.md"><strong>Inline Images</strong></a><br />Image gallery in chat with darkroom viewer</sub></td>
     <td align="center" valign="top" width="50%"></td>
-  </tr>
-</table>
+  </tr></table>
 </div>
 
 ## Install
