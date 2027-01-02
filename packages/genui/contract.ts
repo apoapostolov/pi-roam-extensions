@@ -149,9 +149,20 @@ export type GenuiAnswer = Static<typeof GenuiAnswer>;
  * notice is placed on settlement (`notice: false`), so the agent hears the person's response alone.
  */
 export const GenuiRequest = genuiPlugin.request("board", {
-	version: 1,
+	version: 2,
 	input: GenuiInput,
 	answer: GenuiAnswer,
+	migrate: {
+		// Both version 1 input schemas fit version 2; retain any alignment fields already stored.
+		input: (old, from) => {
+			if (from !== 1) throw new Error(`genui: cannot migrate board input version ${from}`);
+			return old as GenuiInput;
+		},
+		answer: (old, from) => {
+			if (from !== 1) throw new Error(`genui: cannot migrate board answer version ${from}`);
+			return old as GenuiAnswer;
+		},
+	},
 	title: messages.message("requestLabel"),
 	raisedBy: "agents",
 	workerRaise: true,
