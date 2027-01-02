@@ -1,7 +1,6 @@
 import { Stack } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { SwitchRow, thingPage, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { AddIcon } from "@earendil-works/pi-roam/v1/web";
+import { AddIcon, SwitchRow, thingPage, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { FoldersKind } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -41,13 +40,23 @@ function FoldersSettings({ held }: { held: any }) {
 	const scan = useAction(held);
 	const [counts, setCounts] = useState<Record<string, number>>({});
 	let list: string[] = [];
-	try { list = JSON.parse(enabled || "[]"); } catch { list = []; }
+	try {
+		list = JSON.parse(enabled || "[]");
+	} catch {
+		list = [];
+	}
 	useEffect(() => {
-		void scan.run((ctx: any) => held.can.edit?.scan(ctx)).then((r: any) => {
-			if (r?.kind === "done" && typeof r.value === "string") {
-				try { setCounts(JSON.parse(r.value)); } catch { /* ignore */ }
-			}
-		});
+		void scan
+			.run((ctx: any) => held.can.read?.scan(ctx))
+			.then((r: any) => {
+				if (r?.kind === "done" && typeof r.value === "string") {
+					try {
+						setCounts(JSON.parse(r.value));
+					} catch {
+						/* ignore */
+					}
+				}
+			});
 	}, []);
 	const toggle = (path: string) => {
 		const next = list.includes(path) ? list.filter((p) => p !== path) : [...list, path];
@@ -64,7 +73,12 @@ function FoldersSettings({ held }: { held: any }) {
 						write === undefined || action.pending
 							? undefined
 							: (on: boolean) => {
-									void action.run((ctx: any) => write.set({ enabled: JSON.stringify(on ? [...list, f.path] : list.filter((p) => p !== f.path)) }, ctx));
+									void action.run((ctx: any) =>
+										write.set(
+											{ enabled: JSON.stringify(on ? [...list, f.path] : list.filter((p) => p !== f.path)) },
+											ctx,
+										),
+									);
 								}
 					}
 				/>
