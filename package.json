@@ -12,12 +12,17 @@
 		"shared/*"
 	],
 	"chord": {
-		"plugins": ["packages/*"]
+		"plugins": [
+			"packages/*"
+		]
 	},
 	"scripts": {
 		"format": "npm run format --workspaces --if-present",
 		"check": "npm run check --workspaces --if-present",
 		"test": "npm run test --workspaces --if-present",
 		"test:page": "npm run test:page --workspaces --if-present"
+	},
+	"dependencies": {
+		"@typescript/typescript-win32-x64": "^7.1.2"
 	}
 }

@@ -1215,10 +1215,11 @@ export const projectServer = defineFacet((host, facet) => {
 			const snapshot = store.snapshots.at(session);
 			return {
 				roles: () => self.derive([snapshot], ([value]) => value?.roles ?? {}),
-				setRole: async ({ conversation, role }, ctx) => {
+				levels: () => self.derive([store.levels.at(session)], ([value]) => value?.levels ?? {}),
+				setRole: async ({ conversation, role, level }, ctx) => {
 					if (principal.kind !== "worker" || principal.session !== session)
 						throw forbidden("projects: only this session's agents can set thread roles");
-					await store.write({ session, conversation, role }, ctx);
+					await store.write({ session, conversation, role, level }, ctx);
 					return null;
 				},
 			};

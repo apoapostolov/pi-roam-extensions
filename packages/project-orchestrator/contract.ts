@@ -1795,17 +1795,17 @@ export type ThreadRolesMap = Static<typeof ThreadRolesMap>;
  * server. The canonical declaration; agent-profiles keeps a local copy of this contract to read it.
  */
 export const ThreadRoles = projectsPlugin.remote("thread-roles", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { roles: ThreadRolesMap },
+	state: { roles: ThreadRolesMap, levels: ThreadRoleLevelsMap },
 	methods: {
 		/** Assigns the model role `role` to `conversation`, or clears it when `role` is left out. */
-		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName) }), nul()),
+		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName), level: opt(Complexity) }), nul()),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["roles"] },
+		read: { label: messages.message("tickRead"), gives: ["roles", "levels"] },
 		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
 	},
 });

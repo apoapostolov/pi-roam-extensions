@@ -78,9 +78,11 @@ import {
 	Pulls,
 	type Refusal,
 	Reports,
+	Complexity,
 	RoleName,
 	SessionItems,
 	type SkillDelivery,
+	ThreadRoleLevelsMap,
 	ThreadRoles,
 	ThreadRolesMap,
 	UnavailableDefault,
@@ -565,13 +567,23 @@ const ThreadRolesStore = projectsPlugin.document("thread-roles", {
 	checkpointWhen: () => true,
 });
 
+const ThreadRoleLevelsStore = projectsPlugin.document("thread-role-levels", {
+	version: 1,
+	schema: obj({ levels: ThreadRoleLevelsMap }),
+	keyed: true,
+	persist: true,
+	initial: () => ({ levels: {} }),
+	checkpointWhen: () => true,
+});
+
 /** Server-private: a session owns its thread roles, keyed by its id. */
 const ThreadRolesService = projectsPlugin.local("thread-roles-store", {
-	version: 1,
+	version: 2,
 	params: {},
 	members: {
 		snapshots: keyed(ThreadRolesDoc),
-		write: method(obj({ session: SessionId, conversation: ConversationKey, role: opt(RoleName) })),
+		levels: keyed(obj({ levels: ThreadRoleLevelsMap })),
+		write: method(obj({ session: SessionId, conversation: ConversationKey, role: opt(RoleName), level: opt(Complexity) })),
 		prune: method(obj({ session: SessionId, names: arr(RoleName) })),
 		clear: method(obj({ session: SessionId })),
 	},
@@ -590,30 +602,39 @@ const admitThreadRoles: Admit<typeof ThreadRoles, PiRoamPrincipal> = ({ session 
 
 function serveThreadRoles(host: FacetHost<PiRoamPrincipal>) {
 	host.serve(ThreadRolesService, (_params, self) => {
-		const snapshots = self.document(ThreadRolesStore);
+		const snapshot = self.document(ThreadRolesStore);
+		const levelsDoc = self.document(ThreadRoleLevelsStore);
 		return {
-			snapshots,
-			write: ({ session, conversation, role }, ctx) =>
+			snapshots: snapshot,
+			levels: levelsDoc,
+			write: ({ session, conversation, role, level }, ctx) =>
 				self.tx(async (tx) => {
-					const value = await tx.draft(snapshots, session);
+					const value = await tx.draft(snapshot, session);
 					const next = { ...value.roles };
 					if (role === undefined) delete next[conversation];
 					else next[conversation] = role;
 					const entries = Object.entries(next);
 					value.roles = Object.fromEntries(entries.length <= ROLES_KEPT ? entries : entries.slice(-ROLES_KEPT));
+					const stored = await tx.draft(levelsDoc, session);
+					const kept = Object.fromEntries(
+						Object.entries(stored.levels).filter(([key]) => Object.hasOwn(value.roles, key)),
+					);
+					if (role === undefined || level === undefined || level === "standard") delete kept[conversation];
+					else kept[conversation] = level;
+					stored.levels = kept;
 					return null;
 				}, ctx),
 			prune: async ({ session, names }, ctx) => {
 				const keep = new Set(names);
 				await self.tx(async (tx) => {
-					const value = await tx.draft(snapshots, session);
+					const value = await tx.draft(snapshot, session);
 					value.roles = Object.fromEntries(Object.entries(value.roles).filter(([, role]) => keep.has(role)));
 					return null;
 				}, ctx);
 				return null;
 			},
 			clear: async ({ session }, ctx) => {
-				await snapshots.retire(session, ctx);
+				await snapshot.retire(session, ctx);
 				return null;
 			},
 		};
@@ -630,12 +651,14 @@ export default defineFacet((host, facet) => {
 		({ session }, principal, _admitted, self) => {
 			const store = self.get(ThreadRolesService, {});
 			const snapshot = store.snapshots.at(session);
+			const levelsDoc = store.levels.at(session);
 			return {
 				roles: () => self.derive([snapshot], ([value]) => value?.roles ?? {}),
-				setRole: async ({ conversation, role }, ctx) => {
+				levels: () => self.derive([levelsDoc], ([value]) => value?.levels ?? {}),
+				setRole: async ({ conversation, role, level }, ctx) => {
 					if (principal.kind !== "worker" || principal.session !== session)
 						throw forbidden("projects: only this session's agents can set thread roles");
-					await store.write({ session, conversation, role }, ctx);
+					await store.write({ session, conversation, role, level }, ctx);
 					return null;
 				},
 			};
