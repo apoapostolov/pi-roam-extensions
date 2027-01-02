@@ -1,5 +1,5 @@
-## [0.1.0]
+# Changelog
 
-### Added
+## [1.0.0]
 
-- First version.
+- Initial release: opt-in skill folders from other agentic harnesses.

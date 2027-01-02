@@ -1,7 +1,7 @@
 {
-	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-	"name": "apo.skills-folder-manager",
-	"version": "0.1.0",
-	"title": "Skills Folder Manager",
-	"description": "Expand Pi Roam skill discovery to include skills from other agentic harnesses (Claude Code, Codex, Hermes, and more)."
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "apo.skills-folder-manager",
+  "version": "1.0.0",
+  "title": "Skills Folder Manager",
+  "description": "Expand Pi Roam skill discovery to include skills from other agentic harnesses (Claude Code, Codex, Hermes, and more)."
 }
