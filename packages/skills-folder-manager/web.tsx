@@ -73,6 +73,7 @@ function FoldersSettings({ held }: { held: any }) {
 						justifyContent: "space-between",
 						width: "100%",
 						padding: "4px 0",
+						borderBottom: "1px dotted rgba(128,128,128,0.4)",
 					}}
 				>
 					<Text style={{ fontSize: "14px" }}>{f.name}</Text>
