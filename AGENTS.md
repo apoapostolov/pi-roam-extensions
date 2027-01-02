@@ -2,6 +2,21 @@
 
 Repo rules for the `pi-roam-extensions` monorepo. Pi Roam's own rules live in its docs: `pi:plugins` (`docs/plugins.md`), `pi:writing-plugins` (`docs/writing-plugins.md`), `pi:names` (`docs/names.md`), `pi:testing` (`docs/testing.md`), `pi:data` (`docs/data.md`). This file adds what is true of this repository. When the two disagree, Pi Roam's docs win; fix this file in the same change.
 
+## Windows bash/find performance (Pi Roam on Windows)
+
+Pi Roam on Windows runs under MSYS2/Git Bash. The MSYS `find` and `grep -r` are POSIX-emulated and extremely slow on large directory trees (node_modules, user profiles, system directories). A single `find /` or `grep -r` over C:\ can take 10-30 minutes and return nothing useful. Follow these rules to avoid hanging:
+
+- **Never use `find /` or `find /c`** — these scan entire drives. Always scope to a specific directory: `find /c/git/my-repo -maxdepth 3`.
+- **Never use `grep -r` without exclusions** — always add `--exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.cache`.
+- **Prefer `rg` (ripgrep)** over `grep -r` and `find` — it respects .gitignore, skips node_modules by default, and is 10-100x faster. `rg` is available at `~/.pi/agent/bin/rg`.
+- **Use `find <dir> -maxdepth N`** with a low depth (2-4) instead of unbounded find.
+- **Never run `find` on node_modules** — use `ls node_modules/<package>` or `rg` instead.
+- **Prefer `ls` or PowerShell `Get-ChildItem`** for directory listing instead of find.
+- **Add timeouts** — prefix long-running commands with `timeout 30` to prevent hangs.
+- **When a command returns nothing after 30s**, kill it and try a more scoped approach. Do not wait minutes.
+
+These rules apply to every bash command the agent generates, regardless of which repository is being worked on.
+
 ## What this repository is
 
 - A public monorepo of Pi Roam extensions. Every folder under `packages/` is one extension: one Pi Roam plugin, one npm workspace, one publishable npm package (`@apoapostolov/pi-roam-<extension>`).
