@@ -1,6 +1,6 @@
 import { Stack } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { AddIcon, SwitchRow, thingPage, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { AddIcon, SwitchRow, thingPage, useAction, useMessages, useWatch } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { FoldersKind } from "./contract.ts";
 import { messages } from "./messages.ts";
@@ -34,14 +34,14 @@ export default defineFacet((_host, self) => {
 });
 
 function FoldersSettings({ held }: { held: any }) {
-	const { enabled } = held.data;
-	const write = held.can.write;
+	const enabled = useWatch(held.can.read?.enabled);
+	const edit = held.can.edit;
 	const action = useAction(held);
 	const scan = useAction(held);
 	const [counts, setCounts] = useState<Record<string, number>>({});
 	let list: string[] = [];
 	try {
-		list = JSON.parse(enabled || "[]");
+		list = JSON.parse((enabled as string) ?? "[]");
 	} catch {
 		list = [];
 	}
@@ -60,7 +60,7 @@ function FoldersSettings({ held }: { held: any }) {
 	}, []);
 	const toggle = (path: string) => {
 		const next = list.includes(path) ? list.filter((p) => p !== path) : [...list, path];
-		if (write) action.run((ctx: any) => write.set({ enabled: JSON.stringify(next) }, ctx));
+		if (edit) action.run((ctx: any) => edit.set({ enabled: JSON.stringify(next) }, ctx));
 	};
 	return (
 		<Stack gap="xxSmall">
@@ -70,11 +70,11 @@ function FoldersSettings({ held }: { held: any }) {
 					checked={list.includes(f.path)}
 					label={`${f.name} (${counts[f.path] ?? 0})`}
 					onChange={
-						write === undefined || action.pending
+						edit === undefined || action.pending
 							? undefined
 							: (on: boolean) => {
 									void action.run((ctx: any) =>
-										write.set(
+										edit.set(
 											{ enabled: JSON.stringify(on ? [...list, f.path] : list.filter((p) => p !== f.path)) },
 											ctx,
 										),
