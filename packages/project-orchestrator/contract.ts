@@ -67,7 +67,7 @@ import {
 } from "./src/shared/intercom.ts";
 import { Notice, NoticeKind } from "./src/shared/notices.ts";
 import { OUTBOX_TEXT_MAX, Outbox } from "./src/shared/outbox.ts";
-import { TraceEvent, TraceLedger } from "./src/shared/trace.ts";
+import { TraceEvent, TraceEventLegacy, TraceLedger, TraceLedgerLegacy } from "./src/shared/trace.ts";
 
 export { messages } from "./messages.ts";
 
@@ -252,6 +252,10 @@ export type ProjectSkills = Static<typeof ProjectSkills>;
 
 export const RoleName = str({ min: 1, max: 30, pattern: "^[a-z][a-z0-9_-]*$" });
 
+/** How demanding a role's work is: minimal (small or quick work, cheap models), standard (the usual) or high (deep or tricky work). */
+export const Complexity = oneOf("minimal", "standard", "high");
+export type Complexity = Static<typeof Complexity>;
+
 /** One tool name a role's profile names (as subagents' `tools` takes them: a tool, `codemode`, or a namespace). */
 export const RoleTool = str({ min: 1, max: ROLE_TOOL_MAX });
 
@@ -281,17 +285,41 @@ export const ModelRoleV1 = obj({
 export type ModelRoleV1 = Static<typeof ModelRoleV1>;
 
 /**
+ * A model role as versions 4 through 7 of the project kind and versions 1 and 2 of the Pi settings kind carry it, frozen
+ * for their contract fingerprints: the same as `ModelRole` without the complexity level. Version 8 of the project kind
+ * and version 3 of the settings kind use `ModelRole` below, which adds `level`.
+ */
+export const ModelRoleV4 = obj({
+	name: RoleName,
+	description: str({ min: 1, max: 200 }),
+	model: ModelChoice,
+	default: opt(bool()),
+	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
+	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
+	fallbacks: opt(arr(ModelChoice, { min: 1, max: ROLE_FALLBACKS_MAX })),
+	skills: opt(arr(str({ min: 1, max: SKILL_NAME_MAX }), { min: 1, max: ROLE_SKILLS_MAX })),
+});
+export type ModelRoleV4 = Static<typeof ModelRoleV4>;
+
+/** The model roles as versions 4 through 7 of the project kind and versions 1 and 2 of the settings kind keep them: at most 12. */
+export const RolesV4 = arr(ModelRoleV4, { max: MODEL_ROLES_KEPT });
+export type RolesV4 = Static<typeof RolesV4>;
+
+/**
  * A model role: a kind of delegated work and how a thread given that role runs. Its `description` says what it is for;
  * its `model` is the model it runs on (today one of them is the default role, whose model a spawn without one uses).
- * Optional are its playbook (`prompt`: how a thread of this role should work, appended to the spawn's task), the tools
- * it reaches for (`tools`: an allowlist the orchestrator may give a thread, absent: inherit all), its backups
- * (`fallbacks`: models tried in order when the session does not offer the primary one) and the exact names of the
- * skills its threads are told to read first (`skills`: up to 12 exact Pi skill names, never paths or bodies).
+ * Optional are its complexity `level` (minimal, standard or high; missing means standard), its playbook (`prompt`: how a
+ * thread of this role should work, appended to the spawn's task), the tools it reaches for (`tools`: an allowlist the
+ * orchestrator may give a thread, absent: inherit all), its backups (`fallbacks`: models tried in order when the
+ * session does not offer the primary one) and the exact names of the skills its threads are told to read first
+ * (`skills`: up to 12 exact Pi skill names, never paths or bodies). Several roles may share a name and differ by level;
+ * `roleProblem` makes `(name, level)` unique.
  */
 export const ModelRole = obj({
 	name: RoleName,
 	description: str({ min: 1, max: 200 }),
 	model: ModelChoice,
+	level: opt(Complexity),
 	default: opt(bool()),
 	prompt: opt(str({ max: ROLE_PROMPT_MAX })),
 	tools: opt(arr(RoleTool, { min: 1, max: ROLE_TOOLS_MAX })),
@@ -312,7 +340,7 @@ export type RolesSource = Static<typeof RolesSource>;
 export const RoleDefaultsState = oneOf("ready", "loading", "failed");
 export type RoleDefaultsState = Static<typeof RoleDefaultsState>;
 
-/** One atomic stored roles value (version 3): where they come from and the project's own list (empty when `pi`). */
+/** One atomic stored roles value (version 4): where they come from and the project's own list (empty when `pi`), each role with its explicit level. */
 export const StoredRolesValue = obj({ source: RolesSource, roles: Roles });
 export type StoredRolesValue = Static<typeof StoredRolesValue>;
 
@@ -582,14 +610,32 @@ export const ReceiptRouteVia = oneOf(
 export type ReceiptRouteVia = Static<typeof ReceiptRouteVia>;
 
 /**
- * The model route a thread actually got, as the worker resolved it: the role chosen (if one was), the model the
- * role or caller asked for, the model passed to the thread after offered fallback resolution and thinking clamping,
- * which backup was used when one was (0-based index into the role's fallbacks), and whether the session's offered
- * models were known (`unknown`: the configured model passed through unchecked).
+ * The model route as versions 6 and 7 of the project kind carried it, frozen for their contract fingerprints: the
+ * same as `ReceiptRoute` below without the complexity level fields.
+ */
+export const ReceiptRouteV6 = obj({
+	via: ReceiptRouteVia,
+	role: opt(RoleName),
+	requested: opt(ModelChoice),
+	chosen: opt(ModelChoice),
+	fallback: opt(int({ min: 0, max: ROLE_FALLBACKS_MAX - 1 })),
+	inventory: oneOf("known", "unknown"),
+});
+export type ReceiptRouteV6 = Static<typeof ReceiptRouteV6>;
+
+/**
+ * The model route a thread actually got, as the worker resolved it: the role chosen (if one was), the complexity
+ * level requested and the level of the role entry that ran (with `levelFallback` when another level of the same
+ * family was used), the model the role or caller asked for, the model passed to the thread after offered fallback
+ * resolution and thinking clamping, which backup was used when one was (0-based index into the role's fallbacks),
+ * and whether the session's offered models were known (`unknown`: the configured model passed through unchecked).
  */
 export const ReceiptRoute = obj({
 	via: ReceiptRouteVia,
 	role: opt(RoleName),
+	level: opt(Complexity),
+	requestedLevel: opt(Complexity),
+	levelFallback: opt(bool()),
 	requested: opt(ModelChoice),
 	chosen: opt(ModelChoice),
 	fallback: opt(int({ min: 0, max: ROLE_FALLBACKS_MAX - 1 })),
@@ -626,6 +672,18 @@ export type ReviewRequest = Static<typeof ReviewRequest>;
 export const ReceiptDispatchKind = oneOf("spawn", "update");
 export type ReceiptDispatchKind = Static<typeof ReceiptDispatchKind>;
 
+/** The dispatch part of a receipt as versions 6 and 7 of the project kind carried it, frozen for their fingerprints. */
+export const ReceiptDispatchV6 = obj({
+	dispatch: opt(ReceiptDispatchKind),
+	requester: opt(ReceiptRequester),
+	route: opt(ReceiptRouteV6),
+	tools: opt(ReceiptTools),
+	skills: opt(ReceiptSkills),
+	playbook: opt(lit(true)),
+	location: opt(ReceiptLocation),
+});
+export type ReceiptDispatchV6 = Static<typeof ReceiptDispatchV6>;
+
 /** The dispatch part of a receipt: what the worker resolved and gave the thread, never prompt text or transcript. */
 export const ReceiptDispatch = obj({
 	dispatch: opt(ReceiptDispatchKind),
@@ -638,14 +696,28 @@ export const ReceiptDispatch = obj({
 });
 export type ReceiptDispatch = Static<typeof ReceiptDispatch>;
 
+/** One compact dispatch/result receipt as versions 6 and 7 of the project kind carried it, frozen for their fingerprints. */
+export const ReceiptV6 = obj({
+	dispatch: opt(ReceiptDispatchKind),
+	requester: opt(ReceiptRequester),
+	route: opt(ReceiptRouteV6),
+	tools: opt(ReceiptTools),
+	skills: opt(ReceiptSkills),
+	playbook: opt(lit(true)),
+	location: opt(ReceiptLocation),
+	review: opt(ReviewRequest),
+	at: int<EpochMs>({ min: 0 }),
+});
+export type ReceiptV6 = Static<typeof ReceiptV6>;
+
 /**
  * One compact dispatch/result receipt, bound to a thread's conversation and refreshed live. It keeps only admitted
  * structured metadata: what kind of dispatch it was (`spawn` or `update`), who asked (the calling conversation; a
- * dispatch's human actor is not provable), how the role and model were resolved (including the offered backup
- * actually used), what that dispatch actually delivered (advisory tools and guidance-only skill names only on a spawn
- * task, whether a playbook was appended on that spawn, never its text), where it started and the last person review
- * request (kept apart from the dispatch requester). Verification, outputs, pull requests and the worktree are read live
- * from their own records.
+ * dispatch's human actor is not provable), how the role and model were resolved (including the role's complexity
+ * level, requested and resolved, and the offered backup actually used), what that dispatch actually delivered
+ * (advisory tools and guidance-only skill names only on a spawn task, whether a playbook was appended on that spawn,
+ * never its text), where it started and the last person review request (kept apart from the dispatch requester).
+ * Verification, outputs, pull requests and the worktree are read live from their own records.
  */
 export const Receipt = obj({
 	dispatch: opt(ReceiptDispatchKind),
@@ -659,6 +731,10 @@ export const Receipt = obj({
 	at: int<EpochMs>({ min: 0 }),
 });
 export type Receipt = Static<typeof Receipt>;
+
+/** Each thread's receipt by its conversation as versions 6 and 7 of the project kind carried it. */
+export const ReceiptsV6 = map(ReceiptV6);
+export type ReceiptsV6 = Static<typeof ReceiptsV6>;
 
 /** Each thread's receipt by its conversation. */
 export const Receipts = map(Receipt);
@@ -1237,11 +1313,11 @@ export const ProjectKindV3 = ProjectKindV2.evolve((e) =>
  */
 export const ProjectKindV4 = ProjectKindV3.evolve((e) =>
 	e
-		.state("roles", Roles)
+		.state("roles", RolesV4)
 		.addState("rolesSource", RolesSource)
-		.addState("effectiveRoles", Roles)
+		.addState("effectiveRoles", RolesV4)
 		.addState("piRolesState", RoleDefaultsState)
-		.method("setRoles", obj({ roles: Roles }), nul())
+		.method("setRoles", obj({ roles: RolesV4 }), nul())
 		.addMethod("usePiRoles", obj({}), nul())
 		.changeTick("read", {
 			gives: [
@@ -1447,8 +1523,8 @@ export const ProjectKindV5 = ProjectKindV4.evolve((e) =>
  */
 export const ProjectKindV6 = ProjectKindV5.evolve((e) =>
 	e
-		.addState("receipts", Receipts)
-		.addMethod("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }), nul())
+		.addState("receipts", ReceiptsV6)
+		.addMethod("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatchV6 }), nul())
 		.changeTick("read", {
 			gives: [
 				"goal",
@@ -1542,10 +1618,10 @@ export const ProjectKindV6 = ProjectKindV5.evolve((e) =>
  * shape, fingerprint `12fc65097cbad246`), which keeps its exact contract; versions 1 to 6 holders are accepted
  * (`accepts` in the server) and simply do not see the added members.
  */
-export const ProjectKind = ProjectKindV6.evolve((e) =>
+export const ProjectKindV7 = ProjectKindV6.evolve((e) =>
 	e
-		.addState("trace", TraceLedger)
-		.addMethod("recordTrace", obj({ event: TraceEvent }), obj({ recorded: bool() }))
+		.addState("trace", TraceLedgerLegacy)
+		.addMethod("recordTrace", obj({ event: TraceEventLegacy }), obj({ recorded: bool() }))
 		.changeTick("read", {
 			gives: [
 				"goal",
@@ -1634,6 +1710,24 @@ export const ProjectKind = ProjectKindV6.evolve((e) =>
 		}),
 );
 
+/**
+ * Version 8 adds complexity levels to model roles: each role may carry a difficulty `level` (minimal, standard or
+ * high; missing still means standard) and the same name may appear at several levels; receipts and spawn-routed traces
+ * record the level requested and resolved. It evolves live version 7 (the trace ledger, fingerprint
+ * `2fc6536b19a8c35e`), which keeps its exact contract; versions 1 to 7 holders keep their exact shapes through
+ * `accepts` in the server (roles, receipts and trace events are mapped without the level fields).
+ */
+export const ProjectKind = ProjectKindV7.evolve((e) =>
+	e
+		.state("roles", Roles)
+		.state("effectiveRoles", Roles)
+		.state("receipts", Receipts)
+		.state("trace", TraceLedger)
+		.args("setRoles", obj({ roles: Roles }))
+		.args("recordReceipt", obj({ conversation: ConversationKey, dispatch: ReceiptDispatch }))
+		.args("recordTrace", obj({ event: TraceEvent })),
+);
+
 /** A project's id. */
 export type ProjectId = IdOf<typeof ProjectKind>;
 
@@ -1642,15 +1736,17 @@ export type ProjectId = IdOf<typeof ProjectKind>;
  * fixed there, holding the default model roles projects that use Pi defaults follow. Empty until a person saves
  * roles, so seeding changes no project's routing. Version 2 adds the Pi-wide default for classifier routing new
  * projects start with (`classifierRouting`, default off) and the people-only `setClassifierRouting` method; the saved
- * default roles are untouched (the stored roles value keeps its version 1 shape). Both ticks stay people-only. Read by
- * people (Viewer), edited with Edit; projects resolve the live values on the server. No agent tool changes it.
+ * default roles are untouched (the stored roles value keeps its version 1 shape). Version 3 evolves the roles state
+ * and `setRoles` to `ModelRole` with its complexity level (the stored `default-roles` value becomes version 2). Both
+ * ticks stay people-only. Read by people (Viewer), edited with Edit; projects resolve the live values on the server.
+ * No agent tool changes it.
  */
 export const ProjectSettingsKindV1 = projectsPlugin.thing("settings", {
 	version: 1,
-	state: { roles: Roles },
+	state: { roles: RolesV4 },
 	methods: {
 		/** Replaces Pi's default model roles. */
-		setRoles: method(obj({ roles: Roles }), nul()),
+		setRoles: method(obj({ roles: RolesV4 }), nul()),
 	},
 	ticks: {
 		// Both ticks are people-only: no agent (a session's worker, even granted a role on the seed) can read or edit
@@ -1672,7 +1768,7 @@ export const ProjectSettingsKindV1 = projectsPlugin.thing("settings", {
 	seed: { name: "Project Orchestrator", input: {} },
 });
 
-export const ProjectSettingsKind = ProjectSettingsKindV1.evolve((e) =>
+export const ProjectSettingsKindV2 = ProjectSettingsKindV1.evolve((e) =>
 	e
 		.addState("classifierRouting", bool())
 		.addMethod("setClassifierRouting", obj({ classifierRouting: bool() }), nul())
@@ -1680,11 +1776,17 @@ export const ProjectSettingsKind = ProjectSettingsKindV1.evolve((e) =>
 		.changeTick("edit", { gives: ["read", "setRoles", "setClassifierRouting"] }),
 );
 
+/** Version 3 evolves the saved default roles to `ModelRole` with its complexity level; version 2 keeps its fingerprint. */
+export const ProjectSettingsKind = ProjectSettingsKindV2.evolve((e) =>
+	e.state("roles", Roles).args("setRoles", obj({ roles: Roles })),
+);
+
 /** A Pi-level settings thing's id. */
 export type ProjectSettingsId = IdOf<typeof ProjectSettingsKind>;
 
 /** A thread's assigned model role by its conversation. */
 export const ThreadRolesMap = map(RoleName);
+export const ThreadRoleLevelsMap = map(Complexity);
 export type ThreadRolesMap = Static<typeof ThreadRolesMap>;
 
 /**
@@ -1704,6 +1806,22 @@ export const ThreadRoles = projectsPlugin.remote("thread-roles", {
 	},
 	ticks: {
 		read: { label: messages.message("tickRead"), gives: ["roles"] },
+		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
+	},
+});
+
+/** Worker-only role assignments with complexity. Keep the public ThreadRoles v1 projection unchanged. */
+export const ThreadRoleAssignments = projectsPlugin.remote("thread-role-assignments", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { roles: ThreadRolesMap, levels: ThreadRoleLevelsMap },
+	methods: {
+		setRole: method(obj({ conversation: ConversationKey, role: opt(RoleName), level: opt(Complexity) }), nul()),
+	},
+	ticks: {
+		read: { label: messages.message("tickRead"), gives: ["roles", "levels"] },
 		write: { label: messages.message("tickRead"), gives: ["read", "setRole"] },
 	},
 });

@@ -14,6 +14,7 @@ export const threadsRoute: RouteShape<ThreadsSpot> = {
 			(first === "context" ||
 				first === "skills" ||
 				first === "files" ||
+				first === "pulse" ||
 				first === "machines" ||
 				first === "settings") &&
 			key === undefined

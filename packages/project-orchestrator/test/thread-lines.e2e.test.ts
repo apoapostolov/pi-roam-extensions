@@ -220,6 +220,37 @@ const begin = async (pi: string, name: string, ask: string) => {
 	await browser.enter();
 };
 
+it("resolves a failed thread from its circle without opening it", async () => {
+	const { browser } = page;
+	const pi = await withModels({ main: [start([["broken", "Broken"]]), "Started."], broken: ["fail"] });
+	await begin(pi, "Failed circle", "Start a thread.");
+	const failed = '[data-projects-group="failed"]';
+	const circle = `${failed} [data-projects-circle]`;
+	await browser.settled(`${failed} [data-projects-thread]`);
+	assert.equal(
+		await browser.evaluate(`document.querySelector(${JSON.stringify(circle)})?.getAttribute('aria-label')`),
+		"Resolve Broken",
+	);
+	const dot = await browser.evaluate(
+		`getComputedStyle(document.querySelector(${JSON.stringify(`${circle} [data-session-mark="failed"] > span`)})).backgroundColor`,
+	);
+	await browser.click(circle);
+	await browser.wait(
+		`document.querySelector(${JSON.stringify(circle)})?.getAttribute('aria-label') === 'Confirm resolving Broken'`,
+	);
+	assert.equal(
+		await browser.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(circle)})).backgroundColor`),
+		dot,
+	);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-thread-view]')"), null);
+	await browser.click(circle);
+	await browser.wait(
+		"document.querySelector('[data-projects-group=\"resolved\"]')?.textContent.includes('Resolved · 1')",
+	);
+	assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(failed)})`), null);
+	assert.equal(await browser.evaluate("document.querySelector('[data-projects-thread-view]')"), null);
+});
+
 it("shows in the conversation what went to threads and how each stands", async () => {
 	const { server, browser } = page;
 	const pi = await withModels();

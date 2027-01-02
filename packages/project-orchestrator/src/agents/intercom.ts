@@ -21,7 +21,7 @@ import { type ConversationKey, conversationId, conversationKey, inputDraft } fro
 import type { ConversationInfo, SubagentRow } from "@earendil-works/pi-roam/v1/sessions";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, getThingWith, type SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
-import { Intercom, type ProjectId, ProjectKind, type ThreadRoles } from "../../contract.ts";
+import { Intercom, type ProjectId, ProjectKind, type ThreadRoleAssignments } from "../../contract.ts";
 import { EMPTY_ADMISSIONS } from "../shared/admission.ts";
 import {
 	INTERCOM_ID_MAX,
@@ -57,7 +57,7 @@ export type IntercomToolDeps = {
 		readonly archivedSubagents: readonly SubagentRow[];
 		readonly conversations: readonly ConversationInfo[];
 	}>;
-	readonly threadRoles: () => Reference<typeof ThreadRoles> | undefined;
+	readonly threadRoles: () => Reference<typeof ThreadRoleAssignments> | undefined;
 	readonly session: () => SessionId | undefined;
 	/** The bound worker secret for per-sender capabilities (never exposed to model tools). */
 	readonly secret: (context: Context) => Promise<string>;
@@ -125,13 +125,19 @@ export async function readIntercomProjectSnapshot(
 	}
 }
 
-function rolesOf(ref: Reference<typeof ThreadRoles> | undefined): ReadonlyMap<ConversationKey, string> | undefined {
+function rolesOf(
+	ref: Reference<typeof ThreadRoleAssignments> | undefined,
+): ReadonlyMap<ConversationKey, string> | undefined {
 	if (ref === undefined) return undefined;
 	const read = withTicks(ref, "read");
 	if (read === undefined) return undefined;
-	const values = (read as { readonly roles?: { readonly value?: Record<string, string> } }).roles?.value;
-	if (values === undefined) return undefined;
-	return new Map(Object.entries(values) as [ConversationKey, string][]);
+	const levels = read.levels.value;
+	return new Map(
+		Object.entries(read.roles.value).map(([key, name]) => {
+			const level = levels[key];
+			return [key as ConversationKey, level === undefined ? name : `${name}/${level}`];
+		}),
+	);
 }
 
 export function buildIntercomSource(

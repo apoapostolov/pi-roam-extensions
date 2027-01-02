@@ -15,7 +15,6 @@ import {
 	reportError,
 	SelectionList,
 	sessionOf,
-	sleep,
 	until,
 	Workspace,
 	withTicks,
@@ -23,6 +22,7 @@ import {
 import { ConversationChoice, SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { type News, ProjectKind, Projects } from "../../contract.ts";
 import { projectsPlugin } from "../../plugin.ts";
+import { runProjectPasses } from "../server/project-passes.ts";
 import { newsText } from "./news.ts";
 
 /** How often GitHub is asked; `PROJECT_ORCHESTRATOR_WATCH_MS` for tests. */
@@ -31,12 +31,7 @@ const EVERY_MS = Number(process.env.PROJECT_ORCHESTRATOR_WATCH_MS) || 120_000;
 /** Serves the watch on `host`. */
 export function serveWatch(host: FacetHost<PiRoamPrincipal>): void {
 	contribute(host, projectsPlugin.id("pull-watch"), (self) => {
-		self.onLive(async (ctx) => {
-			for (;;) {
-				await sleep(EVERY_MS, ctx);
-				await pass(ctx);
-			}
-		});
+		self.onLive((ctx) => runProjectPasses("pull watch", EVERY_MS, () => pass(ctx), ctx));
 		return {};
 	});
 }

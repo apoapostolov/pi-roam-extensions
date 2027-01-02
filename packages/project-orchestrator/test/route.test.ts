@@ -12,6 +12,7 @@ const ROUTES: readonly ThreadsSpot[] = [
 	{ kind: "context" },
 	{ kind: "skills" },
 	{ kind: "files" },
+	{ kind: "pulse" },
 	{ kind: "machines" },
 	{ kind: "settings" },
 	{ kind: "thread", conversation: "2" as ConversationKey },

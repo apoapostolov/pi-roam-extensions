@@ -2,7 +2,7 @@
 // role on spawn, the model roles a thread is given on spawn (its own list, or Pi's defaults a project follows), the
 // unavailable-default policy, and the concurrency limits. The roles editor itself is shared with Pi's page.
 
-import { Button, Input, Stack, Text } from "@earendil-works/elanor-react";
+import { Button, Heading, Input, Stack, Text } from "@earendil-works/elanor-react";
 import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { ErrorLine, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useSessionModels } from "@earendil-works/pi-roam/v1/web/providers";
@@ -105,6 +105,9 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 				<Text className={styles.hint}>{t("reactsHint")}</Text>
 			</div>
 			<div data-projects-classifier="">
+				<Heading className={styles.settingsHeading} level={2} size={5}>
+					{t("classifierRoutingSettingsHeading")}
+				</Heading>
 				<div className={styles.machineLine}>
 					<Tick
 						checked={classifierRouting}
@@ -119,7 +122,9 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 				<Text className={styles.hint}>{t("classifierRoutingHint")}</Text>
 			</div>
 			<div className={styles.roles} data-projects-roles="" data-projects-roles-source={rolesSource}>
-				<Text className={styles.rolesTitle}>{t("modelRoles")}</Text>
+				<Heading className={styles.settingsHeading} level={2} size={5}>
+					{t("modelRoles")}
+				</Heading>
 				<Text className={styles.hint}>{t("modelRolesHint")}</Text>
 				{rolesSource === "project" ? (
 					<>
@@ -223,7 +228,10 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 												<Text className={styles.hint}>{t("rolesAutoPreviewLabel")}</Text>
 												<ul className={styles.rolePreview} data-projects-roles-preview="">
 													{autoRoles.map((role) => (
-														<li className={styles.rolePreviewRow} key={role.name}>
+														<li
+															className={styles.rolePreviewRow}
+															key={`${role.name}:${role.level ?? "standard"}`}
+														>
 															{roleLine(role)}
 														</li>
 													))}
@@ -235,7 +243,10 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 											<Text className={styles.hint}>{t("rolesPreviewLabel")}</Text>
 											<ul className={styles.rolePreview} data-projects-roles-preview="">
 												{effectiveRoles.map((role) => (
-													<li className={styles.rolePreviewRow} key={role.name}>
+													<li
+														className={styles.rolePreviewRow}
+														key={`${role.name}:${role.level ?? "standard"}`}
+													>
 														{roleLine(role)}
 													</li>
 												))}
@@ -245,7 +256,7 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 								) : effectiveRoles.length > 0 ? (
 									<ul className={styles.rolePreview} data-projects-roles-preview="">
 										{effectiveRoles.map((role) => (
-											<li className={styles.rolePreviewRow} key={role.name}>
+											<li className={styles.rolePreviewRow} key={`${role.name}:${role.level ?? "standard"}`}>
 												{roleLine(role)}
 											</li>
 										))}
@@ -283,7 +294,9 @@ export function SettingsView({ session }: { readonly session: SessionId }) {
 				</div>
 			</div>
 			<div className={styles.limit} data-projects-limit="">
-				<Text className={styles.sectionTitle}>{t("concurrency")}</Text>
+				<Heading className={styles.settingsHeading} level={2} size={5}>
+					{t("concurrency")}
+				</Heading>
 				<div className={styles.limitRow}>
 					<Text>{t("threadLimit")}</Text>
 					<Input

@@ -1159,8 +1159,6 @@ export const IntercomRosterOutputSchema = obj({
 	threads: arr(IntercomRosterEntrySchema, { max: 100 }),
 });
 
-export type IntercomRosterOutput = Static<typeof IntercomRosterOutputSchema>;
-
 /** The sources the roster and target policy read (worker and server build the same shape). */
 export type IntercomRosterSource = {
 	readonly main: ConversationKey;

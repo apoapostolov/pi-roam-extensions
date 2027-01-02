@@ -31,6 +31,10 @@ import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 /** The trace event schema's version, carried on the ledger and every event (`v`). */
 export const TRACE_SCHEMA_VERSION = 1;
 
+/** The role complexity levels a spawn_routed event records (the contract's `Complexity`). */
+const TraceComplexity = oneOf("minimal", "standard", "high");
+type TraceComplexity = Static<typeof TraceComplexity>;
+
 /** The most events a project keeps in its ledger, newest by time and id; older ones are dropped and counted. */
 export const TRACE_EVENT_MAX = 400;
 
@@ -59,10 +63,6 @@ const HASH_REF = /^h:[0-9a-f]{16}$/;
 const NUMERIC_REF = /^[0-9]{1,20}$/;
 const UUID_REF = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CONVERSATION_REF = /^[1-9][0-9]{0,19}$/;
-
-/** The schema pattern of a canonical stored reference (hash, short numeric id or UUID). */
-export const TRACE_REF_PATTERN =
-	"^(?:h:[0-9a-f]{16}|[0-9]{1,20}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
 
 /**
  * A reference field as the method schema accepts it: bounded text, never stored raw. The server's `recordTrace` and
@@ -180,12 +180,10 @@ export type TraceUsage = Static<typeof TraceUsage>;
 export const UNKNOWN_USAGE: TraceUsage = { known: false, costBasis: "unknown" };
 
 /**
- * One trace event. `id` is stable for the thing it records (a call id, a run's task id, a notice attempt) so
- * recording it again is an idempotent upsert. `conversation` is the primary conversation the event concerns (the one
- * that acted, or the thread it is about); `subject` is the other side when two conversations meet (a spawned thread, a
- * verified thread). `cause` links to the id of the event or operation that caused this one.
+ * One trace event as version 7 of the project kind carried it, frozen for its contract fingerprint: the same as
+ * `TraceEvent` below without the complexity level fields.
  */
-export const TraceEvent = obj({
+export const TraceEventLegacy = obj({
 	v: lit(TRACE_SCHEMA_VERSION),
 	id: TraceRef,
 	at: int<EpochMs>({ min: 0 }),
@@ -208,6 +206,42 @@ export const TraceEvent = obj({
 	durationMs: opt(int({ min: 0, max: 86_400_000 })),
 	usage: opt(TraceUsage),
 });
+export type TraceEventLegacy = Static<typeof TraceEventLegacy>;
+
+/**
+ * One trace event. `id` is stable for the thing it records (a call id, a run's task id, a notice attempt) so
+ * recording it again is an idempotent upsert. `conversation` is the primary conversation the event concerns (the one
+ * that acted, or the thread it is about); `subject` is the other side when two conversations meet (a spawned thread, a
+ * verified thread). `cause` links to the id of the event or operation that caused this one. On a `spawn_routed`
+ * event, `requestedLevel` and `resolvedLevel` name the role complexity asked for and the one that ran, and
+ * `levelFallback` says the same family answered on another level.
+ */
+export const TraceEvent = obj({
+	v: lit(TRACE_SCHEMA_VERSION),
+	id: TraceRef,
+	at: int<EpochMs>({ min: 0 }),
+	kind: TraceKind,
+	project: opt(ThingId),
+	conversation: opt(ConversationKey),
+	subject: opt(ConversationKey),
+	task: opt(TraceRef),
+	run: opt(TraceRef),
+	attempt: opt(int({ min: 0, max: TRACE_ATTEMPT_MAX })),
+	cause: opt(TraceRef),
+	outcome: opt(TraceOutcome),
+	route: opt(TraceRoute),
+	backupIndex: opt(int({ min: 0, max: 5 })),
+	fallback: opt(TraceFallback),
+	requestedLevel: opt(TraceComplexity),
+	resolvedLevel: opt(TraceComplexity),
+	levelFallback: opt(bool()),
+	reason: opt(TraceRunReason),
+	notice: opt(TraceNoticeKind),
+	/** How many provider responses a run had, when known (a run's usage is their sum). */
+	responses: opt(int({ min: 0, max: 10_000 })),
+	durationMs: opt(int({ min: 0, max: 86_400_000 })),
+	usage: opt(TraceUsage),
+});
 export type TraceEvent = Static<typeof TraceEvent>;
 
 /** How many events were dropped, by cause: past the time-to-live, past the cap, or rejected as malformed. */
@@ -217,6 +251,14 @@ export const TraceDrops = obj({
 	rejected: int({ min: 0, max: TRACE_DROPS_MAX }),
 });
 export type TraceDrops = Static<typeof TraceDrops>;
+
+/** A project's whole local trace ledger as version 7 of the project kind carried it, frozen for its fingerprint. */
+export const TraceLedgerLegacy = obj({
+	v: lit(TRACE_SCHEMA_VERSION),
+	events: arr(TraceEventLegacy, { max: TRACE_EVENT_MAX }),
+	drops: TraceDrops,
+});
+export type TraceLedgerLegacy = Static<typeof TraceLedgerLegacy>;
 
 /** A project's whole local trace ledger: bounded events, its schema version and the drop counters. */
 export const TraceLedger = obj({
@@ -461,7 +503,12 @@ export function traceEventProblem(event: TraceEvent): string | undefined {
 	if (!allowed.includes(event.outcome)) return `a ${event.kind} event cannot have outcome ${event.outcome}`;
 	if (
 		event.kind !== "spawn_routed" &&
-		(event.route !== undefined || event.backupIndex !== undefined || event.fallback !== undefined)
+		(event.route !== undefined ||
+			event.backupIndex !== undefined ||
+			event.fallback !== undefined ||
+			event.requestedLevel !== undefined ||
+			event.resolvedLevel !== undefined ||
+			event.levelFallback !== undefined)
 	)
 		return "routing fields belong only on a spawn_routed event";
 	if (event.kind === "spawn_routed" && event.route === undefined) return "a spawn_routed event needs a route";
@@ -537,11 +584,6 @@ export function recordTraceEvent(
 		overflow--;
 	}
 	return { ledger: { v: TRACE_SCHEMA_VERSION, events: kept, drops }, recorded: true, dropped: undefined };
-}
-
-/** The events of `kind` in `ledger`, in ledger order. */
-export function traceEventsOf<K extends TraceKind>(ledger: TraceLedger, kind: K): TraceEvent[] {
-	return ledger.events.filter((one) => one.kind === kind);
 }
 
 /** A read-only summary of a ledger for diagnostics (never raw events' extra fields, never text). */
@@ -716,6 +758,9 @@ export function spawnRoutedEvent(args: {
 	readonly outcome: "routed" | "refused" | "none";
 	readonly backupIndex?: number;
 	readonly fallback: TraceFallback;
+	readonly requestedLevel?: TraceComplexity;
+	readonly resolvedLevel?: TraceComplexity;
+	readonly levelFallback?: boolean;
 }): TraceEvent {
 	const call = traceRef(args.callId);
 	return {
@@ -731,6 +776,9 @@ export function spawnRoutedEvent(args: {
 		...(args.backupIndex === undefined
 			? {}
 			: { backupIndex: Math.max(0, Math.min(5, Math.round(args.backupIndex))) }),
+		...(args.requestedLevel === undefined ? {} : { requestedLevel: args.requestedLevel }),
+		...(args.resolvedLevel === undefined ? {} : { resolvedLevel: args.resolvedLevel }),
+		...(args.levelFallback === true ? { levelFallback: true } : {}),
 		cause: traceRef(`spawn_requested:${args.callId}`),
 	};
 }
@@ -858,13 +906,3 @@ export function questionSettledEvent(args: {
 		durationMs: Math.max(0, Math.min(86_400_000, Math.round(args.at - args.askedAt))),
 	};
 }
-
-/**
- * How a classifier call ended, as a bounded fallback category and the role when it chose one. `unavailable` is a
- * classifier that could not be reached at all (the Decision plugin is missing or refused the call); `unknown`
- * results and results without a stop reason are treated as errors.
- */
-export type ClassifierVerdict = {
-	readonly role?: string;
-	readonly category: TraceFallback;
-};

@@ -68,11 +68,6 @@ export function reviewNotice(name: string): string {
 	return `Project Orchestrator notice: the person asked you to review the thread "${name}" — it is ready for review. Open it in the Project panel, verify its result, and resolve it if it is done (or send it back with what is missing).`;
 }
 
-/** The notice of a verification's verdict, as a line. */
-export function verifyNotice(name: string, verdict: "passed" | "failed", evidence: string): string {
-	return `Verification of "${name}" ${verdict}: ${evidence}`;
-}
-
 /** `text`, cut to what a stored notice keeps. */
 export function noticeText(text: string): string {
 	return text.length <= NOTICE_MAX ? text : `${text.slice(0, NOTICE_MAX - 1)}…`;

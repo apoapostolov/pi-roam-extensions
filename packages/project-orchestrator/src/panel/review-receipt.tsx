@@ -151,11 +151,12 @@ export function ReviewReceipt({
 						? t("receiptShortReview")
 						: t("receiptShortNone");
 	const roleName = route?.role ?? (route === undefined ? undefined : route.role);
+	const roleWords = roleName === undefined || route?.level === undefined ? roleName : `${roleName} · ${route.level}`;
 	const summaryParts = [
 		receipt === undefined && verified === undefined && worktree === undefined
 			? t("receiptSummaryNoRecord")
 			: undefined,
-		roleName ?? (receipt === undefined ? undefined : t("receiptNoRole")),
+		roleWords ?? (receipt === undefined ? undefined : t("receiptNoRole")),
 		chosen === undefined || chosen === null ? undefined : chosen.model,
 		shortVerdict,
 	]
@@ -261,7 +262,7 @@ export function ReviewReceipt({
 						<h4 className={styles.receiptHeading}>{t("receiptDispatch")}</h4>
 						<dl className={styles.receiptGrid}>
 							<dt>{t("receiptRole")}</dt>
-							<dd data-projects-receipt-role="">{roleName ?? t("receiptNoRole")}</dd>
+							<dd data-projects-receipt-role="">{roleWords ?? t("receiptNoRole")}</dd>
 							<dt>{t("receiptReason")}</dt>
 							<dd>{route === undefined ? t("receiptNoReason") : t(VIA[route.via])}</dd>
 							<dt>{t("receiptModelRequested")}</dt>

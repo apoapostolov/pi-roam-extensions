@@ -140,7 +140,7 @@ it("Context tab: instructions card and modal, knowledge curation, and Files tab 
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.textContent).join('|')",
 		),
-		"Threads|Context|Skills|Files|Machines",
+		"Threads|Context|Skills|Files|Pulse|Machines",
 	);
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-legacy-toggle]').getAttribute('aria-expanded')"),
@@ -579,6 +579,29 @@ it("Context polish: dim add actions, aligned controls, centered tabs, inline kin
 	);
 	const rowWith = (text: string) =>
 		`[...document.querySelectorAll('[data-projects-knowledge-entry]')].find((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+	// Facts with the same activity time can land in a different preview order. Test the group control before expanding it.
+	const moreFacts = '[data-projects-knowledge-more="fact"]';
+	await browser.wait(`document.querySelector('${moreFacts}') !== null`);
+	const showAll = await browser.evaluate<{
+		transform: string;
+		centered: boolean;
+		fullWidth: boolean;
+		hairline: boolean;
+	}>(`(() => {
+		const group = document.querySelector('[data-projects-knowledge-group="fact"]');
+		const button = group.querySelector('${moreFacts}');
+		const row = button.parentElement;
+		const br = button.getBoundingClientRect(), rr = row.getBoundingClientRect(), gr = group.getBoundingClientRect();
+		const style = getComputedStyle(row);
+		return {
+			transform: getComputedStyle(button).textTransform,
+			centered: Math.abs((br.left + br.right) / 2 - (rr.left + rr.right) / 2) < 1,
+			fullWidth: Math.abs(rr.width - gr.width) < 1,
+			hairline: style.borderBottomStyle === 'solid' && parseFloat(style.borderBottomWidth) > 0,
+		};
+	})()`);
+	assert.deepEqual(showAll, { transform: "uppercase", centered: true, fullWidth: true, hairline: true });
+	await browser.click(moreFacts);
 	await browser.wait(`${rowWith("graded on a calibrated")} !== undefined`);
 	// The All kinds dropdown is exactly as tall as the knowledge search field.
 	const heights = await browser.evaluate<{ search: number; select: number }>(`(() => {
@@ -691,26 +714,6 @@ it("Context polish: dim add actions, aligned controls, centered tabs, inline kin
 	assert.equal(foot.metaRight, true);
 	assert.equal(foot.metaAfter, true);
 	assert.notEqual(foot.metaText, "");
-	// Show all: all-caps, centered, full-width hairline below.
-	const showAll = await browser.evaluate<{
-		transform: string;
-		centered: boolean;
-		fullWidth: boolean;
-		hairline: boolean;
-	}>(`(() => {
-		const group = document.querySelector('[data-projects-knowledge-group="fact"]');
-		const button = group.querySelector('[data-projects-knowledge-more="fact"]');
-		const row = button.parentElement;
-		const br = button.getBoundingClientRect(), rr = row.getBoundingClientRect(), gr = group.getBoundingClientRect();
-		const style = getComputedStyle(row);
-		return {
-			transform: getComputedStyle(button).textTransform,
-			centered: Math.abs((br.left + br.right) / 2 - (rr.left + rr.right) / 2) < 1,
-			fullWidth: Math.abs(rr.width - gr.width) < 1,
-			hairline: style.borderBottomStyle === 'solid' && parseFloat(style.borderBottomWidth) > 0,
-		};
-	})()`);
-	assert.deepEqual(showAll, { transform: "uppercase", centered: true, fullWidth: true, hairline: true });
 	assert.deepEqual(browser.errors, []);
 	assert.deepEqual(server.errors, []);
 });

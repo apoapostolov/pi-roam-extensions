@@ -454,6 +454,34 @@ it("renews a removal hold while its work runs and stops renewing once it settles
 	assert.equal(renewals, afterFailure, "no renewal runs after the work failed");
 });
 
+it("never overlaps worktree hold renewals when the server is slow", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const work = Promise.withResolvers<string>();
+	const renewal = Promise.withResolvers<void>();
+	let calls = 0;
+	const result = keepingAlive(
+		() => work.promise,
+		() => {
+			calls += 1;
+			return renewal.promise;
+		},
+		10,
+	);
+	try {
+		t.mock.timers.tick(10);
+		t.mock.timers.tick(10);
+		assert.equal(calls, 1, "a pending renewal already owns this tick");
+		renewal.resolve();
+		await Promise.resolve();
+		t.mock.timers.tick(10);
+		assert.equal(calls, 2, "the next tick can renew after the old one completes");
+	} finally {
+		renewal.resolve();
+		work.resolve("done");
+		await result;
+	}
+});
+
 it("takes no branch git or a shell would read as something else", () => {
 	const pattern = new RegExp(BRANCH_PATTERN);
 	for (const good of ["fix-login", "threads/v1.2_x"]) assert.match(good, pattern);

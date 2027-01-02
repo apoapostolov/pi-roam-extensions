@@ -87,6 +87,13 @@
 	block-size: 100%;
 }
 
+/* Pi's coding view normally has only a minimum height, so its children cannot size to the pane.
+   Skills owns its scroll area and needs a definite height. Keep the host sizing of the other views. */
+[data-coding-view]:has(> .panel > [data-projects-skills]) {
+	block-size: 100%;
+	padding-block-end: 0;
+}
+
 .panelHead {
 	display: flex;
 	flex: none;
@@ -277,9 +284,13 @@
 	.threadCircle:not([data-armed]):hover {
 		background: var(--semantic-color-background-fill-ghost-neutral-hover);
 	}
+
+	.threadCircle[data-failed]:not([data-armed]):hover {
+		box-shadow: inset 0 0 0 1px var(--semantic-color-icon-negative);
+	}
 }
 
-/* Light green arms Resolve, light amber arms Reopen; dark ink on both keeps the icon legible in either theme. */
+/* Resolve is green for resting threads, red for failed ones; Reopen is amber. */
 .threadCircle[data-armed="resolve"] {
 	background: light-dark(var(--primitive-color-turquoise-green-140), var(--primitive-color-turquoise-green-300));
 }
@@ -287,6 +298,15 @@
 .threadCircle[data-armed="resolve"],
 .threadCircle[data-armed="resolve"] svg {
 	color: var(--primitive-color-turquoise-green-880);
+}
+
+.threadCircle[data-failed][data-armed="resolve"] {
+	background: var(--semantic-color-icon-negative);
+}
+
+.threadCircle[data-failed][data-armed="resolve"],
+.threadCircle[data-failed][data-armed="resolve"] svg {
+	color: var(--semantic-color-icon-on-primary-fill);
 }
 
 .threadCircle[data-armed="reopen"] {
@@ -1190,20 +1210,14 @@
 	gap: var(--semantic-dimension-space-gap-medium);
 }
 
-.rolesTitle,
-.sectionTitle {
-	color: var(--semantic-color-text-primary);
-	font: var(--semantic-typography-ui-label);
-}
-
 /* The page fills the panel; the editor stretches with it. */
 .rolesSettings {
 	inline-size: 100%;
 	min-inline-size: 0;
 }
 
-/* Pi's Project Orchestrator settings sections: larger semantic H2 headings with the row headings' air. */
-.rolesSettingsHeading {
+/* Both settings pages use the same section heading; the global page also needs its own inset. */
+.settingsHeading {
 	margin: 0;
 	padding-block: var(--semantic-dimension-space-padding-xxx-large) var(--semantic-dimension-space-padding-x-small);
 	padding-inline: var(--semantic-dimension-space-padding-small);
@@ -1354,9 +1368,9 @@
 	gap: var(--semantic-dimension-space-gap-small);
 }
 
-/* The heading has air above and below it, as the other section headers do. */
-.limit > .sectionTitle {
-	padding-block: var(--semantic-dimension-space-padding-small);
+/* The project panel already provides the inset and space between sections. */
+[data-projects-settings] .settingsHeading {
+	padding: 0;
 }
 
 /* The thread limit setting: its label and number on one line. */

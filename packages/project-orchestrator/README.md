@@ -54,6 +54,26 @@ Tick the machines threads may run on. Any machine you've added to Pi will do. Th
 Or a checklist, or a map. Pi makes it in the project: it shows among the project's artifacts in the Project panel and
 opens as a normal Pi document tab.
 
+## What's new in 1.1.6
+
+Resolve failed threads from the thread list. Click the red status circle once to arm **Resolve**, then click it again to confirm. The thread never opens.
+
+## Pulse
+
+In the Project panel, open **Pulse** to schedule checks on the pull requests your project tracks.
+Choose Repeat, Cron, or Once. Smart cadence checks less often after a series of Silent results
+and returns to the original schedule when a check finds something that needs attention.
+
+Each pulse has a goal and a condition Pi can check. Review gates can block a notification, and
+completion gates pause a pulse once they all pass. Pulse reads the project's saved pull request
+observations. It does not interpret the instructions as a prompt or fetch fresh data on its own.
+Stale or missing evidence shows up as **Needs input** in **History**.
+
+New pulses start as drafts, and Pulse is off by default. Turn it on and start a schedule when
+ready. **Preview check** on a draft or paused pulse records a result without waking the
+orchestrator. To let Active results reach an idle orchestrator, select **Notify the orchestrator
+on Active results** when saving the pulse. Silent results stay in History.
+
 ## The rest
 
 Durable knowledge, project instructions, pinned files, limits and the tools agents get (among them a thread's `report` to the orchestrator, and

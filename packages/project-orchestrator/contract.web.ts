@@ -9,6 +9,7 @@ export type ThreadsSpot =
 	| { readonly kind: "context" }
 	| { readonly kind: "skills" }
 	| { readonly kind: "files" }
+	| { readonly kind: "pulse" }
 	| { readonly kind: "machines" }
 	| { readonly kind: "settings" }
 	| { readonly kind: "thread"; readonly conversation: ConversationKey }

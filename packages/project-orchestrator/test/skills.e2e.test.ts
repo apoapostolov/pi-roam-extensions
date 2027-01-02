@@ -174,7 +174,7 @@ it("Skills tab: lists Pi's inventory, includes and pins, filters, keeps saved na
 		await browser.evaluate(
 			"[...document.querySelectorAll('[data-projects-tabs] [data-projects-tab]')].map((e) => e.textContent).join('|')",
 		),
-		"Threads|Context|Skills|Files|Machines",
+		"Threads|Context|Skills|Files|Pulse|Machines",
 	);
 	assert.equal(
 		await browser.evaluate("document.querySelector('[data-projects-tab=\"skills\"]').getAttribute('aria-pressed')"),
