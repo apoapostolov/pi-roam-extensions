@@ -85,15 +85,6 @@ Install the repo as a source (below), then run Apply so the Plugins page picks u
 
 Each extension lives in `packages/<extension>/` and carries its own `README.md`: what it does, what it runs, downloads or connects to, and how to set it up.
 
-## Retired plugins
-
-Extensions retired from this monorepo: they are no longer loaded, built or released from `packages/`. Their code stays in git history and published packages stay on npm (deprecated, not removed).
-
-| Plugin | What it was | Status |
-| --- | --- | --- |
-| Conductor | Durable, autonomous, multi-agent orchestration: a persistent task graph in `.conductor`, bounded subagent delegation, verified validation, transactional compaction with automatic reinjection, recovery and budgets. | Retired, superseded by [Project Orchestrator](packages/project-orchestrator/README.md); npm `@apoapostolov/pi-roam-conductor` deprecated |
-| Markdown Editor | A Markdown document with a header, a View/Edit switch and a toolbar of every Markdown control over its source, saved as you type (work in progress, never released). | Retired, unreleased |
-
 ## Skills
 
 Agent skills that pair with the extensions live in [`skills/`](skills/README.md). Copy or symlink a skill folder into Pi's skills folder (`~/.config/pi/skills/`) to use it.
